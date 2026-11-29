@@ -1,15 +1,14 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ResolvedSpTarget {
-    Project {
-        path: String,
-        root: PathBuf,
-        entry: String,
-    },
-    Standalone {
-        path: String,
-    },
+pub(crate) enum SpTargetGroup {
+    Project { root: PathBuf, entry: String },
+    Standalone(Vec<String>),
+}
+
+pub(crate) struct ResolvedSpTargets {
+    pub file_count: usize,
+    pub groups: Vec<SpTargetGroup>,
 }
 
 fn project_source_roots(root: &Path) -> Result<Option<Vec<PathBuf>>, String> {
@@ -218,18 +217,27 @@ pub(crate) fn resolve_sp_targets(paths: &[String], cwd: &Path) -> Result<Vec<Pat
 pub(crate) fn resolve_project_aware_sp_targets(
     paths: &[String],
     cwd: &Path,
-) -> Result<Vec<ResolvedSpTarget>, String> {
-    resolve_sp_targets(paths, cwd)?
+) -> Result<ResolvedSpTargets, String> {
+    let files = resolve_sp_targets(paths, cwd)?;
+    let file_count = files.len();
+    let mut projects = BTreeSet::new();
+    let mut standalone = Vec::new();
+    for file in files {
+        let path = file.to_string_lossy().into_owned();
+        if let Some(project) = find_project_target(&path)? {
+            projects.insert(project);
+        } else {
+            standalone.push(path);
+        }
+    }
+    let mut groups: Vec<_> = projects
         .into_iter()
-        .map(|path| {
-            let path = path.to_string_lossy().into_owned();
-            Ok(if let Some((root, entry)) = find_project_target(&path)? {
-                ResolvedSpTarget::Project { path, root, entry }
-            } else {
-                ResolvedSpTarget::Standalone { path }
-            })
-        })
-        .collect()
+        .map(|(root, entry)| SpTargetGroup::Project { root, entry })
+        .collect();
+    if !standalone.is_empty() {
+        groups.push(SpTargetGroup::Standalone(standalone));
+    }
+    Ok(ResolvedSpTargets { file_count, groups })
 }
 
 pub(crate) fn resolve_build_target(file: Option<&str>, cwd: &Path) -> Result<BuildTarget, String> {

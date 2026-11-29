@@ -543,6 +543,63 @@ fn project_basic_cli_exit_returns_requested_code_without_printing_value() {
 }
 
 #[test]
+fn mixed_targets_keep_standalone_imports_and_project_properties() {
+    let project = TempProject::new();
+    project.write(
+        "app/spore.toml",
+        r#"
+        [package]
+        name = "app"
+        type = "application"
+        [project]
+        platform = "cli"
+        default-entry = "app"
+        [entries.app]
+        path = "main.sp"
+        "#,
+    );
+    project.write(
+        "app/src/main.sp",
+        r#"
+        import helper
+        fn answer() -> I64
+        properties { project_value(): answer() == 7 }
+        { value() }
+        fn main() -> () { return }
+        "#,
+    );
+    project.write("app/src/helper.sp", "pub fn value() -> I64 { 7 }\n");
+    project.write(
+        "flat/consumer.sp",
+        r#"
+        import helper
+        fn answer() -> I64
+        properties { standalone_value(): answer() == 42 }
+        { value() }
+        "#,
+    );
+    project.write("flat/helper.sp", "pub fn value() -> I64 { 42 }\n");
+
+    let paths = ["flat/consumer.sp", "app/src/main.sp", "flat/helper.sp"];
+    for command in ["check", "test"] {
+        let output = spore_cmd()
+            .current_dir(project.root())
+            .args([command, "--json"])
+            .args(paths)
+            .output()
+            .expect("run spore on mixed targets");
+        let reports = stdout_json_lines(&output);
+        assert!(output.status.success(), "{command}: {reports:?}");
+        let summary = reports.last().expect("command summary");
+        assert_eq!(summary["status"], "ok");
+        if command == "test" {
+            assert_eq!(summary["passed"], 2);
+            assert_eq!(summary["failed"], 0);
+        }
+    }
+}
+
+#[test]
 fn project_test_reuses_project_aware_import_resolution() {
     let project = TempProject::new();
     project.write(

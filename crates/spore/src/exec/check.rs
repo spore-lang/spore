@@ -4,7 +4,7 @@ use owo_colors::OwoColorize;
 use serde_json::json;
 
 use crate::report::{report_batch_check, report_single_file_check};
-use crate::target::{ResolvedSpTarget, resolve_project_aware_sp_targets};
+use crate::target::{SpTargetGroup, resolve_project_aware_sp_targets};
 use crate::util::{fail_deny_warnings, fail_human, fail_message, read_source, read_source_message};
 
 fn report_warnings(
@@ -122,83 +122,35 @@ pub(crate) fn exec_check(
         Ok(targets) => targets,
         Err(e) => return fail_human(&e),
     };
-    if targets.is_empty() {
+    if targets.groups.is_empty() {
         if !json_output {
             eprintln!("note: no .sp files found");
         }
         return ExitCode::SUCCESS;
     }
 
-    if targets.len() > 1 {
-        // When the CLI recurses a tree (e.g. `spore check` at a repo root), we see many
-        // `.sp` files. The flat `check_files` path only maps paths to a synthetic module
-        // tree; it does not read `spore.toml` or apply `[dependencies]`, so project-mode
-        // imports (path deps) fail. For any file that lives under a `spore.toml` project source
-        // root, use `check_project` (same as single-file) so path dependencies resolve.
-        use std::collections::BTreeSet;
-        use std::path::PathBuf;
-
-        let mut project_targets: BTreeSet<(String, String)> = BTreeSet::new();
-        let mut standalone: Vec<String> = Vec::new();
-        for target in &targets {
-            match target {
-                ResolvedSpTarget::Project { root, entry, .. } => {
-                    project_targets.insert((root.to_string_lossy().to_string(), entry.clone()));
-                }
-                ResolvedSpTarget::Standalone { path } => standalone.push(path.clone()),
-            }
-        }
-
-        if project_targets.is_empty() {
-            let refs: Vec<&str> = standalone.iter().map(|s| s.as_str()).collect();
-            let success_message = format!("{} no errors ({} files)", "✓".green(), targets.len());
-            return report_batch_check(
-                sporec_driver::check_files(&refs),
-                json_output,
-                deny_warnings,
-                &success_message,
-            );
-        }
-
+    if targets.file_count > 1 {
         let mut merged_sources = Vec::new();
         let mut merged_warnings = Vec::new();
-        for (root, entry) in &project_targets {
-            let root = PathBuf::from(root);
-            match sporec_driver::check_project(&root, entry) {
+        for group in &targets.groups {
+            let report = match group {
+                SpTargetGroup::Project { root, entry } => sporec_driver::check_project(root, entry),
+                SpTargetGroup::Standalone(paths) => {
+                    let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+                    sporec_driver::check_files(&paths)
+                }
+            };
+            match report {
                 sporec_driver::CheckReport::Success { sources, warnings } => {
                     merged_sources.extend(sources);
                     merged_warnings.extend(warnings);
                 }
-                sporec_driver::CheckReport::Failure(failure) => {
-                    return report_batch_check(
-                        sporec_driver::CheckReport::Failure(failure),
-                        json_output,
-                        deny_warnings,
-                        "",
-                    );
+                failure @ sporec_driver::CheckReport::Failure(_) => {
+                    return report_batch_check(failure, json_output, deny_warnings, "");
                 }
             }
         }
-
-        if !standalone.is_empty() {
-            let refs: Vec<&str> = standalone.iter().map(|s| s.as_str()).collect();
-            match sporec_driver::check_files(&refs) {
-                sporec_driver::CheckReport::Success { sources, warnings } => {
-                    merged_sources.extend(sources);
-                    merged_warnings.extend(warnings);
-                }
-                sporec_driver::CheckReport::Failure(failure) => {
-                    return report_batch_check(
-                        sporec_driver::CheckReport::Failure(failure),
-                        json_output,
-                        deny_warnings,
-                        "",
-                    );
-                }
-            }
-        }
-
-        let success_message = format!("{} no errors ({} files)", "✓".green(), targets.len());
+        let success_message = format!("{} no errors ({} files)", "✓".green(), targets.file_count);
         report_batch_check(
             sporec_driver::CheckReport::Success {
                 sources: merged_sources,
@@ -209,10 +161,10 @@ pub(crate) fn exec_check(
             &success_message,
         )
     } else {
-        let target = &targets[0];
+        let target = &targets.groups[0];
         if verbose {
             let result = match target {
-                ResolvedSpTarget::Project { root, entry, .. } => {
+                SpTargetGroup::Project { root, entry } => {
                     if deny_warnings {
                         match sporec_driver::check_project(root, entry) {
                             sporec_driver::CheckReport::Success { sources, warnings } => {
@@ -247,7 +199,8 @@ pub(crate) fn exec_check(
                     }
                     sporec_driver::check_project_verbose(root, entry)
                 }
-                ResolvedSpTarget::Standalone { path } => {
+                SpTargetGroup::Standalone(paths) => {
+                    let path = &paths[0];
                     let source = match read_source(path) {
                         Ok(s) => s,
                         Err(c) => return c,
@@ -296,7 +249,7 @@ pub(crate) fn exec_check(
                     ExitCode::SUCCESS
                 }
                 Err(msg) => {
-                    if let ResolvedSpTarget::Project { root, entry, .. } = target {
+                    if let SpTargetGroup::Project { root, entry } = target {
                         match sporec_driver::check_project(root, entry) {
                             sporec_driver::CheckReport::Failure(
                                 sporec_driver::CheckFailure::Diagnostics {
@@ -323,13 +276,14 @@ pub(crate) fn exec_check(
             }
         } else {
             match target {
-                ResolvedSpTarget::Project { root, entry, .. } => report_batch_check(
+                SpTargetGroup::Project { root, entry } => report_batch_check(
                     sporec_driver::check_project(root, entry),
                     json_output,
                     deny_warnings,
                     "✓ no errors",
                 ),
-                ResolvedSpTarget::Standalone { path } => {
+                SpTargetGroup::Standalone(paths) => {
+                    let path = &paths[0];
                     let source = match read_source_message(path) {
                         Ok(s) => s,
                         Err(message) => return fail_message(&message, json_output),
@@ -358,7 +312,7 @@ pub(crate) fn exec_test(
         Ok(targets) => targets,
         Err(e) => return fail_message(&e, json_output),
     };
-    if targets.is_empty() {
+    if targets.groups.is_empty() {
         if !json_output {
             eprintln!("note: no .sp files found");
         }
@@ -368,60 +322,9 @@ pub(crate) fn exec_test(
     let mut total_passed = 0usize;
     let mut total_failed = 0usize;
 
-    if targets.len() > 1
-        && targets
-            .iter()
-            .all(|target| matches!(target, ResolvedSpTarget::Standalone { .. }))
-    {
-        let paths = targets
-            .iter()
-            .filter_map(|target| match target {
-                ResolvedSpTarget::Standalone { path } => Some(path.as_str()),
-                ResolvedSpTarget::Project { .. } => None,
-            })
-            .collect::<Vec<_>>();
-        let batch = match sporec_driver::CheckedFiles::check(&paths) {
-            Ok(batch) => batch,
-            Err(failure) => {
-                return report_batch_check(
-                    sporec_driver::CheckReport::Failure(failure),
-                    json_output,
-                    deny_warnings,
-                    "",
-                );
-            }
-        };
-        if let Some(exit_code) =
-            report_warnings(batch.warnings(), json_output, deny_warnings, || {
-                sporec_diagnostics::render_diagnostics_human_with_sources(
-                    batch.sources(),
-                    batch.warnings(),
-                );
-            })
-        {
-            return exit_code;
-        }
-        let property_results = match batch.test_properties() {
-            Ok(r) => r,
-            Err(msg) => return fail_message(&msg, json_output),
-        };
-        record_property_results(
-            &property_results,
-            verbose,
-            json_output,
-            &mut total_passed,
-            &mut total_failed,
-        );
-        return finish_property_results(total_passed, total_failed, json_output);
-    }
-
-    for target in &targets {
-        let property_results = match target {
-            ResolvedSpTarget::Project {
-                path: _,
-                root,
-                entry,
-            } => {
+    for group in &targets.groups {
+        let property_results = match group {
+            SpTargetGroup::Project { root, entry } => {
                 match sporec_driver::check_project(root, entry) {
                     sporec_driver::CheckReport::Success { sources, warnings } => {
                         if let Some(exit_code) =
@@ -455,7 +358,36 @@ pub(crate) fn exec_test(
                     Err(msg) => return fail_message(&msg, json_output),
                 }
             }
-            ResolvedSpTarget::Standalone { path } => {
+            SpTargetGroup::Standalone(paths) if targets.file_count > 1 => {
+                let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+                let batch = match sporec_driver::CheckedFiles::check(&paths) {
+                    Ok(batch) => batch,
+                    Err(failure) => {
+                        return report_batch_check(
+                            sporec_driver::CheckReport::Failure(failure),
+                            json_output,
+                            deny_warnings,
+                            "",
+                        );
+                    }
+                };
+                if let Some(exit_code) =
+                    report_warnings(batch.warnings(), json_output, deny_warnings, || {
+                        sporec_diagnostics::render_diagnostics_human_with_sources(
+                            batch.sources(),
+                            batch.warnings(),
+                        );
+                    })
+                {
+                    return exit_code;
+                }
+                match batch.test_properties() {
+                    Ok(results) => results,
+                    Err(message) => return fail_message(&message, json_output),
+                }
+            }
+            SpTargetGroup::Standalone(paths) => {
+                let path = &paths[0];
                 let source = match read_source_message(path) {
                     Ok(s) => s,
                     Err(message) => return fail_message(&message, json_output),
