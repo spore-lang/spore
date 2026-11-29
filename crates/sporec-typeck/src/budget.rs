@@ -59,26 +59,23 @@ pub fn check_module_budget_errors(module: &Module) -> Vec<TypeError> {
 
         let mut limits = HashMap::new();
         for budget_item in &budget.items {
+            let span = budget_item.span.or(budget.span).or(function.span);
             if !BUILTIN_FIELDS.contains(&budget_item.field.as_str()) {
-                let diagnostic = TypeError::new(
-                    ErrorCode::B0102,
-                    format!(
+                errors.push(TypeError {
+                    code: ErrorCode::B0102,
+                    message: format!(
                         "function `{}` declares unknown budget field `{}`",
                         function.name, budget_item.field
                     ),
-                );
-                errors.push(if let Some(span) = budget_item.span {
-                    TypeError::with_span(diagnostic.code, diagnostic.message, span)
-                } else {
-                    diagnostic
+                    span,
                 });
                 continue;
             }
-            limits.insert(budget_item.field.as_str(), budget_item.limit);
+            limits.insert(budget_item.field.as_str(), (budget_item.limit, span));
         }
 
         let observed = observe_function(function);
-        for (field, limit) in limits {
+        for (field, (limit, span)) in limits {
             let Some(actual) = observed.observed(field) else {
                 continue;
             };
@@ -90,13 +87,14 @@ pub fn check_module_budget_errors(module: &Module) -> Vec<TypeError> {
                 "holes" => ErrorCode::B0202,
                 _ => ErrorCode::B0101,
             };
-            errors.push(TypeError::new(
+            errors.push(TypeError {
                 code,
-                format!(
+                message: format!(
                     "function `{}` exceeds budget `{field}`: observed {actual} > limit {limit}",
                     function.name
                 ),
-            ));
+                span,
+            });
         }
     }
 

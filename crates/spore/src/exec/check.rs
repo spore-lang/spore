@@ -380,33 +380,28 @@ pub(crate) fn exec_test(
                 ResolvedSpTarget::Project { .. } => None,
             })
             .collect::<Vec<_>>();
-        match sporec_driver::check_files(&paths) {
-            sporec_driver::CheckReport::Success { sources, warnings } => {
-                if let Some(exit_code) =
-                    report_warnings(&warnings, json_output, deny_warnings, || {
-                        sporec_diagnostics::render_diagnostics_human_with_sources(
-                            &sources, &warnings,
-                        );
-                    })
-                {
-                    return exit_code;
-                }
-            }
-            sporec_driver::CheckReport::Failure(sporec_driver::CheckFailure::Diagnostics {
-                sources,
-                diagnostics,
-            }) => {
-                return sporec_diagnostics::exit_with_diagnostics_error_with_sources(
-                    &sources,
-                    &diagnostics,
+        let batch = match sporec_driver::CheckedFiles::check(&paths) {
+            Ok(batch) => batch,
+            Err(failure) => {
+                return report_batch_check(
+                    sporec_driver::CheckReport::Failure(failure),
                     json_output,
+                    deny_warnings,
+                    "",
                 );
             }
-            sporec_driver::CheckReport::Failure(sporec_driver::CheckFailure::Message(message)) => {
-                return fail_message(&message, json_output);
-            }
+        };
+        if let Some(exit_code) =
+            report_warnings(batch.warnings(), json_output, deny_warnings, || {
+                sporec_diagnostics::render_diagnostics_human_with_sources(
+                    batch.sources(),
+                    batch.warnings(),
+                );
+            })
+        {
+            return exit_code;
         }
-        let property_results = match sporec_driver::test_properties_files(&paths) {
+        let property_results = match batch.test_properties() {
             Ok(r) => r,
             Err(msg) => return fail_message(&msg, json_output),
         };

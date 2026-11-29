@@ -7,7 +7,7 @@ pub mod diagnostics;
 pub mod project;
 
 pub use compiler::{
-    CheckFailure, CheckReport, CompileOutput, Diagnostic as CompilerDiagnostic,
+    CheckFailure, CheckReport, CheckedFiles, CompileOutput, Diagnostic as CompilerDiagnostic,
     DiagnosticSeverity as CompilerDiagnosticSeverity, build_native_object,
     build_project_native_object, call_native, check_files, check_project, check_project_verbose,
     check_verbose, compile, compile_diagnostics, compile_files, compile_project, format,

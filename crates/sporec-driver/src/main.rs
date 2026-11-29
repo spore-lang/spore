@@ -171,24 +171,34 @@ fn exec_compile(files: &[String], json_output: bool) -> ExitCode {
     }
 
     let refs: Vec<&str> = files.iter().map(|file| file.as_str()).collect();
-    let result = sporec_driver::compile_files(&refs);
-
-    match result {
-        Ok(output) => {
+    match sporec_driver::CheckedFiles::check(&refs) {
+        Ok(batch) => {
             if json_output {
                 sporec_diagnostics::print_json(&json!({
                     "status": "ok",
-                    "warnings": output.warnings,
+                    "warnings": batch.warning_messages(),
+                    "warning_diagnostics": batch.warnings(),
                 }));
             } else {
-                for warning in &output.warnings {
-                    sporec_diagnostics::emit_warning_message(warning, false);
-                }
+                sporec_diagnostics::render_diagnostics_human_with_sources(
+                    batch.sources(),
+                    batch.warnings(),
+                );
                 println!("ok: no errors ({} files)", files.len());
             }
             ExitCode::SUCCESS
         }
-        Err(message) => sporec_diagnostics::exit_with_message_error(&message, json_output),
+        Err(sporec_driver::CheckFailure::Diagnostics {
+            sources,
+            diagnostics,
+        }) => sporec_diagnostics::exit_with_diagnostics_error_with_sources(
+            &sources,
+            &diagnostics,
+            json_output,
+        ),
+        Err(sporec_driver::CheckFailure::Message(message)) => {
+            sporec_diagnostics::exit_with_message_error(&message, json_output)
+        }
     }
 }
 

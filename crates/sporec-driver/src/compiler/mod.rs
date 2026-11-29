@@ -3,7 +3,7 @@ mod hole_json;
 mod project;
 mod source;
 
-pub use files::{check_files, compile_files, test_properties_files};
+pub use files::{CheckedFiles, check_files, compile_files, test_properties_files};
 pub use hole_json::{hole_summary, holes, holes_report, query_hole_report};
 pub use project::{
     build_project_native_object, check_project, check_project_verbose, compile_project,
@@ -55,6 +55,17 @@ pub enum CheckFailure {
         sources: Vec<SourceFile>,
         diagnostics: Vec<CanonicalDiagnostic>,
     },
+}
+
+impl std::fmt::Display for CheckFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Message(message) => f.write_str(message),
+            Self::Diagnostics { diagnostics, .. } => f.write_str(
+                &sporec_diagnostics::located_diagnostic_messages(diagnostics).join("\n"),
+            ),
+        }
+    }
 }
 
 fn join_errors<E: std::fmt::Display>(errs: Vec<E>) -> String {

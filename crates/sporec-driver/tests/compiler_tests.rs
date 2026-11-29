@@ -4,9 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sporec_codegen::value::Value;
 use sporec_driver::{
-    CheckFailure, CheckReport, build_native_object, build_project_native_object, call_native,
-    check_files, check_project, check_project_verbose, check_verbose, compile, compile_project,
-    hole_summary, run_native, run_project, run_project_with_outcome,
+    CheckFailure, CheckReport, CheckedFiles, build_native_object, build_project_native_object,
+    call_native, check_files, check_project, check_project_verbose, check_verbose, compile,
+    compile_files, compile_project, hole_summary, run_native, run_project,
+    run_project_with_outcome, test_properties_files,
 };
 
 struct TempProject {
@@ -1041,6 +1042,44 @@ fn check_files_returns_canonical_parse_diagnostics() {
             );
         }
         other => panic!("expected canonical batch parse diagnostics, got: {other:?}"),
+    }
+}
+
+#[test]
+fn checked_files_run_properties_against_the_checked_imports() {
+    let project = TempProject::new("checked-property-imports");
+    project.write(
+        "src/app.sp",
+        "import tools.helper
+fn answer() -> I64
+properties { correct(): answer() == 42 }
+{ value() }
+",
+    );
+    project.write("src/tools/helper.spore", "pub fn value() -> I64 { 42 }\n");
+    let app = project.root().join("src/app.sp");
+    let helper = project.root().join("src/tools/helper.spore");
+    let paths = [app.to_str().unwrap(), helper.to_str().unwrap()];
+    let batch = CheckedFiles::check(&paths).expect("cross-file import should type-check");
+
+    project.write(
+        "src/tools/helper.spore",
+        "// 修改后\n\npub fn value() -> I64 { \"wrong\" }\n",
+    );
+    let properties = batch.test_properties().expect("run checked ASTs");
+    assert_eq!(properties.len(), 1);
+    assert_eq!(properties[0].label, "correct");
+    assert!(properties[0].passed, "{properties:?}");
+
+    let location = format!("{}:3:1:", helper.to_str().unwrap().replace('\\', "/"));
+    for error in [
+        compile_files(&paths).unwrap_err(),
+        test_properties_files(&paths).unwrap_err(),
+    ] {
+        assert!(
+            error.contains(&location) && error.contains("E0001"),
+            "{error}"
+        );
     }
 }
 
