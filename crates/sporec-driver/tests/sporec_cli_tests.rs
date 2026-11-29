@@ -184,6 +184,58 @@ fn compile_multiple_files_resolves_imports() {
 }
 
 #[test]
+fn compile_multiple_files_locates_diagnostics_in_each_original_source() {
+    let temp = TempDir::new("multi-file-locations");
+    let files = ["left/util.sp", "right/util.sp"];
+    for (code, declaration, line_offset, column) in [
+        ("parse-error", "fn broken( -> I64 { 0 }", 0, 12),
+        ("E0001", "fn broken() -> I64 { \"wrong\" }", 0, 1),
+        ("M0001", "import missing", 0, 1),
+        (
+            "B0202",
+            "fn limited() -> I64\nbudget { holes: 0 }\n{ ?todo }",
+            1,
+            10,
+        ),
+    ] {
+        temp.write(files[0], &format!("// 左侧文件\n{declaration}\n"));
+        temp.write(
+            files[1],
+            &format!("// 右侧文件\r\n\r\n\r\n{declaration}\r\n"),
+        );
+        let compile = |json| {
+            let mut command = sporec_cmd();
+            command.current_dir(&temp.root).arg("compile");
+            if json {
+                command.arg("--json");
+            }
+            let output = command.args(files).output().expect("run sporec compile");
+            assert!(!output.status.success());
+            output
+        };
+        let output = compile(true);
+        let report = stdout_json(&output);
+        let diagnostics = report["diagnostics"].as_array().expect("batch diagnostics");
+        let stderr = String::from_utf8(compile(false).stderr).unwrap();
+        for (file, line) in [(files[0], 2 + line_offset), (files[1], 4 + line_offset)] {
+            let diagnostic = diagnostics
+                .iter()
+                .find(|d| d["code"] == code && d["primary_span"]["file"] == file)
+                .unwrap_or_else(|| panic!("missing {code} in {file}: {report}"));
+            let start = &diagnostic["primary_span"]["range"]["start"];
+            assert_eq!(start["line"], line, "{diagnostic}");
+            assert_eq!(start["col"], column, "{diagnostic}");
+            let location = format!("{file}:{line}:{column}");
+            assert!(
+                report["message"].as_str().unwrap().contains(&location),
+                "{report}"
+            );
+            assert!(stderr.contains(&location), "{stderr}");
+        }
+    }
+}
+
+#[test]
 fn compile_multiple_spore_files_resolves_imports() {
     let temp = TempDir::new("compile-multi-spore-imports");
     let main = temp.write(

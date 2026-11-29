@@ -159,7 +159,7 @@ impl Checker {
         // before function signatures are normalized.
         for item in &module.items {
             if matches!(item, Item::SurfaceDef(_)) {
-                self.register_item(item);
+                self.with_item_span(item, |checker| checker.register_item(item));
             }
         }
         self.register_aliases(module);
@@ -176,13 +176,13 @@ impl Checker {
                     | Item::ImplDef(_)
                     | Item::HandlerDef(_)
             ) {
-                self.register_item(item);
+                self.with_item_span(item, |checker| checker.register_item(item));
             }
         }
         // Resolve imports before normalizing callable effect surfaces.
         for item in &module.items {
             if let Item::Import(import) = item {
-                self.resolve_import(import);
+                self.with_item_span(item, |checker| checker.resolve_import(import));
             }
         }
         for item in &module.items {
@@ -190,7 +190,7 @@ impl Checker {
                 item,
                 Item::Function(_) | Item::ImplDef(_) | Item::HandlerDef(_)
             ) {
-                self.register_item(item);
+                self.with_item_span(item, |checker| checker.register_item(item));
             }
         }
         // Check for circular module dependencies
@@ -202,7 +202,7 @@ impl Checker {
         }
         // Second pass: check function bodies
         for item in &module.items {
-            self.check_item(item);
+            self.with_item_span(item, |checker| checker.check_item(item));
         }
         // Build the hole dependency graph based on shared type variables
         self.hole_report.dependency_graph = self.build_hole_dependency_graph();
@@ -231,7 +231,7 @@ impl Checker {
             .collect::<Vec<_>>();
         for _ in 0..aliases.len() {
             for item in &aliases {
-                self.register_item(item);
+                self.with_item_span(item, |checker| checker.register_item(item));
             }
         }
     }
