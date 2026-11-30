@@ -106,7 +106,7 @@ fn cmd_test_parser() -> impl Parser<Cmd> {
         files,
     })
     .to_options()
-    .descr("Validate properties in .sp files. Accepts files, directories, or no args (uses current directory).")
+    .descr("Validate properties in .sp files. Properties with no generated inputs are skipped. Accepts files, directories, or no args (uses current directory).")
     .command("test")
 }
 

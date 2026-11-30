@@ -23,12 +23,12 @@ impl Interpreter {
                 TaskState::Completed(value) => return Ok(value.clone()),
                 TaskState::Failed(message) => return Err(RuntimeError::new(message.clone())),
                 TaskState::Cancelled => return Err(RuntimeError::new("await: task was cancelled")),
-                TaskState::Pending { expr, env } => (expr.clone(), env.clone()),
+                TaskState::Pending { module, expr, env } => (*module, expr.clone(), env.clone()),
             }
         };
-        let (expr, captured_env) = pending;
+        let (module, expr, captured_env) = pending;
         let mut task_env = Env::from_map(captured_env);
-        match self.eval(&expr, &mut task_env) {
+        match self.in_module(module, |interp| interp.eval(&expr, &mut task_env)) {
             Ok(value) => {
                 *task.state.borrow_mut() = TaskState::Completed(value.clone());
                 Ok(value)
@@ -66,6 +66,7 @@ impl Interpreter {
                         )));
                     }
                     frame.push(RuntimeEffectArm {
+                        module: self.active_module,
                         effect: arm.effect.clone(),
                         operation: arm.operation.clone(),
                         params: arm.params.clone(),
@@ -75,6 +76,7 @@ impl Interpreter {
                 }
                 HandleBinding::Use(handler_use) => {
                     let handler_def = self
+                        .bindings()
                         .handlers
                         .get(&handler_use.handler)
                         .cloned()
@@ -82,6 +84,8 @@ impl Interpreter {
                             RuntimeError::new(format!("unknown handler `{}`", handler_use.handler))
                         })?;
 
+                    let module = handler_def.module;
+                    let handler_def = handler_def.item;
                     let mut payload = BTreeMap::new();
                     for (field, value_expr) in &handler_use.payload {
                         let value = self.eval(value_expr, env)?;
@@ -107,6 +111,7 @@ impl Interpreter {
                                 )));
                             };
                             frame.push(RuntimeEffectArm {
+                                module,
                                 effect: handler_impl.effect.clone(),
                                 operation: method.name.clone(),
                                 params: method

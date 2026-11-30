@@ -10,6 +10,7 @@ pub(super) struct Env {
 
 #[derive(Debug, Clone)]
 pub(super) struct RuntimeEffectArm {
+    pub(super) module: usize,
     pub(super) effect: String,
     pub(super) operation: String,
     pub(super) params: Vec<String>,
@@ -61,8 +62,9 @@ impl Env {
     }
 }
 
-pub(super) fn named_function_closure(name: &str, func: &FnDef) -> Value {
+pub(super) fn named_function_closure(name: &str, func: &FnDef, module: usize) -> Value {
     Value::Closure(Closure {
+        module,
         params: func.params.iter().map(|p| p.name.clone()).collect(),
         body: func
             .body

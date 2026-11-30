@@ -6,8 +6,8 @@ mod source;
 pub use files::{CheckedFiles, check_files, compile_files, test_properties_files};
 pub use hole_json::{hole_summary, holes, holes_report, query_hole_report};
 pub use project::{
-    build_project_native_object, check_project, check_project_verbose, compile_project,
-    run_project, run_project_with_outcome, test_properties_project,
+    CheckedProject, build_project_native_object, check_project, check_project_verbose,
+    compile_project, run_project, run_project_with_outcome, test_properties_project,
 };
 pub use source::{
     build_native_object, call_native, check_verbose, compile, compile_diagnostics, format, run,

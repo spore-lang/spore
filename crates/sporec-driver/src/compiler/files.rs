@@ -193,22 +193,13 @@ impl CheckedFiles {
 
     /// Run properties on the same modules whose diagnostics the caller inspected.
     pub fn test_properties(&self) -> Result<Vec<sporec_codegen::PropertyResult>, String> {
-        let mut results = Vec::new();
-        for (index, file) in self.modules.iter().enumerate() {
-            let imports = self
-                .modules
-                .iter()
-                .enumerate()
-                .filter(|(other, _)| *other != index)
-                .map(|(_, other)| (other.ast.name.clone(), other.ast.clone()))
-                .collect::<Vec<_>>();
-            results.extend(
-                sporec_codegen::test_properties_with_imports(&file.ast, &imports).map_err(
-                    |error| format!("{}: {error}", self.sources[file.source_index].name()),
-                )?,
-            );
-        }
-        Ok(results)
+        let modules: Vec<_> = self
+            .modules
+            .iter()
+            .map(|file| (file.ast.name.as_str(), &file.ast))
+            .collect();
+        sporec_codegen::test_module_properties(&modules, |_, _| true)
+            .map_err(|error| error.to_string())
     }
 }
 

@@ -1046,6 +1046,16 @@ fn check_files_returns_canonical_parse_diagnostics() {
 }
 
 #[test]
+fn single_source_properties_reject_type_errors_before_evaluation() {
+    let source = "fn answer() -> I64\nproperties { correct(): answer() == 42 }\n{ 42 }\nfn wrong() -> I64 { true }";
+    let error = sporec_driver::test_properties(source).expect_err("ill-typed module");
+    assert!(
+        error.contains("<source>:4:1: [E0001]") && error.contains("wrong"),
+        "{error}"
+    );
+}
+
+#[test]
 fn checked_files_run_properties_against_the_checked_imports() {
     let project = TempProject::new("checked-property-imports");
     project.write(
@@ -1663,9 +1673,9 @@ fn compile_project_rejects_declared_entry_without_required_startup() {
     project.write(
         "src/app.sp",
         r#"
-        fn boot() -> () {
-            return
-        }
+        fn boot() -> I64
+        properties { boot_value(): boot() == 42 }
+        { 42 }
         "#,
     );
 
@@ -1675,6 +1685,10 @@ fn compile_project_rejects_declared_entry_without_required_startup() {
         err.contains("required startup function `main`"),
         "expected startup validation error, got: {err}"
     );
+    let results = sporec_driver::test_properties_project(project.root(), "app.sp")
+        .expect("the driver can evaluate a module's properties before a startup function exists");
+    assert_eq!(results.len(), 1);
+    assert!(results[0].passed);
 }
 
 #[test]

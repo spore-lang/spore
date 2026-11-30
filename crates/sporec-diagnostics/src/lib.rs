@@ -189,6 +189,7 @@ impl Diagnostic {
 #[serde(rename_all = "lowercase")]
 pub enum ReportStatus {
     Ok,
+    Skipped,
     Error,
     Fail,
 }

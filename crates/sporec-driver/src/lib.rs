@@ -7,16 +7,17 @@ pub mod diagnostics;
 pub mod project;
 
 pub use compiler::{
-    CheckFailure, CheckReport, CheckedFiles, CompileOutput, Diagnostic as CompilerDiagnostic,
-    DiagnosticSeverity as CompilerDiagnosticSeverity, build_native_object,
-    build_project_native_object, call_native, check_files, check_project, check_project_verbose,
-    check_verbose, compile, compile_diagnostics, compile_files, compile_project, format,
-    hole_summary, holes, holes_report, query_hole_report, run, run_native, run_project,
-    run_project_with_outcome, test_properties, test_properties_files, test_properties_project,
+    CheckFailure, CheckReport, CheckedFiles, CheckedProject, CompileOutput,
+    Diagnostic as CompilerDiagnostic, DiagnosticSeverity as CompilerDiagnosticSeverity,
+    build_native_object, build_project_native_object, call_native, check_files, check_project,
+    check_project_verbose, check_verbose, compile, compile_diagnostics, compile_files,
+    compile_project, format, hole_summary, holes, holes_report, query_hole_report, run, run_native,
+    run_project, run_project_with_outcome, test_properties, test_properties_files,
+    test_properties_project,
 };
 pub use diagnostics::{
-    SourceCheckFailure, SourceCheckReport, check_source_file, diagnostics_for_type_errors,
-    source_file, type_error_to_diagnostic,
+    CheckedSource, SourceCheckFailure, SourceCheckReport, check_source_file,
+    diagnostics_for_type_errors, source_file, type_error_to_diagnostic,
 };
 pub use project::{
     DependencySpec, PlatformManifest, ProjectConfig, ProjectEntry, ProjectManifest,

@@ -87,9 +87,9 @@ pub fn call_native(source: &str, name: &str, args: Vec<Value>) -> Result<Value, 
 
 /// Run source properties and return validation results.
 pub fn test_properties(source: &str) -> Result<Vec<sporec_codegen::PropertyResult>, String> {
-    let ast = parse(source).map_err(join_errors)?;
-    let _ = type_check(&ast);
-    sporec_codegen::test_properties(&ast).map_err(|e| e.to_string())
+    crate::CheckedSource::check("<source>", source)
+        .map_err(|error| error.to_string())?
+        .test_properties()
 }
 
 /// Format Spore source code.

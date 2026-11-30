@@ -26,30 +26,61 @@ pub enum SourceCheckFailure {
     },
 }
 
-pub fn check_source_file(name: &str, contents: &str) -> SourceCheckReport {
-    let source = source_file(name, contents);
-    let ast = match parse(contents) {
-        Ok(ast) => ast,
-        Err(errors) => {
-            return SourceCheckReport::Failure(SourceCheckFailure::Diagnostics {
-                source: source.clone(),
-                diagnostics: diagnostics_for_parse_errors(&source, &errors),
-            });
+impl std::fmt::Display for SourceCheckFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Message(message) => f.write_str(message),
+            Self::Diagnostics { diagnostics, .. } => f.write_str(
+                &sporec_diagnostics::located_diagnostic_messages(diagnostics).join("\n"),
+            ),
         }
-    };
+    }
+}
 
-    match type_check(&ast) {
-        Ok(result) => {
-            let warnings = diagnostics_for_type_errors(&source, &result.warnings);
-            SourceCheckReport::Success { source, warnings }
-        }
-        Err(errors) => {
-            let diagnostics = diagnostics_for_type_errors(&source, &errors);
-            SourceCheckReport::Failure(SourceCheckFailure::Diagnostics {
+/// A single source whose checked AST can be evaluated after inspecting warnings.
+pub struct CheckedSource {
+    pub source: SourceFile,
+    pub warnings: Vec<Diagnostic>,
+    ast: sporec_parser::ast::Module,
+}
+
+impl CheckedSource {
+    pub fn check(name: &str, contents: &str) -> Result<Self, SourceCheckFailure> {
+        let source = source_file(name, contents);
+        let ast = match parse(contents) {
+            Ok(ast) => ast,
+            Err(errors) => {
+                return Err(SourceCheckFailure::Diagnostics {
+                    diagnostics: diagnostics_for_parse_errors(&source, &errors),
+                    source,
+                });
+            }
+        };
+        match type_check(&ast) {
+            Ok(result) => Ok(Self {
+                warnings: diagnostics_for_type_errors(&source, &result.warnings),
                 source,
-                diagnostics,
-            })
+                ast,
+            }),
+            Err(errors) => Err(SourceCheckFailure::Diagnostics {
+                diagnostics: diagnostics_for_type_errors(&source, &errors),
+                source,
+            }),
         }
+    }
+
+    pub fn test_properties(&self) -> Result<Vec<sporec_codegen::PropertyResult>, String> {
+        sporec_codegen::test_properties(&self.ast).map_err(|error| error.to_string())
+    }
+}
+
+pub fn check_source_file(name: &str, contents: &str) -> SourceCheckReport {
+    match CheckedSource::check(name, contents) {
+        Ok(checked) => SourceCheckReport::Success {
+            source: checked.source,
+            warnings: checked.warnings,
+        },
+        Err(failure) => SourceCheckReport::Failure(failure),
     }
 }
 

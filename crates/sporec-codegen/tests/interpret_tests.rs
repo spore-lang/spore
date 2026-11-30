@@ -1353,6 +1353,25 @@ fn test_fn_with_parameterized_property() {
 }
 
 #[test]
+fn imported_property_functions_are_listed_once_per_declaration() {
+    let mut interpreter = sporec_codegen::interpret::Interpreter::new();
+    for name in ["left", "right"] {
+        let module = parse(&format!(
+            "pub fn value() -> I64\nproperties {{ {name}(): value() == 1 }}\n{{ 1 }}"
+        ))
+        .unwrap();
+        interpreter.load_module_functions(name, &module);
+    }
+    let mut labels: Vec<_> = interpreter
+        .functions_with_properties()
+        .into_iter()
+        .map(|(_, f)| f.properties_clause.unwrap().items[0].name.clone())
+        .collect();
+    labels.sort();
+    assert_eq!(labels, ["left", "right"]);
+}
+
+#[test]
 fn test_refined_property_uses_filtered_inputs() {
     let src = r#"
         fn abs(x: I32) -> I32

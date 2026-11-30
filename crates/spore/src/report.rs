@@ -39,17 +39,24 @@ pub(crate) fn report_batch_check(
             }
             std::process::ExitCode::SUCCESS
         }
-        sporec_driver::CheckReport::Failure(sporec_driver::CheckFailure::Diagnostics {
+        sporec_driver::CheckReport::Failure(failure) => report_batch_failure(failure, json_output),
+    }
+}
+
+pub(crate) fn report_batch_failure(
+    failure: sporec_driver::CheckFailure,
+    json_output: bool,
+) -> std::process::ExitCode {
+    match failure {
+        sporec_driver::CheckFailure::Diagnostics {
             sources,
             diagnostics,
-        }) => sporec_diagnostics::exit_with_diagnostics_error_with_sources(
+        } => sporec_diagnostics::exit_with_diagnostics_error_with_sources(
             &sources,
             &diagnostics,
             output_mode(json_output),
         ),
-        sporec_driver::CheckReport::Failure(sporec_driver::CheckFailure::Message(message)) => {
-            fail_message(&message, json_output)
-        }
+        sporec_driver::CheckFailure::Message(message) => fail_message(&message, json_output),
     }
 }
 
