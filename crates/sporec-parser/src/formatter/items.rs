@@ -363,11 +363,9 @@ impl<'a> Formatter<'a> {
     pub(super) fn fmt_impl_def(&mut self, i: &ImplDef) {
         self.fmt_attributes(&i.attributes);
         self.write_indent();
-        self.write("impl ");
+        self.write("impl");
         self.fmt_type_params_with_inline_bounds(&i.type_params, &i.type_param_bounds);
-        if !i.type_params.is_empty() {
-            self.write(" ");
-        }
+        self.write(" ");
         self.fmt_type_expr(&i.interface_type);
         if let Some(target_type) = &i.target_type {
             self.write(" for ");

@@ -1,0 +1,11 @@
+---
+source: crates/sporec-typeck/tests/snapshot_tests.rs
+expression: diagnostics
+---
+[
+    (
+        "B0101",
+        "error",
+        "function `over_budget` exceeds budget `calls`: observed 2 > limit 1",
+    ),
+]
