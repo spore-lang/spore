@@ -15,8 +15,25 @@ use exec::{
 fn main() -> ExitCode {
     let cmd = cli().run();
     match cmd {
-        Cmd::Run { file, json } => exec_run(&file, json),
+        Cmd::Run {
+            file,
+            json,
+            next: true,
+        } => exec::exec_next_run(&file, json),
+        Cmd::Run {
+            file,
+            json,
+            next: false,
+        } => exec_run(&file, json),
         Cmd::Check {
+            next: true,
+            files,
+            verbose,
+            json,
+            deny_warnings,
+        } => exec::exec_next_check(&files, verbose, json, deny_warnings),
+        Cmd::Check {
+            next: false,
             files,
             verbose,
             json,

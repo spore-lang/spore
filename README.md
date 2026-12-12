@@ -39,7 +39,59 @@ uv tool install spore-lang
 spore --version
 ```
 
-## Canonical Surface Syntax
+## Effect arrows on the next branch
+
+Use a checkout of this branch for the standalone next-edition checker and
+interpreter. The commands without `--next` keep the bootstrap syntax below.
+Save this program as `tick.sp`.
+
+```spore
+effect Tick { fn tick() -> Int; }
+
+fn twice() -[Tick]-> Int { perform Tick.tick() + perform Tick.tick() }
+
+fn main() -> Int {
+    handle { twice() } with {
+        on Tick.tick() resume reply => reply(10) + 1,
+        return(let sum) => sum + 1
+    }
+}
+```
+
+```sh
+cargo run --locked -p spore -- check --next --verbose tick.sp
+cargo run --locked -p spore -- run --next tick.sp
+```
+
+This prints `23`. Each reply reinstalls the handler. Both calls resume once,
+and the return arm runs once. Omit `resume reply` to send the arm's value
+back as an implicit reply. Use `resume _` to discard the remaining work.
+A request made by an arm goes to the enclosing handler.
+
+- `A -> B` promises a pure, terminating call. Every arrow has its own
+  effect bound. Omitting the entire result annotation allows inference.
+  `fn apply[E: Effects](f: () -[E]-> Int) -[E]-> Int { f() }`
+  propagates the effects of its argument.
+- Recursive calls must decrease along every possible infinite call path.
+  The checker composes size relations from `Nat` matches across mutual calls.
+  Explicit `decreases n` and `decreases (n, m)` require a strict decrease
+  on each recursive edge. An unproved measure is an error. Unproved recursion
+  without a measure needs `Diverge`, which handlers cannot remove.
+- `unused_effect` points to the first occurrence of each redundant label
+  on a function or method definition. The public signature stays unchanged.
+  Signatures without bodies, fields, aliases, callbacks and nested arrows
+  receive no warning. Use `--deny-warnings` to fail the check on warnings.
+
+The first slice checks standalone files together in a single namespace.
+The interpreter runs a checked `main()` or `static answer`. It supports
+integer arithmetic within the signed 64-bit range, booleans, strings,
+unit, natural numbers, callbacks, nominal effect instances and simple
+named indices. Recursive results need a type annotation when no concrete
+branch or operator fixes their type. General dependent type checking, custom
+inductive measures, package imports, host effects, formatting, LSP and native
+code generation for the new syntax remain future work.
+
+## Bootstrap Surface Syntax
 
 - Modules come only from file paths; there is no `module ...` header.
 - Effect checks live on function signatures and package/Platform boundaries only; source files have no module-level `uses` carrier.

@@ -13,6 +13,7 @@ pub mod incremental;
 pub mod intent;
 pub mod lower;
 pub mod module;
+pub mod next;
 pub mod platform;
 pub mod refinement;
 pub mod sig_hash;
