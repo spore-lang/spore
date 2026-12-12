@@ -39,7 +39,7 @@ uv tool install spore-lang
 spore --version
 ```
 
-Current Spec also defines [independent impl relations](docs/decisions/impl-relations.md). That target and its ownership obligations are separate from the bootstrap syntax supported below.
+See [type relations in the language design](docs/decisions/relations.md) for the proposed migration from bootstrap traits to definition headers.
 
 ## Canonical Surface Syntax
 
