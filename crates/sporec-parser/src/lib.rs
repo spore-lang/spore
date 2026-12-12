@@ -6,6 +6,7 @@ pub mod ast;
 pub mod error;
 pub mod formatter;
 pub mod lexer;
+pub mod next;
 pub mod parser;
 
 use error::ParseError;

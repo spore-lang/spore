@@ -8,7 +8,7 @@ use crate::report::{report_batch_check, report_batch_failure, report_single_file
 use crate::target::{SpTargetGroup, resolve_project_aware_sp_targets};
 use crate::util::{fail_deny_warnings, fail_human, fail_message, read_source, read_source_message};
 
-fn report_warnings(
+pub(super) fn report_warnings(
     sources: &[sporec_diagnostics::SourceFile],
     warnings: &[sporec_diagnostics::Diagnostic],
     json_output: bool,

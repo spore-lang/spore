@@ -8,7 +8,7 @@ pub mod project;
 
 pub use compiler::{
     CheckFailure, CheckReport, CheckedFiles, CheckedProject, CompileOutput,
-    Diagnostic as CompilerDiagnostic, DiagnosticSeverity as CompilerDiagnosticSeverity,
+    Diagnostic as CompilerDiagnostic, DiagnosticSeverity as CompilerDiagnosticSeverity, NextFiles,
     build_native_object, build_project_native_object, call_native, check_files, check_project,
     check_project_verbose, check_verbose, compile, compile_diagnostics, compile_files,
     compile_project, format, hole_summary, holes, holes_report, query_hole_report, run, run_native,

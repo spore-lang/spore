@@ -5,10 +5,12 @@ use crate::util::VERSION;
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
     Run {
+        next: bool,
         file: String,
         json: bool,
     },
     Check {
+        next: bool,
         files: Vec<String>,
         verbose: bool,
         json: bool,
@@ -57,10 +59,17 @@ fn json_flag() -> impl Parser<bool> {
     long("json").help("Output results as JSON").switch()
 }
 
+fn next_flag() -> impl Parser<bool> {
+    long("next")
+        .help("Use the next edition for standalone effect programs")
+        .switch()
+}
+
 fn cmd_run_parser() -> impl Parser<Cmd> {
     let json = json_flag();
     let file = positional::<String>("FILE").help("A .sp file to run");
-    construct!(Cmd::Run { json, file })
+    let next = next_flag();
+    construct!(Cmd::Run { next, json, file })
         .to_options()
         .descr("Compile and execute a .sp file")
         .command("run")
@@ -77,7 +86,9 @@ fn cmd_check_parser() -> impl Parser<Cmd> {
     let files = positional::<String>("PATH")
         .help(".sp file(s) or director(ies) to check (default: current directory)")
         .many();
+    let next = next_flag();
     construct!(Cmd::Check {
+        next,
         verbose,
         json,
         deny_warnings,

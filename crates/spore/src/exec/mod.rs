@@ -1,4 +1,6 @@
 mod check;
+mod next;
+pub(crate) use next::{exec_next_check, exec_next_run};
 mod explain;
 mod format;
 mod holes;

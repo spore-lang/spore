@@ -97,6 +97,23 @@ pub(super) fn module_error_to_diagnostics(
     }
 }
 
+type InputPaths = Vec<(PathBuf, usize)>;
+
+pub(super) fn read_sources(paths: &[&str]) -> Result<(Vec<SourceFile>, InputPaths), CheckFailure> {
+    let mut sources = Vec::new();
+    let mut inputs = Vec::new();
+
+    for &path in paths {
+        let contents = std::fs::read_to_string(path)
+            .map_err(|e| CheckFailure::Message(format!("cannot read `{path}`: {e}")))?;
+        let canonical_path = std::fs::canonicalize(path)
+            .map_err(|e| CheckFailure::Message(format!("cannot canonicalize `{path}`: {e}")))?;
+        let source_index = push_source_if_missing(&mut sources, &file_source(path, contents));
+        inputs.push((canonical_path, source_index));
+    }
+    Ok((sources, inputs))
+}
+
 struct FileModule {
     source_index: usize,
     ast: Module,
@@ -115,16 +132,10 @@ impl CheckedFiles {
     }
 
     fn from_paths(paths: &[&str], caller: &str) -> Result<Self, CheckFailure> {
-        let mut sources = Vec::new();
+        let (sources, paths) = read_sources(paths)?;
         let mut parsed = Vec::new();
         let mut diagnostics = Vec::new();
-
-        for &path in paths {
-            let contents = std::fs::read_to_string(path)
-                .map_err(|e| CheckFailure::Message(format!("cannot read `{path}`: {e}")))?;
-            let canonical_path = std::fs::canonicalize(path)
-                .map_err(|e| CheckFailure::Message(format!("cannot canonicalize `{path}`: {e}")))?;
-            let source_index = push_source_if_missing(&mut sources, &file_source(path, contents));
+        for (canonical_path, source_index) in paths {
             let source = &sources[source_index];
             match sporec_parser::parse(source.contents()) {
                 Ok(ast) => parsed.push((canonical_path, FileModule { source_index, ast })),

@@ -878,3 +878,61 @@ fn project_test_runs_properties_in_imported_embedded_law_modules() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn next_check_reports_the_definition_file_and_respects_deny_warnings() {
+    let project = TempProject::new();
+    let defs = project.write(
+        "defs.sp",
+        "effect Ask {fn get() -> Int;}\nfn read() -[Ask]-> Int {perform Ask.get()}",
+    );
+    let caller = project.write(
+        "caller.sp",
+        "fn answer() -[Ask]-> Int {handle {read()} with {on Ask.get() => 1}}",
+    );
+    for deny in [false, true] {
+        let mut command = spore_cmd();
+        command.args(["check", "--next", "--json"]);
+        if deny {
+            command.arg("--deny-warnings");
+        }
+        let output = command.arg(&caller).arg(&defs).output().unwrap();
+        assert_eq!(output.status.success(), !deny);
+        let rows = stdout_json_lines(&output);
+        assert_eq!(rows[0]["diagnostic"]["code"], "unused_effect");
+        let span = &rows[0]["diagnostic"]["primary_span"];
+        assert!(span["file"].as_str().unwrap().ends_with("caller.sp"));
+        assert_eq!(span["range"]["start"]["col"], 15);
+    }
+}
+
+#[test]
+fn next_run_checks_before_resuming_and_prints_the_answer() {
+    let project = TempProject::new();
+    let file = project.write(
+        "reply.sp",
+        r#"
+        effect Read {fn get() -> Int;}
+        fn main() -> Int {
+            handle {perform Read.get()+1} with {on Read.get() resume reply => reply(3)*2}
+        }
+    "#,
+    );
+    let run = || {
+        spore_cmd()
+            .args(["run", "--next", "--json"])
+            .arg(&file)
+            .output()
+            .unwrap()
+    };
+    let result = run();
+    assert!(result.status.success());
+    assert_eq!(stdout_json_lines(&result)[0]["value"], "8");
+    fs::write(&file, "fn main() -> Int {main()}").unwrap();
+    let failed = run();
+    assert!(!failed.status.success());
+    assert_eq!(
+        stdout_json_lines(&failed)[0]["diagnostics"][0]["code"],
+        "undeclared_effect"
+    );
+}
