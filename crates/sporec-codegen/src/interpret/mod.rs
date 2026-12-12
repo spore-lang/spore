@@ -4,13 +4,15 @@
 //! this is the simplest execution model for the PoC phase.
 //! Will be replaced by Cranelift codegen in the prototype phase.
 
+mod bindings;
 mod builtins;
 mod env;
 mod error;
 mod eval;
 mod pattern;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::rc::Rc;
 
 use sporec_parser::ast::*;
 use sporec_stdlib::prelude;
@@ -18,22 +20,15 @@ use sporec_stdlib::prelude;
 use crate::effect_handler::EffectHandler;
 use crate::value::{TaskHandle, Value};
 
+use bindings::ModuleBindings;
 use env::{Env, RuntimeEffectArm, named_function_closure};
 use error::Result;
 pub use error::RuntimeError;
 
 /// The tree-walking interpreter.
 pub struct Interpreter {
-    /// Global function definitions
-    functions: BTreeMap<String, FnDef>,
-    /// Global struct definitions
-    structs: BTreeMap<String, StructDef>,
-    /// Global type definitions
-    type_defs: BTreeMap<String, TypeDef>,
-    /// Global named handler definitions.
-    handlers: BTreeMap<String, HandlerDef>,
-    /// User-defined impl methods, keyed by owner type and member name.
-    methods: BTreeMap<(String, String), FnDef>,
+    modules: Vec<ModuleBindings>,
+    active_module: usize,
     /// Effect handlers for effect-gated operations (e.g. I/O).
     effect_handlers: Vec<Box<dyn EffectHandler>>,
     /// Stack of handler frames installed by `handle ... with { ... }`.
@@ -47,11 +42,8 @@ pub struct Interpreter {
 impl Interpreter {
     pub fn new() -> Self {
         Self {
-            functions: BTreeMap::new(),
-            structs: BTreeMap::new(),
-            type_defs: BTreeMap::new(),
-            handlers: BTreeMap::new(),
-            methods: BTreeMap::new(),
+            modules: vec![ModuleBindings::default()],
+            active_module: 0,
             effect_handlers: Vec::new(),
             handler_stack: Vec::new(),
             task_scopes: Vec::new(),
@@ -68,90 +60,63 @@ impl Interpreter {
 
     /// Load a module's declarations.
     pub fn load_module(&mut self, module: &Module) {
-        for item in &module.items {
-            match item {
-                Item::Function(f) => {
-                    self.functions.insert(f.name.clone(), f.clone());
-                }
-                Item::StructDef(s) => {
-                    self.structs.insert(s.name.clone(), s.clone());
-                }
-                Item::TypeDef(t) => {
-                    self.type_defs.insert(t.name.clone(), t.clone());
-                }
-                Item::HandlerDef(h) => {
-                    self.handlers.insert(h.name.clone(), h.clone());
-                }
-                Item::ImplDef(impl_def) => self.load_impl_methods(impl_def),
-                Item::Import(_)
-                | Item::Const(_)
-                | Item::Alias(_)
-                | Item::OpaqueType(_)
-                | Item::TraitDef(_)
-                | Item::EffectDef(_)
-                | Item::SurfaceDef(_) => {}
-            }
-        }
+        self.modules[self.active_module]
+            .extend(ModuleBindings::declarations(module, self.active_module));
     }
 
-    /// Load public functions, structs, and types from an imported module.
-    ///
-    /// Symbols are registered under both their qualified name
-    /// (`module_path.name`) and their unqualified name so that imported
-    /// code can be called directly.
+    /// Load public declarations into the current interpreter namespace.
     pub fn load_module_functions(&mut self, module_path: &str, module: &Module) {
-        for item in &module.items {
-            match item {
-                Item::Function(f)
-                    if matches!(f.visibility, Visibility::Pub | Visibility::PubPkg) =>
-                {
-                    let qualified = format!("{module_path}.{}", f.name);
-                    self.functions.insert(qualified, f.clone());
-                    self.functions
-                        .entry(f.name.clone())
-                        .or_insert_with(|| f.clone());
-                }
-                Item::StructDef(s)
-                    if matches!(s.visibility, Visibility::Pub | Visibility::PubPkg) =>
-                {
-                    self.structs
-                        .entry(s.name.clone())
-                        .or_insert_with(|| s.clone());
-                }
-                Item::TypeDef(t)
-                    if matches!(t.visibility, Visibility::Pub | Visibility::PubPkg) =>
-                {
-                    self.type_defs
-                        .entry(t.name.clone())
-                        .or_insert_with(|| t.clone());
-                }
-                Item::HandlerDef(h) => {
-                    let qualified = format!("{module_path}.{}", h.name);
-                    self.handlers.insert(qualified, h.clone());
-                    self.handlers
-                        .entry(h.name.clone())
-                        .or_insert_with(|| h.clone());
-                }
-                Item::ImplDef(impl_def) => self.load_impl_methods(impl_def),
-                _ => {}
-            }
-        }
+        let declarations = ModuleBindings::declarations(module, self.active_module);
+        self.modules[self.active_module].import(module_path, &declarations);
     }
 
-    fn load_impl_methods(&mut self, impl_def: &ImplDef) {
-        let owner = impl_def
-            .target_type
-            .as_ref()
-            .unwrap_or(&impl_def.interface_type);
-        let Some(owner_name) = type_expr_base_name(owner) else {
-            return;
-        };
-        for method in &impl_def.methods {
-            self.methods.insert(
-                (owner_name.to_string(), method.name.clone()),
-                method.clone(),
-            );
+    /// Build each module's lexical scope from its own declarations and direct imports.
+    pub(crate) fn for_modules(modules: &[(&str, &Module)]) -> Result<Self> {
+        let mut interp = Self::new();
+        interp.load_prelude();
+        let declarations: BTreeMap<_, _> = modules
+            .iter()
+            .enumerate()
+            .map(|(index, (name, ast))| (*name, ModuleBindings::declarations(ast, index + 1)))
+            .collect();
+        if declarations.len() != modules.len() {
+            return Err(RuntimeError::new("duplicate module name in property suite"));
         }
+        for &(name, ast) in modules {
+            let mut names = interp.modules[0].clone();
+            for item in &ast.items {
+                let (path, alias) = match item {
+                    Item::Import(ImportDecl::Import { path, alias, .. }) => (path, alias),
+                    Item::Import(ImportDecl::Alias { path, name, .. }) => (path, name),
+                    _ => continue,
+                };
+                let source = declarations
+                    .get(path.as_str())
+                    .or_else(|| (path == prelude().logical_name).then(|| &interp.modules[0]))
+                    .ok_or_else(|| {
+                        RuntimeError::new(format!(
+                            "module `{name}` imports missing module `{path}`"
+                        ))
+                    })?;
+                let mut imported = ModuleBindings::default();
+                imported.import(if alias.is_empty() { path } else { alias }, source);
+                names.extend(imported);
+            }
+            names.extend(declarations[name].clone());
+            interp.modules.push(names);
+        }
+        Ok(interp)
+    }
+
+    fn bindings(&self) -> &ModuleBindings {
+        &self.modules[self.active_module]
+    }
+
+    pub(crate) fn in_module<T>(&mut self, module: usize, run: impl FnOnce(&mut Self) -> T) -> T {
+        let caller = std::mem::replace(&mut self.active_module, module);
+        let result = run(self);
+        self.active_module = caller;
+        result
     }
 
     /// Register an effect handler for effect-gated operations.
@@ -162,20 +127,24 @@ impl Interpreter {
     /// Get a named function as a first-class closure value.
     pub fn named_function_value(&self, name: &str) -> Result<Value> {
         let func = self
+            .bindings()
             .functions
             .get(name)
             .ok_or_else(|| RuntimeError::new(format!("unknown function `{name}`")))?;
-        Ok(named_function_closure(name, func))
+        Ok(named_function_closure(name, &func.item, func.module))
     }
 
     /// Call a named function with arguments.
     pub fn call_function(&mut self, name: &str, args: Vec<Value>) -> Result<Value> {
         let func = self
+            .bindings()
             .functions
             .get(name)
             .ok_or_else(|| RuntimeError::new(format!("undefined function `{name}`")))?
             .clone();
 
+        let module = func.module;
+        let func = func.item;
         if func.params.len() != args.len() {
             return Err(RuntimeError::new(format!(
                 "function `{name}` expects {} args, got {}",
@@ -191,7 +160,7 @@ impl Interpreter {
 
         match &func.body {
             Some(body) => eval::finish_function_result(
-                self.eval(body, &mut env),
+                self.in_module(module, |interp| interp.eval(body, &mut env)),
                 matches!(func.return_type, Some(TypeExpr::Outcome(_, _))),
             ),
             None if func.is_foreign => Err(RuntimeError::new(format!(
@@ -211,6 +180,7 @@ impl Interpreter {
         args: Vec<Value>,
     ) -> Result<Value> {
         let method = self
+            .bindings()
             .methods
             .get(&(owner_name.to_string(), method_name.to_string()))
             .ok_or_else(|| {
@@ -218,6 +188,8 @@ impl Interpreter {
             })?
             .clone();
 
+        let module = method.module;
+        let method = method.item;
         if method.params.len() != args.len() {
             return Err(RuntimeError::new(format!(
                 "method `{owner_name}.{method_name}` expects {} args, got {}",
@@ -233,7 +205,7 @@ impl Interpreter {
 
         match &method.body {
             Some(body) => eval::finish_function_result(
-                self.eval(body, &mut env),
+                self.in_module(module, |interp| interp.eval(body, &mut env)),
                 matches!(method.return_type, Some(TypeExpr::Outcome(_, _))),
             ),
             None if method.is_foreign => Err(RuntimeError::new(format!(
@@ -264,12 +236,14 @@ impl Interpreter {
         self.eval(expr, &mut env)
     }
 
-    /// Return all functions that have source-level properties.
+    /// Return each visible function with source properties once, including aliased imports.
     pub fn functions_with_properties(&self) -> Vec<(String, FnDef)> {
-        self.functions
+        let mut seen = HashSet::new();
+        self.bindings()
+            .functions
             .iter()
-            .filter(|(_, f)| f.properties_clause.is_some())
-            .map(|(name, f)| (name.clone(), f.clone()))
+            .filter(|(_, f)| f.item.properties_clause.is_some() && seen.insert(Rc::as_ptr(&f.item)))
+            .map(|(name, f)| (name.clone(), (*f.item).clone()))
             .collect()
     }
 

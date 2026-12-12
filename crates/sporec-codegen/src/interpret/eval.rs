@@ -6,7 +6,7 @@ use sporec_parser::ast::*;
 use crate::value::{ChannelEndpoint, ChannelState, Closure, TaskHandle, TaskState, Value};
 
 use super::Interpreter;
-use super::env::{Env, named_function_closure};
+use super::env::Env;
 use super::error::{Result, RuntimeError, StringChunk};
 
 pub(super) fn finish_function_result(result: Result<Value>, outcome_return: bool) -> Result<Value> {
@@ -67,8 +67,8 @@ impl Interpreter {
                     Ok(val.clone())
                 } else if let Some((_, 0)) = self.is_enum_variant(name) {
                     Ok(Value::Enum(name.clone(), vec![]))
-                } else if self.functions.contains_key(name) {
-                    Ok(named_function_closure(name, &self.functions[name]))
+                } else if self.bindings().functions.contains_key(name) {
+                    self.named_function_value(name)
                 } else {
                     Err(RuntimeError::new(format!("undefined variable `{name}`")))
                 }
@@ -123,15 +123,19 @@ impl Interpreter {
                     .collect::<Result<_>>()?;
 
                 if let Expr::Var(name) = callee.as_ref() {
+                    if let Some(local) = env.lookup(name) {
+                        return self.call_value(local, arg_vals);
+                    }
                     if let Some((_, arity)) = self.is_enum_variant(name)
                         && arg_vals.len() == arity
                     {
                         return Ok(Value::Enum(name.clone(), arg_vals));
                     }
                     let dispatch_to_effect_handler = self
+                        .bindings()
                         .functions
                         .get(name)
-                        .is_none_or(|function| function.is_foreign);
+                        .is_none_or(|function| function.item.is_foreign);
                     if dispatch_to_effect_handler
                         && let Some(result) = self.try_dispatch_effect(name, &arg_vals)?
                     {
@@ -140,7 +144,7 @@ impl Interpreter {
                     if let Some(result) = self.try_call_builtin(name, &arg_vals)? {
                         return Ok(result);
                     }
-                    if self.functions.contains_key(name) {
+                    if self.bindings().functions.contains_key(name) {
                         return self.call_function(name, arg_vals);
                     }
                 }
@@ -148,6 +152,7 @@ impl Interpreter {
                 if let Expr::FieldAccess(receiver, method) = callee.as_ref() {
                     if let Expr::Var(owner_name) = receiver.as_ref()
                         && self
+                            .bindings()
                             .methods
                             .contains_key(&(owner_name.clone(), method.clone()))
                     {
@@ -161,6 +166,7 @@ impl Interpreter {
                         return Ok(result);
                     }
                     if self
+                        .bindings()
                         .methods
                         .contains_key(&(owner_name.clone(), method.clone()))
                     {
@@ -174,6 +180,7 @@ impl Interpreter {
             Expr::Lambda(params, body) => {
                 let captured = env.snapshot();
                 Ok(Value::Closure(Closure {
+                    module: self.active_module,
                     params: params.iter().map(|p| p.name.clone()).collect(),
                     body: *body.clone(),
                     env: captured,
@@ -281,6 +288,7 @@ impl Interpreter {
             Expr::Spawn(expr) => {
                 let task = TaskHandle {
                     state: Rc::new(RefCell::new(TaskState::Pending {
+                        module: self.active_module,
                         expr: (**expr).clone(),
                         env: env.snapshot(),
                     })),
@@ -448,7 +456,9 @@ impl Interpreter {
                             for (param, val) in arm.params.iter().zip(arg_vals.iter()) {
                                 handler_env.define(param.clone(), val.clone());
                             }
-                            return self.eval(&arm.body, &mut handler_env);
+                            return self.in_module(arm.module, |interp| {
+                                interp.eval(&arm.body, &mut handler_env)
+                            });
                         }
                     }
                 }
@@ -580,7 +590,12 @@ impl Interpreter {
                 for (name, val) in closure.params.iter().zip(args) {
                     env.define(name.clone(), val);
                 }
-                finish_function_result(self.eval(&closure.body, &mut env), closure.outcome_return)
+                finish_function_result(
+                    self.in_module(closure.module, |interp| {
+                        interp.eval(&closure.body, &mut env)
+                    }),
+                    closure.outcome_return,
+                )
             }
             Value::Builtin(name) => self
                 .try_call_builtin(name, &args)?
@@ -591,7 +606,7 @@ impl Interpreter {
 
     /// Check if a name is a known enum variant. Returns (type_name, arity).
     pub(super) fn is_enum_variant(&mut self, name: &str) -> Option<(&str, usize)> {
-        for (type_name, typedef) in &self.type_defs {
+        for (type_name, typedef) in &self.bindings().types {
             for variant in &typedef.variants {
                 if variant.name == name {
                     return Some((type_name, variant.fields.len()));
@@ -603,7 +618,7 @@ impl Interpreter {
 
     fn runtime_owner_name(&self, value: &Value) -> String {
         if let Value::Enum(variant_name, _) = value {
-            for (type_name, type_def) in &self.type_defs {
+            for (type_name, type_def) in &self.bindings().types {
                 if type_def
                     .variants
                     .iter()

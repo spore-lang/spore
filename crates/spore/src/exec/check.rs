@@ -1,17 +1,18 @@
+use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 use owo_colors::OwoColorize;
 use serde_json::json;
 
-use crate::report::{report_batch_check, report_single_file_check};
-use crate::target::{ResolvedSpTarget, resolve_project_aware_sp_targets};
+use crate::report::{report_batch_check, report_batch_failure, report_single_file_check};
+use crate::target::{SpTargetGroup, resolve_project_aware_sp_targets};
 use crate::util::{fail_deny_warnings, fail_human, fail_message, read_source, read_source_message};
 
 fn report_warnings(
+    sources: &[sporec_diagnostics::SourceFile],
     warnings: &[sporec_diagnostics::Diagnostic],
     json_output: bool,
     deny_warnings: bool,
-    render_human: impl FnOnce(),
 ) -> Option<ExitCode> {
     let warning_messages = sporec_diagnostics::diagnostic_message_lines(warnings);
     if json_output {
@@ -24,7 +25,7 @@ fn report_warnings(
             );
         }
     } else {
-        render_human();
+        sporec_diagnostics::render_diagnostics_human_with_sources(sources, warnings);
     }
 
     if !warnings.is_empty() && deny_warnings {
@@ -38,76 +39,88 @@ fn report_warnings(
     }
 }
 
-fn record_property_results(
-    property_results: &[sporec_driver::PropertyResult],
-    verbose: bool,
-    json_output: bool,
-    total_passed: &mut usize,
-    total_failed: &mut usize,
-) {
-    for r in property_results {
-        let kind_label = "property";
-        if r.passed {
-            *total_passed += 1;
-            if !json_output && verbose {
-                eprintln!(
-                    "  {} {} :: {} \"{}\"",
-                    "✓".green(),
-                    r.fn_name,
-                    kind_label,
-                    r.label
-                );
-            }
-        } else {
-            *total_failed += 1;
-            let msg = r.error.as_deref().unwrap_or("assertion failed");
-            if !json_output {
-                eprintln!(
-                    "  {} {} :: {} \"{}\" — {}",
-                    "✗".red(),
-                    r.fn_name,
-                    kind_label,
-                    r.label,
-                    msg
-                );
-            }
-        }
-    }
+#[derive(Default)]
+struct PropertySummary {
+    passed: usize,
+    failed: usize,
+    skipped: usize,
 }
 
-fn finish_property_results(
-    total_passed: usize,
-    total_failed: usize,
-    json_output: bool,
-) -> ExitCode {
-    if json_output {
-        sporec_diagnostics::print_json(&json!({
-            "status": if total_failed == 0 {
-                sporec_diagnostics::ReportStatus::Ok
+impl PropertySummary {
+    fn record(&mut self, results: &[sporec_driver::PropertyResult], verbose: bool, json: bool) {
+        for result in results {
+            if result.passed {
+                self.passed += 1;
+                if verbose && !json {
+                    eprintln!(
+                        "  {} {} :: property \"{}\"",
+                        "✓".green(),
+                        result.fn_name,
+                        result.label
+                    );
+                }
+            } else if result.skipped() {
+                self.skipped += 1;
+                if verbose && !json {
+                    eprintln!(
+                        "  - {} :: property \"{}\" skipped (no test inputs)",
+                        result.fn_name, result.label
+                    );
+                }
             } else {
-                sporec_diagnostics::ReportStatus::Fail
-            },
-            "passed": total_passed,
-            "failed": total_failed,
-        }));
-    } else {
-        let total = total_passed + total_failed;
-        if total == 0 {
-            eprintln!("note: no properties found");
-        } else if total_failed == 0 {
-            eprintln!("\n{} {total} properties passed", "✓".green());
-        } else {
-            eprintln!(
-                "\n{}: {total_failed} of {total} properties failed",
-                "FAIL".red().bold()
-            );
+                self.failed += 1;
+                if !json {
+                    eprintln!(
+                        "  {} {} :: property \"{}\" — {}",
+                        "✗".red(),
+                        result.fn_name,
+                        result.label,
+                        result.error.as_deref().unwrap_or("assertion failed")
+                    );
+                }
+            }
         }
     }
 
-    if total_failed > 0 {
-        ExitCode::FAILURE
-    } else {
-        ExitCode::SUCCESS
+    fn finish(self, json_output: bool) -> ExitCode {
+        let Self {
+            passed,
+            failed,
+            skipped,
+        } = self;
+        let evaluated = passed + failed;
+        if json_output {
+            use sporec_diagnostics::ReportStatus;
+            let status = if failed > 0 {
+                ReportStatus::Fail
+            } else if evaluated == 0 && skipped > 0 {
+                ReportStatus::Skipped
+            } else {
+                ReportStatus::Ok
+            };
+            sporec_diagnostics::print_json(&json!({
+                "status": status, "passed": passed, "failed": failed, "skipped": skipped,
+            }));
+        } else {
+            if failed > 0 {
+                eprintln!(
+                    "\n{}: {failed} of {evaluated} properties failed",
+                    "FAIL".red().bold()
+                );
+            } else if passed > 0 {
+                eprintln!("\n{} {passed} properties passed", "✓".green());
+            } else if skipped == 0 {
+                eprintln!("note: no properties found");
+            }
+            if skipped > 0 {
+                eprintln!("{skipped} properties skipped (no test inputs)");
+            }
+        }
+        if failed > 0 {
+            ExitCode::FAILURE
+        } else {
+            ExitCode::SUCCESS
+        }
     }
 }
 
@@ -122,83 +135,35 @@ pub(crate) fn exec_check(
         Ok(targets) => targets,
         Err(e) => return fail_human(&e),
     };
-    if targets.is_empty() {
+    if targets.groups.is_empty() {
         if !json_output {
             eprintln!("note: no .sp files found");
         }
         return ExitCode::SUCCESS;
     }
 
-    if targets.len() > 1 {
-        // When the CLI recurses a tree (e.g. `spore check` at a repo root), we see many
-        // `.sp` files. The flat `check_files` path only maps paths to a synthetic module
-        // tree; it does not read `spore.toml` or apply `[dependencies]`, so project-mode
-        // imports (path deps) fail. For any file that lives under a `spore.toml` project source
-        // root, use `check_project` (same as single-file) so path dependencies resolve.
-        use std::collections::BTreeSet;
-        use std::path::PathBuf;
-
-        let mut project_targets: BTreeSet<(String, String)> = BTreeSet::new();
-        let mut standalone: Vec<String> = Vec::new();
-        for target in &targets {
-            match target {
-                ResolvedSpTarget::Project { root, entry, .. } => {
-                    project_targets.insert((root.to_string_lossy().to_string(), entry.clone()));
-                }
-                ResolvedSpTarget::Standalone { path } => standalone.push(path.clone()),
-            }
-        }
-
-        if project_targets.is_empty() {
-            let refs: Vec<&str> = standalone.iter().map(|s| s.as_str()).collect();
-            let success_message = format!("{} no errors ({} files)", "✓".green(), targets.len());
-            return report_batch_check(
-                sporec_driver::check_files(&refs),
-                json_output,
-                deny_warnings,
-                &success_message,
-            );
-        }
-
+    if targets.file_count > 1 {
         let mut merged_sources = Vec::new();
         let mut merged_warnings = Vec::new();
-        for (root, entry) in &project_targets {
-            let root = PathBuf::from(root);
-            match sporec_driver::check_project(&root, entry) {
+        for group in &targets.groups {
+            let report = match group {
+                SpTargetGroup::Project { root, entry } => sporec_driver::check_project(root, entry),
+                SpTargetGroup::Standalone(paths) => {
+                    let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+                    sporec_driver::check_files(&paths)
+                }
+            };
+            match report {
                 sporec_driver::CheckReport::Success { sources, warnings } => {
                     merged_sources.extend(sources);
                     merged_warnings.extend(warnings);
                 }
                 sporec_driver::CheckReport::Failure(failure) => {
-                    return report_batch_check(
-                        sporec_driver::CheckReport::Failure(failure),
-                        json_output,
-                        deny_warnings,
-                        "",
-                    );
+                    return report_batch_failure(failure, json_output);
                 }
             }
         }
-
-        if !standalone.is_empty() {
-            let refs: Vec<&str> = standalone.iter().map(|s| s.as_str()).collect();
-            match sporec_driver::check_files(&refs) {
-                sporec_driver::CheckReport::Success { sources, warnings } => {
-                    merged_sources.extend(sources);
-                    merged_warnings.extend(warnings);
-                }
-                sporec_driver::CheckReport::Failure(failure) => {
-                    return report_batch_check(
-                        sporec_driver::CheckReport::Failure(failure),
-                        json_output,
-                        deny_warnings,
-                        "",
-                    );
-                }
-            }
-        }
-
-        let success_message = format!("{} no errors ({} files)", "✓".green(), targets.len());
+        let success_message = format!("{} no errors ({} files)", "✓".green(), targets.file_count);
         report_batch_check(
             sporec_driver::CheckReport::Success {
                 sources: merged_sources,
@@ -209,19 +174,15 @@ pub(crate) fn exec_check(
             &success_message,
         )
     } else {
-        let target = &targets[0];
+        let target = &targets.groups[0];
         if verbose {
             let result = match target {
-                ResolvedSpTarget::Project { root, entry, .. } => {
+                SpTargetGroup::Project { root, entry } => {
                     if deny_warnings {
                         match sporec_driver::check_project(root, entry) {
                             sporec_driver::CheckReport::Success { sources, warnings } => {
                                 if let Some(exit_code) =
-                                    report_warnings(&warnings, false, true, || {
-                                        sporec_diagnostics::render_diagnostics_human_with_sources(
-                                            &sources, &warnings,
-                                        );
-                                    })
+                                    report_warnings(&sources, &warnings, false, true)
                                 {
                                     return exit_code;
                                 }
@@ -247,7 +208,8 @@ pub(crate) fn exec_check(
                     }
                     sporec_driver::check_project_verbose(root, entry)
                 }
-                ResolvedSpTarget::Standalone { path } => {
+                SpTargetGroup::Standalone(paths) => {
+                    let path = &paths[0];
                     let source = match read_source(path) {
                         Ok(s) => s,
                         Err(c) => return c,
@@ -258,14 +220,12 @@ pub(crate) fn exec_check(
                                 source: canonical_source,
                                 warnings,
                             } => {
-                                if let Some(exit_code) =
-                                    report_warnings(&warnings, false, true, || {
-                                        sporec_diagnostics::render_diagnostics_human(
-                                            &canonical_source,
-                                            &warnings,
-                                        );
-                                    })
-                                {
+                                if let Some(exit_code) = report_warnings(
+                                    std::slice::from_ref(&canonical_source),
+                                    &warnings,
+                                    false,
+                                    true,
+                                ) {
                                     return exit_code;
                                 }
                             }
@@ -296,7 +256,7 @@ pub(crate) fn exec_check(
                     ExitCode::SUCCESS
                 }
                 Err(msg) => {
-                    if let ResolvedSpTarget::Project { root, entry, .. } = target {
+                    if let SpTargetGroup::Project { root, entry } = target {
                         match sporec_driver::check_project(root, entry) {
                             sporec_driver::CheckReport::Failure(
                                 sporec_driver::CheckFailure::Diagnostics {
@@ -323,13 +283,14 @@ pub(crate) fn exec_check(
             }
         } else {
             match target {
-                ResolvedSpTarget::Project { root, entry, .. } => report_batch_check(
+                SpTargetGroup::Project { root, entry } => report_batch_check(
                     sporec_driver::check_project(root, entry),
                     json_output,
                     deny_warnings,
                     "✓ no errors",
                 ),
-                ResolvedSpTarget::Standalone { path } => {
+                SpTargetGroup::Standalone(paths) => {
+                    let path = &paths[0];
                     let source = match read_source_message(path) {
                         Ok(s) => s,
                         Err(message) => return fail_message(&message, json_output),
@@ -358,164 +319,89 @@ pub(crate) fn exec_test(
         Ok(targets) => targets,
         Err(e) => return fail_message(&e, json_output),
     };
-    if targets.is_empty() {
+    if targets.groups.is_empty() {
         if !json_output {
             eprintln!("note: no .sp files found");
         }
         return ExitCode::SUCCESS;
     }
 
-    let mut total_passed = 0usize;
-    let mut total_failed = 0usize;
+    let mut summary = PropertySummary::default();
+    let mut tested_by_project = BTreeMap::new();
 
-    if targets.len() > 1
-        && targets
-            .iter()
-            .all(|target| matches!(target, ResolvedSpTarget::Standalone { .. }))
-    {
-        let paths = targets
-            .iter()
-            .filter_map(|target| match target {
-                ResolvedSpTarget::Standalone { path } => Some(path.as_str()),
-                ResolvedSpTarget::Project { .. } => None,
-            })
-            .collect::<Vec<_>>();
-        match sporec_driver::check_files(&paths) {
-            sporec_driver::CheckReport::Success { sources, warnings } => {
-                if let Some(exit_code) =
-                    report_warnings(&warnings, json_output, deny_warnings, || {
-                        sporec_diagnostics::render_diagnostics_human_with_sources(
-                            &sources, &warnings,
-                        );
-                    })
-                {
+    for group in &targets.groups {
+        let property_results = match group {
+            SpTargetGroup::Project { root, entry } => {
+                let project = match sporec_driver::CheckedProject::check(root, entry) {
+                    Ok(project) => project,
+                    Err(failure) => return report_batch_failure(failure, json_output),
+                };
+                if let Some(exit_code) = report_warnings(
+                    &project.sources,
+                    &project.warnings,
+                    json_output,
+                    deny_warnings,
+                ) {
                     return exit_code;
                 }
+                project.test_properties_once(tested_by_project.entry(root).or_default())
             }
-            sporec_driver::CheckReport::Failure(sporec_driver::CheckFailure::Diagnostics {
-                sources,
-                diagnostics,
-            }) => {
-                return sporec_diagnostics::exit_with_diagnostics_error_with_sources(
-                    &sources,
-                    &diagnostics,
+            SpTargetGroup::Standalone(paths) if targets.file_count > 1 => {
+                let paths: Vec<_> = paths.iter().map(String::as_str).collect();
+                let batch = match sporec_driver::CheckedFiles::check(&paths) {
+                    Ok(batch) => batch,
+                    Err(failure) => return report_batch_failure(failure, json_output),
+                };
+                if let Some(exit_code) = report_warnings(
+                    batch.sources(),
+                    batch.warnings(),
                     json_output,
-                );
-            }
-            sporec_driver::CheckReport::Failure(sporec_driver::CheckFailure::Message(message)) => {
-                return fail_message(&message, json_output);
-            }
-        }
-        let property_results = match sporec_driver::test_properties_files(&paths) {
-            Ok(r) => r,
-            Err(msg) => return fail_message(&msg, json_output),
-        };
-        record_property_results(
-            &property_results,
-            verbose,
-            json_output,
-            &mut total_passed,
-            &mut total_failed,
-        );
-        return finish_property_results(total_passed, total_failed, json_output);
-    }
-
-    for target in &targets {
-        let property_results = match target {
-            ResolvedSpTarget::Project {
-                path: _,
-                root,
-                entry,
-            } => {
-                match sporec_driver::check_project(root, entry) {
-                    sporec_driver::CheckReport::Success { sources, warnings } => {
-                        if let Some(exit_code) =
-                            report_warnings(&warnings, json_output, deny_warnings, || {
-                                sporec_diagnostics::render_diagnostics_human_with_sources(
-                                    &sources, &warnings,
-                                );
-                            })
-                        {
-                            return exit_code;
-                        }
-                    }
-                    sporec_driver::CheckReport::Failure(
-                        sporec_driver::CheckFailure::Diagnostics {
-                            sources,
-                            diagnostics,
-                        },
-                    ) => {
-                        return sporec_diagnostics::exit_with_diagnostics_error_with_sources(
-                            &sources,
-                            &diagnostics,
-                            json_output,
-                        );
-                    }
-                    sporec_driver::CheckReport::Failure(sporec_driver::CheckFailure::Message(
-                        message,
-                    )) => return fail_message(&message, json_output),
+                    deny_warnings,
+                ) {
+                    return exit_code;
                 }
-                match sporec_driver::test_properties_project(root, entry) {
-                    Ok(r) => r,
-                    Err(msg) => return fail_message(&msg, json_output),
-                }
+                batch.test_properties()
             }
-            ResolvedSpTarget::Standalone { path } => {
+            SpTargetGroup::Standalone(paths) => {
+                let path = &paths[0];
                 let source = match read_source_message(path) {
                     Ok(s) => s,
                     Err(message) => return fail_message(&message, json_output),
                 };
 
-                match sporec_driver::check_source_file(path, &source) {
-                    sporec_driver::SourceCheckReport::Success {
-                        source: canonical_source,
-                        warnings,
-                    } => {
-                        if let Some(exit_code) =
-                            report_warnings(&warnings, json_output, deny_warnings, || {
-                                sporec_diagnostics::render_diagnostics_human(
-                                    &canonical_source,
-                                    &warnings,
-                                );
-                            })
-                        {
-                            return exit_code;
-                        }
-                    }
-                    sporec_driver::SourceCheckReport::Failure(
-                        sporec_driver::SourceCheckFailure::Diagnostics {
-                            source,
-                            diagnostics,
-                        },
-                    ) => {
+                let checked = match sporec_driver::CheckedSource::check(path, &source) {
+                    Ok(checked) => checked,
+                    Err(sporec_driver::SourceCheckFailure::Diagnostics {
+                        source,
+                        diagnostics,
+                    }) => {
                         return sporec_diagnostics::exit_with_diagnostics_error(
                             &source,
                             &diagnostics,
                             json_output,
                         );
                     }
-                    sporec_driver::SourceCheckReport::Failure(
-                        sporec_driver::SourceCheckFailure::Message(message),
-                    ) => {
+                    Err(sporec_driver::SourceCheckFailure::Message(message)) => {
                         return fail_message(&message, json_output);
                     }
+                };
+                if let Some(exit_code) = report_warnings(
+                    std::slice::from_ref(&checked.source),
+                    &checked.warnings,
+                    json_output,
+                    deny_warnings,
+                ) {
+                    return exit_code;
                 }
-
-                match sporec_driver::test_properties(&source) {
-                    Ok(r) => r,
-                    Err(msg) => return fail_message(&msg, json_output),
-                }
+                checked.test_properties()
             }
         };
 
-        record_property_results(
-            &property_results,
-            verbose,
-            json_output,
-            &mut total_passed,
-            &mut total_failed,
-        );
+        match property_results {
+            Ok(results) => summary.record(&results, verbose, json_output),
+            Err(message) => return fail_message(&message, json_output),
+        }
     }
 
-    finish_property_results(total_passed, total_failed, json_output)
+    summary.finish(json_output)
 }

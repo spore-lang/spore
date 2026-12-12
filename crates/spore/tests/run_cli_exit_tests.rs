@@ -543,6 +543,199 @@ fn project_basic_cli_exit_returns_requested_code_without_printing_value() {
 }
 
 #[test]
+fn standalone_properties_use_declaring_module_bindings_and_run_once() {
+    let project = TempProject::new();
+    project.write("a_unrelated.sp", "pub fn value() -> I64 { 7 }\n");
+    project.write("leaf.sp", "pub fn source() -> I64 { 42 }\n");
+    project.write(
+        "wanted.sp",
+        "import leaf\npub fn value() -> I64 { source() }\n",
+    );
+    for (expected, passes) in [(42, true), (7, false)] {
+        project.write(
+            "consumer.sp",
+            &format!(
+                "import wanted\nfn source() -> I64 {{ 99 }}\npub fn answer() -> I64\nproperties {{ correct(): answer() == {expected} }}\n{{ value() }}\n"
+            ),
+        );
+        let output = spore_cmd()
+            .current_dir(project.root())
+            .args(["test", "--json", "."])
+            .output()
+            .expect("run standalone properties");
+        let reports = stdout_json_lines(&output);
+        let summary = reports.last().expect("property summary");
+        assert_eq!(output.status.success(), passes, "{reports:?}");
+        assert_eq!(summary["passed"], u64::from(passes), "{reports:?}");
+        assert_eq!(summary["failed"], u64::from(!passes), "{reports:?}");
+    }
+}
+
+#[test]
+fn properties_call_callbacks_in_their_declaring_module() {
+    let project = TempProject::new();
+    project.write(
+        "helpers.sp",
+        r#"
+        pub fn value(x: I64) -> I64 { x + 42 }
+        pub fn make() -> (I64) -> I64 { |x: I64| value(x) }
+        pub fn named() -> (I64) -> I64 { value }
+    "#,
+    );
+    project.write(
+        "consumer.sp",
+        r#"
+        import helpers
+        fn value(x: I64) -> I64 { x + 7 }
+        fn invoke(value: (I64) -> I64) -> I64 { value(0) }
+        fn checked() -> I64
+        properties {
+            closure(): invoke(make()) == 42
+            function(): invoke(named()) == 42
+        }
+        { 0 }
+    "#,
+    );
+    let output = spore_cmd()
+        .current_dir(project.root())
+        .args(["test", "--json", "."])
+        .output()
+        .unwrap();
+    let reports = stdout_json_lines(&output);
+    assert!(output.status.success(), "{reports:?}");
+    assert_eq!(reports.last().unwrap()["passed"], 2);
+}
+
+#[test]
+fn project_entries_test_shared_properties_once_per_project() {
+    let project = TempProject::new();
+    write_cli_project(&project);
+    let shared = "pub fn helper() -> () {}\npub fn one() -> I64\nproperties { correct(): one() == 1 }\n{ 1 }\n";
+    project.write("src/util.sp", shared);
+    let other = TempProject::new();
+    write_cli_project(&other);
+    let other_module = other.write("src/util.sp", shared);
+    let output = spore_cmd()
+        .current_dir(project.root())
+        .args([
+            "test",
+            "--json",
+            "src/app.sp",
+            "src/tools/repl.sp",
+            "src/util.sp",
+        ])
+        .arg(other_module)
+        .output()
+        .expect("run both project entries and their shared module");
+    let reports = stdout_json_lines(&output);
+    assert!(output.status.success(), "{reports:?}");
+    assert_eq!(reports.last().unwrap()["passed"], 2, "{reports:?}");
+}
+
+#[test]
+fn properties_without_generated_inputs_are_reported_as_skipped() {
+    let project = TempProject::new();
+    for (sampled, status, passed, failed) in [
+        (
+            "sampled(x: I64 when self == 1): identity(x) == x",
+            "ok",
+            1,
+            0,
+        ),
+        (
+            "sampled(x: I64 when self == 1): identity(x) != x",
+            "fail",
+            0,
+            1,
+        ),
+        ("", "skipped", 0, 0),
+    ] {
+        project.write("refined.sp", &format!(
+            "fn identity(x: I64) -> I64\nproperties {{\n{sampled}\nunsampled(x: I64 when self == 2): identity(x) != x\n}}\n{{ x }}\n"
+        ));
+        let output = spore_cmd()
+            .current_dir(project.root())
+            .args(["test", "--json", "refined.sp"])
+            .output()
+            .expect("run refined properties");
+        let reports = stdout_json_lines(&output);
+        let summary = reports.last().expect("property summary");
+        assert_eq!(output.status.success(), failed == 0, "{summary}");
+        assert_eq!(summary["status"], status, "{summary}");
+        assert_eq!(summary["passed"], passed, "{summary}");
+        assert_eq!(summary["failed"], failed, "{summary}");
+        assert_eq!(summary["skipped"], 1, "{summary}");
+    }
+    let output = spore_cmd()
+        .current_dir(project.root())
+        .args(["test", "--verbose", "refined.sp"])
+        .output()
+        .expect("show skipped property");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("unsampled") && stderr.contains("no test inputs"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn mixed_targets_keep_standalone_imports_and_project_properties() {
+    let project = TempProject::new();
+    project.write(
+        "app/spore.toml",
+        r#"
+        [package]
+        name = "app"
+        type = "application"
+        [project]
+        platform = "cli"
+        default-entry = "app"
+        [entries.app]
+        path = "main.sp"
+        "#,
+    );
+    project.write(
+        "app/src/main.sp",
+        r#"
+        import helper
+        fn answer() -> I64
+        properties { project_value(): answer() == 7 }
+        { value() }
+        fn main() -> () { return }
+        "#,
+    );
+    project.write("app/src/helper.sp", "pub fn value() -> I64 { 7 }\n");
+    project.write(
+        "flat/consumer.sp",
+        r#"
+        import helper
+        fn answer() -> I64
+        properties { standalone_value(): answer() == 42 }
+        { value() }
+        "#,
+    );
+    project.write("flat/helper.sp", "pub fn value() -> I64 { 42 }\n");
+
+    let paths = ["flat/consumer.sp", "app/src/main.sp", "flat/helper.sp"];
+    for command in ["check", "test"] {
+        let output = spore_cmd()
+            .current_dir(project.root())
+            .args([command, "--json"])
+            .args(paths)
+            .output()
+            .expect("run spore on mixed targets");
+        let reports = stdout_json_lines(&output);
+        assert!(output.status.success(), "{command}: {reports:?}");
+        let summary = reports.last().expect("command summary");
+        assert_eq!(summary["status"], "ok");
+        if command == "test" {
+            assert_eq!(summary["passed"], 2);
+            assert_eq!(summary["failed"], 0);
+        }
+    }
+}
+
+#[test]
 fn project_test_reuses_project_aware_import_resolution() {
     let project = TempProject::new();
     project.write(

@@ -9,7 +9,7 @@ pub mod value;
 
 use effect_handler::{CliPlatformHandler, PackageHostHandler, RuntimeSignal};
 use interpret::{Interpreter, RuntimeError};
-use sporec_parser::ast::{Module, TypeExpr};
+use sporec_parser::ast::{FnDef, Item, Module, TypeExpr, Visibility};
 use value::Value;
 
 pub use effect_handler::{RuntimePlatform, RuntimeSignal as ProjectRuntimeSignal};
@@ -22,8 +22,16 @@ pub use native::{
 pub struct PropertyResult {
     pub fn_name: String,
     pub label: String,
+    /// True only when at least one input was evaluated and all inputs passed.
     pub passed: bool,
+    /// A counterexample or evaluation error for a failed property.
     pub error: Option<String>,
+}
+impl PropertyResult {
+    /// The generator produced no input for this property.
+    pub fn skipped(&self) -> bool {
+        !self.passed && self.error.is_none()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,9 +250,6 @@ fn test_values_for_type(interp: &mut Interpreter, ty: &TypeExpr) -> Vec<Value> {
 
 /// Build the cartesian product of test value lists for each parameter.
 fn cartesian_product(param_values: &[Vec<Value>]) -> Vec<Vec<Value>> {
-    if param_values.is_empty() {
-        return vec![vec![]];
-    }
     let mut result = vec![vec![]];
     for values in param_values {
         let mut next = Vec::new();
@@ -267,46 +272,56 @@ pub fn test_properties(module: &Module) -> Result<Vec<PropertyResult>, RuntimeEr
     test_properties_with_imports(module, &[])
 }
 
-/// Run all source-level properties in a project module's entry file, with
-/// imported modules pre-loaded so property bodies can call helper functions
-/// defined in those modules.
-///
-/// This is the project-aware counterpart of [`test_properties`]: callers provide the
-/// parsed entry module together with all imported modules (as returned by
-/// `collect_runtime_import_modules`), and the interpreter loads them in the same
-/// order that `run_project_with_outcome_on_platform` uses.
+/// Run the entry's properties and the public properties of its imported modules.
 pub fn test_properties_with_imports(
     module: &Module,
     imports: &[(String, Module)],
 ) -> Result<Vec<PropertyResult>, RuntimeError> {
-    let mut interp = Interpreter::new();
-    interp.register_effect_handler(Box::new(CliPlatformHandler));
-    interp.load_prelude();
-    // Load imported helper modules first so their public symbols are visible to
-    // property bodies in the entry module.
-    for (path, import_module) in imports {
-        interp.load_module_functions(path, import_module);
-    }
-    interp.load_module(module);
-
-    run_properties_on_interpreter(&mut interp)
+    test_entry_properties(&module.name, module, imports, |_, _| true)
 }
 
-/// Execute all source properties on a fully-set-up interpreter.
-fn run_properties_on_interpreter(
-    interp: &mut Interpreter,
+/// Select from the entry's own properties and the public properties in its import closure.
+pub fn test_entry_properties(
+    entry: &str,
+    module: &Module,
+    imports: &[(String, Module)],
+    mut select: impl FnMut(&str, &str) -> bool,
 ) -> Result<Vec<PropertyResult>, RuntimeError> {
-    let functions = interp.functions_with_properties();
+    let mut modules = vec![(entry, module)];
+    modules.extend(
+        imports
+            .iter()
+            .filter(|(name, _)| name != entry)
+            .map(|(name, ast)| (name.as_str(), ast)),
+    );
+    test_module_properties(&modules, |name, f| {
+        (name == entry || matches!(f.visibility, Visibility::Pub | Visibility::PubPkg))
+            && select(name, &f.name)
+    })
+}
+
+/// Evaluate selected declarations once, in the lexical scope of their source module.
+pub fn test_module_properties(
+    modules: &[(&str, &Module)],
+    mut select: impl FnMut(&str, &FnDef) -> bool,
+) -> Result<Vec<PropertyResult>, RuntimeError> {
+    let mut interp = Interpreter::for_modules(modules)?;
+    interp.register_effect_handler(Box::new(CliPlatformHandler));
     let mut results = Vec::new();
-
-    for (fn_name, fndef) in &functions {
-        if let Some(properties) = &fndef.properties_clause {
-            for property in &properties.items {
-                results.push(run_source_property(interp, fn_name, property));
+    for (index, &(name, ast)) in modules.iter().enumerate() {
+        interp.in_module(index + 1, |interp| {
+            for item in &ast.items {
+                if let Item::Function(function) = item
+                    && let Some(properties) = &function.properties_clause
+                    && select(name, function)
+                {
+                    for property in &properties.items {
+                        results.push(run_source_property(interp, &function.name, property));
+                    }
+                }
             }
-        }
+        });
     }
-
     Ok(results)
 }
 
@@ -320,18 +335,14 @@ fn run_source_property(
         param_value_lists.push(test_values_for_type(interp, &param.ty));
     }
 
-    let combos = if property.params.is_empty() {
-        vec![Vec::new()]
-    } else {
-        cartesian_product(&param_value_lists)
-    };
+    let combos = cartesian_product(&param_value_lists);
 
     if combos.is_empty() {
         return PropertyResult {
             fn_name: fn_name.to_string(),
             label: property.name.clone(),
-            passed: true,
-            error: Some("no test inputs generated (skipped)".into()),
+            passed: false,
+            error: None,
         };
     }
 

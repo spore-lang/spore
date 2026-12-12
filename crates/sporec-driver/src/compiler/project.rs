@@ -2167,33 +2167,70 @@ fn validate_project_startup(
     validate_project_startup_error(prep, target).map_err(|err| err.message)
 }
 
-pub fn check_project(root: &Path, entry: &str) -> CheckReport {
-    let target = match resolve_project_target_by_path(root, entry) {
-        Ok(target) => target,
-        Err(message) => return CheckReport::Failure(CheckFailure::Message(message)),
-    };
-    let prep = match prepare_project_for_report(root, &target) {
-        Ok(prep) => prep,
-        Err(failure) => return CheckReport::Failure(failure),
-    };
-    let (mut sources, warnings, diagnostics) =
-        collect_prepared_project_diagnostics(&prep, &target.entry_path);
-    if !diagnostics.is_empty() {
-        return CheckReport::Failure(CheckFailure::Diagnostics {
-            sources,
-            diagnostics,
-        });
-    }
-    if let Err(error) = validate_project_startup_error(&prep, &target) {
-        let entry_source = file_source(&target.entry_path, prep.entry_source.clone());
-        push_source_if_missing(&mut sources, &entry_source);
-        return CheckReport::Failure(CheckFailure::Diagnostics {
-            sources,
-            diagnostics: vec![startup_error_to_diagnostic(&entry_source, error)],
-        });
+pub struct CheckedProject {
+    pub sources: Vec<SourceFile>,
+    pub warnings: Vec<CanonicalDiagnostic>,
+    prep: PreparedProject,
+    target: ResolvedProjectTarget,
+}
+
+impl CheckedProject {
+    pub fn check(root: &Path, entry: &str) -> Result<Self, CheckFailure> {
+        let mut project = Self::check_modules(root, entry)?;
+        if let Err(error) = validate_project_startup_error(&project.prep, &project.target) {
+            let entry_source = file_source(&project.target.entry_path, project.prep.entry_source);
+            push_source_if_missing(&mut project.sources, &entry_source);
+            return Err(CheckFailure::Diagnostics {
+                sources: project.sources,
+                diagnostics: vec![startup_error_to_diagnostic(&entry_source, error)],
+            });
+        }
+        Ok(project)
     }
 
-    CheckReport::Success { sources, warnings }
+    fn check_modules(root: &Path, entry: &str) -> Result<Self, CheckFailure> {
+        let target = resolve_project_target_by_path(root, entry).map_err(CheckFailure::Message)?;
+        let prep = prepare_project_for_report(root, &target)?;
+        let (sources, warnings, diagnostics) =
+            collect_prepared_project_diagnostics(&prep, &target.entry_path);
+        if !diagnostics.is_empty() {
+            return Err(CheckFailure::Diagnostics {
+                sources,
+                diagnostics,
+            });
+        }
+        Ok(Self {
+            sources,
+            warnings,
+            prep,
+            target,
+        })
+    }
+
+    /// Reuse a project's tested declarations across entries that import the same module.
+    pub fn test_properties_once(
+        &self,
+        tested: &mut BTreeSet<(String, String)>,
+    ) -> Result<Vec<sporec_codegen::PropertyResult>, String> {
+        let imports = collect_runtime_import_modules(&self.prep, &self.target)?;
+        sporec_codegen::test_entry_properties(
+            &entry_module_name(&self.target.entry_path),
+            &self.prep.ast,
+            &imports,
+            |module, function| tested.insert((module.to_owned(), function.to_owned())),
+        )
+        .map_err(|error| error.to_string())
+    }
+}
+
+pub fn check_project(root: &Path, entry: &str) -> CheckReport {
+    match CheckedProject::check(root, entry) {
+        Ok(project) => CheckReport::Success {
+            sources: project.sources,
+            warnings: project.warnings,
+        },
+        Err(error) => CheckReport::Failure(error),
+    }
 }
 
 /// Compile a Spore project rooted at `root`, starting from `entry`.
@@ -2321,10 +2358,7 @@ pub fn test_properties_project(
     root: &Path,
     entry: &str,
 ) -> Result<Vec<sporec_codegen::PropertyResult>, String> {
-    let target = resolve_project_target_by_path(root, entry)?;
-    let prep = prepare_project(root, &target)?;
-    let _results = collect_prepared_project_results(&prep, &target.entry_path)?;
-
-    let imported = collect_runtime_import_modules(&prep, &target)?;
-    sporec_codegen::test_properties_with_imports(&prep.ast, &imported).map_err(|e| e.to_string())
+    CheckedProject::check_modules(root, entry)
+        .map_err(|failure| failure.to_string())?
+        .test_properties_once(&mut BTreeSet::new())
 }

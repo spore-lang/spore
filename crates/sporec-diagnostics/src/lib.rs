@@ -5,7 +5,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::process::ExitCode;
 
-use ariadne::{Color, Label, Report, ReportKind, Source};
+use ariadne::{Color, Config, IndexType, Label, Report, ReportKind, Source};
 use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
@@ -189,6 +189,7 @@ impl Diagnostic {
 #[serde(rename_all = "lowercase")]
 pub enum ReportStatus {
     Ok,
+    Skipped,
     Error,
     Fail,
 }
@@ -653,6 +654,7 @@ pub fn render_diagnostic<W: io::Write>(
         diagnostic.severity.report_kind(),
         (source.name.clone(), anchor.clone()),
     )
+    .with_config(Config::default().with_index_type(IndexType::Byte))
     .with_code(diagnostic.code.clone())
     .with_message(diagnostic.message.clone());
 
@@ -714,6 +716,22 @@ pub fn print_json<T: Serialize>(value: &T) {
 
 pub fn diagnostic_message_line(diagnostic: &Diagnostic) -> String {
     format!("{}: {}", diagnostic.code, diagnostic.message)
+}
+
+pub fn located_diagnostic_messages(diagnostics: &[Diagnostic]) -> Vec<String> {
+    diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let message = format!("[{}] {}", diagnostic.code, diagnostic.message);
+            match &diagnostic.primary_span {
+                Some(span) => format!(
+                    "{}:{}:{}: {message}",
+                    span.file, span.range.start.line, span.range.start.col
+                ),
+                None => message,
+            }
+        })
+        .collect()
 }
 
 pub fn diagnostic_message_lines(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -847,7 +865,7 @@ pub fn exit_with_diagnostics_error_with_sources(
         print_json(
             &JsonReport::new()
                 .with_status(ReportStatus::Error)
-                .with_message(diagnostic_message_lines(diagnostics).join("\n"))
+                .with_message(located_diagnostic_messages(diagnostics).join("\n"))
                 .with_diagnostics(diagnostics),
         );
     } else {

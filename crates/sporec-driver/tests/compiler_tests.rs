@@ -4,9 +4,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use sporec_codegen::value::Value;
 use sporec_driver::{
-    CheckFailure, CheckReport, build_native_object, build_project_native_object, call_native,
-    check_files, check_project, check_project_verbose, check_verbose, compile, compile_project,
-    hole_summary, run_native, run_project, run_project_with_outcome,
+    CheckFailure, CheckReport, CheckedFiles, build_native_object, build_project_native_object,
+    call_native, check_files, check_project, check_project_verbose, check_verbose, compile,
+    compile_files, compile_project, hole_summary, run_native, run_project,
+    run_project_with_outcome, test_properties_files,
 };
 
 struct TempProject {
@@ -1045,6 +1046,54 @@ fn check_files_returns_canonical_parse_diagnostics() {
 }
 
 #[test]
+fn single_source_properties_reject_type_errors_before_evaluation() {
+    let source = "fn answer() -> I64\nproperties { correct(): answer() == 42 }\n{ 42 }\nfn wrong() -> I64 { true }";
+    let error = sporec_driver::test_properties(source).expect_err("ill-typed module");
+    assert!(
+        error.contains("<source>:4:1: [E0001]") && error.contains("wrong"),
+        "{error}"
+    );
+}
+
+#[test]
+fn checked_files_run_properties_against_the_checked_imports() {
+    let project = TempProject::new("checked-property-imports");
+    project.write(
+        "src/app.sp",
+        "import tools.helper
+fn answer() -> I64
+properties { correct(): answer() == 42 }
+{ value() }
+",
+    );
+    project.write("src/tools/helper.spore", "pub fn value() -> I64 { 42 }\n");
+    let app = project.root().join("src/app.sp");
+    let helper = project.root().join("src/tools/helper.spore");
+    let paths = [app.to_str().unwrap(), helper.to_str().unwrap()];
+    let batch = CheckedFiles::check(&paths).expect("cross-file import should type-check");
+
+    project.write(
+        "src/tools/helper.spore",
+        "// 修改后\n\npub fn value() -> I64 { \"wrong\" }\n",
+    );
+    let properties = batch.test_properties().expect("run checked ASTs");
+    assert_eq!(properties.len(), 1);
+    assert_eq!(properties[0].label, "correct");
+    assert!(properties[0].passed, "{properties:?}");
+
+    let location = format!("{}:3:1:", helper.to_str().unwrap().replace('\\', "/"));
+    for error in [
+        compile_files(&paths).unwrap_err(),
+        test_properties_files(&paths).unwrap_err(),
+    ] {
+        assert!(
+            error.contains(&location) && error.contains("E0001"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
 fn run_project_rejects_type_error_in_imported_module_before_execution() {
     let project = TempProject::new("project-import-run-type-error");
     project.write(
@@ -1624,9 +1673,9 @@ fn compile_project_rejects_declared_entry_without_required_startup() {
     project.write(
         "src/app.sp",
         r#"
-        fn boot() -> () {
-            return
-        }
+        fn boot() -> I64
+        properties { boot_value(): boot() == 42 }
+        { 42 }
         "#,
     );
 
@@ -1636,6 +1685,10 @@ fn compile_project_rejects_declared_entry_without_required_startup() {
         err.contains("required startup function `main`"),
         "expected startup validation error, got: {err}"
     );
+    let results = sporec_driver::test_properties_project(project.root(), "app.sp")
+        .expect("the driver can evaluate a module's properties before a startup function exists");
+    assert_eq!(results.len(), 1);
+    assert!(results[0].passed);
 }
 
 #[test]
