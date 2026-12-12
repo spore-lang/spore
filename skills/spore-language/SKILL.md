@@ -8,6 +8,8 @@ description: >
 
 # Spore Language Skill
 
+Use the bootstrap compiler’s trait syntax for runnable examples. For the language design, read [type relations](../../docs/decisions/relations.md). Keep definition headers, membership assertions and compiler support distinct.
+
 ## Mission
 
 Spore is a language where **programmer intent is explicit, verifiable, and collaborative**.

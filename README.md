@@ -39,6 +39,8 @@ uv tool install spore-lang
 spore --version
 ```
 
+See [type relations in the language design](docs/decisions/relations.md) for the proposed migration from bootstrap traits to definition headers.
+
 ## Canonical Surface Syntax
 
 - Modules come only from file paths; there is no `module ...` header.
