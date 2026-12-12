@@ -80,17 +80,24 @@ HirModule {
                         ),
                         body: None,
                         uses_clause: {},
-                        throws: [],
-                        where_clause: [],
-                        cost_bound: None,
+                        generic_bounds: [],
                     },
                 ],
             },
         ),
         ImplDef(
             HirImplDef {
-                trait_name: "Display",
-                target_type: "Point",
+                type_params: [],
+                interface_type: Named(
+                    "Display",
+                    2,
+                ),
+                target_type: Some(
+                    Named(
+                        "Point",
+                        0,
+                    ),
+                ),
                 methods: [
                     HirFnDef {
                         name: "show",
@@ -120,9 +127,7 @@ HirModule {
                             ),
                         ),
                         uses_clause: {},
-                        throws: [],
-                        where_clause: [],
-                        cost_bound: None,
+                        generic_bounds: [],
                     },
                 ],
             },

@@ -19,8 +19,10 @@ Module {
         ),
         Alias(
             AliasDef {
+                attributes: [],
                 name: "Bytes",
                 visibility: Pub,
+                type_params: [],
                 target: Generic(
                     "List",
                     [
@@ -32,13 +34,14 @@ Module {
                 span: Some(
                     Span {
                         start: 45,
-                        end: 71,
+                        end: 70,
                     },
                 ),
             },
         ),
         StructDef(
             StructDef {
+                attributes: [],
                 name: "Point",
                 visibility: Pub,
                 type_params: [
@@ -62,14 +65,15 @@ Module {
                 deriving: [],
                 span: Some(
                     Span {
-                        start: 85,
-                        end: 115,
+                        start: 84,
+                        end: 114,
                     },
                 ),
             },
         ),
         TypeDef(
             TypeDef {
+                attributes: [],
                 name: "Option",
                 visibility: Private,
                 type_params: [
@@ -93,24 +97,28 @@ Module {
                 deriving: [],
                 span: Some(
                     Span {
-                        start: 125,
-                        end: 157,
+                        start: 124,
+                        end: 156,
                     },
                 ),
             },
         ),
         TraitDef(
             TraitDef {
+                attributes: [],
                 name: "Display",
                 visibility: Private,
                 type_params: [
                     "T",
                 ],
+                type_param_bounds: [],
                 methods: [
                     FnDef {
+                        attributes: [],
                         name: "show",
                         visibility: Private,
                         type_params: [],
+                        type_param_bounds: [],
                         params: [
                             Param {
                                 name: "self",
@@ -121,22 +129,18 @@ Module {
                         ],
                         return_type: Some(
                             Named(
-                                "String",
+                                "Str",
                             ),
                         ),
-                        errors: [],
-                        where_clause: None,
-                        cost_clause: None,
-                        spec_clause: None,
+                        budget_clause: None,
+                        properties_clause: None,
                         uses_clause: None,
-                        is_unbounded: false,
-                        hole_allows: None,
                         is_foreign: false,
                         body: None,
                         span: Some(
                             Span {
-                                start: 222,
-                                end: 248,
+                                start: 221,
+                                end: 245,
                             },
                         ),
                     },
@@ -149,26 +153,31 @@ Module {
                 ],
                 span: Some(
                     Span {
-                        start: 167,
-                        end: 258,
+                        start: 166,
+                        end: 255,
                     },
                 ),
             },
         ),
         EffectDef(
             EffectDef {
+                attributes: [],
                 name: "Console",
                 visibility: Private,
+                type_params: [],
+                type_param_bounds: [],
                 operations: [
                     FnDef {
+                        attributes: [],
                         name: "println",
                         visibility: Private,
                         type_params: [],
+                        type_param_bounds: [],
                         params: [
                             Param {
                                 name: "msg",
                                 ty: Named(
-                                    "String",
+                                    "Str",
                                 ),
                             },
                         ],
@@ -177,73 +186,63 @@ Module {
                                 "Unit",
                             ),
                         ),
-                        errors: [],
-                        where_clause: None,
-                        cost_clause: None,
-                        spec_clause: None,
+                        budget_clause: None,
+                        properties_clause: None,
                         uses_clause: None,
-                        is_unbounded: false,
-                        hole_allows: None,
                         is_foreign: false,
                         body: None,
                         span: Some(
                             Span {
-                                start: 297,
-                                end: 328,
+                                start: 294,
+                                end: 323,
                             },
                         ),
                     },
                 ],
                 span: Some(
                     Span {
-                        start: 268,
-                        end: 338,
+                        start: 265,
+                        end: 333,
                     },
                 ),
             },
         ),
-        EffectAlias(
-            EffectAlias {
+        SurfaceDef(
+            SurfaceDef {
+                attributes: [],
                 name: "IO",
                 visibility: Private,
-                effects: [
-                    "Console",
-                    "FileRead",
-                ],
+                type_params: [],
+                type_param_bounds: [],
+                surface: Set(
+                    [
+                        SurfaceRef {
+                            name: "Console",
+                            type_args: [],
+                        },
+                        SurfaceRef {
+                            name: "FileRead",
+                            type_args: [],
+                        },
+                    ],
+                ),
                 span: Some(
                     Span {
-                        start: 348,
-                        end: 378,
+                        start: 343,
+                        end: 375,
                     },
                 ),
             },
         ),
         HandlerDef(
             HandlerDef {
+                attributes: [],
                 name: "MockConsole",
-                fields: [
-                    FieldDef {
-                        name: "output",
-                        ty: Generic(
-                            "List",
-                            [
-                                Named(
-                                    "Str",
-                                ),
-                            ],
-                        ),
-                    },
-                ],
-                handles_clause: HandlesClause {
-                    effects: [
-                        "Console",
-                    ],
-                },
-                uses_clause: Some(
-                    UsesClause {
-                        resources: [
-                            "Clock",
-                        ],
+                visibility: Private,
+                surface: Named(
+                    SurfaceRef {
+                        name: "Console",
+                        type_args: [],
                     },
                 ),
                 impls: [
@@ -251,14 +250,16 @@ Module {
                         effect: "Console",
                         methods: [
                             FnDef {
+                                attributes: [],
                                 name: "println",
                                 visibility: Private,
                                 type_params: [],
+                                type_param_bounds: [],
                                 params: [
                                     Param {
                                         name: "msg",
                                         ty: Named(
-                                            "String",
+                                            "Str",
                                         ),
                                     },
                                 ],
@@ -267,13 +268,9 @@ Module {
                                         "Unit",
                                     ),
                                 ),
-                                errors: [],
-                                where_clause: None,
-                                cost_clause: None,
-                                spec_clause: None,
+                                budget_clause: None,
+                                properties_clause: None,
                                 uses_clause: None,
-                                is_unbounded: false,
-                                hole_allows: None,
                                 is_foreign: false,
                                 body: Some(
                                     Block(
@@ -287,34 +284,36 @@ Module {
                                 ),
                                 span: Some(
                                     Span {
-                                        start: 503,
-                                        end: 545,
+                                        start: 431,
+                                        end: 478,
                                     },
                                 ),
                             },
                         ],
-                        span: Some(
-                            Span {
-                                start: 472,
-                                end: 559,
-                            },
-                        ),
+                        span: None,
                     },
                 ],
                 span: Some(
                     Span {
-                        start: 388,
-                        end: 569,
+                        start: 385,
+                        end: 488,
                     },
                 ),
             },
         ),
         Function(
             FnDef {
+                attributes: [],
                 name: "render",
                 visibility: Private,
                 type_params: [
                     "T",
+                ],
+                type_param_bounds: [
+                    TypeConstraint {
+                        type_var: "T",
+                        bound: "Display",
+                    },
                 ],
                 params: [
                     Param {
@@ -331,139 +330,133 @@ Module {
                 ],
                 return_type: Some(
                     Named(
-                        "String",
+                        "Str",
                     ),
                 ),
-                errors: [],
-                where_clause: Some(
-                    WhereClause {
-                        constraints: [
-                            TypeConstraint {
-                                type_var: "T",
-                                bound: "Display",
+                budget_clause: Some(
+                    BudgetClause {
+                        items: [
+                            BudgetItem {
+                                field: "calls",
+                                limit: 2,
+                                span: Some(
+                                    Span {
+                                        start: 588,
+                                        end: 596,
+                                    },
+                                ),
                             },
                         ],
-                    },
-                ),
-                cost_clause: Some(
-                    CostClause {
-                        compute: Linear(
-                            "n",
-                        ),
-                        alloc: Literal(
-                            0,
-                        ),
-                        io: Literal(
-                            0,
-                        ),
-                        parallel: Literal(
-                            0,
+                        span: Some(
+                            Span {
+                                start: 567,
+                                end: 606,
+                            },
                         ),
                     },
                 ),
-                spec_clause: Some(
-                    SpecClause {
+                properties_clause: Some(
+                    PropertiesClause {
                         items: [
-                            Example(
-                                ExampleItem {
-                                    label: "origin",
-                                    body: Block(
-                                        [],
-                                        Some(
-                                            BinOp(
-                                                Call(
-                                                    Var(
-                                                        "render",
-                                                    ),
-                                                    [
-                                                        StructLit(
-                                                            "Point",
-                                                            [
-                                                                (
-                                                                    "x",
-                                                                    IntLit(
-                                                                        0,
-                                                                    ),
-                                                                ),
-                                                                (
-                                                                    "y",
-                                                                    IntLit(
-                                                                        0,
-                                                                    ),
-                                                                ),
-                                                            ],
-                                                        ),
-                                                    ],
-                                                ),
-                                                Eq,
-                                                StrLit(
-                                                    "(0, 0)",
-                                                ),
-                                            ),
+                            PropertyDecl {
+                                name: "origin",
+                                params: [],
+                                predicate: BinOp(
+                                    Call(
+                                        Var(
+                                            "render",
                                         ),
-                                    ),
-                                    span: Some(
-                                        Span {
-                                            start: 718,
-                                            end: 807,
-                                        },
-                                    ),
-                                },
-                            ),
-                            Property(
-                                PropertyItem {
-                                    label: "non_negative_identity",
-                                    predicate: Lambda(
                                         [
-                                            Param {
-                                                name: "x",
-                                                ty: Refinement(
-                                                    Named(
-                                                        "I32",
-                                                    ),
-                                                    "self",
-                                                    BinOp(
-                                                        Var(
-                                                            "self",
-                                                        ),
-                                                        Ge,
+                                            StructLit(
+                                                "Point",
+                                                [
+                                                    (
+                                                        "x",
                                                         IntLit(
                                                             0,
                                                         ),
                                                     ),
-                                                ),
-                                            },
+                                                    (
+                                                        "y",
+                                                        IntLit(
+                                                            0,
+                                                        ),
+                                                    ),
+                                                ],
+                                            ),
                                         ],
-                                        Var(
-                                            "x",
+                                    ),
+                                    Eq,
+                                    StrLit(
+                                        "(0, 0)",
+                                    ),
+                                ),
+                                span: Some(
+                                    Span {
+                                        start: 640,
+                                        end: 690,
+                                    },
+                                ),
+                            },
+                            PropertyDecl {
+                                name: "non_negative_identity",
+                                params: [
+                                    Param {
+                                        name: "x",
+                                        ty: Refinement(
+                                            Named(
+                                                "I32",
+                                            ),
+                                            "self",
+                                            BinOp(
+                                                Var(
+                                                    "self",
+                                                ),
+                                                Ge,
+                                                IntLit(
+                                                    0,
+                                                ),
+                                            ),
                                         ),
+                                    },
+                                ],
+                                predicate: BinOp(
+                                    Var(
+                                        "x",
                                     ),
-                                    span: Some(
-                                        Span {
-                                            start: 820,
-                                            end: 879,
-                                        },
+                                    Ge,
+                                    IntLit(
+                                        0,
                                     ),
-                                },
-                            ),
+                                ),
+                                span: Some(
+                                    Span {
+                                        start: 703,
+                                        end: 755,
+                                    },
+                                ),
+                            },
                         ],
                         span: Some(
                             Span {
-                                start: 699,
-                                end: 889,
+                                start: 615,
+                                end: 765,
                             },
                         ),
                     },
                 ),
                 uses_clause: Some(
                     UsesClause {
-                        resources: [
-                            "Console",
-                        ],
+                        surface: Set(
+                            [
+                                SurfaceRef {
+                                    name: "Console",
+                                    type_args: [],
+                                },
+                            ],
+                        ),
                     },
                 ),
-                is_unbounded: true,
-                hole_allows: None,
                 is_foreign: false,
                 body: Some(
                     Block(
@@ -511,19 +504,6 @@ Module {
                                     ),
                                 ),
                                 handlers: [
-                                    Use(
-                                        HandlerUse {
-                                            handler: "MockConsole",
-                                            payload: [
-                                                (
-                                                    "output",
-                                                    List(
-                                                        [],
-                                                    ),
-                                                ),
-                                            ],
-                                        },
-                                    ),
                                     On(
                                         EffectArm {
                                             effect: "Console",
@@ -550,8 +530,8 @@ Module {
                 ),
                 span: Some(
                     Span {
-                        start: 579,
-                        end: 1185,
+                        start: 498,
+                        end: 1013,
                     },
                 ),
             },

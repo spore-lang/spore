@@ -34,22 +34,6 @@ fn diagnostic_summary(src: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
-fn warning_summary(src: &str) -> Vec<(String, String, String)> {
-    let module = parse_ok(src);
-    type_check(&module)
-        .expect("source should type-check with warnings")
-        .warnings
-        .into_iter()
-        .map(|warning| {
-            (
-                warning.code.to_string(),
-                warning.code.severity().to_string(),
-                warning.message,
-            )
-        })
-        .collect()
-}
-
 #[test]
 fn hir_pipe_and_name_resolution_snapshot() {
     let hir = lower_ok(
@@ -70,11 +54,11 @@ fn hir_surface_items_snapshot() {
 
         struct Point[T] { x: T, y: T }
 
-        type Option[T] { Some(T), None }
+        enum Option[T] { Some(T), None }
 
         trait Display[T] {
             type Output
-            fn show(self: T) -> Str
+            fn show(self: T) -> Str;
         }
 
         impl Display for Point {
@@ -101,26 +85,26 @@ fn diagnostics_missing_effect_snapshot() {
 }
 
 #[test]
-fn diagnostics_cost_warning_snapshot() {
-    let warnings = warning_summary(
+fn diagnostics_budget_snapshot() {
+    let diagnostics = diagnostic_summary(
         r#"
-        fn expensive(x: I64) -> I64 cost [100, 0, 0, 0] { x + x }
+        fn expensive(x: I64) -> I64 { x + x }
 
-        fn over_budget(a: I64) -> I64 cost [2, 0, 0, 0] {
+        fn over_budget(a: I64) -> I64 budget { calls: 1 } {
             expensive(expensive(a))
         }
         "#,
     );
 
-    assert_debug_snapshot!(warnings);
+    assert_debug_snapshot!(diagnostics);
 }
 
 #[test]
 fn diagnostics_trait_impl_contract_snapshot() {
     let diagnostics = diagnostic_summary(
         r#"
-        trait Display[T] {
-            fn show(self: T) -> Str
+        trait Display {
+            fn show(self) -> Str;
         }
 
         struct Point { x: I64, y: I64 }

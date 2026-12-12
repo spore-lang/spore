@@ -19,36 +19,34 @@ fn core_surface_ast_snapshot() {
         r#"
         import std.io.File as File
 
-        pub alias Bytes = List[U8]
+        pub type Bytes = List[U8]
 
         pub struct Point[T] { x: T, y: T }
 
-        type Option[T] { Some(T), None }
+        enum Option[T] { Some(T), None }
 
         trait Display[T] {
             type Output
-            fn show(self: T) -> String
+            fn show(self: T) -> Str;
         }
 
         effect Console {
-            fn println(msg: String) -> Unit
+            fn println(msg: Str) -> Unit;
         }
 
-        effect IO = Console | FileRead
+        surface IO = [Console, FileRead]
 
-        handler MockConsole(output: List[Str]) handles [Console] uses [Clock] {
-            impl Console {
-                fn println(msg: String) -> Unit { return }
-            }
+        handler MockConsole for Console {
+            fn Console.println(msg: Str) -> Unit { return }
         }
 
-        @unbounded
-        fn render[T](point: Point[T]) -> String where T: Display uses [Console] cost [O(n), 0, 0, 0]
-        spec {
-            example "origin" {
-                render(Point { x: 0, y: 0 }) == "(0, 0)"
-            }
-            property "non_negative_identity": |x: I32 when self >= 0| x
+        fn render[T: Display](point: Point[T]) -> Str uses [Console]
+        budget {
+            calls: 2
+        }
+        properties {
+            origin(): render(Point { x: 0, y: 0 }) == "(0, 0)"
+            non_negative_identity(x: I32 when self >= 0): x >= 0
         }
         {
             let message = f"point {point.x}";
@@ -56,7 +54,6 @@ fn core_surface_ast_snapshot() {
                 perform Console.println(message);
                 message
             } with {
-                use MockConsole { output: [] },
                 on Console.println(msg) => { msg; }
             }
         }
