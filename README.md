@@ -341,8 +341,9 @@ just package-cli        # build a wheel into dist/
 just package-cli-sdist  # build a source distribution into dist/
 ```
 
-GitHub Actions builds wheel artifacts for Linux x86_64, macOS x86_64, macOS
-arm64, and Windows x86_64 on every push and pull request. Pushing a `v*` tag is
+GitHub Actions builds wheels for Linux x86_64, macOS arm64 (Apple Silicon), and
+Windows x86_64 on pushes to `main` and pull requests targeting `main`. Intel
+Mac wheels are not built or published. Pushing a `v*` tag is
 wired to run `.github/workflows/cd-publish.yml`, which builds the same wheel
 matrix plus an sdist, smoke-tests the packaged artifacts, uploads those
 artifacts to GitHub Releases, and publishes the collected distributions to PyPI
