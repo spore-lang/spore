@@ -333,9 +333,8 @@ Native build support is experimental: the current backend emits object files for
 the supported scalar/object subset and rejects unsupported language features
 explicitly. General native compilation remains future work.
 
-See [SPARK.md](SPARK.md) for the project vision and design direction.
-[ROADMAP.md](ROADMAP.md) tracks implementation work by system area. Topic-level
-normative proposals live in the sibling
+See [EVOLUTION.md](EVOLUTION.md) for the project vision and design direction.
+[ROADMAP.md](ROADMAP.md) tracks implementation work by system area. The language target lives in Spore Spec. Design proposals live in the sibling
 [`spore-evolution`](https://github.com/spore-lang/spore-evolution/tree/main/seps)
 repo under `seps/`.
 
@@ -396,7 +395,7 @@ Rust 1.95+ toolchain.
 
 | Document                                                                       | Description                                                              |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| [SPARK.md](SPARK.md)                                                           | Project vision, design direction, and core principles                    |
+| [EVOLUTION.md](EVOLUTION.md)                                                           | Project vision, design direction, and core principles                    |
 | [ROADMAP.md](ROADMAP.md)                                                       | Implementation roadmap aligned with the active SEP set                   |
 | [docs/decisions/syntax.md](docs/decisions/syntax.md)                           | Current surface-syntax decisions and intentionally rejected source forms |
 | [Spore syntax reference](https://docs.spore-lang.dev/zh/reference/syntax/)     | Chinese syntax reference maintained on the public docs site              |

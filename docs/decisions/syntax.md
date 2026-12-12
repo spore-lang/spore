@@ -1,9 +1,9 @@
 # Syntax decisions
 
-This note records the **current implementation surface** for Spore syntax in the
-main repository. The sibling [`spore-evolution`](../../../spore-evolution)
-repository remains the normative design source; this file exists so parser,
-formatter, driver, LSP, and tests can share one short, local summary.
+This note records the bootstrap syntax shared by the parser, formatter,
+driver and LSP. See [project evolution](../../EVOLUTION.md) for the migration
+history. Spore Spec defines the language target. Some existing programs still
+use the earlier proposal syntax during migration.
 
 ## Intent signatures
 
