@@ -6,7 +6,7 @@ use crate::{
 
 type Result<T> = std::result::Result<T, ParseError>;
 pub fn parse(source: &str) -> Result<Module> {
-    let tokens = Lexer::new(source).tokenize().map_err(|errors| {
+    let tokens = Lexer::new(source).next_tokens().map_err(|errors| {
         let e = &errors[0];
         ParseError {
             message: e.message.clone(),
@@ -63,13 +63,41 @@ impl<'a> Parser<'a> {
         if !value.starts_with(|c: char| c.is_alphabetic() || c == '_')
             || matches!(
                 value,
-                "fn" | "let" | "if" | "else" | "match" | "type" | "static" | "true" | "false"
+                "fn" | "let"
+                    | "if"
+                    | "else"
+                    | "match"
+                    | "type"
+                    | "static"
+                    | "true"
+                    | "false"
+                    | "_"
+                    | "module"
+                    | "cases"
+                    | "case"
+                    | "field"
+                    | "method"
+                    | "axiom"
+                    | "primitive"
+                    | "pub"
+                    | "when"
+                    | "prefix"
+                    | "infix"
+                    | "infixl"
+                    | "infixr"
             )
         {
             return Err(self.error("expected a name"));
         }
         self.pos += 1;
         Ok(value.into())
+    }
+    fn param_name(&mut self) -> Result<String> {
+        if self.eat("_") {
+            Ok("_".into())
+        } else {
+            self.name()
+        }
     }
     fn list<T>(
         &mut self,
@@ -113,8 +141,8 @@ impl<'a> Parser<'a> {
         self.need("(")?;
         let mut seen = BTreeSet::new();
         self.list(")", |p| {
-            let n = p.name()?;
-            if !seen.insert(n.clone()) {
+            let n = p.param_name()?;
+            if n != "_" && !seen.insert(n.clone()) {
                 return Err(p.error("duplicate parameter"));
             }
             p.need(":")?;
@@ -196,7 +224,7 @@ impl<'a> Parser<'a> {
     fn module(&mut self) -> Result<Module> {
         let mut module = Module::default();
         while !self.text().is_empty() {
-            self.eat("pub");
+            let public = self.eat("pub");
             if self.eat("effect") {
                 let span = self.span();
                 let name = self.name()?;
@@ -237,6 +265,7 @@ impl<'a> Parser<'a> {
                 }
                 self.need("{")?;
                 while !self.eat("}") {
+                    let public = self.eat("pub");
                     if self.eat("field") {
                         self.name()?;
                         self.need(":")?;
@@ -245,7 +274,11 @@ impl<'a> Parser<'a> {
                         self.need(";")?;
                     } else {
                         self.need("method")?;
-                        module.functions.push(self.function(Some(&owner), false)?);
+                        module.functions.push(self.function(
+                            Some(&owner),
+                            Source::Ordinary,
+                            public,
+                        )?);
                     }
                 }
             } else if self.eat("static") {
@@ -269,6 +302,8 @@ impl<'a> Parser<'a> {
                 let body = Some(self.expr(0)?);
                 self.need(";")?;
                 module.functions.push(Function {
+                    public,
+                    source: Source::Ordinary,
                     name,
                     span,
                     result,
@@ -280,14 +315,20 @@ impl<'a> Parser<'a> {
                     decreases: vec![],
                 });
             } else {
-                let external = self.eat("axiom") || self.eat("primitive");
+                let source = if self.eat("axiom") {
+                    Source::Axiom
+                } else if self.eat("primitive") {
+                    Source::Primitive
+                } else {
+                    Source::Ordinary
+                };
                 self.need("fn")?;
-                module.functions.push(self.function(None, external)?);
+                module.functions.push(self.function(None, source, public)?);
             }
         }
         Ok(module)
     }
-    fn function(&mut self, owner: Option<&str>, external: bool) -> Result<Function> {
+    fn function(&mut self, owner: Option<&str>, source: Source, public: bool) -> Result<Function> {
         let span = self.span();
         let mut name = self.name()?;
         if let Some(owner) = owner {
@@ -314,7 +355,8 @@ impl<'a> Parser<'a> {
         } else {
             vec![]
         };
-        let body = if external || (owner.is_some() && self.text() == ";") {
+        let body = if !matches!(source, Source::Ordinary) || (owner.is_none() && self.text() == ";")
+        {
             if !decreases.is_empty() || result.is_none() {
                 return Err(self.error("expected a complete signature without decreases"));
             }
@@ -328,6 +370,8 @@ impl<'a> Parser<'a> {
             Some(self.block()?)
         };
         Ok(Function {
+            source,
+            public,
             name,
             span,
             variables,
@@ -344,16 +388,12 @@ impl<'a> Parser<'a> {
         let mut bindings = vec![];
         while self.eat("let") {
             let span = self.span();
-            let name = self.name()?;
+            let name = self.param_name()?;
             self.need("=")?;
             bindings.push((span, name, self.expr(0)?));
             self.need(";")?;
         }
-        let mut body = if self.text() == "}" {
-            Spanned::new(Term::Unit, self.span())
-        } else {
-            self.expr(0)?
-        };
+        let mut body = self.expr(0)?;
         self.need("}")?;
         for (span, name, value) in bindings.into_iter().rev() {
             body = Spanned::new(Term::Let(name, Box::new(value), Box::new(body)), span);
@@ -404,7 +444,7 @@ impl<'a> Parser<'a> {
                 let (label, operation) = self.operation()?;
                 let args = self.list(")", Self::binding)?;
                 let resume = if self.eat("resume") {
-                    Some(self.name()?)
+                    Some(self.param_name()?)
                 } else {
                     None
                 };
@@ -421,6 +461,9 @@ impl<'a> Parser<'a> {
                 break;
             }
             self.need(",")?;
+        }
+        if arms.is_empty() && returned.is_none() {
+            return Err(self.error("expected a handler arm"));
         }
         Ok(Term::Handle(Box::new(value), Handler { arms, returned }))
     }
@@ -492,7 +535,7 @@ impl<'a> Parser<'a> {
         }
         if self.eat("(") {
             let start = self.pos;
-            if let Ok(names) = self.list(")", Self::name)
+            if let Ok(names) = self.list(")", Self::param_name)
                 && self.eat("=>")
             {
                 return Ok(Term::Lambda(names, Box::new(self.expr(0)?)));

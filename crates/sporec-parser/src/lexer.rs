@@ -208,11 +208,19 @@ impl<'a> Lexer<'a> {
 
     /// Tokenise the entire source, returning all tokens ending with `Eof`.
     pub fn tokenize(&mut self) -> Result<Vec<Spanned<Token>>, Vec<LexError>> {
+        self.tokens(false)
+    }
+
+    pub(crate) fn next_tokens(&mut self) -> Result<Vec<Spanned<Token>>, Vec<LexError>> {
+        self.tokens(true)
+    }
+
+    fn tokens(&mut self, hash_comments: bool) -> Result<Vec<Spanned<Token>>, Vec<LexError>> {
         let mut tokens = Vec::new();
         let mut errors = Vec::new();
 
         loop {
-            self.skip_whitespace_and_comments();
+            self.skip_whitespace_and_comments(hash_comments);
             if self.pos >= self.source.len() {
                 tokens.push(Spanned::new(Token::Eof, Span::point(self.pos)));
                 break;
@@ -261,7 +269,7 @@ impl<'a> Lexer<'a> {
 
     // ── whitespace / comments ───────────────────────────────────────────
 
-    fn skip_whitespace_and_comments(&mut self) {
+    fn skip_whitespace_and_comments(&mut self, hash_comments: bool) {
         loop {
             // whitespace — count newlines to detect blank lines
             let ws_start = self.pos;
@@ -274,6 +282,21 @@ impl<'a> Lexer<'a> {
             }
             let has_blank_line =
                 newline_count >= 2 || (newline_count >= 1 && ws_start == 0 && self.pos > 0);
+            if hash_comments {
+                if self.peek() != Some(b'#') {
+                    break;
+                }
+                let line = self.remaining();
+                self.pos += line
+                    .find(['\r', '\n', '\u{2028}', '\u{2029}'])
+                    .unwrap_or(line.len());
+                while self.pos < self.bytes.len()
+                    && matches!(self.peek_char_at(self.pos), '\u{2028}' | '\u{2029}')
+                {
+                    self.pos += 3;
+                }
+                continue;
+            }
             // line comment (including doc comments)
             if self.remaining().starts_with("//") {
                 let start = self.pos;

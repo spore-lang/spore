@@ -96,7 +96,15 @@ impl std::fmt::Display for Ty {
 
 pub type Params = Vec<(String, Ty)>;
 #[derive(Debug)]
+pub enum Source {
+    Ordinary,
+    Axiom,
+    Primitive,
+}
+#[derive(Debug)]
 pub struct Function {
+    pub public: bool,
+    pub source: Source,
     pub name: String,
     pub span: Span,
     pub variables: Vec<String>,
@@ -107,6 +115,14 @@ pub struct Function {
     pub decreases: Vec<String>,
     pub body: Option<Expr>,
     pub is_static: bool,
+}
+impl Function {
+    pub fn is_declaration(&self) -> bool {
+        matches!(self.source, Source::Ordinary) && self.body.is_none()
+    }
+    pub fn row(&self) -> Row {
+        self.labels.iter().map(|s| s.node.clone()).collect()
+    }
 }
 #[derive(Debug)]
 pub struct Interface {

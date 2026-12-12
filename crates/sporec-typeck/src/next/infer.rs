@@ -109,7 +109,11 @@ pub(super) fn body(
     for (n, t) in &f.params {
         scope.bind(n, program.resolve(t, &f.variables, f.span)?, f.span)?;
     }
-    let result = f
+    let result = program
+        .declarations
+        .get(&f.name)
+        .copied()
+        .unwrap_or(f)
         .result
         .as_ref()
         .map(|t| program.resolve(t, &f.variables, f.span))

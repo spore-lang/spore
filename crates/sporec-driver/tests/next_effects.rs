@@ -54,7 +54,7 @@ fn warnings_belong_only_to_explicit_outer_definition_arrows() {
         r#"
         fn fixed() -[Tick, Diverge, Tick]-> Int { 4 }
         fn keep(f: () -[Tick]-> Int) -> (() -[Tick]-> Int) { f }
-        type Box { field run: () -[Tick]-> Int; method value() -[Tick]-> Int = 0; method opaque() -[Tick]-> Int; }
+        type Box { field run: () -[Tick]-> Int; method value() -[Tick]-> Int = 0;  }
         static Action = () -[Tick]-> Int;
         axiom fn outside() -[Tick]-> Int;
         fn inferred() { perform Tick.tick() }
@@ -407,4 +407,61 @@ fn keep_type_parameters_and_effect_set_binders_distinct() {
     );
     reject("axiom fn bad[E: Effects]() -> E;", "unknown_type");
     check("fn perform(handle:Int) -> Int { handle } fn main() -> Int {perform(1)}");
+}
+
+#[test]
+fn forward_signatures_keep_their_contract_without_owning_a_warning() {
+    let p = check(&tick(
+        r#"
+        fn sample() -[Tick]-> Int;
+        fn sample() { 9 }
+        fn main() -> Int { handle {sample()} with {on Tick.tick() => 2} }
+    "#,
+    ));
+    assert!(p.warnings.is_empty());
+    assert_eq!(p.signatures["sample"].to_string(), "() -[Tick]-> Int");
+    assert_eq!(p.run().unwrap(), "9");
+    let p = check(&tick(
+        "fn sample() -[Tick]-> Int {9} fn sample() -[Tick]-> Int;",
+    ));
+    assert_eq!(p.warnings.len(), 1);
+    assert_eq!(
+        p.warnings[0].primary_span.as_ref().unwrap().range.start.col,
+        15
+    );
+    reject(
+        &tick("fn x() -> Int; fn x() {perform Tick.tick()}"),
+        "undeclared_effect",
+    );
+    reject("fn x() -> Int;", "missing_definition");
+    reject(
+        "fn x() -> Int; fn x() -> Bool {true}",
+        "incompatible_signature",
+    );
+    reject(
+        "pub fn x() -> Int; fn x() -> Int {1}",
+        "incompatible_signature",
+    );
+    reject("primitive fn x() -> Int;", "unknown_primitive");
+}
+
+#[test]
+fn require_results_and_method_bodies_and_keep_contextual_names() {
+    for src in [
+        "fn x() {}",
+        "fn f() { let n = 1; }",
+        "type T {method read() -> Int;}",
+        "fn x(){handle {1} with {}}",
+        "static _ = 1;",
+        "static field = 1;",
+        "static when = 2;",
+        "static cases = 1;",
+        "static axiom = 1;",
+    ] {
+        assert!(parse(src).is_err(), "{src}");
+    }
+    let p = check(
+        "# comment with a quote \" and braces {}\nfn resume(_: Int) -> Int { 8 }\nfn main() -> Int {resume(1)}",
+    );
+    assert_eq!(p.run().unwrap(), "8");
 }

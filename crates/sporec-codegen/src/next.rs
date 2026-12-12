@@ -60,6 +60,7 @@ pub fn run(modules: &[Module], entry: &str) -> Result<String> {
     let functions = modules
         .iter()
         .flat_map(|m| &m.functions)
+        .filter(|f| !f.is_declaration())
         .map(|f| (f.name.as_str(), f))
         .collect();
     let mut machine = Machine {

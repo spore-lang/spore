@@ -56,6 +56,7 @@ impl From<UnusedEffect> for Problem {
 #[derive(Default)]
 struct Program<'a> {
     functions: BTreeMap<String, (usize, &'a Function)>,
+    declarations: BTreeMap<String, &'a Function>,
     interfaces: BTreeMap<String, &'a Interface>,
     aliases: BTreeMap<String, &'a Ty>,
     types: BTreeMap<String, usize>,
@@ -94,6 +95,22 @@ pub fn check(modules: &[Module]) -> Result<Report> {
             program.interfaces.insert(interface.name.clone(), interface);
         }
         for f in &module.functions {
+            if matches!(f.source, Source::Primitive) {
+                return Err(error(
+                    f.span,
+                    "unknown_primitive",
+                    "standalone programs cannot register primitives",
+                )
+                .at(file));
+            }
+            if f.is_declaration() {
+                if program.declarations.insert(f.name.clone(), f).is_some() {
+                    return Err(
+                        error(f.span, "duplicate_name", "duplicate function signature").at(file),
+                    );
+                }
+                continue;
+            }
             declare(&f.name, f.span)?;
             program.functions.insert(f.name.clone(), (file, f));
         }
@@ -149,6 +166,30 @@ impl Program<'_> {
             }
         }
         for f in &module.functions {
+            if f.is_declaration() {
+                let Some(def) = module
+                    .functions
+                    .iter()
+                    .find(|other| other.name == f.name && other.body.is_some() && !other.is_static)
+                else {
+                    return Err(error(
+                        f.span,
+                        "missing_definition",
+                        format!("missing definition of '{}'", f.name),
+                    ));
+                };
+                if def.params != f.params
+                    || def.variables != f.variables
+                    || def.public != f.public
+                    || (def.result.is_some() && (def.result != f.result || def.row() != f.row()))
+                {
+                    return Err(error(
+                        def.span,
+                        "incompatible_signature",
+                        format!("definition of '{}' disagrees with its signature", f.name),
+                    ));
+                }
+            }
             if f.variables
                 .iter()
                 .any(|n| self.interfaces.contains_key(n) || n == "Diverge")
@@ -166,7 +207,7 @@ impl Program<'_> {
                 .collect::<Result<_>>()?;
             if let Some(result) = &f.result {
                 let result = self.resolve(result, &f.variables, f.span)?;
-                let row = f.labels.iter().map(|s| s.node.clone()).collect::<Row>();
+                let row = f.row();
                 for label in &f.labels {
                     self.validate_label(&label.node, &f.variables, label.span)?;
                 }
@@ -197,6 +238,7 @@ impl Program<'_> {
             // A concrete branch or operator can constrain a recursive result
             // before the first call. The full body still checks every branch.
             if f.result.is_none()
+                && !self.declarations.contains_key(n)
                 && !f.is_static
                 && let Some(out) = infer::result_constraint(body)
             {
@@ -221,7 +263,7 @@ impl Program<'_> {
                 let before = row.len();
                 row.extend(analysis.row);
                 changed |= row.len() != before;
-                if f.result.is_none() {
+                if f.result.is_none() && !self.declarations.contains_key(n) {
                     let params = f
                         .params
                         .iter()
@@ -242,11 +284,12 @@ impl Program<'_> {
         }
         for n in group {
             let (file, f) = self.functions[n];
-            if f.result.is_none() && !f.is_static {
+            let contract = self.declarations.get(n).copied().unwrap_or(f);
+            if contract.result.is_none() && !f.is_static {
                 continue;
             }
             let row = &needed[n];
-            let declared = f.labels.iter().map(|s| s.node.clone()).collect::<Row>();
+            let declared = contract.row();
             if !row.is_subset(&declared) {
                 let missing = row
                     .difference(&declared)
