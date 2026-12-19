@@ -32,8 +32,8 @@ Change `1.0.0-rc.1` to `1.0.0-rc.01`: the batch exits 1 but still reports
 the other two results. Copy the four executables to a different directory
 on a compatible machine, set `bin` to that directory and substitute local
 input paths. The executables need neither the checkout, the Git cache nor a
-`spore` installation. They embed checked core and the interpreter; there is
-no native code generation.
+`spore` installation. These default builds embed checked core and the
+interpreter. The same checks also work with native binaries.
 
 The three command-line applications pin the same [basic-cli commit](https://github.com/spore-lang/basic-cli/tree/b3339f6b8f1ae3e34bbdc586b3cb4b0be4b091f1).
 Only the first fetch needs the network. Application logic is in Spore.
@@ -45,6 +45,35 @@ are off by default. Supply the same flags to `spore run` for development:
 spore run --allow-argv-read examples/utf8check -- README.md
 spore run --allow-argv-exec '1,:::' examples/sprout -- 5 /bin/echo hello
 ```
+
+## Build machine code
+
+Use the same Rust 1.95 toolchain for both checkouts and application builds.
+Build a trusted [compiler revision](https://github.com/spore-lang/spore/commit/49d8e80964000f3316a2bd337269bed0b091b3f4)
+separately. In that checkout run
+`cargo build --release --locked -p sporec-driver -p spore-rt` and
+`export SDK="$PWD/target/release"`. Keep `sporec`, `libspore_rt.rlib` and
+`deps/` together. Return to the application checkout after `spore fetch`:
+
+```sh
+cargo build --release --locked -p spore -p spore-batch
+export PATH="$PWD/target/release:$PATH"
+bin="$PWD/target/native"
+spore build --native "$SDK" examples/exprc.sp -o "$bin/exprc"
+spore build --native "$SDK" examples/semver -o "$bin/semver"
+spore build --native "$SDK" --allow-argv-read examples/utf8check -o "$bin/utf8check"
+spore build --native "$SDK" --allow-argv-exec '1,:::' examples/sprout -o "$bin/sprout"
+"$bin/sprout" 10 "$bin/semver" validate 1.0.0 ::: "$bin/utf8check" README.md ::: "$bin/exprc"
+SPORE_TEST_NATIVE_SDK="$SDK" cargo test --release --locked -p spore --test applications --test semver
+```
+
+Use fresh output paths. `spore` checks the package origin and ABI, then
+passes the same resolved sources and import maps to `sporec` for checking
+and native compilation. The grants are supplied separately. The build links
+the Unix provider from `libspore_batch.rlib` beside `spore`; a CLI-only wheel
+is not an SDK. The resulting executable needs neither compiler nor interpreter.
+Both modes use the same per-invocation policy. Unsupported code, a missing
+SDK or an incompatible provider fails the build instead of changing modes.
 
 ## SemVer
 

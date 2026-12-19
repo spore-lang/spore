@@ -59,13 +59,33 @@ impl Checked {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
+        Self::check(manifest::resolve(root, false).map_err(CheckFailure::Message)?)
+    }
+
+    /// The external compiler rechecks source, never a deserialized trusted IR.
+    /// Both sides see the same immutable package graph, even for local files.
+    pub fn native_inputs(root: &Path) -> Result<(Self, serde_json::Value), CheckFailure> {
+        let snapshot = manifest::resolve(root, false).map_err(CheckFailure::Message)?;
+        let assembly = &snapshot.assembly;
+        let inputs = serde_json::json!({
+            "names": snapshot.names,
+            "sources": snapshot.sources.iter().map(|s| s.contents()).collect::<Vec<_>>(),
+            "imports": assembly.imports.iter().map(|map| map.as_ref()).collect::<Vec<_>>(),
+            "entry": assembly.entry,
+            "adapter": assembly.adapter,
+            "host": assembly.host,
+        });
+        Ok((Self::check(snapshot)?, inputs))
+    }
+
+    fn check(snapshot: Snapshot) -> Result<Self, CheckFailure> {
         let Snapshot {
             name,
             origin,
             names,
             sources,
             assembly,
-        } = manifest::resolve(root, false).map_err(CheckFailure::Message)?;
+        } = snapshot;
         let mut modules = vec![];
         let mut diagnostics = vec![];
         for source in &sources {

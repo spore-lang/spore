@@ -116,9 +116,11 @@ spore build examples/platform -o target/echo
 target/echo hello
 ```
 
-`spore build` checks the entry point and host interface without running the program. It bundles the checked program, interpreter and built-in providers in one executable, not native code for the application. Without `-o`, it writes `target/<name>`. Rebuilding can replace a previous bundle, not an unrelated file.
+`spore build` checks the entry point and host interface without running the program. By default, it bundles the checked program, interpreter and built-in providers in one executable. The interpreter still runs the application. Without `-o`, it writes `target/<name>`. Rebuilding can replace a previous bundle, not an unrelated file.
 
 Standalone bundles have no host capabilities. Project bundles apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. The checksum detects corruption, not tampering. On macOS, `/usr/bin/codesign` signs and verifies a single-architecture 64-bit executable ad hoc; release signing and notarization remain separate.
+
+For machine code, `spore build --native SDK` supports standalone scripts and Unix basic-cli projects. Choose a [trusted SDK and matching Rust toolchain](examples/applications.md#build-machine-code) yourself, not a path supplied by an application. Use a fresh output path. If native compilation fails, Spore does not fall back to a bundle.
 
 ## Verification and open questions
 

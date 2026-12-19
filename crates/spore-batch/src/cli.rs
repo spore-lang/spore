@@ -1,7 +1,8 @@
 //! Unix provider for the basic-cli package. Only invocation policy, never
 //! platform metadata or a Spore request, can authorize an OS operation.
 use super::{Grant, Host, Limits, bindings, worker::Job};
-use sporec_driver::platform::{Abi, Bindings, DataValue as Value, Resources, Signature};
+use sporec_driver::platform::{Abi, Resources, Signature};
+pub use sporec_driver::platform::{Bindings, DataValue as Value, Handle};
 use std::{
     cell::RefCell,
     fs::File,
@@ -265,6 +266,24 @@ mod tests {
         assert!((host.policy)(&req).is_some());
         assert!((host.policy)(&req).is_some());
         assert!((host.policy)(&req).is_none());
+    }
+
+    #[test]
+    fn compiled_calls_check_inputs_and_do_not_revive_closed_handles() {
+        let mut host = instance(vec![], true, false, None);
+        let bindings = operations().unwrap();
+        let mut call = |name: &str, input| bindings.call(&mut host, name, vec![input], Host::wait);
+        assert!(call("open", Value::Unit).is_err());
+        let handle = call("open", Value::Str("-".into())).unwrap();
+        assert_eq!(
+            call("close", handle.clone()).unwrap(),
+            Value::HandleOk(Box::new(Value::Unit))
+        );
+        let _new = call("open", Value::Str("-".into())).unwrap();
+        assert_eq!(
+            call("read", handle).unwrap(),
+            Value::StaleHandle(Abi::Bytes)
+        );
     }
 
     #[test]

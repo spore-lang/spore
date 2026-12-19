@@ -116,9 +116,11 @@ spore build examples/platform -o target/echo
 target/echo hello
 ```
 
-`spore build` 检查入口和宿主接口，不执行程序。它把已检查的程序、解释器和内置宿主打包成一个可执行文件，不会把应用编译成机器码。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换之前的打包产物，不会覆盖无关文件。
+`spore build` 检查入口和宿主接口，不执行程序。默认把已检查的程序、解释器和内置宿主打包成一个可执行文件。应用仍由解释器执行。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换之前的打包产物，不会覆盖无关文件。
 
 独立脚本打包后不具备宿主能力。项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。校验和只能检测意外损坏，不能防篡改。macOS 上用 `/usr/bin/codesign` 对单架构 64 位可执行文件做临时签名和验证，发行签名与公证仍需另行处理。
+
+要生成机器码，可对独立脚本和 Unix basic-cli 项目使用 `spore build --native SDK`。请自行选择[可信的 SDK 和匹配的 Rust 工具链](examples/applications.md#build-machine-code)，不要采用应用提供的 SDK 路径。输出文件必须尚不存在。原生编译失败时，Spore 不会退回解释器打包模式。
 
 ## 验证边界与开放问题
 
