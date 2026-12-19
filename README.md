@@ -93,6 +93,8 @@ spore doc -f html -o stdlib.html
 
 The [standard library reference](stdlib/README.md) works offline. Use `-l zh-Hans` for Simplified Chinese. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
 
+`spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
+
 ## Verification and open questions
 
 Spore checks proofs in your program. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) establish properties of formal models. There is no end-to-end proof of the Rust compiler or runtime.

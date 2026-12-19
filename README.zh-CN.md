@@ -93,6 +93,8 @@ spore doc -l zh-Hans -f html -o stdlib.html
 
 [标准库手册](stdlib/README.md)可以离线查阅。`-l zh-Hans` 选择简体中文。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 早于当前语言版本。
 
+`spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
+
 ## 验证边界与开放问题
 
 Spore 编译器检查程序里的证明。[符合性套件](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance)把[编译器的实际结果](tools/conformance/README.md)与规范预期逐项对照。[Agda 证明](https://github.com/spore-lang/spore-spec/tree/main/proofs)讨论的是形式模型的性质。目前还没有覆盖 Rust 编译器和运行时的端到端正确性证明。

@@ -32,9 +32,9 @@ struct Snapshot {
 pub struct Checked {
     name: String,
     origin: Origin,
-    sources: Vec<SourceFile>,
+    pub sources: Vec<SourceFile>,
     checked: CheckedImage,
-    warnings: Vec<Diagnostic>,
+    pub warnings: Vec<Diagnostic>,
 }
 
 pub struct Program<S> {
@@ -90,6 +90,10 @@ impl Checked {
             checked,
             warnings,
         })
+    }
+
+    pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
+        crate::check::tests(self.checked.image(), &format!("{}::", self.name))
     }
 
     pub fn origin(&self) -> &Origin {

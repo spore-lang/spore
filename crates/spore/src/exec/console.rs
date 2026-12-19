@@ -12,18 +12,6 @@ use std::{
     task::Poll,
 };
 
-pub(crate) fn project(file: &str) -> Option<&Path> {
-    let path = Path::new(file);
-    if path.file_name()? != "spore.toml" {
-        return None;
-    }
-    Some(
-        path.parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new(".")),
-    )
-}
-
 struct Console {
     args: Vec<String>,
 }
@@ -60,17 +48,6 @@ fn load(root: &Path) -> Result<Program<Console>, CheckFailure> {
     provider.target = "spore-console-v1".into();
     provider.module = "native".into();
     checked.link(&provider, bindings().map_err(CheckFailure::Message)?)
-}
-
-pub(crate) fn check(root: &Path, verbose: bool, json: bool, deny: bool) -> ExitCode {
-    let program = match load(root) {
-        Ok(checked) => checked,
-        Err(e) => return cli::report_failure(e, json),
-    };
-    if verbose && !json {
-        println!("{} linked to spore-console-v1", program.name);
-    }
-    cli::report_check(&program.sources, &program.warnings, json, deny)
 }
 
 pub(crate) fn run(root: &Path, arguments: Vec<OsString>) -> ExitCode {

@@ -150,9 +150,28 @@ impl CheckedFiles {
         sporec_codegen::run_with(&self.image, &entry, host)
     }
 
+    pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
+        let module = self.entry_module.as_deref().unwrap_or("#root");
+        tests(&self.image, &format!("{module}."))
+    }
+
     pub fn run_binding(&self, entry: &str) -> Result<String, String> {
         sporec_codegen::run(&self.image, entry)
     }
+}
+
+pub(crate) fn tests(image: &Image, prefix: &str) -> Vec<(String, Result<bool, String>)> {
+    image
+        .functions
+        .iter()
+        .filter_map(|entry| {
+            let name = entry.strip_prefix(prefix)?;
+            let function = name.rsplit('.').next()?;
+            function
+                .starts_with("test_")
+                .then(|| (name.to_string(), sporec_codegen::run_test(image, entry)))
+        })
+        .collect()
 }
 
 fn sibling(path: &Path) -> Result<Option<SourceFile>, CheckFailure> {

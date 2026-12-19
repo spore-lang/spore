@@ -8,7 +8,7 @@ pub(crate) fn exec_run(
     allow_file_read: bool,
     args: Vec<OsString>,
 ) -> ExitCode {
-    if let Some(project) = console::project(file) {
+    if let Some(project) = crate::target::project(file) {
         if allow_file_read || json {
             return fail_message(
                 "console platform projects do not accept --json or --allow-file-read",
