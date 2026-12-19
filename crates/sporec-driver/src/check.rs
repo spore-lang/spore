@@ -10,15 +10,6 @@ use std::{
 };
 
 #[derive(Debug, Clone)]
-pub enum CheckReport {
-    Success {
-        sources: Vec<SourceFile>,
-        warnings: Vec<Diagnostic>,
-    },
-    Failure(CheckFailure),
-}
-
-#[derive(Debug, Clone)]
 pub enum CheckFailure {
     Message(String),
     Diagnostics {

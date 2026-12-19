@@ -1,8 +1,7 @@
 //! `sporec` — stateless Spore compiler CLI (`check` / `run`).
 
 use bpaf::*;
-use sporec_diagnostics::JsonReport;
-use sporec_driver::{CheckFailure, CheckedFiles, Host};
+use sporec_driver::cli;
 use std::process::ExitCode;
 
 #[derive(Debug, Clone)]
@@ -61,22 +60,6 @@ fn parser() -> OptionParser<Cmd> {
         .version(env!("CARGO_PKG_VERSION"))
 }
 
-fn fail(err: CheckFailure, json: bool) -> ExitCode {
-    match err {
-        CheckFailure::Diagnostics {
-            sources,
-            diagnostics,
-        } => sporec_diagnostics::exit_with_diagnostics_error_with_sources(
-            &sources,
-            &diagnostics,
-            json,
-        ),
-        CheckFailure::Message(message) => {
-            sporec_diagnostics::exit_with_message_error(&message, json)
-        }
-    }
-}
-
 fn main() -> ExitCode {
     match parser().run() {
         Cmd::Check {
@@ -85,55 +68,12 @@ fn main() -> ExitCode {
             json,
         } => {
             let refs: Vec<&str> = files.iter().map(String::as_str).collect();
-            match CheckedFiles::check(&refs) {
-                Ok(checked) => {
-                    if json {
-                        sporec_diagnostics::print_json(
-                            &JsonReport::new()
-                                .with_status(sporec_diagnostics::ReportStatus::Ok)
-                                .with_errors(&[]),
-                        );
-                    } else {
-                        sporec_diagnostics::render_diagnostics_human_with_sources(
-                            &checked.sources,
-                            &checked.warnings,
-                        );
-                        if verbose {
-                            for (name, ty) in &checked.signatures {
-                                println!("{name}: {ty}");
-                            }
-                        }
-                        println!("no errors ({} files)", checked.sources.len());
-                    }
-                    ExitCode::SUCCESS
-                }
-                Err(err) => fail(err, json),
-            }
+            cli::check(&refs, verbose, json, false)
         }
         Cmd::Run {
             file,
             allow_file_read,
             json,
-        } => match CheckedFiles::check(&[file.as_str()]) {
-            Ok(checked) => {
-                let host = if allow_file_read {
-                    Host::FileRead
-                } else {
-                    Host::Pure
-                };
-                match checked.run_with(host) {
-                    Ok(value) => {
-                        if json {
-                            println!("{}", serde_json::json!({ "status": "ok", "value": value }));
-                        } else {
-                            println!("{value}");
-                        }
-                        ExitCode::SUCCESS
-                    }
-                    Err(message) => sporec_diagnostics::exit_with_message_error(&message, json),
-                }
-            }
-            Err(err) => fail(err, json),
-        },
+        } => cli::run(&file, allow_file_read, json),
     }
 }

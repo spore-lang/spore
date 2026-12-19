@@ -1,10 +1,7 @@
 //! The console target is one provider of the public platform API.
-use crate::{
-    report::{report_batch_check, report_batch_failure, report_warnings},
-    util::fail_message,
-};
+use crate::util::fail_message;
 use sporec_driver::{
-    CheckFailure, CheckReport,
+    CheckFailure, cli,
     platform::{Abi, Bindings, Checked, DataValue, Program, Signature},
 };
 use std::{
@@ -68,29 +65,20 @@ fn load(root: &Path) -> Result<Program<Console>, CheckFailure> {
 pub(crate) fn check(root: &Path, verbose: bool, json: bool, deny: bool) -> ExitCode {
     let program = match load(root) {
         Ok(checked) => checked,
-        Err(e) => return report_batch_failure(e, json),
+        Err(e) => return cli::report_failure(e, json),
     };
     if verbose && !json {
         println!("{} linked to spore-console-v1", program.name);
     }
-    let count = program.sources.len();
-    report_batch_check(
-        CheckReport::Success {
-            sources: program.sources,
-            warnings: program.warnings,
-        },
-        json,
-        deny,
-        &format!("no errors ({count} files)"),
-    )
+    cli::report_check(&program.sources, &program.warnings, json, deny)
 }
 
 pub(crate) fn run(root: &Path, arguments: Vec<OsString>) -> ExitCode {
     let program = match load(root) {
         Ok(checked) => checked,
-        Err(e) => return report_batch_failure(e, false),
+        Err(e) => return cli::report_failure(e, false),
     };
-    report_warnings(&program.sources, &program.warnings, false, false);
+    cli::report_warnings(&program.sources, &program.warnings, false);
     let mut args = vec![program.name.clone()];
     for arg in arguments {
         let Ok(text) = arg.into_string() else {

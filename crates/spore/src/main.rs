@@ -2,7 +2,6 @@
 
 mod cli;
 mod exec;
-mod report;
 mod target;
 mod util;
 
