@@ -840,9 +840,11 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
+ "num-bigint",
  "object 0.37.3",
  "sporec-parser",
  "sporec-stdlib",
+ "sporec-typeck",
 ]
 
 [[package]]

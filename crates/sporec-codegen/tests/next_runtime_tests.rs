@@ -1,0 +1,88 @@
+use sporec_codegen::next as codegen;
+use sporec_parser::next as parser;
+use sporec_typeck::next as typeck;
+
+fn run_entry(source: &str, name: &str) -> String {
+    let module = parser::parse(source).expect("source should parse");
+    let checked = typeck::check(&[module]).expect("source should type-check");
+    codegen::run(&checked.image, name).expect("entry should evaluate cleanly")
+}
+
+#[test]
+fn evaluates_pure_arithmetic_and_builtin_stdlib() {
+    let src = r#"
+        pub static answer: Int = (19 + 23) - 1;
+        pub fn main() -> Int { answer }
+    "#;
+    assert_eq!(run_entry(src, "#root.main"), "41");
+}
+
+#[test]
+fn inferred_branches_return_the_projected_value() {
+    let src = "type Box { pub field raw: Int; as super = raw; }
+        fn main() -> Int {
+            let b = Box { raw: 41 };
+            let x = if true { b } else { 0 };
+            let y = match false { Bool.True {} => 0, _ => b };
+            x + y
+        }";
+    assert_eq!(run_entry(src, "#root.main"), "82");
+}
+
+#[test]
+fn evaluates_ref_mutation_and_short_circuit_tuple_matching() {
+    let src = r#"
+        fn seen(log: Ref[Int], n: Int) ~> Bool {
+            Ref.set(log, Ref.get(log) * 10 + n);
+            n > 1
+        }
+        pub fn main() ~> (: Int, : Int, : Int) {
+            let direct = Ref.new(0);
+            if (seen(direct, 1), seen(direct, 2)) { () } else { () };
+            let strict = Ref.new(0);
+            let pair = (seen(strict, 1), seen(strict, 2));
+            if pair { () } else { () };
+            let shared = Ref.new(0);
+            match (seen(shared, 1), seen(shared, 2)) {
+                (Bool.True {}, _) => (),
+                (Bool.False {}, Bool.True {}) => (),
+                _ => (),
+            };
+            (Ref.get(direct), Ref.get(strict), Ref.get(shared))
+        }
+    "#;
+    assert_eq!(run_entry(src, "#root.main"), "(1, 12, 12)");
+}
+
+#[test]
+fn evaluates_pure_structured_task_and_driver() {
+    let src = r#"
+        import task;
+        type Ask { pub field number: Int; }
+        fn Reply(request: Ask) -> Type { Int }
+
+        pub fn main() ~> Int {
+            let t = task {
+                let empty = await task.Task.all[Ask, Reply, Int]([]);
+                let xs = await task.Task.all[Ask, Reply, Int]([
+                    task.Task.done[Ask, Reply, Int](1),
+                    task.Task.request[Ask, Reply](Ask { number: 2 }),
+                    task.Task.done[Ask, Reply, Int](3),
+                ]);
+                List.inductor[Int](_ => Int, 0, (n, _, k) => n + 10 * k, xs)
+            };
+            let driver = task.Driver[Ask, Reply] {
+                submit: req => task.Ticket[Ask, Reply] { id: 0, request: req },
+                submit_cleanup: req => task.Ticket[Ask, Reply] { id: 0, request: req },
+                poll: () => task.Poll[Ask, Reply].Pending {},
+                wait_any: () => task.Completed[Ask, Reply] {
+                    ticket: task.Ticket[Ask, Reply] { id: 0, request: Ask { number: 2 } },
+                    reply: 2,
+                },
+                cancel: ticket => task.CancelOutcome[Ask, Reply, ticket.request].Cancelled {},
+            };
+            task.run[Ask, Reply, Int](driver, t)
+        }
+    "#;
+    assert_eq!(run_entry(src, "#root.main"), "321");
+}
