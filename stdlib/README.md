@@ -38,7 +38,7 @@ spore doc os.Path -f json
 - `@doc.example("builtin-mltt-computation#from_id")` 选取[反身归纳](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/dynamic/ok/builtin-mltt-computation.sp)中的 `from_id`。名称必须同时出现在程序的顶层和对应的预期绑定里。
 - `@doc.example("id-fixed-endpoint-motive")` 展示[固定终点的反例](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/static/reject/id-fixed-endpoint-motive.sp)。该案例预期在静态检查时遭拒，读者能看到哪些参数需要一起变化。
 
-可以引用 `static/accept`、`static/reject`、`dynamic/ok`。有预期绑定时使用 `案例 ID#绑定名`，其余使用案例 ID。示例中展示的类型、值和拒绝条件来自规范。只有匹配当前源码、文法、检查层和绑定的[实现观察](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/protocol.md)通过判定后，才能标明对应实现和版本。
+可以引用 `static/accept`、`static/reject`、`dynamic/ok`。有预期绑定时使用 `案例 ID#绑定名`，其余使用案例 ID。示例中展示的类型、值和拒绝条件来自规范。只有匹配当前源码、文法、检查层和绑定的[实现观察](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/README.md)通过判定后，才能标明对应实现和版本。
 
 [examples.json](examples.json) 是离线用的案例子集，不包含实现观察。`spore doc` 用本仓解析器核对程序和顶层绑定，不把预期当作运行结果。要读取当前案例与实现证据，请显式传入**可信**的 `spore-spec` 仓库路径。该选项会用 `python3`（3.12 或更新版本）执行该仓库的案例加载器和判定器。过期观察不计入核对结果，引用案例的冲突证据会中止构建。
 
