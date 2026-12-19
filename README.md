@@ -66,6 +66,45 @@ cargo run --locked -p spore -- check examples/directory.sp
 cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
 ```
 
+## Native compilation (experimental)
+
+The compiler binary `sporec` is separate from the `spore` tool above. Build it
+from this checkout on macOS or Linux with Rust 1.95 and a system `cc`:
+
+```bash
+cargo build --release --locked -p sporec-driver --bin sporec
+target/release/sporec run examples/calendar.sp
+target/release/sporec build examples/calendar.sp -o target/calendar
+./target/calendar
+```
+
+Both executions print `146097`. `run` evaluates the checked program.
+`build` lowers the same checked core to [scalar instructions](crates/sporec-codegen/src/aot/ir.rs),
+emits machine code with Cranelift and calls `cc` to link a small, fixed
+[entry point](crates/sporec-driver/src/entry.c) that prints the result.
+The executable needs neither the Spore interpreter nor the sources. Choose a
+new output path for each build; an existing file is never replaced.
+
+The native subset covers pure, first-order `Int`, `Bool` and `Unit` computations,
+including sibling imports, direct calls, local bindings, scalar matches and
+checked integer arithmetic. Executables require a zero-argument `main` or
+static entry (with the usual `answer` fallback). Closures, general data
+structures, runtime effects and Platform projects are not supported. No
+unsupported program silently falls back to the interpreter.
+
+Spore `Int` remains unbounded. After erasure, this backend rejects integer
+constants outside the signed 64-bit range. An out-of-range intermediate result
+fails at runtime, even if the final value would fit. Division keeps Spore's
+nonnegative remainder rule. Use `run` for arbitrary-precision computations.
+
+`sporec build --object input.sp -o output.o` skips `cc` and also permits
+explicit `Int` parameters. For `fn main(x: Int, y: Int) -> Int`, the host C
+ABI is `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`. Pass a writable
+result slot. Status `0` means success (`Bool` uses 0/1 and `Unit` uses 0);
+status `1` means arithmetic failure and the slot must be ignored. See the
+[external caller test](crates/sporec-driver/tests/native.rs). This ABI is
+experimental and targets the build machine, not a portable object format.
+
 ## Workspace Architecture
 
 | Crate | Role |
@@ -73,7 +112,7 @@ cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
 | [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds core standard library [`stdlib/`](stdlib/README.md) (`builtin`, `os`, `task`) |
 | [`crates/sporec-parser`](crates/sporec-parser) | Lexer, recursive-descent parser, operator precedence, AST |
 | [`crates/sporec-typeck`](crates/sporec-typeck) | Elaborator, normalizer, universe/purity/termination/erasure/platform checker |
-| [`crates/sporec-codegen`](crates/sporec-codegen) | Core evaluator, resumable `Task` VM, `Ref` store, `Platform` runtime |
+| [`crates/sporec-codegen`](crates/sporec-codegen) | Core evaluator, scalar native backend, resumable `Task` VM, `Ref` store, `Platform` runtime |
 | [`crates/sporec-diagnostics`](crates/sporec-diagnostics) | Shared Diagnostic IR, Ariadne terminal renderer, JSON/LSP projections |
 | [`crates/sporec-driver`](crates/sporec-driver) | Multi-file loader, package/platform driver, `sporec` binary, Rust embedding API |
 | [`crates/spore`](crates/spore) | User-facing CLI (`check`, `run`, `new`, `watch`, `format`) |

@@ -17,7 +17,7 @@ notify = { workspace = true }
 notify-debouncer-mini = { workspace = true }
 owo-colors = { workspace = true }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
-sporec-driver = { path = "../sporec-driver" }
+sporec-driver = { path = "../sporec-driver", default-features = false }
 sporec-parser = { path = "../sporec-parser" }
 
 [dev-dependencies]

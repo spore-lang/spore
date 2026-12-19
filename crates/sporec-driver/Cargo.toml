@@ -19,7 +19,12 @@ sporec-codegen = { path = "../sporec-codegen" }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-typeck = { path = "../sporec-typeck" }
+tempfile = { version = "3", optional = true }
 toml = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+default = ["native"]
+native = ["dep:tempfile", "sporec-codegen/native"]

@@ -31,6 +31,12 @@ For standalone scripts that take `os.FileRead`, opt in explicitly:
 spore run --allow-file-read path/to/file.sp
 ```
 
+If the separate `sporec` compiler is installed, `sporec build file.sp -o app`
+links a pure scalar entry with `cc`. Use a new output path. This experimental
+backend checks signed 64-bit arithmetic and does not support general records,
+closures, tasks or Platform projects. Use `spore run` as the reference for
+mathematical integers; a native build never falls back to it.
+
 ## Minimal Complete Examples
 
 ### Standalone script (`src/main.sp`)
