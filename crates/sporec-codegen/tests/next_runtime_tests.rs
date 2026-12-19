@@ -18,6 +18,18 @@ fn evaluates_pure_arithmetic_and_builtin_stdlib() {
 }
 
 #[test]
+fn inferred_branches_return_the_projected_value() {
+    let src = "type Box { pub field raw: Int; as super = raw; }
+        fn main() -> Int {
+            let b = Box { raw: 41 };
+            let x = if true { b } else { 0 };
+            let y = match false { Bool.True {} => 0, _ => b };
+            x + y
+        }";
+    assert_eq!(run_entry(src, "#root.main"), "82");
+}
+
+#[test]
 fn evaluates_ref_mutation_and_short_circuit_tuple_matching() {
     let src = r#"
         fn seen(log: Ref[Int], n: Int) ~> Bool {
@@ -51,21 +63,26 @@ fn evaluates_pure_structured_task_and_driver() {
 
         pub fn main() ~> Int {
             let t = task {
-                let a = await task.Task.request[Ask, Reply](Ask { number: 20 });
-                a + 21
+                let empty = await task.Task.all[Ask, Reply, Int]([]);
+                let xs = await task.Task.all[Ask, Reply, Int]([
+                    task.Task.done[Ask, Reply, Int](1),
+                    task.Task.request[Ask, Reply](Ask { number: 2 }),
+                    task.Task.done[Ask, Reply, Int](3),
+                ]);
+                List.inductor[Int](_ => Int, 0, (n, _, k) => n + 10 * k, xs)
             };
             let driver = task.Driver[Ask, Reply] {
                 submit: req => task.Ticket[Ask, Reply] { id: 0, request: req },
                 submit_cleanup: req => task.Ticket[Ask, Reply] { id: 0, request: req },
                 poll: () => task.Poll[Ask, Reply].Pending {},
                 wait_any: () => task.Completed[Ask, Reply] {
-                    ticket: task.Ticket[Ask, Reply] { id: 0, request: Ask { number: 20 } },
-                    reply: 20,
+                    ticket: task.Ticket[Ask, Reply] { id: 0, request: Ask { number: 2 } },
+                    reply: 2,
                 },
                 cancel: ticket => task.CancelOutcome[Ask, Reply, ticket.request].Cancelled {},
             };
             task.run[Ask, Reply, Int](driver, t)
         }
     "#;
-    assert_eq!(run_entry(src, "#root.main"), "41");
+    assert_eq!(run_entry(src, "#root.main"), "321");
 }
