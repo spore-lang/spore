@@ -3,6 +3,7 @@ resolver = "2"
 members = [
   "crates/spore",
   "crates/spore-lsp",
+  "crates/spore-rt",
   "crates/sporec-codegen",
   "crates/sporec-diagnostics",
   "crates/sporec-driver",

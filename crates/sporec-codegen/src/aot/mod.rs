@@ -2,6 +2,8 @@
 //! the same checked image as the evaluator but never runs the entry point.
 mod emit;
 mod ir;
+mod managed;
+pub use managed::standalone;
 
 use super::Result;
 use sporec_typeck::core::Image;

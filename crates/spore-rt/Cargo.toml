@@ -1,0 +1,12 @@
+[package]
+name = "spore-rt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Runtime values and calls for ahead-of-time compiled Spore programs"
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+stacker.workspace = true
