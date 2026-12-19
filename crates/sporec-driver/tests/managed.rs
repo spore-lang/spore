@@ -99,6 +99,61 @@ fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
 }
 
 #[test]
+fn erased_constructors_use_the_result_type_without_replaying_initializers() {
+    let dir = tempfile::tempdir().unwrap();
+    sdk(dir.path());
+    let output = compare(
+        dir.path(),
+        r#"
+        type Box[A: Type] { pub field items: List[A]; }
+        fn boxed[erased A: Type](x: A) -> Box[A] { Box[A] { items: [x] } }
+        type@<u> M;
+        fn@<u> marker() -> M@<u> { M@<u> {} }
+        type Pack { cases { case Make[A: Type@<0>] { pub field item: List[A]; } } }
+        fn nil[erased A: Type]() -> List[A] { [] }
+        fn@<u> make() -> Pack { Pack.Make[M@<u>] { item: nil() } }
+        fn main() ~> (: Box[Int], : Box[Bool], : Type@<4>, : Type@<2>, : M@<2>, : Int, : Pack, : Type@<0>) {
+            let r = Ref.new(0);
+            let@<u> b = { Ref.set(r, Ref.get(r) + 1); Type@<u> };
+            let@<v> later = () => M@<v+1>;
+            (boxed(8), boxed(true), b@<3>, b@<1>, marker@<2>(), Ref.get(r), make@<2>(), later@<5>())
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        concat!(
+            "(Box[Int] { items: List[Int].Item { value: 8, rest: List[Int].Empty {} } }, ",
+            "Box[Bool] { items: List[Bool].Item { value: true, rest: List[Bool].Empty {} } }, ",
+            "Type@<3>, Type@<1>, M@<2> {}, 1, Pack.Make[M@<2>] { item: List[M@<2>].Empty {} }, M@<6>)\n"
+        )
+    );
+}
+
+#[test]
+fn opened_indices_remain_computable_but_are_not_extra_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    sdk(dir.path());
+    let output = compare(
+        dir.path(),
+        r#"
+        type Token[n: Int];
+        type Some { cases { case Pack[n: Int] { pub field token: Token[n]; } } }
+        fn index[n: Int](t: Token[n]) -> Int { n }
+        fn read(v: Some) -> Int { match v { Some.Pack { token: let t } => index(t) } }
+        static item = Some.Pack[7] { token: Token[7] {} };
+        type Nest[A: Type] { cases { case End; case More { pub field inner: Nest[List[A]]; } } }
+        fn wrap[erased A: Type](x: Nest[List[A]]) -> Nest[A] { Nest[A].More { inner: x } }
+        static main = (read(item), item, wrap[Int](wrap[List[Int]](Nest[List[List[Int]]].End {})));
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(7, Some.Pack[7] { token: Token[7] {} }, Nest[Int].More { inner: Nest[List[Int]].More { inner: Nest[List[List[Int]]].End {} } })\n"
+    );
+}
+
+#[test]
 fn recursive_views_erase_only_the_forgotten_field() {
     let dir = tempfile::tempdir().unwrap();
     sdk(dir.path());

@@ -11,7 +11,12 @@ use sporec_typeck::{
     core::{Alternatives, Form::*, Image, Pat, T},
     platform::{Abi, CONNECTION, CheckedImage, Signature},
 };
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
+
+mod labels;
 
 type Scope = BTreeMap<String, usize>;
 
@@ -26,6 +31,7 @@ struct Lower<'a> {
     layout: Layout,
     imports: BTreeMap<String, String>,
     globals: Scope,
+    records: BTreeSet<T>,
     pending: Vec<String>,
     next: usize,
     source: String,
@@ -41,22 +47,26 @@ pub fn standalone(image: &Image, entry: &str) -> Result<String> {
     if !def.levels.is_empty() {
         return Err("entry needs level arguments".into());
     }
-    if invoke && !matches!(&*def.ty, Pi(ps, _, _) if ps.is_empty()) {
-        return Err("expected a standalone entry without arguments".into());
-    }
+    let result = match &*def.ty {
+        Pi(ps, _, ty) if invoke && ps.is_empty() => ty,
+        _ if invoke => return Err("expected a standalone entry without arguments".into()),
+        _ => &def.ty,
+    };
     let mut lower = Lower::new(image, entry)?;
-    let root = lower.global(entry)?;
+    let root = lower.global(entry, "")?;
     let entry = if invoke {
         format!("{{let f = {root}; vm.call(f, vec![])}}")
     } else {
         format!("Ok({root})")
     };
+    lower.definitions()?;
+    let labels = labels::compile(&lower, result);
     writeln!(
         lower.source,
-        "fn main() -> std::process::ExitCode {{ spore_rt::standalone(|vm| {entry}) }}"
+        "fn main() -> std::process::ExitCode {{ spore_rt::standalone(|vm| {entry}, {labels}) }}"
     )
     .unwrap();
-    lower.finish()
+    Ok(lower.source)
 }
 
 pub fn basic_cli(
@@ -92,13 +102,14 @@ pub fn basic_cli(
     let mut lower = Lower::new(&image, CONNECTION)?;
     lower.imports = imports;
     lower.source.push_str(include_str!("basic_cli.rs"));
-    let root = lower.global(CONNECTION)?;
+    let root = lower.global(CONNECTION, "")?;
     writeln!(
         lower.source,
         "fn start() -> Result<u8> {{launch(|vm| Ok({root}), {read}, {terminal}, {exec:?})}}"
     )
     .unwrap();
-    lower.finish()
+    lower.definitions()?;
+    Ok(lower.source)
 }
 
 impl<'a> Lower<'a> {
@@ -112,6 +123,7 @@ impl<'a> Lower<'a> {
             layout,
             imports: BTreeMap::new(),
             globals: Scope::new(),
+            records: BTreeSet::new(),
             pending: vec![],
             next: 0,
             source: concat!(
@@ -127,28 +139,37 @@ impl<'a> Lower<'a> {
         n
     }
 
-    fn finish(mut self) -> Result<String> {
+    fn definitions(&mut self) -> Result<()> {
         while let Some(name) = self.pending.pop() {
             let mut out = String::new();
+            let def = &self.image.definitions[&name];
+            let mut scope = Scope::new();
+            let mut keys = BTreeSet::new();
+            level_keys(&def.body, &mut keys);
+            for key in keys {
+                let reg = self.fresh();
+                let var = format!("V::parameter({key:?})");
+                let value = match def.levels.iter().position(|k| k == &key) {
+                    Some(i) => format!("ls.get({i}).cloned().unwrap_or_else(||{var})"),
+                    None => var,
+                };
+                writeln!(out, "let v{reg} = {value};").unwrap();
+                scope.insert(key, reg);
+            }
             let expr = self
-                .term(
-                    &self.image.definitions[&name].body,
-                    &mut Scope::new(),
-                    &mut out,
-                    false,
-                )
+                .term(&def.body, &mut scope, &mut out, false)
                 .map_err(|e| format!("in '{name}': {e}"))?;
             writeln!(
                 self.source,
-                "fn g{}(vm: &mut Runtime) -> Result<V> {{\n{out}Ok({expr})\n}}",
+                "fn g{}(vm: &mut Runtime,ls:&[V]) -> Result<V> {{\n{out}Ok({expr})\n}}",
                 self.globals[&name]
             )
             .unwrap();
         }
-        Ok(self.source)
+        Ok(())
     }
 
-    fn global(&mut self, name: &str) -> Result<String> {
+    fn global(&mut self, name: &str, levels: &str) -> Result<String> {
         if let Some(import) = self.imports.get(name) {
             return Ok(import.clone());
         }
@@ -162,7 +183,7 @@ impl<'a> Lower<'a> {
             self.pending.push(name.into());
             next
         });
-        Ok(format!("g{id}(vm)?"))
+        Ok(format!("g{id}(vm,&[{levels}])?"))
     }
 
     fn lambda<'s>(
@@ -177,7 +198,9 @@ impl<'a> Lower<'a> {
         let mut captures = vec![];
         let mut out = String::new();
         for (key, reg) in outer {
-            if body.contains(key) {
+            if body.contains(key)
+                || body.any(&|t| matches!(t, Universe(h) if h.1.contains_key(key)))
+            {
                 writeln!(out, "let v{reg} = env[{}].clone();", captures.len()).unwrap();
                 scope.insert(key.clone(), *reg);
                 captures.push(format!("v{reg}.clone()"));
@@ -229,14 +252,35 @@ impl<'a> Lower<'a> {
             Natural(n) => format!("V::natural(\"{n}\".parse().map_err(|_| \"invalid natural\")?)"),
             Impossible(_) => "Err::<V,_>(\"reached an eliminated empty case\")?".into(),
             Text(s) => format!("V::text({s:?})"),
-            Nominal(..) | Pi(..) | Universe(..) | Sigma(..) | Forall(..) | Cube(..)
+            Universe(..) | Nominal(..) | Pi(..) | Sigma(..) | Forall(..) | Cube(..)
             | Predicate(_) => {
-                format!("V::ty({:?})", t.to_string())
+                let (ty, levels) = labels::specialize(t, scope);
+                format!("V::ty({})", labels::name(&ty.to_string(), &levels))
             }
             Bool(b) => format!("V::boolean({b})"),
             Local(_) => format!("v{}.clone()", self.value(t, scope, out)?),
-            Global(name, _) => self.global(name)?,
-            Block(body) | Argument { value: body, .. } | AtLevels(body, _) => {
+            Global(name, levels) => {
+                let mut values = String::new();
+                for arg in levels {
+                    let Universe(h) = &**arg else {
+                        return Err("expected a universe level".into());
+                    };
+                    write!(values, "{},", labels::level(h, scope)).unwrap();
+                }
+                self.global(name, &values)?
+            }
+            AtLevels(body, levels) => {
+                let reg = self.value(body, scope, out)?;
+                let mut values = String::new();
+                for (key, arg) in levels {
+                    let Universe(h) = &**arg else {
+                        return Err("expected a universe level".into());
+                    };
+                    write!(values, "({key:?},{}),", labels::level(h, scope)).unwrap();
+                }
+                format!("v{reg}.at_levels(&[{values}])")
+            }
+            Block(body) | Argument { value: body, .. } => {
                 return self.term(body, scope, out, tail);
             }
             Lambda(slots, body) => {
@@ -312,7 +356,7 @@ impl<'a> Lower<'a> {
         let image = self.image;
         for tag in image.types.keys() {
             if let Some(method) = image.method(tag, key) {
-                let function = self.global(method)?;
+                let function = self.global(method, "")?;
                 writeln!(methods, "Some({tag:?}) => {{let f = {function}; vm.call(f, vec![v{receiver}.clone()])?}},").unwrap();
             }
         }
@@ -333,7 +377,9 @@ impl<'a> Lower<'a> {
         out: &mut String,
     ) -> Result<String> {
         let name = tag.head().ok_or("expected a concrete record type")?;
-        let label = constructor(self.image, tag, None).0;
+        let (ty, levels) = labels::specialize(tag, scope);
+        let label = labels::name(&constructor(self.image, &ty, None).0, &levels);
+        self.records.insert(ty);
         let mut parts = vec![];
         for (key, x) in fields.iter().chain(&self.image.case_arguments(tag)) {
             let keep =
@@ -346,7 +392,7 @@ impl<'a> Lower<'a> {
             }
         }
         Ok(format!(
-            "V::record({name:?},{label:?},vec![{}])",
+            "V::record({name:?},{label},vec![{}])",
             parts.join(",")
         ))
     }
@@ -482,6 +528,16 @@ fn force(block: usize, shape: &Shape) -> String {
             format!("V::record(\"#tuple\",\"#tuple\",vec![{fields}])")
         }
     }
+}
+
+fn level_keys(t: &T, keys: &mut BTreeSet<String>) {
+    if let Universe(h) = &**t {
+        keys.extend(h.1.keys().cloned());
+    }
+    t.map(&mut |x| {
+        level_keys(x, keys);
+        x.clone()
+    });
 }
 
 fn strict(t: &T) -> bool {
