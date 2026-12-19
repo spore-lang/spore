@@ -38,6 +38,35 @@ pub(super) enum Data {
         children: Value,
     },
     Reference(usize),
+    Handle(platform::Handle),
+    // A compact List[os.Byte] spine for arbitrarily long host buffers.
+    Bytes(Rc<[u8]>, usize),
+    // Keep the original index even when the request closes over functions.
+    Ticket {
+        id: BigInt,
+        request: Value,
+    },
+}
+
+impl Drop for Data {
+    fn drop(&mut self) {
+        // The VM folds lists without native recursion. Drop the unshared
+        // suffix the same way, including scalar and encoded byte streams.
+        fn detach(data: &mut Data) -> Option<Value> {
+            let Data::Record(tag, fields) = data else {
+                return None;
+            };
+            if !tag.is("builtin.List.Item") {
+                return None;
+            }
+            let tail = fields.iter().position(|(name, _)| name == "rest")?;
+            Some(fields.swap_remove(tail).1)
+        }
+        let mut rest = detach(self);
+        while let Some(mut next) = rest {
+            rest = Rc::get_mut(&mut next.0).and_then(detach);
+        }
+    }
 }
 
 impl Value {
@@ -56,6 +85,36 @@ impl Value {
         }
         Data::Record(tag, fields).into()
     }
+    pub(super) fn required(&self, name: &str) -> Result<Value> {
+        self.field(name)
+            .ok_or_else(|| format!("missing {name} in {:?}", self.tag()))
+    }
+
+    pub(super) fn items(&self) -> Result<Vec<Value>> {
+        let mut items = vec![];
+        let mut current = self.clone();
+        while current.tag() == Some("builtin.List.Item") {
+            items.push(current.required("value")?);
+            current = current.required("rest")?;
+        }
+        if current.tag() != Some("builtin.List.Empty") {
+            return Err("expected a list".into());
+        }
+        Ok(items)
+    }
+
+    pub(super) fn list(ty: T, values: impl DoubleEndedIterator<Item = Value>) -> Value {
+        let tag = |n| Nominal(format!("builtin.List.{n}"), vec![ty.clone()]).into();
+        values
+            .rev()
+            .fold(Self::record(tag("Empty"), vec![]), |rest, v| {
+                Self::record(
+                    tag("Item"),
+                    vec![("value".into(), v), ("rest".into(), rest)],
+                )
+            })
+    }
+
     pub(super) fn slot(&self, i: usize) -> Option<&Slot> {
         match &**self {
             Data::Closure(slots, ..) => slots.get(i),
@@ -69,7 +128,11 @@ impl Value {
         let captured = |env: &Bindings| env.iter().map(|(k, v)| (k.clone(), value(v))).collect();
         let data = match &**self {
             Data::Atom(t) => Data::Atom(t.sub(levels)),
-            Data::Natural(_) | Data::Reference(_) => return self.clone(),
+            Data::Natural(_)
+            | Data::Reference(_)
+            | Data::Handle(_)
+            | Data::Bytes(..)
+            | Data::Ticket { .. } => return self.clone(),
             Data::Record(tag, fields) => Data::Record(
                 tag.sub(levels),
                 fields.iter().map(|(k, v)| (k.clone(), value(v))).collect(),
@@ -109,34 +172,6 @@ impl Value {
         };
         Self(Rc::new(data))
     }
-    // A driver must return the original request index. Accept retained
-    // values and reconstructed first-order data. Equality of opaque
-    // closures cannot be decided by reflecting or running their bodies.
-    pub(super) fn same_request(&self, other: &Self) -> bool {
-        let mut todo = vec![(self, other)];
-        let mut seen = std::collections::HashSet::new();
-        while let Some((x, y)) = todo.pop() {
-            if Rc::ptr_eq(&x.0, &y.0) || !seen.insert((Rc::as_ptr(&x.0), Rc::as_ptr(&y.0))) {
-                continue;
-            }
-            match (&**x, &**y) {
-                (Data::Atom(a), Data::Atom(b)) if a == b => {}
-                (Data::Natural(a), Data::Natural(b)) if a == b => {}
-                (Data::Reference(a), Data::Reference(b)) if a == b => {}
-                (Data::Record(ta, a), Data::Record(tb, b)) if ta == tb && a.len() == b.len() => {
-                    for (name, part) in a {
-                        let Some((_, other)) = b.iter().find(|(k, _)| k == name) else {
-                            return false;
-                        };
-                        todo.push((part, other));
-                    }
-                }
-                _ => return false,
-            }
-        }
-        true
-    }
-
     pub(super) fn reflect(&self) -> Option<T> {
         match &**self {
             Data::Atom(t) => Some(t.clone()),
@@ -162,6 +197,12 @@ impl Value {
     pub(super) fn tag(&self) -> Option<&str> {
         match &**self {
             Data::Record(ty, _) => ty.head(),
+            Data::Ticket { .. } => Some("task.Ticket"),
+            Data::Bytes(bytes, i) => Some(if *i == bytes.len() {
+                "builtin.List.Empty"
+            } else {
+                "builtin.List.Item"
+            }),
             Data::Natural(k) => Some(if k == &BigInt::from(0) {
                 "builtin.Nat.Zero"
             } else {
@@ -172,6 +213,14 @@ impl Value {
     }
     pub(super) fn field(&self, n: &str) -> Option<Self> {
         match &**self {
+            Data::Ticket { request, .. } if n == "request" => Some(request.clone()),
+            Data::Bytes(bytes, i) if n == "value" => bytes.get(*i).copied().map(native::byte),
+            Data::Bytes(bytes, i) if n == "rest" && *i < bytes.len() => {
+                Some(Data::Bytes(bytes.clone(), i + 1).into())
+            }
+            Data::Ticket { id, .. } if n == "id" => {
+                Some(Data::Atom(Integer(id.clone()).into()).into())
+            }
             Data::Record(_, fs) => fs.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone()),
             Data::Natural(k) if n == "previous" && k > &BigInt::from(0) => {
                 Some(Data::Natural(k - 1).into())

@@ -33,12 +33,26 @@ pub(super) fn text(value: &Value) -> Result<&str> {
 }
 #[cfg(unix)]
 pub(super) fn raw_path(path: &Value) -> Result<Vec<u8>> {
-    let mut list = path.field("bytes").ok_or("not a path")?;
+    raw_bytes(&path.field("bytes").ok_or("not a path")?)
+}
+
+pub(super) fn raw_bytes(value: &Value) -> Result<Vec<u8>> {
+    let mut list = value.clone();
     let mut bytes = vec![];
-    while list.tag() == Some("builtin.List.Item") {
+    loop {
+        if let Data::Bytes(buf, start) = &*list {
+            bytes.extend_from_slice(&buf[*start..]);
+            return Ok(bytes);
+        }
+        if list.tag() != Some("builtin.List.Item") {
+            break;
+        }
         let n = integer(&list.field("value").ok_or("missing byte")?)?;
         bytes.push(u8::try_from(n).map_err(|_| "not a byte")?);
         list = list.field("rest").ok_or("missing tail")?;
+    }
+    if list.tag() != Some("builtin.List.Empty") {
+        return Err("invalid byte list".into());
     }
     Ok(bytes)
 }
@@ -49,25 +63,14 @@ pub(super) fn path(bytes: &[u8]) -> Value {
         vec![("bytes".into(), byte_list(bytes))],
     )
 }
-fn byte_list(bytes: &[u8]) -> Value {
-    let list = |branch: &str| {
-        T::from(Nominal(
-            format!("builtin.List.{branch}"),
-            vec![T::global("os.Byte")],
-        ))
-    };
-    let mut rest = Value::record(list("Empty"), vec![]);
-    for b in bytes.iter().rev() {
-        let byte = Value::record(
-            T::builtin("Refined"),
-            vec![("value".into(), atom(Integer((*b).into())))],
-        );
-        rest = Value::record(
-            list("Item"),
-            vec![("value".into(), byte), ("rest".into(), rest)],
-        );
-    }
-    rest
+pub(super) fn byte(b: u8) -> Value {
+    Value::record(
+        T::builtin("Refined"),
+        vec![("value".into(), atom(Integer(b.into())))],
+    )
+}
+pub(super) fn byte_list(bytes: &[u8]) -> Value {
+    Value::list(T::global("os.Byte"), bytes.iter().copied().map(byte))
 }
 
 impl Value {
@@ -188,7 +191,10 @@ impl Machine<'_> {
                 Data::Line(v.clone(), v.clone()).into()
             }
             ("builtin.Id.refl", [_]) => Value::unit(),
-            ("os.encode_utf8", [s]) => byte_list(text(s)?.as_bytes()),
+            ("builtin.Str.scalars", [s]) => Value::list(
+                T::builtin("Int"),
+                text(s)?.chars().map(|c| atom(Integer(u32::from(c).into()))),
+            ),
             _ => return Ok(Control::Request(name.into(), args)),
         };
         Ok(Return(out))

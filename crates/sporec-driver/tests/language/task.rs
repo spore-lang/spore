@@ -3,25 +3,33 @@ use super::*;
 const DRIVER: &str = r#"
     import task;
     fn Reply(q: Int) -> Type { Int }
-    fn ticket(id:Int) -> task.Ticket[Int,Reply] {
-        task.Ticket[Int,Reply] { request:id, id:id }
-    }
-    fn mark(log:Ref[Int], id:Int) ~> task.Ticket[Int,Reply] {
-        Ref.set(log,Ref.get(log)*10+id); ticket(id)
-    }
-    fn answer(ready:Ref[List[Int]]) ~> task.Completed[Int,Reply] {
+    static T = task.Ticket[Int,Reply];
+    static Event = task.Poll[Int,Reply];
+    fn mark(log:Ref[Int], id:Int) ~> Unit { Ref.set(log,Ref.get(log)*10+id) }
+    fn answer(ready:Ref[List[Int]], issued:Ref[List[T]]) ~> Event {
         let id = match Ref.get(ready) {
             List[Int].Empty {} => 0,
             List[Int].Item {value:let n, rest:let tail} => { Ref.set(ready,tail); n },
         };
-        task.Completed[Int,Reply] { ticket: ticket(id), reply: id }
+        # The script selects the newest matching submission, including for
+        # negative tests that intentionally select an already consumed one.
+        let ts = Ref.get(issued);
+        List.inductor[T](_ => Event, task.Poll[Int,Reply].Pending {},
+            (t,_,other) => if t.request == id {
+                task.Poll[Int,Reply].Ready { completed: task.Completed[Int,Reply] {ticket:t,reply:id} }
+            } else {other}, ts)
     }
-    fn driver(log:Ref[Int], ready:Ref[List[Int]]) -> task.Driver[Int,Reply] {
+    fn driver(log:Ref[Int], ready:Ref[List[Int]]) ~> task.Driver[Int,Reply] {
+        let issued = Ref.new[List[T]]([]);
+        let send = (t:T) => {
+            mark(log,t.request);
+            Ref.set(issued,List[T].Item {value:t,rest:Ref.get(issued)})
+        };
         task.Driver[Int,Reply] {
-            submit: n => mark(log,n),
-            submit_cleanup: n => mark(log,n),
+            submit: send,
+            submit_cleanup: send,
             poll: () => task.Poll[Int,Reply].Pending {},
-            wait_any: () => answer(ready),
+            wait_any: () => answer(ready,issued),
             cancel: t => {
                 mark(log,9);
                 task.CancelOutcome[Int,Reply,t.request].AlreadyCompleted {reply:t.request}
@@ -118,11 +126,11 @@ fn all_overlaps_submissions_and_collects_values_in_input_order() {
     let poll = DRIVER
         .replace(
             "() => task.Poll[Int,Reply].Pending {}",
-            "() => task.Poll[Int,Reply].Ready {completed: answer(ready)}",
+            "() => answer(ready,issued)",
         )
         .replace(
-            "wait_any: () => answer(ready)",
-            "wait_any: () => {mark(log,8); answer(ready)}",
+            "wait_any: () => answer(ready,issued)",
+            "wait_any: () => {mark(log,8); answer(ready,issued)}",
         );
     assert_eq!(scenario(&poll, body, "[2,1]"), "(12, 21)");
 }
@@ -158,51 +166,171 @@ fn cleanup_queues_other_completions_and_consumes_committed_acquisitions_once() {
 }
 
 #[test]
-fn the_empty_group_finishes_without_waiting_and_bad_live_tickets_are_diagnosed() {
+fn the_empty_group_finishes_without_waiting_and_equal_requests_can_overlap() {
     let empty = "task { let xs=await task.Task.all[Int,Reply,Int]([]); 4 }";
     assert_eq!(scenario(DRIVER, empty, "[]"), "(0, 4)");
     let race = "task { let x=await task.Task.race[Int,Reply,Int,Int](ask(1),ask(1)); 0 }";
-    for (body, replies, message) in [
-        (race, "[1]", "reused a live ticket"),
-        ("ask(1)", "[7]", "completed an unknown ticket"),
+    assert_eq!(scenario(DRIVER, race, "[1]"), "(119, 0)");
+}
+
+#[test]
+fn identical_requests_can_complete_in_reverse_without_swapping_results() {
+    let source = r#"
+import task;
+fn Reply(q: Int) -> Type { Int }
+static T = task.Ticket[Int, Reply];
+fn main() ~> Int {
+    let stack = Ref.new[List[T]]([]);
+    let send = (t:T) => Ref.set(stack,List[T].Item {value:t,rest:Ref.get(stack)});
+    let driver = task.Driver[Int, Reply] {
+        submit: send, submit_cleanup: send,
+        poll: () => task.Poll[Int,Reply].Pending {},
+        wait_any: () => match Ref.get(stack) {
+            List[T].Empty {} => task.Poll[Int,Reply].Pending {},
+            List[T].Item { value: let t, rest: let rest } => {
+                Ref.set(stack,rest);
+                let n = match rest {
+                    List[T].Empty {} => 10,
+                    List[T].Item { value: let earlier, ... } => if t.same(earlier) { 0 } else { 20 },
+                };
+                task.Poll[Int,Reply].Ready {
+                    completed: task.Completed[Int,Reply] { ticket:t, reply:n },
+                }
+            },
+        },
+        cancel: t => task.CancelOutcome[Int,Reply,t.request].Cancelled {},
+    };
+    let read = task.Task.request[Int,Reply](1);
+    let values = task.run(driver, task.Task.all[Int,Reply,Int]([read, read]));
+    List.inductor[Int](_ => Int, 0, (x,_,rest) => x + 100*rest, values)
+}"#;
+    assert_eq!(run(source), "2010");
+}
+
+#[test]
+fn consumed_ordinary_cleanup_buffered_and_cancelled_tickets_are_dead() {
+    let all = "task { let xs=await task.Task.all[Int,Reply,Int]([scoped(1,ask(3),7),ask(2)]); 0 }";
+    let race =
+        "task { let x=await task.Task.race[Int,Reply,Int,Int](ask(1),ask(2)); await ask(4) }";
+    for (body, replies) in [
+        ("task { let a = await ask(1); await ask(2) }", "[1,1]"),
+        ("scoped(1,ask(2),3)", "[1,2,2]"),
         (
-            "scoped(1,ask(2),3)",
-            "[1,2,9]",
-            "invalid completion during cleanup",
+            "task { let a=await scoped(1,ask(2),3); await ask(4) }",
+            "[1,2,3,3]",
         ),
+        (all, "[1,3,2,2,7]"),
+        (race, "[1,2]"),
     ] {
         let problem = check(&program(DRIVER, body, replies)).run().unwrap_err();
-        assert!(problem.to_string().contains(message), "{problem}");
+        assert!(
+            problem.contains("stale, foreign or repeated ticket"),
+            "{problem}"
+        );
+    }
+    // Cancelled and AlreadyCompleted both consume the cancelled ticket.
+    let stopped = DRIVER.replace("AlreadyCompleted {reply:t.request}", "Cancelled {}");
+    let late = check(&program(&stopped, race, "[1,2]")).run().unwrap_err();
+    assert!(late.contains("stale, foreign or repeated ticket"), "{late}");
+    for (body, replies) in [("ask(1)", "[]"), ("scoped(1,ask(2),3)", "[1,2]")] {
+        let problem = check(&program(DRIVER, body, replies)).run().unwrap_err();
+        assert!(
+            problem.contains("wait_any returned without a completion"),
+            "{problem}"
+        );
     }
 }
 
 #[test]
-fn a_dependent_reply_must_belong_to_the_submitted_request() {
-    let wrong = r#"import task;
+fn repeated_submission_and_fresh_runs_do_not_revive_an_old_ticket() {
+    let twice = r#"import task;
+fn Reply(q: Int) -> Type { Int }
+fn read() -> task.Task[Int, Reply, Int] { task.Task.request[Int, Reply](1) }
+
+fn main() ~> (: Int, : Int) {
+    let pending = Ref.new[task.Poll[Int, Reply]](task.Poll[Int, Reply].Pending {});
+    let send = (t: task.Ticket[Int, Reply]) => {
+        let previous = Ref.get(pending);
+        let next = match previous {
+            task.Poll[Int, Reply].Pending {} => task.Poll[Int, Reply].Ready {
+                completed: task.Completed[Int, Reply] { ticket: t, reply: 10 },
+            },
+            task.Poll[Int, Reply].Ready { completed: let old } => task.Poll[Int, Reply].Ready {
+                completed: task.Completed[Int, Reply] {
+                    ticket: t, reply: if old.ticket.same(t) { 0 } else { 20 },
+                },
+            },
+        };
+        Ref.set(pending, next)
+    };
+    let d = task.Driver[Int, Reply] {
+        submit: send, submit_cleanup: send,
+        poll: () => task.Poll[Int, Reply].Pending {},
+        wait_any: () => Ref.get(pending),
+        cancel: t => task.CancelOutcome[Int, Reply, t.request].Cancelled {},
+    };
+    task.run(d, task { let a = await read(); (a, await read()) })
+}"#;
+    let separate = twice.replace(
+        "task.run(d, task { let a = await read(); (a, await read()) })",
+        "(task.run(d, read()), task.run(d, read()))",
+    );
+    for source in [twice, &separate] {
+        assert_eq!(run(source), "(10, 20)");
+        let replay = source.replace("ticket: t, reply: if", "ticket: old.ticket, reply: if");
+        assert!(
+            check(&replay)
+                .run()
+                .unwrap_err()
+                .contains("stale, foreign or repeated ticket")
+        );
+        // A dishonest driver can still attach bad contents to a valid ticket.
+        assert_eq!(
+            run(&source.replace("else { 20 }", "else { 10 }")),
+            "(10, 10)"
+        );
+    }
+}
+
+#[test]
+fn ticket_identity_is_private_and_the_request_indexes_the_reply() {
+    let prefix = "import task; fn Reply(q: Int) -> Type { Int }";
+    for body in [
+        "fn forge() -> task.Ticket[Int, Reply] { task.Ticket[Int, Reply] {request:1, id:7} }",
+        "fn peek(t:task.Ticket[Int, Reply]) -> Int { t.id }",
+        "fn peek(t:task.Ticket[Int, Reply]) -> Int { match t { task.Ticket[Int, Reply] {id: let i, ...} => i } }",
+        "fn peek(t:task.Ticket[Int, Reply]) -> Int { let task.Ticket[Int, Reply] {id: let i, ...} = t; i }",
+    ] {
+        reject(&format!("{prefix} {body}"), "private_member");
+    }
+    reject(
+        &format!(
+            "{prefix} fn forge() -> task.Ticket[Int, Reply] {{ task.Ticket[Int, Reply] {{request:1}} }}"
+        ),
+        "missing_field",
+    );
+    reject(
+        r#"import task;
 fn Reply(q: Bool) -> Type {
     match q { Bool.True {} => Int, Bool.False {} => Bool }
 }
-fn issue(q: Bool) -> task.Ticket[Bool, Reply] {
-    task.Ticket[Bool, Reply] { id: 7, request: q }
+fn bad(t: task.Ticket[Bool, Reply]) -> task.Completed[Bool, Reply] {
+    task.Completed[Bool, Reply] { ticket: t, reply: false }
+}"#,
+        "type_mismatch",
+    );
 }
-fn main() ~> Int {
-    let d = task.Driver[Bool, Reply] {
-        submit: issue, submit_cleanup: issue,
-        poll: () => task.Poll[Bool, Reply].Pending {},
-        wait_any: () => task.Completed[Bool, Reply] { ticket: issue(false), reply: false },
-        cancel: t => task.CancelOutcome[Bool, Reply, t.request].Cancelled {},
-    };
-    task.run(d, task.Task.request[Bool,Reply](true))
-}"#;
-    let valid = wrong.replace("issue(false), reply: false", "issue(true), reply: 17");
-    assert_eq!(run(&valid), "17");
-    let wrong_submit = valid.replace("submit: issue,", "submit: _ => issue(false),");
-    for (source, message) in [
-        (wrong, "different request"),
-        (&wrong_submit, "ticket for another request"),
-    ] {
-        assert!(check(source).run().unwrap_err().contains(message));
-    }
+
+#[test]
+fn bind_stays_at_one_result_level() {
+    reject(
+        r#"import task;
+fn Reply(q: Int) -> Type { Int }
+static Job = task.Task[Int, Reply, Int];
+fn issue(n: Int) -> Job { task.Task.request[Int, Reply](n) }
+fn planned() -> task.Task[Int, Reply, Job] { task { let n = await issue(1); issue(n + 1) } }"#,
+        "universe_mismatch",
+    );
 }
 
 #[test]

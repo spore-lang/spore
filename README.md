@@ -12,7 +12,7 @@ The normative language specification and standard library source live in [`spore
 
 - **Purity as a first-class boundary** — `A -> B` is pure and total (eligible for type-level definitional reduction); `A ~> B` is runtime computation (mutable `Ref` cells, platform operations, general recursion); `A -[p]-> B` is purity-polymorphic.
 - **Dependent types, refinements, and proofs** — non-cumulative universes (`Type@<u>`), `when (cond)` refinement evidence, `Id` (`~=`), cubical `Path` (`~~`), erased proof parameters/fields (`erased`), and structural/explicit `decreases` termination checking.
-- **Structured tasks and cancellation** — `task { ... }` / `await` builds pure `task.Task` trees executed by a resumable `task.Driver` VM with bracketed `Cleanup` guarantees across `Race` and `All`.
+- **Structured tasks and cancellation** — `task { ... }` and `await` build pure task trees. The shared executor issues [one ticket per submission](examples/platform/README.md#implement-a-driver) and waits for cancellation and cleanup before it resumes a winner. [A staged plan](examples/plan.sp) uses `Task.request_then` to return a future task after cleanup.
 - **Platform-mediated host boundary** — applications select a Platform in `spore.toml`, connect via a pure `connect(app)` adapter, and never invoke unverified native code directly.
 - **Standalone capability opt-in** — single-file scripts stay isolated by default and require `--allow-file-read` to receive a read-only `os.FileRead` host capability.
 
@@ -81,7 +81,9 @@ cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
 
 ## Examples
 
-See [`examples/README.md`](examples/README.md) for the full standalone suite (`tick`, `products`, `tasks`, `driver`, `counter`, `projection`, `paths`, `algebra`, `monad`, `directory`) and [`examples/platform/README.md`](examples/platform/README.md) for manifest-backed console and event-loop hosts.
+See [`examples/README.md`](examples/README.md) for the full standalone suite (`tick`, `products`, `tasks`, `driver`, `plan`, `counter`, `projection`, `paths`, `algebra`, `monad`, `directory`) and [`examples/platform/README.md`](examples/platform/README.md) for manifest-backed console and event-loop hosts.
+
+The [memory and clock example](examples/services/src/main.sp) shares one request protocol across two services. Its [Rust host](crates/sporec-driver/examples/platform_resources.rs) rejects a saved handle after close and slot reuse, while transferring binary data through `List[os.Byte]`. Text conversion stays in the Spore library, which encodes UTF-8 over `Str.scalars`.
 
 ## Development
 

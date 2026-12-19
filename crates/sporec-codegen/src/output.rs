@@ -79,7 +79,13 @@ impl Value {
                         }));
                     }
                 }
+                Data::Bytes(bytes, first) => {
+                    let list = native::byte_list(&bytes[*first..]);
+                    out.push_str(&list.display(image, hint.as_ref())?);
+                }
                 Data::Reference(_) => out.push_str("<ref>"),
+                Data::Ticket { .. } => out.push_str("<ticket>"),
+                Data::Handle(_) => out.push_str("<host handle>"),
                 _ => out.push_str("<function>"),
             }
         }

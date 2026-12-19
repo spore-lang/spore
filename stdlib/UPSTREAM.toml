@@ -1,9 +1,9 @@
 # Verbatim core standard library snapshot synced from spore-lang/spore-spec.
 repository = "https://github.com/spore-lang/spore-spec"
-revision = "39bc4b5557b71e6910f5b5b39304f614d55f257b"
+revision = "4b7dbd014a01140f81f21ea2c9374962787d7d6b"
 source_dir = "spec/stdlib"
 
 [files]
-"builtin.sp" = "e5f04a30e856e97b62380b22a18b1d844cfd4fcb883ace58a6b21f0848177437"
-"os.sp" = "945876a4d30273cfb59961755843f1b3ee4f998c7b7a5d76b9c0b7fdf53ee287"
-"task.sp" = "b858d5eb0014cc946a0c67ea1c15d12d903be4eeef47c94f8e4519fc63ba2fc1"
+"builtin.sp" = "a6f672c38fb3ecca9038865a0c3a015d1694fe982eb621f8557a06a9c7e5bf01"
+"os.sp" = "9058706b2ea1b7210255c625b7a0957793d94fd54017d756a4a0eb8453564de3"
+"task.sp" = "7aa11bd93c28db218ecb58c96f3f69ec3e32f593588b0e584d4d7d7ca2ab184a"

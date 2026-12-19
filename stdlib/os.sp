@@ -3,7 +3,7 @@ Unix byte paths and read-only directory access.
 Write `import os;` to use the path, result and directory interfaces.
 """)
 
-## An integer from 0 through 255 inclusive, used to store a raw path byte.
+## An integer from 0 through 255 inclusive. Lists of bytes cross the host boundary without text conversion.
 pub static Byte = Int when byte_range(self);
 
 fn byte_range(value: Int) -> Bool {
@@ -66,8 +66,41 @@ fn join_byte(byte: Byte, tail: List[Byte], joined: List[Byte]) -> List[Byte] {
     List[Byte].Item { value: byte, rest: rest }
 }
 
-# The platform supplies the exact UTF-8 encoding, independently of FileRead.
-fn encode_utf8(text: Str) -> List[Byte];
+# Check the refinement when introducing a byte. For the prefixes and
+# payload widths below every constructed value is in 0..255.
+fn pack(base: Int, payload: Int) -> Byte {
+    let b = base + payload;
+    if byte_range(b) { b } else { 0 }
+}
+
+fn continuation(n: Int, rest: List[Byte]) -> List[Byte] {
+    List[Byte].Item { value: pack(128, n % 64), rest: rest }
+}
+
+fn encode_scalar(n: Int, tail: List[Byte]) -> List[Byte] {
+    if n < 128 {
+        List[Byte].Item { value: pack(0, n % 128), rest: tail }
+    } else {
+        let high = n / 64;
+        let last = continuation(n, tail);
+        if n < 2048 {
+            List[Byte].Item { value: pack(192, high % 32), rest: last }
+        } else {
+            let top = high / 64;
+            let pair = continuation(high, last);
+            if n < 65536 {
+                List[Byte].Item { value: pack(224, top % 16), rest: pair }
+            } else {
+                List[Byte].Item { value: pack(240, (top / 64) % 8), rest: continuation(top, pair) }
+            }
+        }
+    }
+}
+
+fn encode_utf8(text: Str) -> List[Byte] {
+    List.inductor[Int](_ => List[Byte], [],
+        (n, _, tail) => encode_scalar(n, tail), Str.scalars(text))
+}
 
 ## Records why a file system operation failed.
 pub type Error {

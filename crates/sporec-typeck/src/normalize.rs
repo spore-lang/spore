@@ -316,6 +316,33 @@ impl Image {
                     return Some(Bool(x.sign() != Sign::NoSign).into());
                 }
             }
+            ("builtin.Str.scalars", [s]) => {
+                if let Text(text) = &*go(s) {
+                    let branch = |name: &str| {
+                        T::from(Nominal(
+                            format!("builtin.List.{name}"),
+                            vec![T::builtin("Int")],
+                        ))
+                    };
+                    // Only expose the requested constructor. The shared
+                    // conversion budget also governs the literal's tail.
+                    let mut chars = text.chars();
+                    let Some(c) = chars.next() else {
+                        return Some(Record(branch("Empty"), vec![]).into());
+                    };
+                    let rest = operator.call(vec![Text(chars.as_str().into()).into()]);
+                    return Some(
+                        Record(
+                            branch("Item"),
+                            vec![
+                                ("value".into(), Integer(u32::from(c).into()).into()),
+                                ("rest".into(), rest),
+                            ],
+                        )
+                        .into(),
+                    );
+                }
+            }
             ("builtin.Str.same", [a, b]) => {
                 if let (Text(x), Text(y)) = (&*go(a), &*go(b)) {
                     return Some(Bool(x == y).into());

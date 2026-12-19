@@ -1,8 +1,10 @@
 use sporec_driver::{CheckFailure, platform::*};
 use std::{fs, task::Poll};
 
+mod bytes;
 mod contract;
 mod executor;
+mod handles;
 
 const APP: &str = r#"
 [package]

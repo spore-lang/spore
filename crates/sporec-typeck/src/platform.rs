@@ -12,13 +12,17 @@ pub struct Assembly {
 
 /// The prototype exchanges closed data across the native boundary. The
 /// App argument itself stays in Spore and can contain arbitrary closures.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Abi {
     Unit,
     Bool,
     Int,
     Str,
     Strings,
+    /// A contiguous, length-delimited encoding of the standard List[os.Byte].
+    Bytes,
+    Handle,
+    HandleResult(Box<Abi>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +71,11 @@ pub const CONNECTION: &str = "#platform-connect";
 
 pub(super) fn check_host_module(module: &ast::Module) -> Result<()> {
     for d in &module.items {
+        // Imported types do not become native operations. The host file
+        // needs only the standard byte type outside the prelude.
+        if d.kind == Kind::Import && d.name.node == "os" {
+            continue;
+        }
         if d.kind != Kind::Fn
             || d.source != Source::Ordinary
             || d.body.is_some()
@@ -106,6 +115,9 @@ pub fn check(
     let mut operations = BTreeMap::new();
     for q in checker.world.children_of(&host) {
         let d = &checker.world.defs[q];
+        if d.item.kind == Kind::Import {
+            continue;
+        }
         let ty = &checker.report.signatures[q];
         let signature = checker.external_signature(d, ty)?;
         if !signature.runtime {
@@ -245,21 +257,46 @@ impl Checker {
                 "builtin.Bool" => Ok(Abi::Bool),
                 "builtin.Int" => Ok(Abi::Int),
                 "builtin.Str" => Ok(Abi::Str),
+                "builtin.HostHandle" => Ok(Abi::Handle),
                 _ => Err(unsupported()),
             },
-            Nominal(n, args)
-                if n == "builtin.List"
-                    && args.len() == 1
-                    && self.whnf(&args[0]) == T::builtin("Str") =>
-            {
-                Ok(Abi::Strings)
+            Nominal(n, args) if n == "builtin.List" && args.len() == 1 => {
+                let element = self.whnf(&args[0]);
+                if element == T::builtin("Str") {
+                    Ok(Abi::Strings)
+                } else if element == self.whnf(&T::global("os.Byte")) {
+                    Ok(Abi::Bytes)
+                } else {
+                    Err(unsupported())
+                }
             }
             _ => Err(unsupported()),
         };
+        let inputs = inputs
+            .iter()
+            .map(|p| abi(&p.ty))
+            .collect::<Result<Vec<_>>>()?;
+        let result = match &*self.whnf(result) {
+            Nominal(n, args) if n == "builtin.HandleResult" && args.len() == 1 => {
+                Abi::HandleResult(Box::new(abi(&args[0])?))
+            }
+            _ => abi(result)?,
+        };
+        // A host operation that uses a resource must be able to report a
+        // stale token as ordinary data. Exports can handle that case in Spore.
+        if d.item.kind == Kind::Fn
+            && inputs.contains(&Abi::Handle)
+            && !matches!(result, Abi::HandleResult(_))
+        {
+            return Err(d.error(
+                "platform_abi",
+                "operations on HostHandle must return HandleResult",
+            ));
+        }
         Ok(Signature {
-            inputs: inputs.iter().map(|p| abi(&p.ty)).collect::<Result<_>>()?,
+            inputs,
             runtime: purity.is_runtime(),
-            result: abi(result)?,
+            result,
         })
     }
 }

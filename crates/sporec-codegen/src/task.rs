@@ -36,19 +36,15 @@ pub(super) enum After {
         node: Value,
         reply: Value,
     },
-    Submitted {
-        id: usize,
-        node: Value,
-        request: Value,
-    },
+    Submitted,
     CleanupSubmitted {
         next: Value,
-        request: Value,
+        key: BigInt,
     },
     Poll,
     Completion,
     CleanupCompletion {
-        ticket: Value,
+        key: BigInt,
         next: Value,
     },
     Cancelled(Value),
@@ -61,47 +57,34 @@ pub(super) struct Executor {
     work: Vec<Work>,
     active: BTreeMap<BigInt, usize>,
     // Validated completions delivered during an uninterruptible release.
-    pending: VecDeque<(BigInt, Value)>,
+    pending: VecDeque<(usize, Value)>,
 }
 
 impl Value {
-    fn required(&self, name: &str) -> Result<Value> {
-        self.field(name)
-            .ok_or_else(|| format!("missing {name} in {:?}", self.tag()))
-    }
-
-    fn ticket_id(&self) -> Result<BigInt> {
-        native::integer(&self.required("id")?)
-    }
-
-    pub(super) fn items(&self) -> Result<Vec<Value>> {
-        let mut items = vec![];
-        let mut current = self.clone();
-        while current.tag() == Some("builtin.List.Item") {
-            items.push(current.required("value")?);
-            current = current.required("rest")?;
+    fn waited(&self) -> Result<Value> {
+        if self.tag() != Some("task.Poll.Ready") {
+            return Err("driver.wait_any returned without a completion".into());
         }
-        if current.tag() != Some("builtin.List.Empty") {
-            return Err("expected a list of tasks".into());
-        }
-        Ok(items)
+        self.required("completed")
     }
 
-    pub(super) fn list(ty: T, values: Vec<Value>) -> Value {
-        let tag = |n| Nominal(format!("builtin.List.{n}"), vec![ty.clone()]).into();
-        values
-            .into_iter()
-            .rev()
-            .fold(Self::record(tag("Empty"), vec![]), |rest, v| {
-                Self::record(
-                    tag("Item"),
-                    vec![("value".into(), v), ("rest".into(), rest)],
-                )
-            })
+    fn ticket_id(&self) -> Result<&BigInt> {
+        match &**self {
+            Data::Ticket { id, .. } => Ok(id),
+            _ => Err("expected an executor-issued ticket".into()),
+        }
     }
 }
 
 impl Machine<'_> {
+    // The counter belongs to this instance, not to an individual run.
+    // Tickets cannot cross the native ABI or be minted by Spore code.
+    fn issue(&mut self, request: Value) -> Value {
+        let id = self.next_ticket.clone();
+        self.next_ticket += 1;
+        Data::Ticket { id, request }.into()
+    }
+
     pub(super) fn run_task(&mut self, driver: Value, root: Value) -> Result<Control> {
         let mut executor = Box::new(Executor {
             driver,
@@ -125,17 +108,17 @@ impl Executor {
                 }
                 Some(Work::Run(id, node)) => {
                     if matches!(self.fibers[id].state, State::Running) {
-                        self.step(id, node)?;
+                        self.step(vm, id, node)?;
                     }
                 }
                 Some(Work::Cancel(id)) => self.cancel(id)?,
-                Some(Work::Release(cleanup)) => self.release(cleanup)?,
+                Some(Work::Release(cleanup)) => self.release(vm, cleanup)?,
                 None => {
                     if let State::Done(value) = &self.fibers[0].state {
                         return Ok(Return(value.clone()));
                     }
                     if let Some((id, reply)) = self.pending.pop_front() {
-                        self.deliver(&id, reply)?;
+                        self.deliver(id, reply)?;
                     } else {
                         self.driver_call("poll", vec![], After::Poll)?;
                     }
@@ -162,18 +145,8 @@ impl Executor {
                 self.fibers[id].scopes.push((value, node.required("next")?));
                 self.resume(id, node.required("use")?, reply);
             }
-            After::Submitted { id, node, request } => {
-                let key = self.check_submission(&request, &value)?;
-                self.active.insert(key, id);
-                self.fibers[id].state = State::Waiting {
-                    ticket: value,
-                    node,
-                };
-            }
-            After::CleanupSubmitted { next, request } => {
-                self.check_submission(&request, &value)?;
-                self.wait_cleanup(value, next)?;
-            }
+            After::Submitted => {}
+            After::CleanupSubmitted { next, key } => self.wait_cleanup(key, next)?,
             After::Poll => match value.tag() {
                 Some("task.Poll.Ready") => self.complete(value.required("completed")?)?,
                 Some("task.Poll.Pending") => {
@@ -181,15 +154,19 @@ impl Executor {
                 }
                 _ => return Err("invalid poll response".into()),
             },
-            After::Completion => self.complete(value)?,
-            After::CleanupCompletion { ticket, next } => {
-                let (id, reply) = self.receive(value, Some(&ticket))?;
-                if id == ticket.ticket_id()? {
+            After::Completion => self.complete(value.waited()?)?,
+            After::CleanupCompletion { key, next } => {
+                let value = value.waited()?;
+                let ticket = value.required("ticket")?;
+                let reply = value.required("reply")?;
+                if ticket.ticket_id()? == &key {
                     self.work
                         .push(Work::Call(next, vec![reply], After::Released));
                 } else {
+                    // Claim it now. A duplicate cannot race with delayed delivery.
+                    let id = self.claim(&ticket)?;
                     self.pending.push_back((id, reply));
-                    self.wait_cleanup(ticket, next)?;
+                    self.wait_cleanup(key, next)?;
                 }
             }
             After::Cancelled(node) => match value.tag() {
@@ -204,12 +181,8 @@ impl Executor {
         self.advance(vm)
     }
 
-    fn wait_cleanup(&mut self, ticket: Value, next: Value) -> Result<()> {
-        self.driver_call(
-            "wait_any",
-            vec![],
-            After::CleanupCompletion { ticket, next },
-        )
+    fn wait_cleanup(&mut self, key: BigInt, next: Value) -> Result<()> {
+        self.driver_call("wait_any", vec![], After::CleanupCompletion { key, next })
     }
 
     fn resume(&mut self, id: usize, next: Value, result: Value) {
@@ -228,7 +201,7 @@ impl Executor {
         id
     }
 
-    fn step(&mut self, id: usize, node: Value) -> Result<()> {
+    fn step(&mut self, vm: &mut Machine<'_>, id: usize, node: Value) -> Result<()> {
         match node.tag() {
             Some("task.Task.Done") => {
                 let value = node.required("value")?;
@@ -248,12 +221,13 @@ impl Executor {
                 } else {
                     "request"
                 };
-                let request = node.required(field)?;
-                self.driver_call(
-                    "submit",
-                    vec![request.clone()],
-                    After::Submitted { id, node, request },
-                )?;
+                let ticket = vm.issue(node.required(field)?);
+                self.active.insert(ticket.ticket_id()?.clone(), id);
+                self.fibers[id].state = State::Waiting {
+                    ticket: ticket.clone(),
+                    node,
+                };
+                self.driver_call("submit", vec![ticket], After::Submitted)?;
             }
             Some("task.Task.Race" | "task.Task.All") => {
                 let tasks = if node.tag() == Some("task.Task.Race") {
@@ -311,7 +285,7 @@ impl Executor {
                 .required("Item")?
                 .reflect()
                 .ok_or("missing item type")?;
-            self.resume(id, next, Value::list(ty, values));
+            self.resume(id, next, Value::list(ty, values.into_iter()));
         } else {
             // The continuation sits below every cancellation and release.
             self.resume(id, next, winner);
@@ -320,57 +294,18 @@ impl Executor {
         Ok(())
     }
 
-    fn check_submission(&self, request: &Value, ticket: &Value) -> Result<BigInt> {
-        if !request.same_request(&ticket.required("request")?) {
-            return Err("driver returned a ticket for another request".into());
-        }
-        let id = ticket.ticket_id()?;
-        if self.active.contains_key(&id) {
-            return Err("driver reused a live ticket".into());
-        }
-        Ok(id)
-    }
-
-    // The type of a reply only refers to the *returned* ticket. Validate
-    // its request against the submitted one before buffering or resuming.
-    fn receive(&self, completed: Value, cleanup: Option<&Value>) -> Result<(BigInt, Value)> {
-        let ticket = completed.required("ticket")?;
-        let id = ticket.ticket_id()?;
-        let expected = if let Some(i) = self.active.get(&id) {
-            let State::Waiting { ticket, .. } = &self.fibers[*i].state else {
-                return Err("driver repeated a completion".into());
-            };
-            if self.pending.iter().any(|(k, _)| *k == id) {
-                return Err("invalid completion during cleanup".into());
-            }
-            ticket
-        } else if let Some(ticket) = cleanup {
-            if ticket.ticket_id()? != id {
-                return Err("invalid completion during cleanup".into());
-            }
-            ticket
-        } else {
-            return Err("driver completed an unknown ticket".into());
-        };
-        if !expected
-            .required("request")?
-            .same_request(&ticket.required("request")?)
-        {
-            return Err("driver completed a different request with the same ticket id".into());
-        }
-        Ok((id, completed.required("reply")?))
+    fn claim(&mut self, ticket: &Value) -> Result<usize> {
+        self.active
+            .remove(ticket.ticket_id()?)
+            .ok_or("driver returned a stale, foreign or repeated ticket".into())
     }
 
     fn complete(&mut self, completed: Value) -> Result<()> {
-        let (ticket, value) = self.receive(completed, None)?;
-        self.deliver(&ticket, value)
+        let id = self.claim(&completed.required("ticket")?)?;
+        self.deliver(id, completed.required("reply")?)
     }
 
-    fn deliver(&mut self, ticket: &BigInt, reply: Value) -> Result<()> {
-        let id = self
-            .active
-            .remove(ticket)
-            .ok_or("driver completed an unknown ticket")?;
+    fn deliver(&mut self, id: usize, reply: Value) -> Result<()> {
         let State::Waiting { node, .. } =
             std::mem::replace(&mut self.fibers[id].state, State::Running)
         else {
@@ -388,16 +323,17 @@ impl Executor {
         Ok(())
     }
 
-    fn release(&mut self, cleanup: Value) -> Result<()> {
+    fn release(&mut self, vm: &mut Machine<'_>, cleanup: Value) -> Result<()> {
         match cleanup.tag() {
             Some("task.Cleanup.Step") => {
-                let request = cleanup.required("request")?;
+                let ticket = vm.issue(cleanup.required("request")?);
+                let key = ticket.ticket_id()?.clone();
                 self.driver_call(
                     "submit_cleanup",
-                    vec![request.clone()],
+                    vec![ticket],
                     After::CleanupSubmitted {
                         next: cleanup.required("next")?,
-                        request,
+                        key,
                     },
                 )
             }
@@ -433,12 +369,11 @@ impl Executor {
         );
         match std::mem::replace(&mut self.fibers[i].state, State::Cancelled) {
             State::Waiting { ticket, node } => {
-                let id = ticket.ticket_id()?;
-                self.active.remove(&id);
-                if let Some(k) = self.pending.iter().position(|(n, _)| *n == id) {
+                if let Some(k) = self.pending.iter().position(|(n, _)| *n == i) {
                     let (_, reply) = self.pending.remove(k).unwrap();
                     self.cancel_completed(node, reply)?;
                 } else {
+                    self.claim(&ticket)?;
                     self.driver_call("cancel", vec![ticket], After::Cancelled(node))?;
                 }
             }

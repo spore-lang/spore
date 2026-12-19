@@ -7,24 +7,27 @@ const DRIVER: &str = r#"import native;
 import task;
 pub static App = () ~> Int;
 fn Reply(q: Int) -> Type { Int }
-fn ticket(i: Int) -> task.Ticket[Int, Reply] {
-    task.Ticket[Int, Reply] { request: i, id: i }
-}
-fn answer(i: Int) -> task.Completed[Int, Reply] {
-    task.Completed[Int, Reply] {ticket: ticket(i), reply: i}
-}
-fn driver() -> task.Driver[Int, Reply] {
+static T = task.Ticket[Int,Reply];
+static Event = task.Poll[Int,Reply];
+fn driver() ~> task.Driver[Int, Reply] {
+    # The scripted host uses distinct operation numbers. It never sees or
+    # manufactures the executor's tickets.
+    let issued = Ref.new[List[T]]([]);
+    let save = (t:T) => Ref.set(issued, List[T].Item {value:t,rest:Ref.get(issued)});
+    let answer = (i:Int) => {
+        let ts = Ref.get(issued);
+        List.inductor[T](_ => Event, task.Poll[Int,Reply].Pending {},
+        (t,_,other) => if t.request == i {
+            task.Poll[Int,Reply].Ready {completed:task.Completed[Int,Reply] {ticket:t,reply:i}}
+        } else {other}, ts)
+    };
     task.Driver[Int, Reply] {
-        submit: n => ticket(native.send(n)),
-        submit_cleanup: n => ticket(native.release(n)),
-        poll: () => {
-            let i = native.poll();
-            if i == 0 { task.Poll[Int,Reply].Pending {} }
-            else { task.Poll[Int,Reply].Ready {completed: answer(i)} }
-        },
+        submit: t => {save(t); native.send(t.request); ()},
+        submit_cleanup: t => {save(t); native.release(t.request); ()},
+        poll: () => answer(native.poll()),
         wait_any: () => answer(native.wait()),
         cancel: t => {
-            if native.stop(t.id) {
+            if native.stop(t.request) {
                 task.CancelOutcome[Int,Reply,t.request].Cancelled {}
             } else {
                 task.CancelOutcome[Int,Reply,t.request].AlreadyCompleted {reply:t.request}

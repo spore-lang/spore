@@ -1,30 +1,24 @@
 import task;
 
-fn Reply(code: Int) -> Type { Int }
-fn issue(code: Int) -> task.Task[Int, Reply, Int] {
+pub fn Reply(code: Int) -> Type { Int }
+pub fn issue(code: Int) -> task.Task[Int, Reply, Int] {
     task.Task.request[Int, Reply](code)
 }
 
-# This example runs one bracket at a time. The driver keeps a single
-# outstanding ticket. A concurrent driver would need a collection.
-fn sequential(log: Ref[Int]) ~> task.Driver[Int, Reply] {
-    let pending = Ref.new(0);
-    let send = (code: Int) => {
-        Ref.set(pending, code);
-        Ref.set(log, Ref.get(log) * 10 + code);
-        task.Ticket[Int, Reply] { request: code, id: code }
+# One outstanding request at a time. Keep the ticket issued by the executor.
+pub fn sequential(log: Ref[Int]) ~> task.Driver[Int, Reply] {
+    let pending = Ref.new[task.Poll[Int, Reply]](task.Poll[Int, Reply].Pending {});
+    let send = (t: task.Ticket[Int, Reply]) => {
+        Ref.set(log, Ref.get(log) * 10 + t.request);
+        Ref.set(pending, task.Poll[Int, Reply].Ready {
+            completed: task.Completed[Int, Reply] { ticket: t, reply: t.request },
+        })
     };
     task.Driver[Int, Reply] {
         submit: send,
         submit_cleanup: send,
-        poll: () => task.Poll[Int, Reply].Pending {},
-        wait_any: () => {
-            let n = Ref.get(pending);
-            task.Completed[Int, Reply] {
-                ticket: task.Ticket[Int, Reply] { request: n, id: n },
-                reply: n,
-            }
-        },
+        poll: () => Ref.get(pending),
+        wait_any: () => Ref.get(pending),
         cancel: t => task.CancelOutcome[Int, Reply, t.request].Cancelled {},
     }
 }

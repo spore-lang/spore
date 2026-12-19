@@ -54,14 +54,18 @@ fn evaluates_pure_structured_task_and_driver() {
                 let a = await task.Task.request[Ask, Reply](Ask { number: 20 });
                 a + 21
             };
+            let pending = Ref.new[task.Poll[Ask, Reply]](task.Poll[Ask, Reply].Pending {});
+            let send = (ticket: task.Ticket[Ask, Reply]) => Ref.set(pending,
+                task.Poll[Ask, Reply].Ready {
+                    completed: task.Completed[Ask, Reply] {
+                        ticket: ticket, reply: ticket.request.number,
+                    },
+                });
             let driver = task.Driver[Ask, Reply] {
-                submit: req => task.Ticket[Ask, Reply] { id: 0, request: req },
-                submit_cleanup: req => task.Ticket[Ask, Reply] { id: 0, request: req },
+                submit: send,
+                submit_cleanup: send,
                 poll: () => task.Poll[Ask, Reply].Pending {},
-                wait_any: () => task.Completed[Ask, Reply] {
-                    ticket: task.Ticket[Ask, Reply] { id: 0, request: Ask { number: 20 } },
-                    reply: 20,
-                },
+                wait_any: () => Ref.get(pending),
                 cancel: ticket => task.CancelOutcome[Ask, Reply, ticket.request].Cancelled {},
             };
             task.run[Ask, Reply, Int](driver, t)
