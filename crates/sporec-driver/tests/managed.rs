@@ -64,6 +64,48 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
 }
 
 #[test]
+fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
+    let dir = tempfile::tempdir().unwrap();
+    sdk(dir.path());
+    let output = compare(
+        dir.path(),
+        r#"
+        fn parts(i: Int) -> Nat { Int.inductor(_ => Nat, n => n, n => n, i) }
+        fn pred(n: Nat) -> Nat {
+            match n { Nat.Zero {} => n, Nat.Succ { previous: let k } => k }
+        }
+        fn Args(b: Bool) -> Type { when (b) }
+        static Tree = W[Bool, Args];
+        static leaf: Tree = W[Bool, Args].Sup { label: false, children: e => match e {} };
+        static root: Tree = W[Bool, Args].Sup { label: true, children: _ => leaf };
+        fn size(b: Bool, children: Args(b) -> Tree, step: Args(b) -> Int) -> Int {
+            if b { 1 + step(()) } else { 1 }
+        }
+        fn main() -> (: Nat, : Int, : Int, : Int, : Int, : Int, : Int) {
+            let n = parts(-18446744073709551618);
+            let digits = Nat.inductor(_ => Int, 7, (k, v) => 10 * v + Int.of_nat(k), parts(3));
+            let p = path_transport_refl[Int, 0](_ => Int, digits);
+            let q = Path.inductor_refl[Int, 0]([x] => _ => Int, 9);
+            let height = W.inductor[Bool, Args](_ => Int, size, root);
+            (pred(parts(-3)), Int.neg_succ(pred(n)), Int.of_nat(n * parts(2)),
+             p@0, q@1, height, id_to_path(refl(digits))@1)
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(Nat.Succ { previous: Nat.Zero {} }, -18446744073709551617, 36893488147419103234, 7012, 9, 2, 7012)\n"
+    );
+}
+
+#[test]
+fn recursive_views_erase_only_the_forgotten_field() {
+    let dir = tempfile::tempdir().unwrap();
+    sdk(dir.path());
+    compare(dir.path(), include_str!("language/structural-map.sp"));
+}
+
+#[test]
 fn native_driver_releases_before_continuing_and_matches_product_prefixes_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -189,7 +231,15 @@ fn managed_build_requires_a_valid_entry_and_an_explicit_runtime() {
     let dir = tempfile::tempdir().unwrap();
     for (source, reason) in [
         ("fn main(x: Int) -> Int { x }", "without arguments"),
+        (
+            "fn@<u> main() -> Type@<u+1> { Type@<u> }",
+            "level arguments",
+        ),
         ("static main = 1 / 0;", "missing_evidence"),
+        (
+            "axiom static n: Nat; static main = Int.of_nat(n);",
+            "runtime axiom",
+        ),
         ("static main = 42;", "libspore_rt.rlib"),
     ] {
         fs::write(dir.path().join("input.sp"), source).unwrap();

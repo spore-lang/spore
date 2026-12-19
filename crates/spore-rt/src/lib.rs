@@ -24,6 +24,7 @@ enum Node {
     Unit,
     Bool(bool),
     Int(BigInt),
+    Natural(BigInt),
     Text(String),
     Type(&'static str),
     Bytes(Rc<[u8]>, usize),
@@ -39,6 +40,7 @@ enum Node {
         fields: Vec<(&'static str, Value)>,
     },
     Closure(Code, Vec<Value>),
+    Primitive(Code),
 }
 
 impl Node {
@@ -103,6 +105,9 @@ impl Value {
         };
         h.downcast_ref().ok_or_else(|| "wrong handle type".into())
     }
+    pub fn primitive(code: Code) -> Self {
+        Self(Rc::new(Node::Primitive(code)))
+    }
     pub fn closure(code: Code, captures: Vec<Self>) -> Self {
         Self(Rc::new(Node::Closure(code, captures)))
     }
@@ -111,6 +116,15 @@ impl Value {
         label: impl Into<Cow<'static, str>>,
         fields: Vec<(&'static str, Self)>,
     ) -> Self {
+        if tag == "builtin.Nat.Zero" {
+            return Self::natural(0.into());
+        }
+        if tag == "builtin.Nat.Succ"
+            && let Some((_, previous)) = fields.first()
+            && let Node::Natural(n) = &*previous.0
+        {
+            return Self::natural(n + 1);
+        }
         Self(Rc::new(Node::Record {
             tag,
             label: label.into(),
@@ -121,6 +135,11 @@ impl Value {
         match &*self.0 {
             Node::Record { tag, .. } => Some(tag),
             Node::Ticket { .. } => Some("task.Ticket"),
+            Node::Natural(n) => Some(if n.bits() == 0 {
+                "builtin.Nat.Zero"
+            } else {
+                "builtin.Nat.Succ"
+            }),
             Node::Bytes(bytes, i) => Some(if *i == bytes.len() {
                 "builtin.List.Empty"
             } else {
@@ -131,6 +150,7 @@ impl Value {
     }
     pub fn field(&self, key: &str) -> Option<Self> {
         match &*self.0 {
+            Node::Natural(n) if key == "previous" && n.bits() != 0 => Some(Self::natural(n - 1)),
             Node::Ticket { id, .. } if key == "id" => Some(Self::int(id.clone())),
             Node::Ticket { request, .. } if key == "request" => Some(request.clone()),
             Node::Bytes(bytes, i) if key == "value" => bytes.get(*i).copied().map(Self::byte),
@@ -149,7 +169,7 @@ impl Value {
             .ok_or_else(|| format!("missing {key} in {:?}", self.tag()))
     }
 
-    pub fn render(&self) -> String {
+    pub fn render(&self) -> Result<String> {
         enum Part<'a> {
             Item(&'a Value),
             Text(&'a str),
@@ -167,6 +187,7 @@ impl Value {
             };
             match &*value.0 {
                 Node::Int(n) => text.push_str(&n.to_string()),
+                Node::Natural(n) => render_nat(&mut text, n)?,
                 Node::Type(label) => text.push_str(label),
                 Node::Text(s) => text.push_str(&format!("{s:?}")),
                 Node::Bytes(bytes, i) => text.push_str(
@@ -175,14 +196,14 @@ impl Value {
                         "List[os.Byte].Item",
                         bytes[*i..].iter().copied().map(Self::byte),
                     )
-                    .render(),
+                    .render()?,
                 ),
                 Node::Handle(_) => text.push_str("<host handle>"),
                 Node::Ticket { .. } => text.push_str("<ticket>"),
                 Node::Reference(_) => text.push_str("<ref>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
-                Node::Closure(..) => text.push_str("<function>"),
+                Node::Closure(..) | Node::Primitive(_) => text.push_str("<function>"),
                 Node::Record { tag, label, fields } => {
                     let tuple = *tag == "#tuple";
                     if tuple {
@@ -209,7 +230,7 @@ impl Value {
                 }
             }
         }
-        text
+        Ok(text)
     }
 }
 
@@ -230,10 +251,21 @@ impl Runtime {
             .and_then(|h| h.downcast_mut())
             .ok_or_else(|| "unavailable platform operation".into())
     }
+    // An alias can hide a primitive until after its implicit application.
+    // Its implementation consumes only the explicit arguments.
+    pub fn instantiate(&mut self, f: Value, args: Vec<Value>) -> Result<Value> {
+        if matches!(&*f.0, Node::Primitive(_)) {
+            Ok(f)
+        } else {
+            self.call(f, args)
+        }
+    }
     pub fn call(&mut self, mut f: Value, mut args: Vec<Value>) -> Result<Value> {
         loop {
-            let Node::Closure(code, env) = &*f.0 else {
-                return Err("not a function".into());
+            let (code, env) = match &*f.0 {
+                Node::Closure(code, env) => (code, env.as_slice()),
+                Node::Primitive(code) => (code, &[][..]),
+                _ => return Err("not a function".into()),
             };
             let next = stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || code(self, env, args))?;
             match next {
@@ -252,13 +284,11 @@ pub fn standalone(entry: fn(&mut Runtime) -> Result<Value>) -> ExitCode {
         eprintln!("standalone scripts do not accept arguments");
         return ExitCode::from(2);
     }
-    match entry(&mut Runtime::default()) {
+    match entry(&mut Runtime::default()).and_then(|v| v.render()) {
         Ok(value) => {
             let mut out = std::io::stdout().lock();
             ExitCode::from(u8::from(
-                writeln!(out, "{}", value.render())
-                    .and_then(|()| out.flush())
-                    .is_err(),
+                writeln!(out, "{value}").and_then(|()| out.flush()).is_err(),
             ))
         }
         Err(e) => {

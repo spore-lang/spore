@@ -2,19 +2,24 @@
 //! block. Source identifiers never become Rust identifiers or paths.
 use super::Result;
 use crate::{
-    Convention,
-    native::accelerated,
+    Convention, native,
     output::constructor,
     product::{self, Shape},
 };
 use sporec_typeck::{
     Layout,
-    core::{Alternatives, Form::*, Image, Pat, Slot, T},
+    core::{Alternatives, Form::*, Image, Pat, T},
     platform::{Abi, CONNECTION, CheckedImage, Signature},
 };
 use std::{collections::BTreeMap, fmt::Write};
 
 type Scope = BTreeMap<String, usize>;
+
+// The native call stack can run the ordinary lazy subtree hypothesis in
+// builtin.sp. Only the interpreter needs a special W induction frame.
+fn accelerated(name: &str) -> bool {
+    name != "builtin.W.inductor" && native::accelerated(name)
+}
 
 struct Lower<'a> {
     image: &'a Image,
@@ -33,7 +38,10 @@ pub fn standalone(image: &Image, entry: &str) -> Result<String> {
         .get(entry)
         .ok_or_else(|| format!("missing executable entry '{entry}'"))?;
     let invoke = image.functions.contains(entry);
-    if !def.levels.is_empty() || (invoke && !matches!(&*def.ty, Pi(ps, _, _) if ps.is_empty())) {
+    if !def.levels.is_empty() {
+        return Err("entry needs level arguments".into());
+    }
+    if invoke && !matches!(&*def.ty, Pi(ps, _, _) if ps.is_empty()) {
         return Err("expected a standalone entry without arguments".into());
     }
     let mut lower = Lower::new(image, entry)?;
@@ -147,7 +155,7 @@ impl<'a> Lower<'a> {
         if accelerated(name) || !self.image.definitions.contains_key(name) {
             let op =
                 primitive(name).ok_or_else(|| format!("unsupported native primitive '{name}'"))?;
-            return Ok(format!("V::closure(|vm,_,a| Ok(Next::Done({op})), vec![])"));
+            return Ok(format!("V::primitive(|vm,_,a| Ok(Next::Done({op})))"));
         }
         let next = self.globals.len();
         let id = self.globals.entry(name.into()).or_insert_with(|| {
@@ -157,7 +165,13 @@ impl<'a> Lower<'a> {
         Ok(format!("g{id}(vm)?"))
     }
 
-    fn lambda(&mut self, slots: &[Slot], body: &T, outer: &Scope) -> Result<String> {
+    fn lambda<'s>(
+        &mut self,
+        slots: impl IntoIterator<Item = Option<&'s str>>,
+        recur: Option<&str>,
+        body: &T,
+        outer: &Scope,
+    ) -> Result<String> {
         let id = self.fresh();
         let mut scope = Scope::new();
         let mut captures = vec![];
@@ -169,12 +183,18 @@ impl<'a> Lower<'a> {
                 captures.push(format!("v{reg}.clone()"));
             }
         }
+        if let Some(key) = recur.filter(|k| body.contains(k)) {
+            // A recursive view can escape through a nested field. Recreate its
+            // closure from the outer captures instead of capturing itself.
+            scope.insert(key.into(), id);
+            writeln!(out, "let v{id} = V::closure(f{id}, env.to_vec());").unwrap();
+        }
         // Dynamic projections pass a receiver even if no direct call names
         // this method. Only callers may elide computation of a pure input.
-        for (i, slot) in slots.iter().enumerate() {
-            if !slot.erased && body.contains(&slot.key) {
+        for (i, slot) in slots.into_iter().enumerate() {
+            if let Some(key) = slot.filter(|k| body.contains(k)) {
                 let reg = self.fresh();
-                scope.insert(slot.key.clone(), reg);
+                scope.insert(key.into(), reg);
                 writeln!(out, "let v{reg} = args[{i}].clone();").unwrap();
             }
         }
@@ -206,8 +226,11 @@ impl<'a> Lower<'a> {
                 ..
             } => "V::unit()".into(),
             Integer(n) => integer(n),
+            Natural(n) => format!("V::natural(\"{n}\".parse().map_err(|_| \"invalid natural\")?)"),
+            Impossible(_) => "Err::<V,_>(\"reached an eliminated empty case\")?".into(),
             Text(s) => format!("V::text({s:?})"),
-            Nominal(..) | Pi(..) | Universe(..) | Sigma(..) => {
+            Nominal(..) | Pi(..) | Universe(..) | Sigma(..) | Forall(..) | Cube(..)
+            | Predicate(_) => {
                 format!("V::ty({:?})", t.to_string())
             }
             Bool(b) => format!("V::boolean({b})"),
@@ -216,7 +239,20 @@ impl<'a> Lower<'a> {
             Block(body) | Argument { value: body, .. } | AtLevels(body, _) => {
                 return self.term(body, scope, out, tail);
             }
-            Lambda(slots, body) => self.lambda(slots, body, scope)?,
+            Lambda(slots, body) => {
+                let keys = slots.iter().map(|p| (!p.erased).then_some(p.key.as_str()));
+                self.lambda(keys, None, body, scope)?
+            }
+            Rebuild {
+                recur,
+                input,
+                body,
+                value,
+            } => {
+                let arg = self.value(value, scope, out)?;
+                let mapper = self.lambda([Some(input.as_str())], Some(recur), body, scope)?;
+                format!("vm.call({mapper},vec![v{arg}.clone()])?")
+            }
             Let(k, value, body) => {
                 if self.layout.variables.contains(k) || strict(value) {
                     let reg = self.value(value, scope, out)?;
@@ -224,8 +260,8 @@ impl<'a> Lower<'a> {
                 }
                 return self.term(body, scope, out, tail);
             }
-            Instantiate(f, _) if matches!(&**f,Global(name,_) if primitive(name).is_some()) => {
-                return self.term(f, scope, out, tail);
+            At(path, coords, _) => {
+                return self.term(&path.call(crate::coordinates(coords)), scope, out, tail);
             }
             Call(f, args) | Instantiate(f, args) => {
                 let callee = self.value(f, scope, out)?;
@@ -247,19 +283,22 @@ impl<'a> Lower<'a> {
                     }
                 }
                 let args = inputs.join(",");
-                return Ok(if tail {
-                    format!("Next::Tail(v{callee}.clone(),vec![{args}])")
+                if mode.implicit {
+                    format!("vm.instantiate(v{callee}.clone(),vec![{args}])?")
+                } else if tail {
+                    return Ok(format!("Next::Tail(v{callee}.clone(),vec![{args}])"));
                 } else {
                     format!("vm.call(v{callee}.clone(),vec![{args}])?")
-                });
+                }
             }
             Record(tag, fields) => self.record(tag, fields, scope, out)?,
             Select(x, key) => {
                 let receiver = self.value(x, scope, out)?;
                 self.select(receiver, key)?
             }
+            Match(_, arms) if arms.is_empty() => "Err::<V,_>(\"no arm covers this value\")?".into(),
             Match(x, arms) => return self.branches(x, arms, scope, out, tail),
-            _ => return Err(format!("unsupported native expression: {t}")),
+            Meta(n) => return Err(format!("unsolved runtime variable '{n}'")),
         };
         Ok(if tail {
             format!("Next::Done({expr})")
@@ -464,6 +503,23 @@ fn primitive(name: &str) -> Option<&'static str> {
         "builtin.Str.same" => "V::boolean(a[0].as_str()? == a[1].as_str()?)",
         "builtin.Str.scalars" => "a[0].scalars()?",
         "builtin.List.inductor" => "vm.fold(a[1].clone(), a[2].clone(), a[3].clone())?",
+        "builtin.Id.refl" => "V::unit()",
+        "builtin.Id.inductor" | "builtin.Path.inductor" => "a[1].clone()",
+        "builtin.path_transport" => "a[2].clone()",
+        "builtin.path_transport_refl" | "builtin.Path.inductor_refl" => {
+            "V::closure(|_,env,_| Ok(Next::Done(env[0].clone())),vec![a[1].clone()])"
+        }
+        "builtin.Nat.inductor" => "vm.fold_nat(a[1].clone(), &a[2], a[3].nat()?)?",
+        "builtin.Nat.plus" => "V::natural(a[0].nat()? + a[1].nat()?)",
+        "builtin.Nat.multiply" => "V::natural(a[0].nat()? * a[1].nat()?)",
+        "builtin.Nat.same" => "V::boolean(a[0].nat()? == a[1].nat()?)",
+        "builtin.Nat.le" => "V::boolean(a[0].nat()? <= a[1].nat()?)",
+        "builtin.Nat.ge" => "V::boolean(a[0].nat()? >= a[1].nat()?)",
+        "builtin.Nat.lt" => "V::boolean(a[0].nat()? < a[1].nat()?)",
+        "builtin.Nat.gt" => "V::boolean(a[0].nat()? > a[1].nat()?)",
+        "builtin.Int.of_nat" => "V::int(a[0].nat()?.clone())",
+        "builtin.Int.neg_succ" => "V::int(-a[0].nat()? - 1)",
+        "builtin.Int.inductor" => "vm.split_int(&a[1], &a[2], a[3].integer()?)?",
         "builtin.Int.add" => "V::int(a[0].integer()? + a[1].integer()?)",
         "builtin.Int.subtract" => "V::int(a[0].integer()? - a[1].integer()?)",
         "builtin.Int.multiply" => "V::int(a[0].integer()? * a[1].integer()?)",

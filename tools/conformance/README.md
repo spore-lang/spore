@@ -28,6 +28,34 @@ uv run --project ../spore-spec python tools/conformance/rust_observer.py \
   --output .artifacts/conformance/observations.json
 ```
 
+## Observe managed native programs
+
+On macOS or Linux, build the runtime and the native observer with the same
+Rust toolchain and Cargo profile. The debug profile avoids link-time
+optimization for each binding:
+
+```bash
+cargo build --locked -p spore-rt
+cargo build --locked -p sporec-driver --example observe_native
+uv run --project ../spore-spec python tools/conformance/rust_observer.py \
+  --spec ../spore-spec/spec \
+  --observer target/debug/examples/observe_native \
+  --revision "$(git rev-parse --short HEAD)-managed" \
+  --output .artifacts/conformance/native.json
+```
+
+Both observers use the same parser, checker and request format. For each
+**dynamic** binding, `observe_native` generates the same Rust functions as
+`sporec build --managed`, links them with the profile's `libspore_rt.rlib`
+and runs the result in a fresh process with an empty environment. A missing
+runtime, build failure or runtime error is reported for that binding. The
+observer neither reads expected values nor falls back to the evaluator.
+
+Use `--observer target/debug/examples/observe_native` in the replay command
+below to check compiled observations with Agda. The optional Platform and
+batch examples are separate Rust executables, not compiled by the observer.
+A passing run checks these finite observations, not all possible programs.
+
 ## Run Agda observation replay
 
 With Agda 2.9.0 on `PATH` and a local `spore-spec` checkout containing `spec/`

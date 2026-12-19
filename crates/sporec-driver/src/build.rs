@@ -107,19 +107,9 @@ fn link_managed(
     host: Option<&Path>,
 ) -> Result<()> {
     let exe = env::current_exe()?;
-    let sdk = runtime
-        .unwrap_or_else(|| exe.parent().unwrap())
-        .canonicalize()?;
-    let library = sdk.join("libspore_rt.rlib");
-    if !library.is_file() {
-        return Err(format!(
-            "missing {}; build spore-rt or pass --runtime DIR",
-            library.display()
-        )
-        .into());
-    }
+    let sdk = runtime.unwrap_or_else(|| exe.parent().unwrap());
+    let mut rustc = sporec_driver::managed_rustc(sdk, true)?;
     fs::write(dir.join("program.rs"), source)?;
-    let mut rustc = Command::new("rustc");
     if let Some(host) = host {
         let host = host.canonicalize()?;
         let deps = host.parent().ok_or("missing library parent")?.join("deps");
@@ -131,12 +121,6 @@ fn link_managed(
     }
     let status = rustc
         .current_dir(dir)
-        // The workspace's release rlibs contain LLVM bitcode. Let the same
-        // rustc consume it rather than the system linker (often older LLVM).
-        .args(["--edition=2024", "-O", "-Clto=thin", "--extern"])
-        .arg(format!("spore_rt={}", library.display()))
-        .arg("-L")
-        .arg(format!("dependency={}", sdk.join("deps").display()))
         .args(["program.rs", "-o", "app"])
         .status()
         .map_err(|e| format!("could not start rustc: {e}"))?;
