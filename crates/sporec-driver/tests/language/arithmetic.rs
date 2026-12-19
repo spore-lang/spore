@@ -39,6 +39,13 @@ fn sign_cases_and_the_direction_of_elimination_are_observable() {
 }
 
 #[test]
+fn a_fixed_successor_law_rejects_an_unfinished_or_off_by_one_body() {
+    let source = include_str!("../../../../examples/grow.sp");
+    reject(&source.replace("{ n + 1 }", "{ @{} }"), "unsolved_hole");
+    reject(&source.replace("{ n + 1 }", "{ n + 2 }"), "type_mismatch");
+}
+
+#[test]
 fn induction_over_large_integers_does_not_require_unary_expansion() {
     let n = "131869903721481934767024920854720353747193887583098451228908991904011810004";
     let source = format!(

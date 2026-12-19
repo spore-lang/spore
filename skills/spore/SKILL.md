@@ -1,6 +1,6 @@
 ---
 name: spore
-description: Write, check, format, debug, and structure Spore language programs (`*.sp`, `spore.toml`), including dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
+description: Write, check, format, debug, and structure Spore programs (`*.sp`, `spore.toml`), including filling explicit holes (`@{}`) under a fixed specification, dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
 ---
 
 # Writing Spore Programs
@@ -30,6 +30,14 @@ For standalone scripts that take `os.FileRead`, opt in explicitly:
 ```bash
 spore run --allow-file-read path/to/file.sp
 ```
+
+## Fill a hole under a fixed specification
+
+An explicit `@{}` marks unfinished work. Unlike `_`, it does not ask the checker to infer a solution.
+
+1. Locate the requested hole, its expected type, the bindings in scope and any laws that mention the definition. Check the original file or project first so you can distinguish existing diagnostics from new ones.
+2. Replace only the requested hole. Keep the signatures, purity, preconditions, law statements and tests fixed. Do not introduce an axiom to discharge a goal. If the goal seems false, report the conflicting obligation or a counterexample instead.
+3. Inspect the diff and recheck the enclosing file or project. Report any remaining holes or failed checks. A passing example only covers the inputs it ran.
 
 ## Minimal Complete Examples
 

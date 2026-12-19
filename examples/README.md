@@ -13,10 +13,12 @@ cargo run --locked -p spore -- run examples/algebra.sp
 
 | File | Expected value | What to inspect |
 | --- | --- | --- |
+| [grow.sp](grow.sp) | `42` | A proof that the result is one greater than the input for every integer |
 | [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
 | [products.sp](products.sp) | `(1, 12, 12)` | Short-circuit matching, strict construction and reuse across arms |
 | [tasks.sp](tasks.sp) | `41` | A pure task that completes without requests |
 | [driver.sp](driver.sp) | `(1256, 10)` | A suspended test, a skipped request and a release before the continuation |
+| [cancellation.sp](cancellation.sp) | `(19, 197)` | The same timeout wins twice, but only one acquisition needs cleanup |
 | [plan.sp](plan.sp) | `(125, 1253, 3)` | A first run that hands back a task after cleanup and a second run that executes it |
 | [counter.sp](counter.sp) | `1` | A structural decrease through the receiver of a method |
 | [projection.sp](projection.sp) | `7` | A parent view, a definitional equality and an erased proof |
@@ -63,6 +65,26 @@ A buffered acquisition still needs release when its branch loses.
 returns the results in input order. A host can suspend while waiting
 for a cancellation acknowledgement or a release. The [same executor](../crates/sporec-codegen/src/task.rs)
 also handles a blocking driver.
+
+## Cancel an acquisition
+
+```sh
+cargo run --locked -p spore -- run examples/cancellation.sp
+```
+
+In [cancellation.sp](cancellation.sp), a simulated host leaves an open
+request (`1`) pending. An immediate timeout wins the race. The executor
+asks the host to cancel (`9`). What if it already opened the resource?
+
+| Host reply | Log | What happened before `task.run` returned |
+| --- | --- | --- |
+| `Cancelled` | `19` | The open never took effect. There was nothing to close. |
+| `AlreadyCompleted` | `197` | The host returned handle `7`. The executor submitted its release and waited for the reply. |
+
+Neither run submitted the use request (`2`). Try changing the handle in
+`AlreadyCompleted` from `7` to `5`: only the last digit of the second log
+changes. The driver controls the timing and replies, so the experiment
+needs no files or real clock. See [what the model proves](../docs/verification.md#cancellation-and-cleanup).
 
 ## Check a proof before erasure
 
