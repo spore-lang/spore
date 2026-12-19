@@ -16,10 +16,11 @@ def export(repo: Path, ids: set[str]) -> dict:
 
     try:
         cases = load_cases()
-        verdicts = list(iter_evidence_verdicts(list_evidence_files(), cases=cases))
+        linked = {case.id: case for case in cases if case.id in ids}
+        verdicts = iter_evidence_verdicts(list_evidence_files(), cases=cases)
+        credits = credits_for(linked, verdicts)
     except CaseLoadError as error:
         raise ValueError(str(error)) from error
-    linked = {case.id: case for case in cases if case.id in ids}
     programs = {}
     for key, case in linked.items():
         path = case.sources[0]
@@ -32,7 +33,11 @@ def export(repo: Path, ids: set[str]) -> dict:
                 b.name: {"type": b.type_name, "value": b.value} for b in case.bindings
             },
         }
-    credits = {}
+    return {"cases": programs, "credits": credits}
+
+
+def credits_for(linked, verdicts) -> dict[str, list[str]]:
+    credits: dict[str, list[str]] = {}
     for verdict in verdicts:
         case = linked.get(verdict.case_id)
         if not case:
@@ -44,12 +49,12 @@ def export(repo: Path, ids: set[str]) -> dict:
             continue
         key = case.id
         if case.bindings:
-            default = case.bindings[0].name if len(case.bindings) == 1 else None
-            key += f"#{obs.observed.get('binding', default)}"
+            # A passing verdict can omit the binding only for a single-binding case.
+            key += f"#{obs.binding_name or case.bindings[0].name}"
         checker = f"{obs.checker_name}@{obs.checker_revision}"
         if checker not in credits.setdefault(key, []):
             credits[key].append(checker)
-    return {"cases": programs, "credits": credits}
+    return credits
 
 
 if __name__ == "__main__":
