@@ -58,10 +58,12 @@ fn scaffold_check_and_run_round_trip() {
 fn canonical_examples_check_and_run_with_expected_values() {
     let examples = repo_root().join("examples");
     let expected = [
+        ("grow.sp", "42"),
         ("tick.sp", "23"),
         ("products.sp", "(1, 12, 12)"),
         ("tasks.sp", "41"),
         ("driver.sp", "(1256, 10)"),
+        ("cancellation.sp", "(19, 197)"),
         ("plan.sp", "(125, 1253, 3)"),
         ("counter.sp", "1"),
         ("projection.sp", "7"),

@@ -1,43 +1,70 @@
 # Spore (孢子)
 
-**A dependently typed programming language with explicit purity boundaries, structured tasks, and platform-mediated I/O.**
+**Spore is an experimental dependently typed language for specifying what a program should do before writing its implementation.**
 
-Spore separates pure, total computation (`->`) from runtime effects (`~>`), verifies refinement conditions (`when`), dependent types, cubical paths (`~~`), identity proofs (`~=`), and termination before execution, and routes all host I/O through explicit Platform packages.
+When you hand a function to a teammate or a coding agent, what should they be free to change? In Spore you can leave the implementation open and give the compiler a property to check.
 
-The normative language specification, formal proofs, and conformance suite live in [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec). This repository owns the core standard library ([`stdlib/`](stdlib/README.md): [`builtin.sp`](stdlib/builtin.sp), [`os.sp`](stdlib/os.sp), [`task.sp`](stdlib/task.sp)) and the Rust conformance and Agda replay runners ([`tools/conformance/`](tools/conformance/README.md)).
+## Try the research preview
 
-> The legacy May-2026 bootstrap compiler is preserved at git tag `archive/bootstrap-v0`.
+Both `n + 1` and `n + 2` fit the signature of `grow`. In [grow.sp](examples/grow.sp), the second function states and proves which result we want:
+
+```spore
+fn grow(n: Int) -> Int { n + 1 }
+
+fn grows_by_one(n: Int) -> (grow(n) ~= n + 1) { refl(n + 1) }
+```
+
+With Rust 1.95 or later, run the compiler and examples from the same checkout. No global install is needed.
+
+```sh
+git clone https://github.com/spore-lang/spore.git
+cd spore
+cargo run --locked -p spore -- run examples/grow.sp
+```
+
+The program prints `42` for `grow(41)`. The proof covers **every** integer: unfolding `grow(n)` leaves `n + 1` on both sides, so reflexivity (`refl`) suffices.
+
+Now change **only the body of `grow`** and rerun the command:
+
+| Body | Result |
+| --- | --- |
+| `@{}` | `unsolved_hole` — an explicit hole marks unfinished work. |
+| `n + 2` | `type_mismatch` — the function still returns an integer, but the proof no longer checks. |
+| `n + 1` | `42` — the proof checks and the program runs. |
+
+To try this with a coding agent, leave `@{}` in `grow` and give it the [Spore skill](skills/spore/SKILL.md#fill-a-hole-under-a-fixed-specification) and this task:
+
+> Fill only the hole in `examples/grow.sp`. Keep the signatures and proof unchanged. Run `cargo run --locked -p spore -- check examples/grow.sp` and show me the diff.
+
+Review the property as well as the code. A successful check can [answer the wrong question](docs/verification.md#what-if-the-specification-is-wrong).
+
+## Two more experiments
+
+- **Can a function discard a value and still have the right type?** [Change one branch](examples/README.md#check-the-laws-of-a-family) of `Option`'s `chain` to always return `None`. The return type still fits, but the compiler rejects the identity law before erasing the proof.
+- **Who closes a resource if a timeout wins?** [Run the same race twice](examples/README.md#cancel-an-acquisition). The host reports whether the open request took effect. Only one run needs cleanup.
+
+[What is verified?](docs/verification.md) separates what the compiler checks, what the conformance suite observes and what the Agda models prove.
 
 ## Key Features
 
-- **Purity as a first-class boundary** — `A -> B` is pure and total (eligible for type-level definitional reduction); `A ~> B` is runtime computation (mutable `Ref` cells, platform operations, general recursion); `A -[p]-> B` is purity-polymorphic.
-- **Dependent types, refinements, and proofs** — non-cumulative universes (`Type@<u>`), `when (cond)` refinement evidence, `Id` (`~=`), cubical `Path` (`~~`), erased proof parameters/fields (`erased`), and structural/explicit `decreases` termination checking.
-- **Structured tasks and cancellation** — `task { ... }` and `await` build pure task trees. The shared executor issues [one ticket per submission](examples/platform/README.md#implement-a-driver) and waits for cancellation and cleanup before it resumes a winner. [A staged plan](examples/plan.sp) uses `Task.request_then` to return a future task after cleanup.
-- **Platform-mediated host boundary** — applications select a Platform in `spore.toml`, connect via a pure `connect(app)` adapter, and never invoke unverified native code directly.
-- **Standalone capability opt-in** — single-file scripts stay isolated by default and require `--allow-file-read` to receive a read-only `os.FileRead` host capability.
+- **Pure and runtime functions.** `A -> B` is pure and total. `A ~> B` permits mutation, host operations and general recursion. [A callback](examples/tick.sp) can determine the purity of `A -[p]-> B`.
+- **Dependent types.** Refine a type with `when`, state an equality with `~=`, or construct a [path](examples/paths.sp) with `~~`. [Erased fields](examples/algebra.sp) carry checked proofs without occupying runtime slots.
+- **Structured tasks.** `task { ... }` and `await` build pure task trees. A [driver](examples/platform/README.md#implement-a-driver) handles requests at runtime. A [staged plan](examples/plan.sp) returns a new task after cleanup.
+- **Explicit I/O.** Projects select a Platform in `spore.toml`. Standalone scripts need `--allow-file-read` to receive the read-only `os.FileRead` capability.
 
 ## Install
 
-### From source (`cargo`)
+To put the CLI on your `PATH` from the checkout above:
 
-Requires Rust 1.95+.
-
-```bash
-cargo install --git https://github.com/spore-lang/spore spore --locked
+```sh
+cargo install --path crates/spore --locked
 ```
 
-### Via `uv`
-
-Requires Python 3.13+.
-
-```bash
-uv tool install spore-lang
-spore --version
-```
+The [PyPI package](https://pypi.org/project/spore-lang/0.0.3/) at `0.0.3` predates this language revision. The legacy bootstrap compiler is archived at `archive/bootstrap-v0`.
 
 ## Quick Start
 
-Check and run any standalone example in [`examples/`](examples/README.md):
+Inspect the inferred signatures and run a [standalone program](examples/README.md):
 
 ```bash
 cargo run --locked -p spore -- check --verbose examples/algebra.sp
@@ -81,6 +108,8 @@ Use `builtin.Path` or `os.Path` to disambiguate `Path`. In the manual, press `/`
 
 ## Workspace Architecture
 
+[`spore-spec`](https://github.com/spore-lang/spore-spec) owns the language specification, proofs and conformance cases. This repository contains the compiler, [standard library](stdlib/README.md) and [conformance runners](tools/conformance/README.md).
+
 | Crate | Role |
 | --- | --- |
 | [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds core standard library [`stdlib/`](stdlib/README.md) (`builtin`, `os`, `task`) |
@@ -94,7 +123,7 @@ Use `builtin.Path` or `os.Path` to disambiguate `Path`. In the manual, press `/`
 
 ## Examples
 
-See [`examples/README.md`](examples/README.md) for the full standalone suite (`tick`, `products`, `tasks`, `driver`, `plan`, `counter`, `projection`, `paths`, `algebra`, `monad`, `directory`) and [`examples/platform/README.md`](examples/platform/README.md) for manifest-backed console and event-loop hosts.
+See [standalone examples](examples/README.md) and [Platform projects](examples/platform/README.md) for more programs and their expected results.
 
 The [memory and clock example](examples/services/src/main.sp) shares one request protocol across two services. Its [Rust host](crates/sporec-driver/examples/platform_resources.rs) rejects a saved handle after close and slot reuse, while transferring binary data through `List[os.Byte]`. Text conversion stays in the Spore library, which encodes UTF-8 over `Str.scalars`.
 
