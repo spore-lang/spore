@@ -60,6 +60,19 @@ fn bundled_project_runs_after_all_sources_are_gone() {
 }
 
 #[test]
+fn a_missing_sdk_never_falls_back_to_a_bundle() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("main.sp"), "static main = 42;").unwrap();
+    let output = spore(root)
+        .args(["--native", ".", "main.sp", "-o", "app"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(!root.join("app").exists());
+}
+
+#[test]
 fn standalone_entry_is_validated_but_not_executed_during_build() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

@@ -32,6 +32,12 @@ spore build path/to/spore.toml -o target/app  # checked core + host runtime
 ./target/app arg1 arg2
 ```
 
+For a native binary instead of a bundle, use `spore build --native SDK`
+with an explicitly trusted `sporec` and Rust runtime directory. Unix
+basic-cli projects also need the `spore-batch` release library beside
+`spore`. Use fresh output paths and the same explicit grants in either
+mode. See [native setup](../../examples/applications.md#build-machine-code).
+
 For standalone scripts that take `os.FileRead`, opt in explicitly:
 
 ```bash

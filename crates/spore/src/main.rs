@@ -3,6 +3,7 @@
 mod bundle;
 mod cli;
 mod exec;
+mod native;
 mod target;
 mod util;
 
@@ -35,13 +36,20 @@ fn main() -> ExitCode {
             file,
             output,
             permissions,
-        } => match bundle::build(&file, output, permissions) {
-            Ok(path) => {
-                println!("built {}", path.display());
-                ExitCode::SUCCESS
+            native,
+        } => {
+            let result = match native {
+                Some(sdk) => native::build(&file, output, permissions, &sdk),
+                None => bundle::build(&file, output, permissions),
+            };
+            match result {
+                Ok(path) => {
+                    println!("built {}", path.display());
+                    ExitCode::SUCCESS
+                }
+                Err(err) => util::fail_message(&err.to_string(), false),
             }
-            Err(err) => util::fail_message(&err.to_string(), false),
-        },
+        }
         Cmd::Fetch { file } => {
             let Some(root) = target::project(&file) else {
                 return util::fail_message("expected a project directory or spore.toml", false);

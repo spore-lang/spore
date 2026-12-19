@@ -55,6 +55,7 @@ pub(crate) enum Cmd {
     Build {
         file: String,
         output: Option<std::path::PathBuf>,
+        native: Option<std::path::PathBuf>,
         permissions: Permissions,
     },
     New {
@@ -134,13 +135,18 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
             .argument("FILE")
             .optional();
         let permissions = permissions();
+        let native = long("native")
+            .argument("SDK")
+            .help("Compile with the sporec and runtime in this trusted SDK directory")
+            .optional();
         construct!(Cmd::Build {
             permissions,
+            native,
             output,
             file
         })
         .to_options()
-        .descr("Bundle an application and its checked program for this machine")
+        .descr("Bundle a checked program or compile it with a native SDK")
         .command("build")
     };
     let run_cmd = {

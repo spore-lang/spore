@@ -174,6 +174,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 5. 按[记录规则](https://github.com/spore-lang/spore-spec/pull/62)，`as super = raw;` 只提供向上投影，`refines raw;` 还允许从唯一保留的字段自动构造记录。其余字段必须擦除，证据不能取自默认值。`from` 恢复为普通名字。
 6. [批处理平台](examples/batch/README.md)用同一协议组合进程捕获和计算工作。宿主逐次检查实例授权，独立排空两路输出，在交付前等待所负责的工作停止并完成清理。普通 Spore 包用状态、拉取任务和自然数归纳实现有限消费。
 7. `check` 与 `test` 不链接宿主。`build` 校验入口和宿主接口，打包已检查的核心表示及当前机器的运行时。Unix 命令行平台共享输入、输出、进程和计时器；打包时选定授权规则，运行时才按实参签发权限。
+8. 打包可以省掉重复检查，不能省掉逐字节解释执行。`build --native SDK` 让构建者显式选择本机编译器。项目管理器只读取一次模块图，向编译器交付源码快照，授权规则单独传递。两条构建路径共用同一个 Unix 提供者和[应用进程测试](crates/spore/tests/applications.rs)。
 
 ### 理由
 
