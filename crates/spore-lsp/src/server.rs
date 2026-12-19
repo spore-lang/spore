@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
-use sporec_diagnostics::{LspPosition, LspRange, Position, SourceFile, lsp_diagnostics_for_source};
+use sporec_diagnostics::{LspPosition, LspRange, SourceFile, lsp_diagnostics_for_source};
 use sporec_driver::{CheckFailure, CheckedFiles, source_file};
-use sporec_parser::{Item, Kind, Module, Span};
+use sporec_parser::{Item, Kind, Module, Span, is_identifier_part};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,7 @@ const KEYWORDS: &[&str] = &[
     "primitive",
     "property",
     "pub",
+    "refines",
     "static",
     "task",
     "type",
@@ -50,8 +51,7 @@ struct DeclEntry {
 #[derive(Debug, Clone)]
 struct DocumentState {
     uri: String,
-    file_name: String,
-    text: String,
+    source: SourceFile,
     module: Option<Module>,
     decls: Vec<DeclEntry>,
     signatures: BTreeMap<String, String>,
@@ -161,7 +161,11 @@ impl Server {
                         .get("text")
                         .and_then(Value::as_str)
                         .map(ToOwned::to_owned)
-                        .or_else(|| self.documents.get(uri).map(|d| d.text.clone()))
+                        .or_else(|| {
+                            self.documents
+                                .get(uri)
+                                .map(|d| d.source.contents().to_owned())
+                        })
                 {
                     return self.update_document(uri.to_owned(), text);
                 }
@@ -202,67 +206,47 @@ impl Server {
     }
 
     fn update_document(&mut self, uri: String, text: String) -> Vec<Value> {
-        let file_name = uri_to_display_path(&uri);
-        let sf = source_file(file_name.clone(), text.clone());
-
-        let (module, decls) = match sporec_parser::parse(&text) {
-            Ok(parsed) => {
-                let mut decls = Vec::new();
-                let stem = module_stem(&file_name);
-                collect_decls(&text, &stem, &parsed.items, &mut decls);
-                (Some(parsed), decls)
-            }
-            Err(_) => (None, Vec::new()),
-        };
-
-        let mut sources = vec![sf.clone()];
+        let source = source_file(uri_to_display_path(&uri), text);
+        let (module, checked) = CheckedFiles::check_document(source.clone(), |path| {
+            self.documents
+                .values()
+                .find(|doc| Path::new(doc.source.name()) == path)
+                .map(|doc| doc.source.clone())
+        });
+        let mut decls = Vec::new();
         if let Some(parsed) = &module {
-            self.append_imported_siblings(&uri, &file_name, parsed, &mut sources);
+            collect_decls(
+                source.contents(),
+                &module_stem(source.name()),
+                &parsed.items,
+                &mut decls,
+            );
         }
-
-        let (signatures, diagnostics) = match CheckedFiles::from_sources(sources) {
+        let mut signatures = BTreeMap::new();
+        let mut diagnostics = match checked {
             Ok(checked) => {
-                let sigs = checked
+                signatures = checked
                     .signatures
                     .into_iter()
                     .map(|(k, v)| (k, v.to_string()))
                     .collect();
-                let matching: Vec<_> = checked
-                    .warnings
-                    .into_iter()
-                    .filter(|d| diagnostic_matches_file(d, &file_name))
-                    .collect();
-                (sigs, lsp_diagnostics_for_source(&sf, &matching, &uri))
+                checked.warnings
             }
-            Err(CheckFailure::Diagnostics { diagnostics, .. }) => {
-                let matching: Vec<_> = diagnostics
-                    .into_iter()
-                    .filter(|d| diagnostic_matches_file(d, &file_name))
-                    .collect();
-                (
-                    BTreeMap::new(),
-                    lsp_diagnostics_for_source(&sf, &matching, &uri),
-                )
-            }
-            Err(CheckFailure::Message(message)) => {
-                let diag = sporec_diagnostics::Diagnostic::new(
-                    "driver_error",
-                    sporec_diagnostics::Severity::Error,
-                    message,
-                );
-                (
-                    BTreeMap::new(),
-                    lsp_diagnostics_for_source(&sf, &[diag], &uri),
-                )
-            }
+            Err(CheckFailure::Diagnostics { diagnostics, .. }) => diagnostics,
+            Err(CheckFailure::Message(message)) => vec![sporec_diagnostics::Diagnostic::new(
+                "driver_error",
+                sporec_diagnostics::Severity::Error,
+                message,
+            )],
         };
+        diagnostics.retain(|d| diagnostic_matches_file(d, source.name()));
+        let diagnostics = lsp_diagnostics_for_source(&source, &diagnostics, &uri);
 
         self.documents.insert(
             uri.clone(),
             DocumentState {
                 uri: uri.clone(),
-                file_name,
-                text,
+                source,
                 module,
                 decls,
                 signatures,
@@ -270,40 +254,6 @@ impl Server {
         );
 
         vec![publish_diagnostics(&uri, diagnostics)]
-    }
-
-    fn append_imported_siblings(
-        &self,
-        uri: &str,
-        file_name: &str,
-        module: &Module,
-        sources: &mut Vec<SourceFile>,
-    ) {
-        let Some(dir) = Path::new(file_name).parent() else {
-            return;
-        };
-        let mut seen = BTreeSet::new();
-        seen.insert(module_stem(file_name));
-
-        let mut imports = BTreeSet::new();
-        collect_imports(&module.items, &mut imports);
-
-        for name in imports {
-            if matches!(name.as_str(), "builtin" | "os" | "task") || !seen.insert(name.clone()) {
-                continue;
-            }
-            let sibling_path = dir.join(format!("{name}.sp"));
-            let sibling_str = sibling_path.to_string_lossy().into_owned();
-            if let Some(open_doc) = self
-                .documents
-                .values()
-                .find(|doc| doc.uri != uri && doc.file_name == sibling_str)
-            {
-                sources.push(source_file(sibling_str, open_doc.text.clone()));
-            } else if let Ok(contents) = std::fs::read_to_string(&sibling_path) {
-                sources.push(source_file(sibling_str, contents));
-            }
-        }
     }
 
     fn document_symbols(&self, params: &Value) -> Value {
@@ -316,31 +266,27 @@ impl Server {
         let Some(module) = &doc.module else {
             return json!([]);
         };
-        let sf = source_file(doc.file_name.clone(), doc.text.clone());
         let symbols: Vec<Value> = module
             .items
             .iter()
-            .filter_map(|item| item_to_document_symbol(&sf, item))
+            .filter_map(|item| item_to_document_symbol(&doc.source, item))
             .collect();
         Value::Array(symbols)
     }
 
     fn hover(&self, params: &Value) -> Value {
-        let Some((doc, pos)) = self.doc_and_pos(params) else {
+        let Some((doc, offset)) = self.doc_and_offset(params) else {
             return Value::Null;
         };
-        let sf = source_file(doc.file_name.clone(), doc.text.clone());
-        let Some(offset) = lsp_position_to_offset(&sf, pos) else {
-            return Value::Null;
-        };
-        let Some((symbol, range)) = symbol_at_offset(&sf, offset) else {
+        let Some((symbol, range)) = symbol_at_offset(&doc.source, offset) else {
             return Value::Null;
         };
 
         let mut parts = Vec::new();
-        if let Some(sig) = lookup_signature(doc, &symbol) {
+        let entry = self.lookup_decl(doc, symbol);
+        if let Some(sig) = lookup_signature(doc, symbol) {
             parts.push(format!("```spore\n{symbol}: {sig}\n```"));
-        } else if let Some(entry) = self.lookup_decl(doc, &symbol) {
+        } else if let Some(entry) = entry {
             parts.push(format!(
                 "```spore\n{} {}\n```",
                 kind_label(entry.kind),
@@ -348,9 +294,7 @@ impl Server {
             ));
         }
 
-        if let Some(entry) = self.lookup_decl(doc, &symbol)
-            && let Some(doc_text) = &entry.doc
-        {
+        if let Some(doc_text) = entry.and_then(|entry| entry.doc.as_ref()) {
             parts.push(doc_text.clone());
         }
 
@@ -368,19 +312,15 @@ impl Server {
     }
 
     fn definition(&self, params: &Value) -> Value {
-        let Some((doc, pos)) = self.doc_and_pos(params) else {
+        let Some((doc, offset)) = self.doc_and_offset(params) else {
             return Value::Null;
         };
-        let sf = source_file(doc.file_name.clone(), doc.text.clone());
-        let Some(offset) = lsp_position_to_offset(&sf, pos) else {
-            return Value::Null;
-        };
-        let Some((symbol, _)) = symbol_at_offset(&sf, offset) else {
+        let Some((symbol, _)) = symbol_at_offset(&doc.source, offset) else {
             return Value::Null;
         };
 
         let found = doc.decls.iter().find(|d| {
-            d.name == symbol || d.qualified == symbol || ends_with_segment(&d.qualified, &symbol)
+            d.name == symbol || d.qualified == symbol || ends_with_segment(&d.qualified, symbol)
         });
         let Some(entry) = found else {
             return Value::Null;
@@ -388,26 +328,22 @@ impl Server {
 
         json!({
             "uri": doc.uri,
-            "range": span_to_lsp_range(&sf, entry.span)
+            "range": doc.source.lsp_range(entry.span.start..entry.span.end)
         })
     }
 
     fn completion(&self, params: &Value) -> Value {
-        let Some((doc, pos)) = self.doc_and_pos(params) else {
-            return json!([]);
-        };
-        let sf = source_file(doc.file_name.clone(), doc.text.clone());
-        let Some(offset) = lsp_position_to_offset(&sf, pos) else {
+        let Some((doc, offset)) = self.doc_and_offset(params) else {
             return json!([]);
         };
 
         let mut items = Vec::new();
         let mut seen = BTreeSet::new();
 
-        if let Some(qualifier) = dot_qualifier_before(&doc.text, offset) {
+        if let Some(qualifier) = dot_qualifier_before(doc.source.contents(), offset) {
             // Member completions from current document declarations.
             for decl in &doc.decls {
-                if let Some(member) = member_of_qualifier(&decl.qualified, &qualifier)
+                if let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
                     && seen.insert(member.to_owned())
                 {
                     items.push(completion_item(
@@ -422,7 +358,7 @@ impl Server {
             // Member completions from bundled stdlib modules (`builtin`, `os`, `task`).
             for entries in self.stdlib_index.values() {
                 for decl in entries {
-                    if let Some(member) = member_of_qualifier(&decl.qualified, &qualifier)
+                    if let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
                         && seen.insert(member.to_owned())
                     {
                         items.push(completion_item(
@@ -483,36 +419,34 @@ impl Server {
         let Some(doc) = self.documents.get(uri) else {
             return json!([]);
         };
-        let Ok(formatted) = sporec_parser::format(&doc.text) else {
+        let text = doc.source.contents();
+        let Ok(formatted) = sporec_parser::format(text) else {
             return json!([]);
         };
-        if formatted == doc.text {
+        if formatted == text {
             return json!([]);
         }
-        let sf = source_file(doc.file_name.clone(), doc.text.clone());
-        let end_pos = sf.position(doc.text.len());
-        let full_range = LspRange {
-            start: LspPosition {
-                line: 0,
-                character: 0,
-            },
-            end: LspPosition {
-                line: end_pos.line.saturating_sub(1) as u32,
-                character: end_pos.col.saturating_sub(1) as u32,
-            },
-        };
         json!([{
-            "range": full_range,
+            "range": doc.source.lsp_range(0..text.len()),
             "newText": formatted
         }])
     }
 
-    fn doc_and_pos(&self, params: &Value) -> Option<(&DocumentState, LspPosition)> {
+    fn doc_and_offset(&self, params: &Value) -> Option<(&DocumentState, usize)> {
         let uri = params.pointer("/textDocument/uri")?.as_str()?;
         let doc = self.documents.get(uri)?;
-        let line = params.pointer("/position/line")?.as_u64()? as u32;
-        let character = params.pointer("/position/character")?.as_u64()? as u32;
-        Some((doc, LspPosition { line, character }))
+        let line = params
+            .pointer("/position/line")?
+            .as_u64()?
+            .try_into()
+            .ok()?;
+        let character = params
+            .pointer("/position/character")?
+            .as_u64()?
+            .try_into()
+            .ok()?;
+        let offset = doc.source.lsp_offset(LspPosition { line, character })?;
+        Some((doc, offset))
     }
 
     fn lookup_decl<'a>(&'a self, doc: &'a DocumentState, symbol: &str) -> Option<&'a DeclEntry> {
@@ -660,15 +594,6 @@ fn diagnostic_matches_file(diag: &sporec_diagnostics::Diagnostic, file_name: &st
         .is_none_or(|span| span.file == file_name || span.file == "<batch>")
 }
 
-fn collect_imports(items: &[Item], out: &mut BTreeSet<String>) {
-    for item in items {
-        if item.kind == Kind::Import && !item.name.node.is_empty() {
-            out.insert(item.name.node.clone());
-        }
-        collect_imports(&item.members, out);
-    }
-}
-
 fn collect_decls(source: &str, prefix: &str, items: &[Item], out: &mut Vec<DeclEntry>) {
     for item in items {
         if item.kind == Kind::Cases {
@@ -748,7 +673,7 @@ fn item_to_document_symbol(sf: &SourceFile, item: &Item) -> Option<Value> {
     if item.name.node.is_empty() {
         return None;
     }
-    let selection = span_to_lsp_range(sf, item.name.span);
+    let selection = sf.lsp_range(item.name.span.start..item.name.span.end);
     let children: Vec<Value> = item
         .members
         .iter()
@@ -773,76 +698,30 @@ fn item_to_document_symbol(sf: &SourceFile, item: &Item) -> Option<Value> {
     }))
 }
 
-fn span_to_lsp_range(sf: &SourceFile, span: Span) -> LspRange {
-    let start = sf.position(span.start.min(sf.contents().len()));
-    let end = sf.position(span.end.min(sf.contents().len()));
-    LspRange {
-        start: LspPosition {
-            line: start.line.saturating_sub(1) as u32,
-            character: start.col.saturating_sub(1) as u32,
-        },
-        end: LspPosition {
-            line: end.line.saturating_sub(1) as u32,
-            character: end.col.saturating_sub(1) as u32,
-        },
-    }
+fn qualified_tail(text: &str) -> &str {
+    text.rsplit(|c| c != '.' && !is_identifier_part(c))
+        .next()
+        .unwrap()
+        .trim_start_matches('.')
 }
 
-fn lsp_position_to_offset(sf: &SourceFile, pos: LspPosition) -> Option<usize> {
-    sf.byte_offset(Position {
-        line: pos.line as usize + 1,
-        col: pos.character as usize + 1,
-    })
-}
-
-fn symbol_at_offset(sf: &SourceFile, offset: usize) -> Option<(String, LspRange)> {
+fn symbol_at_offset(sf: &SourceFile, offset: usize) -> Option<(&str, LspRange)> {
     let text = sf.contents();
-    let bytes = text.as_bytes();
-    if bytes.is_empty() {
+    let (before, after) = text.split_at(offset);
+    if !before.ends_with(is_identifier_part) && !after.starts_with(is_identifier_part) {
         return None;
     }
-    let mut pos = offset.min(bytes.len());
-    if pos == bytes.len() || !is_ident_byte(bytes[pos]) {
-        if pos > 0 && is_ident_byte(bytes[pos - 1]) {
-            pos -= 1;
-        } else {
-            return None;
-        }
-    }
-    let mut start = pos;
-    while start > 0 && (is_ident_byte(bytes[start - 1]) || bytes[start - 1] == b'.') {
-        start -= 1;
-    }
-    let mut end = pos + 1;
-    while end < bytes.len() && is_ident_byte(bytes[end]) {
-        end += 1;
-    }
-    let raw = text[start..end].trim_matches('.');
-    if raw.is_empty() {
-        return None;
-    }
-    let leading_dots = text[start..end].len() - text[start..end].trim_start_matches('.').len();
-    let adj_start = start + leading_dots;
-    let adj_end = adj_start + raw.len();
-    Some((
-        raw.to_owned(),
-        span_to_lsp_range(sf, Span::new(adj_start, adj_end)),
-    ))
+    let start = offset - qualified_tail(before).len();
+    let end = text.len() - after.trim_start_matches(is_identifier_part).len();
+    Some((&text[start..end], sf.lsp_range(start..end)))
 }
 
-fn dot_qualifier_before(text: &str, offset: usize) -> Option<String> {
-    let prefix = &text[..offset.min(text.len())];
-    let trimmed = prefix.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
-    let before_dot = trimmed.strip_suffix('.')?;
-    let start = before_dot
-        .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.'))
-        .map_or(0, |i| i + 1);
-    let qualifier = before_dot[start..].trim_matches('.');
-    if qualifier.is_empty() {
-        None
-    } else {
-        Some(qualifier.to_owned())
-    }
+fn dot_qualifier_before(text: &str, offset: usize) -> Option<&str> {
+    let before = text[..offset]
+        .trim_end_matches(is_identifier_part)
+        .strip_suffix('.')?;
+    let qualifier = qualified_tail(before);
+    (!qualifier.is_empty()).then_some(qualifier)
 }
 
 fn member_of_qualifier<'a>(qualified: &'a str, qualifier: &str) -> Option<&'a str> {
@@ -867,7 +746,7 @@ fn lookup_signature(doc: &DocumentState, symbol: &str) -> Option<String> {
     if let Some(sig) = doc.signatures.get(symbol) {
         return Some(sig.clone());
     }
-    let stem = module_stem(&doc.file_name);
+    let stem = module_stem(doc.source.name());
     let prefixed = format!("{stem}.{symbol}");
     if let Some(sig) = doc.signatures.get(&prefixed) {
         return Some(sig.clone());
@@ -883,10 +762,6 @@ fn ends_with_segment(qualified: &str, symbol: &str) -> bool {
         || qualified
             .strip_suffix(symbol)
             .is_some_and(|prefix| prefix.ends_with('.'))
-}
-
-fn is_ident_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'_'
 }
 
 fn kind_label(kind: Kind) -> &'static str {
