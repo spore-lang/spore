@@ -3,7 +3,7 @@
 mod emit;
 mod ir;
 mod managed;
-pub use managed::standalone;
+pub use managed::{basic_cli, standalone};
 
 use super::Result;
 use sporec_typeck::core::Image;

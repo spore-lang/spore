@@ -173,6 +173,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 4. [执行器](examples/platform/README.md)逐次签发凭证，宿主把资源核验与取得操作权合并。不同服务共用平台请求与依赖应答族。单请求可在清理后交付高层计划。标准库通过标量遍历实现 UTF-8 编码，平台独立传递原始字节。见[六项决策与证明](https://github.com/spore-lang/spore-spec/blob/4b7dbd014a01140f81f21ea2c9374962787d7d6b/proofs/DesignReview.md)。
 5. 按[记录规则](https://github.com/spore-lang/spore-spec/pull/62)，`as super = raw;` 只提供向上投影，`refines raw;` 还允许从唯一保留的字段自动构造记录。其余字段必须擦除，证据不能取自默认值。`from` 恢复为普通名字。
 6. `sporec build` 将已检查的纯标量程序降为[运行时指令](crates/sporec-codegen/src/aot/ir.rs)，由 Cranelift 生成本机目标文件。可单独导出接收整数的函数，也可链接无参入口。解释执行保留为对照。
+7. SemVer 和 UTF-8 检查器需要在启动后读取参数和字节。项目管理器向 `sporec link` 交付同一份已解析的模块源码和导入关系。编译器重新检查源码，编译连接函数和导出入口，链接构建者指定的 Unix 提供者。源码快照不能携带授权，也不被当成可信的已检查程序。
 
 ### 理由
 

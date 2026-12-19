@@ -318,18 +318,7 @@ impl<'a> Machine<'a> {
             Frame::Select(n) => {
                 if let Some(field) = value.field(&n) {
                     Return(field)
-                } else if let Some(q) = value.tag().and_then(|tag| {
-                    std::iter::once(tag)
-                        .chain(
-                            self.image
-                                .parents
-                                .get(tag)
-                                .into_iter()
-                                .flatten()
-                                .map(String::as_str),
-                        )
-                        .find_map(|owner| self.image.methods.get(&(owner.into(), n.clone())))
-                }) {
+                } else if let Some(q) = value.tag().and_then(|tag| self.image.method(tag, &n)) {
                     let body = &self.image.definitions[q].body;
                     let Lambda(ps, b) = &**body else {
                         return Err(format!("invalid receiver for {q}"));
