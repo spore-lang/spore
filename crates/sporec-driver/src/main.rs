@@ -10,6 +10,12 @@ use std::process::ExitCode;
 #[derive(Debug, Clone)]
 enum Cmd {
     #[cfg(feature = "native")]
+    Link {
+        host: std::path::PathBuf,
+        policy: Option<String>,
+        output: std::path::PathBuf,
+    },
+    #[cfg(feature = "native")]
     Build {
         file: String,
         output: std::path::PathBuf,
@@ -69,10 +75,12 @@ fn parser() -> OptionParser<Cmd> {
     #[cfg(feature = "native")]
     let commands = {
         let file = positional::<String>("FILE").help("Spore entry source file");
-        let output = short('o')
-            .long("output")
-            .argument::<std::path::PathBuf>("PATH")
-            .help("Write to a new file (never overwrite)");
+        let output = || {
+            short('o')
+                .long("output")
+                .argument::<std::path::PathBuf>("PATH")
+                .help("Write to a new file (never overwrite)")
+        };
         let object = long("object")
             .help("Emit a relocatable object instead of linking an executable")
             .switch();
@@ -83,8 +91,23 @@ fn parser() -> OptionParser<Cmd> {
             .argument::<std::path::PathBuf>("DIR")
             .help("Trusted directory containing libspore_rt.rlib and deps/")
             .optional();
+        let host = long("host")
+            .argument::<std::path::PathBuf>("RLIB")
+            .help("Trusted basic-cli provider library");
+        let policy = long("policy")
+            .argument::<String>("JSON")
+            .help("Invocation grants supplied by the builder, not the source graph")
+            .optional();
+        let link_cmd = construct!(Cmd::Link {
+            host,
+            policy,
+            output()
+        })
+        .to_options()
+        .descr("Compile the resolved basic-cli project supplied by spore on stdin")
+        .command("link");
         let build_cmd = construct!(Cmd::Build {
-            output,
+            output(),
             object,
             managed,
             runtime,
@@ -93,7 +116,7 @@ fn parser() -> OptionParser<Cmd> {
         .to_options()
         .descr("Compile to host machine code (default: checked signed 64-bit scalars)")
         .command("build");
-        construct!([commands, build_cmd])
+        construct!([commands, build_cmd, link_cmd])
     };
     commands
         .to_options()
@@ -103,6 +126,12 @@ fn parser() -> OptionParser<Cmd> {
 
 fn main() -> ExitCode {
     match parser().run() {
+        #[cfg(feature = "native")]
+        Cmd::Link {
+            host,
+            policy,
+            output,
+        } => build::link(&host, policy.as_deref(), &output),
         #[cfg(feature = "native")]
         Cmd::Build {
             file,
