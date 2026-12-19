@@ -7,6 +7,7 @@ mod evidence;
 mod implicit;
 mod indexed;
 mod lexical;
+mod lists;
 mod modules;
 mod operators;
 mod products;

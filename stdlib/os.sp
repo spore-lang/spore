@@ -98,8 +98,7 @@ fn encode_scalar(n: Int, tail: List[Byte]) -> List[Byte] {
 }
 
 fn encode_utf8(text: Str) -> List[Byte] {
-    List.inductor[Int](_ => List[Byte], [],
-        (n, _, tail) => encode_scalar(n, tail), Str.scalars(text))
+    List.fold_right[Int, List[Byte]](encode_scalar, [], Str.scalars(text))
 }
 
 ## Records why a file system operation failed.
