@@ -16,8 +16,9 @@ cargo build --locked -p sporec-driver \
 ## Run the conformance suite
 
 Execute [`rust_observer.py`](rust_observer.py) inside the `spore-spec` Python
-environment so it loads `spore_spec`'s verdict engine directly without copying
-spec code into this repository:
+environment from the same checkout as `--spec`. The compiler receives the
+sources and requested names, not the expected results. `spore_spec` judges the
+replies. Choose an `--output` path inside the current working directory:
 
 ```bash
 uv run --project ../spore-spec python tools/conformance/rust_observer.py \
@@ -40,11 +41,18 @@ python3 tools/conformance/replay_rust.py \
   --platform-resources target/debug/examples/platform_resources
 ```
 
-Pass `--all-scalars` to also compare all 1,112,064 Unicode scalars encoded by
-`os.Path.from_text` against Python UTF-8.
+With no path options the runner looks for `../spore-spec/{proofs,spec}`.
+`--spec DIR` uses the `proofs/` next to that directory unless `--proofs DIR`
+is also specified. With `--proofs` alone the runner skips the race, process
+and stream fixtures. Pass `--batch-report FILE` for
+the optional Unix report example, or `--all-scalars` to compare all 1,112,064
+Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
 ## Unit tests
 
 ```bash
-python3 -m unittest discover -s tools/conformance
+uv run --project ../spore-spec python -m unittest discover -s tools/conformance
 ```
+
+Without `spore_spec`, `python3 -m unittest discover -s tools/conformance` runs
+the standalone tests and skips the verdict integration tests.

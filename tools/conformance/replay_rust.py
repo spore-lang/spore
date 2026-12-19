@@ -249,12 +249,11 @@ def tickets(binary: Path, source: str) -> Iterator[tuple[str, str]]:
 def services(output: str) -> tuple[str, str]:
     # The example's host journal is outside the source language. Decode
     # only a closed vocabulary of labels, an integer and raw octets.
-    sample = json.loads(output)
-    if not isinstance(sample, list) or len(sample) != 3:
-        raise ValueError("expected one platform sample")
-    result, trace, data = sample
-    if not isinstance(result, str) or not isinstance(trace, list) or not isinstance(data, list):
-        raise ValueError("invalid sample shape")
+    match json.loads(output):
+        case [str() as result, list() as trace, list() as data]:
+            pass
+        case _:
+            raise ValueError("expected a result, event list and byte list")
     labels = {
         "open": "opened",
         "close": "closed",
@@ -362,26 +361,18 @@ def module(claims: list[tuple[str, str]]) -> str:
 def resolve_paths(
     spec_repo: Path | None, spec: Path | None, proofs: Path | None
 ) -> tuple[Path | None, Path]:
-    repo = spec_repo.resolve(strict=True) if spec_repo else None
-    resolved_spec = (
-        spec.resolve(strict=True)
-        if spec
-        else (repo / "spec").resolve(strict=True)
-        if repo
-        else None
-    )
-    if proofs:
-        resolved_proofs = proofs.resolve(strict=True)
-    elif repo:
-        resolved_proofs = (repo / "proofs").resolve(strict=True)
-    elif resolved_spec and (resolved_spec.parent / "proofs").is_dir():
-        resolved_proofs = (resolved_spec.parent / "proofs").resolve(strict=True)
-    else:
-        resolved_proofs = Path("../spore-spec/proofs").resolve(strict=True)
-        default_spec = resolved_proofs.parent / "spec"
-        if resolved_spec is None and default_spec.is_dir():
-            resolved_spec = default_spec.resolve(strict=True)
-    return resolved_spec, resolved_proofs
+    if spec_repo:
+        spec = spec or spec_repo / "spec"
+        proofs = proofs or spec_repo / "proofs"
+    if spec:
+        spec = spec.resolve(strict=True)
+        proofs = proofs or spec.parent / "proofs"
+    if not proofs:
+        proofs = Path("../spore-spec/proofs")
+        default_spec = proofs.parent / "spec"
+        if default_spec.is_dir():
+            spec = default_spec.resolve(strict=True)
+    return spec, proofs.resolve(strict=True)
 
 
 def main() -> None:
@@ -409,8 +400,11 @@ def main() -> None:
         "--all-scalars", action="store_true", help="also compare every scalar with Python UTF-8"
     )
     args = cli.parse_args()
-    binary = args.observer.resolve(strict=True)
-    spec_dir, proofs_dir = resolve_paths(args.spec_repo, args.spec, args.proofs)
+    try:
+        binary = args.observer.resolve(strict=True)
+        spec_dir, proofs_dir = resolve_paths(args.spec_repo, args.spec, args.proofs)
+    except OSError as error:
+        cli.error(str(error))
     claims = [
         *divisions(binary),
         *encodings(binary),
@@ -422,7 +416,9 @@ def main() -> None:
         claims.extend(race_results(binary, spec_dir))
         claims.extend(platform_jobs(binary, spec_dir))
     else:
-        print("Skipping race_results and platform_jobs (no --spec or --spec-repo provided)")
+        print(
+            "Skipping race, process and stream fixtures; pass --spec or --spec-repo to include them."
+        )
     if args.platform_events:
         claims.append(instances(args.platform_events.resolve(strict=True)))
     for example, parse in ((args.platform_resources, services), (args.batch_report, report)):

@@ -55,12 +55,16 @@ def run(binary: Path, payload: dict[str, object]) -> dict[str, Any]:
             [binary],
             input=json.dumps(payload) + "\n",
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=True,
             timeout=30,
         )
         result = json.loads(completed.stdout)
-        if isinstance(result, dict) and type(result.get("parse")) is bool:
+        if (
+            isinstance(result, dict)
+            and type(result.get("parse")) is bool
+            and all(isinstance(result.get(k, {}), dict) for k in ("types", "values", "errors"))
+        ):
             return result
     except (subprocess.SubprocessError, ValueError) as error:
         return {"crash": str(error)}
@@ -75,7 +79,7 @@ def result_for(
     layer = claim["layer"]
     if layer == "syntax":
         if claim["kind"] == "structure":
-            if type(reply.get("same")) is bool:
+            if reply["parse"] and type(reply.get("same")) is bool:
                 return "ok", {"same": reply["same"]}
             return "rejected", {}
         accepted = reply["parse"]
@@ -94,11 +98,11 @@ def result_for(
     if layer == "static":
         typ = reply.get("types", {}).get(name)
         if isinstance(typ, str):
-            return "ok", {"binding": name, "type": typ}
+            return "ok", {"type": typ}
     elif name in reply.get("errors", {}):
         return "crashed", {"failure": reply["errors"][name]}
     elif isinstance(value := reply.get("values", {}).get(name), str):
-        return "ok", {"binding": name, "value": value}
+        return "ok", {"value": value}
     return "unknown", {}
 
 
@@ -126,6 +130,8 @@ def observe(
             impl.name,
             revision,
             detail=reply.get("crash", reply.get("error", "")),
+            kind=claim["kind"],
+            binding=claim.get("binding"),
         )
         record = {
             "subject": subject,
@@ -158,11 +164,11 @@ def main() -> int:
         help="output JSON path (must stay within the current working directory)",
     )
     args = cli.parse_args()
-    binary = args.observer.resolve(strict=True)
-    root = resolve_spec_dir(args.spec)
     try:
+        binary = args.observer.resolve(strict=True)
+        root = resolve_spec_dir(args.spec)
         output_path = resolve_output_path(args.output)
-    except ValueError as error:
+    except (OSError, ValueError) as error:
         cli.error(str(error))
     impl = load_implementation("spore-next", Path(__file__).parent / "observers")
     grammar = grammar_digest(root / "grammar/spore.ohm")

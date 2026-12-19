@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import chdir
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
 import replay_rust
 from replay_rust import buffers, events, module, nat, natural_tuple, pair, resources, services
-from rust_observer import resolve_output_path
 
 
 class ReplayRustTests(unittest.TestCase):
@@ -140,21 +140,23 @@ class ReplayRustTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "UTF-8 mismatch"):
             run_sample(65, 66)
 
-
-    def test_output_path_stays_within_base_directory(self) -> None:
+    def test_replay_uses_fixtures_and_proofs_from_the_same_checkout(self) -> None:
         with TemporaryDirectory() as tmp:
-            base = Path(tmp).resolve()
-            self.assertEqual(
-                resolve_output_path(Path(".artifacts/obs.json"), base),
-                base / ".artifacts/obs.json",
-            )
-            self.assertEqual(
-                resolve_output_path(base / "obs.json", base),
-                base / "obs.json",
-            )
-            for escaped in (Path("../outside.json"), Path("/etc/outside.json")):
-                with self.subTest(escaped=escaped), self.assertRaises(ValueError):
-                    resolve_output_path(escaped, base)
+            root = Path(tmp).resolve()
+            repo = root / "spore-spec"
+            spec, proofs = repo / "spec", repo / "proofs"
+            spec.mkdir(parents=True)
+            proofs.mkdir()
+            self.assertEqual(replay_rust.resolve_paths(repo, None, None), (spec, proofs))
+            self.assertEqual(replay_rust.resolve_paths(None, spec, None), (spec, proofs))
+            self.assertEqual(replay_rust.resolve_paths(None, None, proofs), (None, proofs))
+            other = root / "other" / "spec"
+            other.mkdir(parents=True)
+            with chdir(other.parent):
+                self.assertEqual(replay_rust.resolve_paths(None, None, None), (spec, proofs))
+                with self.assertRaises(FileNotFoundError):
+                    replay_rust.resolve_paths(None, other, None)
+                self.assertEqual(replay_rust.resolve_paths(None, other, proofs), (other, proofs))
 
 
 if __name__ == "__main__":
