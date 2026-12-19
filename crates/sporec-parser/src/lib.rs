@@ -2,11 +2,13 @@
 
 pub mod ast;
 pub mod error;
+pub mod formatter;
 mod lex;
 pub mod parse;
 pub mod span;
 
 pub use ast::*;
 pub use error::ParseError;
+pub use formatter::format;
 pub use parse::parse;
 pub use span::Span;

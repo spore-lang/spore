@@ -47,7 +47,7 @@ type Laws[F: [a: Type@<0>] -> Type@<0>, m: Monad[F]] {
         (((x: F[a]) => m.map(a, a, y => y, x)) ~= ((x: F[a]) => x));
     pub erased field composition: (a: Type@<0>, b: Type@<0>, c: Type@<0>, f: a -> b, g: b -> c) ->
         (((x: F[a]) => m.map(a, c, y => g(f(y)), x)) ~=
-         ((x: F[a]) => m.map(b, c, g, m.map(a, b, f, x))));
+            ((x: F[a]) => m.map(b, c, g, m.map(a, b, f, x))));
 }
 
 static laws: Laws[[a] => Option[a], option] = Laws[[a] => Option[a], option] {

@@ -1,0 +1,160 @@
+use sporec_parser::{format, parse};
+use std::path::{Path, PathBuf};
+
+fn collect_sp_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .expect("read dir")
+        .map(|e| e.expect("dir entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_sp_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("sp") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn formats_spacing_indentation_and_preserves_comments_and_attributes() {
+    let raw = r#"
+@doc.module("""
+Demo module docs.
+""")
+
+  # leading comment
+type   Box[+A:Type@<0>]{
+## doc comment
+pub(package)   field value:A;
+    pub   fn   get(self:Box[A])->A{self.value}
+}
+
+
+fn   twice[p:Purity](tick:()-[p]->Int)-[p]->Int{
+    let   x=tick()+tick();   # inline note
+    x- -1
+}
+
+static  pair_ty:Type@<0> = (:Int,:Int);
+static  unit_ty:Type@<0> = (:);
+prefix:70   "-"=Int.negate;
+fn   raise(p:Path[Int,8,8])->Int{(@i=>p@i)@1}
+static  bd = @i->Int@[i=0=>0,i=1=>1];
+"#;
+
+    let formatted = format(raw).expect("format succeeds");
+    let expected = concat!(
+        "@doc.module(\"\"\"\n",
+        "Demo module docs.\n",
+        "\"\"\")\n",
+        "\n",
+        "# leading comment\n",
+        "type Box[+A: Type@<0>] {\n",
+        "    ## doc comment\n",
+        "    pub(package) field value: A;\n",
+        "    pub fn get(self: Box[A]) -> A { self.value }\n",
+        "}\n",
+        "\n",
+        "fn twice[p: Purity](tick: () -[p]-> Int) -[p]-> Int {\n",
+        "    let x = tick() + tick(); # inline note\n",
+        "    x - -1\n",
+        "}\n",
+        "\n",
+        "static pair_ty: Type@<0> = (: Int, : Int);\n",
+        "static unit_ty: Type@<0> = (:);\n",
+        "prefix:70 \"-\" = Int.negate;\n",
+        "fn raise(p: Path[Int, 8, 8]) -> Int { (@i => p@i)@1 }\n",
+        "static bd = @i -> Int @[i = 0 => 0, i = 1 => 1];\n",
+    );
+    assert_eq!(formatted, expected);
+    assert_eq!(format(&formatted).expect("idempotent"), formatted);
+    assert_eq!(
+        parse(&formatted).expect("formatted parses"),
+        parse(raw).expect("raw parses")
+    );
+}
+
+#[test]
+fn reindents_nested_block_strings_preserving_lexer_invariant() {
+    let raw = r#"
+pub type Demo {
+@doc("""
+First line.
+
+  Indented line.
+""")
+pub fn id(x: Int) -> Int { x }
+}
+"#;
+    let formatted = format(raw).expect("format nested block string");
+    let expected = concat!(
+        "pub type Demo {\n",
+        "    @doc(\"\"\"\n",
+        "    First line.\n",
+        "\n",
+        "      Indented line.\n",
+        "    \"\"\")\n",
+        "    pub fn id(x: Int) -> Int { x }\n",
+        "}\n",
+    );
+    assert_eq!(formatted, expected);
+    assert_eq!(format(&formatted).expect("idempotent"), formatted);
+    assert_eq!(
+        parse(&formatted).expect("parses"),
+        parse(raw).expect("raw parses")
+    );
+}
+
+#[test]
+fn rejects_invalid_syntax() {
+    assert!(format("fn broken(x: Int -> Int { x }").is_err());
+}
+
+#[test]
+fn formats_continuation_arrow_opening_function_body() {
+    let raw = concat!(
+        "pub fn scope(x: Int)\n",
+        "    -> Int {\n",
+        "    x + 1\n",
+        "}\n",
+    );
+    assert_eq!(format(raw).expect("formats continuation body"), raw);
+}
+
+#[test]
+fn round_trips_and_is_idempotent_on_all_examples_and_stdlib() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    collect_sp_files(&root.join("examples"), &mut files);
+    collect_sp_files(&root.join("stdlib"), &mut files);
+    assert!(files.len() >= 15, "expected examples and stdlib .sp files");
+
+    for path in files {
+        let source = std::fs::read_to_string(&path).expect("read .sp file");
+        let original_ast = parse(&source)
+            .unwrap_or_else(|e| panic!("original {} failed to parse: {e:?}", path.display()));
+        let once =
+            format(&source).unwrap_or_else(|e| panic!("format {} failed: {e:?}", path.display()));
+        let formatted_ast = parse(&once).unwrap_or_else(|e| {
+            panic!(
+                "formatted {} failed to parse: {e:?}\n{once}",
+                path.display()
+            )
+        });
+        assert_eq!(
+            formatted_ast,
+            original_ast,
+            "AST mismatch after formatting {}",
+            path.display()
+        );
+        let twice = format(&once)
+            .unwrap_or_else(|e| panic!("second format {} failed: {e:?}", path.display()));
+        assert_eq!(
+            twice,
+            once,
+            "formatter is not idempotent on {}",
+            path.display()
+        );
+    }
+}
