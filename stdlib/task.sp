@@ -116,15 +116,20 @@ pub type@<u, v, w> Task[
         Task[R, P, X].Done { value: value }
     }
 
+    ## Suspends once and passes the dependent reply to `next`. Its task may return a value at another universe level.
+    @doc.example("task-request-then#plan")
+    pub fn@<i, j, k> request_then[R: Type@<i>, P: R -> Type@<j>, X: Type@<k>](
+        req: R, next: P(req) -> Task[R, P, X],
+    ) -> Task[R, P, X] {
+        Task[R, P, X].Suspend { request: req, next: next }
+    }
+
     ## Suspends on a single request and returns its reply as the task result.
     @doc.example("task-pure-combinators#chained")
     pub fn@<i, j> request[R: Type@<i>, P: R -> Type@<j>](
         req: R,
     ) -> Task[R, P, P(req)] {
-        Task[R, P, P(req)].Suspend {
-            request: req,
-            next: reply => Task[R, P, P(req)].Done { value: reply },
-        }
+        Task.request_then[R, P, P(req)](req, Task.done[R, P, P(req)])
     }
 
     @doc("""
@@ -290,12 +295,14 @@ pub type@<u, v, w> Machine[S: Type@<u>, Event: Type@<v>, Command: Type@<w>] {
     }
 }
 
-## Identifies a single in-flight platform request and retains its request value for dependent reply typing.
+## The executor issues one ticket per submission. Copies share one completion right.
 pub type@<u, v> Ticket[Req: Type@<u>, Reply: Req -> Type@<v>] {
-    ## The original request submitted to obtain this ticket.
+    ## The original request bound by the executor before dispatch.
     pub field request: Req;
-    ## Unique runtime identifier assigned by the platform driver.
-    pub field id: Int;
+    field id: Int;
+    ## Tests whether two tickets identify the same submission, even after completion.
+    @doc.example("task-fresh-ticket#fresh_reads")
+    pub method same(other: Ticket[Req, Reply]) -> Bool { id == other.id }
 }
 
 ## Pairs a completed ticket with a reply typed by that ticket's original request.
@@ -306,7 +313,7 @@ pub type@<u, v> Completed[Req: Type@<u>, Reply: Req -> Type@<v>] {
     pub field reply: Reply(ticket.request);
 }
 
-## Result of a non-blocking poll on a platform driver.
+## The result of checking for a completion. Only a non-blocking poll may return `Pending`.
 pub type@<u, v> Poll[Req: Type@<u>, Reply: Req -> Type@<v>] {
     cases {
         ## No submitted request has completed yet.
@@ -337,14 +344,14 @@ A runtime record for a platform event source or a test driver.
 Separates ordinary cancellable submissions (`submit`) from uninterruptible cleanup submissions (`submit_cleanup`).
 """)
 pub type@<u, v> Driver[Req: Type@<u>, Reply: Req -> Type@<v>] {
-    ## Submits a cancellable request without blocking.
-    pub field submit: (req: Req) ~> Ticket[Req, Reply];
-    ## Submits an uninterruptible cleanup request that the host must complete and answer.
-    pub field submit_cleanup: (req: Req) ~> Ticket[Req, Reply];
+    ## Retains the issued ticket and submits its cancellable request without blocking.
+    pub field submit: Ticket[Req, Reply] ~> Unit;
+    ## Retains the issued ticket and submits its uninterruptible cleanup request.
+    pub field submit_cleanup: Ticket[Req, Reply] ~> Unit;
     ## Checks once for a completed request without blocking.
     pub field poll: () ~> Poll[Req, Reply];
-    ## Waits until any submitted request completes and returns its dependent reply.
-    pub field wait_any: () ~> Completed[Req, Reply];
+    ## Waits for a completion and returns `Ready` with its original ticket. Returning `Pending` is a driver error.
+    pub field wait_any: () ~> Poll[Req, Reply];
     ## Attempts to cancel an in-flight ticket and reports whether a reply had already committed.
     pub field cancel: (ticket: Ticket[Req, Reply]) ~> CancelOutcome[Req, Reply, ticket.request];
 }

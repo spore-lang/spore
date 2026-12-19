@@ -84,6 +84,7 @@ struct Machine<'a> {
     layout: &'a Layout,
     stack: Vec<Frame>,
     heap: Vec<Value>,
+    next_ticket: num_bigint::BigInt,
 }
 
 /// The host supplies only explicitly selected capabilities.
@@ -158,6 +159,7 @@ impl<'a> Machine<'a> {
             layout,
             stack: vec![],
             heap: vec![],
+            next_ticket: 0.into(),
         }
     }
 

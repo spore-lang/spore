@@ -15,6 +15,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 | [products.sp](products.sp) | `(1, 12, 12)` | Short-circuit matching, strict construction and reuse across arms |
 | [tasks.sp](tasks.sp) | `41` | A pure task that completes without requests |
 | [driver.sp](driver.sp) | `(1256, 10)` | A suspended test, a skipped request and a release before the continuation |
+| [plan.sp](plan.sp) | `(125, 1253, 3)` | A first run that hands back a task after cleanup and a second run that executes it |
 | [counter.sp](counter.sp) | `1` | A structural decrease through the receiver of a method |
 | [projection.sp](projection.sp) | `7` | A parent view, a definitional equality and an erased proof |
 | [paths.sp](paths.sp) | `9` | A dimension lambda applied at the right endpoint |
@@ -41,12 +42,15 @@ submit 6. The log is 1256 and the result is 4 + 6.
 
 A `task` block builds ordinary library data. Each `await` sequences a
 task on the selected path. Only `task.run` invokes the driver's runtime
-operations. The example has at most one live request. A concurrent
-driver must preserve ticket identity and supply each matching reply
-exactly once. If an acquisition finishes during cancellation,
-`AlreadyCompleted` supplies the reply needed for cleanup. These driver
-obligations and the lifetime of an acquired handle still depend on the
-implementation.
+operations. The executor registers a fresh ticket before each ordinary
+or cleanup submission. The driver keeps that ticket and returns it with
+the dependent reply. See [driver operations](platform/README.md#implement-a-driver)
+for cancellation and buffered completions.
+
+In [plan.sp](plan.sp), `Task.request_then` uses the response to request 2
+to construct a new task at a higher result level. The first run releases
+the resource before handing back this plan. Only a second `task.run`
+submits request 3. The log grows from 125 to 1253.
 
 `Race` advances the left branch first. An immediate left result skips
 the right submission. A pending left request and an immediate right
@@ -108,9 +112,10 @@ through the embedded library's private UTF-8 encoder.
   Recursion without a termination certificate requires `~>`. An unproved
   explicit measure is an error even on a runtime arrow. A runtime entry
   can run forever.
-- The embedded library reserves its pure UTF-8 encoder and shared
-  task executor. The selected platform may additionally bind public
-  runtime signatures from its own private host module. This adds no
+- The library implements UTF-8 in Spore over the fixed pure primitive
+  `Str.scalars`. Only `task.run` invokes the shared task executor. The
+  selected platform may additionally bind public runtime signatures
+  from its own private host module. This adds no
   conversion rules. [Host linking](platform/README.md) documents the
   checked data types and the obligations left to native code.
 - Coverage, strict positivity, path coherence and erased demand are checked

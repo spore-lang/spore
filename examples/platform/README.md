@@ -77,8 +77,9 @@ Both instances can suspend before the host starts draining the queue.
   console provider to a selected source using `spore-console-v1` and
   `native`. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
-  `Int`, `Str` and `List[Str]`. Hosted declarations are monomorphic
-  `pub fn` runtime signatures without bodies. A concrete export record
+  `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
+  [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
+  are monomorphic `pub fn` runtime signatures without bodies. An export record
   exposes public callable fields. Spore callbacks, records and proofs
   stay on the Spore side. A checked signature cannot guarantee that a
   host wrote the promised bytes or observed its cancellation contract.
@@ -97,11 +98,92 @@ Both instances can suspend before the host starts draining the queue.
   queued completions and cleanup obligations while a driver call is
   pending. It cannot close a waiting instance. The host is responsible
   for eventually answering, including confirming actual cancellation.
-  A wake identifies one host call. A driver's reuse of a public ticket
-  for an identical request still requires a separate freshness contract.
+  A wake identifies one host call. A ticket identifies one submission.
+  A host handle can be used for multiple operations until close begins.
 
 The [contract tests](../../crates/sporec-driver/tests/platform/contract.rs)
 cover package access, application records and link failures. The
 [executor tests](../../crates/sporec-driver/tests/platform/executor.rs)
 compare immediate replies, blocking waits and callback-driven execution
 at every operation, including cancellation and nested release.
+
+## Combine a buffer service and a clock
+
+Run the [Rust host](../../crates/sporec-driver/examples/platform_resources.rs)
+from the repository root.
+
+```sh
+cargo run --locked -p sporec-driver --example platform_resources
+```
+
+The sample prints the result, the host calls in commit order, and the
+bytes it returned.
+
+```json
+["320", ["open", "close", "stale", "open", "stale", "tick", "read", "close"], [20, 0, 255]]
+```
+
+The [public service](../services/memory/src/service.sp) declares one
+`Request` and one `Reply(q)`. `Read` returns `HandleResult[List[os.Byte]]`,
+`Tick` returns `Int` and `Close` returns `HandleResult[Unit]`. Every
+request uses the same `Task[Request, Reply, A]` tree and executor.
+The [test driver](../services/memory/src/bridge.sp) chooses the newest
+queued request first. It commits work only when it takes a ticket off
+the queue, so an earlier cancellation can safely discard that ticket.
+
+1. The [application](../services/src/main.sp) returns a closure holding
+   a handle. The bracket releases the buffer before delivering the
+   closure. A subsequent read returns `StaleHandle`.
+2. A new buffer reuses the slot. In `race(tick, read(old))` the old read
+   wins with `StaleHandle`. The executor cancels the queued tick.
+3. `All` asks for the new buffer's first byte and a tick. The tick
+   completes first. The result list still contains `[20, 3]`, giving
+   `20 + 100 * 3 = 320`. The second bracket then closes the new buffer.
+
+### Implement a driver
+
+Both `submit` and `submit_cleanup` now accept an executor-issued
+`Ticket` and return `()`. Store that ticket alongside the host operation,
+use `t.request` to dispatch and `t.same(u)` to find the right submission.
+Two reads of identical data receive distinct tickets. Return the original
+ticket with a `Reply(t.request)` in `Completed`. A nonblocking `poll` can
+return `Pending`. A blocking or suspended `wait_any` must return `Ready`
+when it returns control to the executor. Returning `Pending` at this
+point fails the driver protocol.
+
+The executor consumes the completion right on receipt, including when
+it buffers the reply during cleanup. A cancelled acquisition can still
+have committed. In that case return `AlreadyCompleted` with its reply
+so the executor can release it. A copied ticket cannot complete twice.
+The host remains responsible for the truth of the payload.
+
+### Admit an operation on a handle
+
+Keep a fresh [`Resources<T>`](../../crates/sporec-codegen/src/platform/resources.rs)
+in each instance's host state. Use separate tables for services with
+different authorities. `insert` returns an opaque `Handle`. A native
+operation taking `HostHandle` must return `HandleResult[A]`, encoded by
+`Abi::HandleResult(Box::new(...))`. A stale name returns
+`DataValue::StaleHandle` with the expected success type, so Spore can
+match it and continue cleanup. Providers must check the table on every use.
+
+- `acquire` validates table identity, slot, generation and liveness under
+  one exclusive borrow. Keep its lease until the operation completes or
+  cancellation is confirmed, including across suspension.
+- `begin_close` rejects new admissions. Keep the unique `Closing` token.
+  If `finish_close` returns `Poll::Pending`, retry when the outstanding
+  leases drain. Disposal precedes reuse. Generation exhaustion retires
+  the slot. A stale token cannot close a replacement.
+- See [handle admission tests](../../crates/sporec-driver/tests/platform/handles.rs)
+  for foreign instances, suspended reads and type-checked recovery.
+
+### Carry binary data
+
+Use `import os;` and `List[os.Byte]` in the [host declarations](../services/memory/src/native.sp).
+The checked channel uses `Abi::Bytes` and `DataValue::Bytes(Vec<u8>)`
+with explicit length. The VM exposes the same list constructors as for
+a Spore value. An integer list, a similarly named type or a text reply
+cannot substitute for that channel. [Buffer tests](../../crates/sporec-driver/tests/platform/bytes.rs)
+cover the full octet range, embedded NUL, invalid UTF-8 and large buffers.
+Text conversion is explicit. The ordinary [Spore library](../../stdlib/os.sp)
+folds `Str.scalars` into UTF-8 bytes for `os.Path.from_text`.

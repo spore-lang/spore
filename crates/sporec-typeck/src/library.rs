@@ -35,7 +35,7 @@ pub enum StandardModule {
 pub fn check_standard(module: StandardModule, input: &ast::Module) -> Result<()> {
     let (name, platform) = match module {
         StandardModule::Builtin => ("builtin", None),
-        StandardModule::Os => ("os", Some("os.encode_utf8")),
+        StandardModule::Os => ("os", None),
         StandardModule::Task => ("task", Some("task.run")),
     };
     if let Some(op) = &input.conflict {
@@ -217,39 +217,24 @@ mod tests {
     }
 
     #[test]
-    fn platform_implementations_require_the_unique_registered_contract() {
+    fn only_task_run_has_an_external_implementation() {
         let os = sporec_stdlib::MODULES[1].source;
         let task = sporec_stdlib::MODULES[2].source;
-        let encode = "fn encode_utf8(text: Str) -> List[Byte];";
+        let builtin = sporec_stdlib::MODULES[0].source;
+        let start = os.find("fn encode_utf8(").unwrap();
+        let end = os[start..].find("\n}").unwrap() + start + 2;
         for (module, input, code) in [
             (
                 StandardModule::Os,
-                os.replace(encode, ""),
+                os.replace(&os[start..end], "fn encode_utf8(text: Str) -> List[Byte];"),
                 "missing_definition",
             ),
             (
-                StandardModule::Os,
-                os.replace(encode, &format!("pub {encode}")),
-                "unknown_primitive",
-            ),
-            (
-                StandardModule::Os,
-                os.replace(encode, "fn encode_utf8(text: Str) -> List[Byte] { [] }"),
-                "duplicate_name",
-            ),
-            (
-                StandardModule::Os,
-                format!("{os}\nfn encode_utf8(text: Str) -> List[Byte] {{ [] }}"),
-                "duplicate_name",
-            ),
-            (
-                StandardModule::Os,
-                os.replace(encode, "fn encode_utf8(erased text: Str) -> List[Byte];"),
-                "primitive_signature",
-            ),
-            (
-                StandardModule::Os,
-                os.replace(encode, "fn encode_utf8(text: Str) -> List[Int];"),
+                StandardModule::Builtin,
+                builtin.replace(
+                    "scalars(text: Str) -> List[Int]",
+                    "scalars(text: Str) -> List[Str]",
+                ),
                 "primitive_signature",
             ),
             (

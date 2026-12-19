@@ -42,6 +42,7 @@ fn canonical_examples_check_and_run_with_expected_values() {
         ("products.sp", "(1, 12, 12)"),
         ("tasks.sp", "41"),
         ("driver.sp", "(1256, 10)"),
+        ("plan.sp", "(125, 1253, 3)"),
         ("counter.sp", "1"),
         ("projection.sp", "7"),
         ("paths.sp", "9"),

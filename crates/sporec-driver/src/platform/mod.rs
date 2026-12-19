@@ -5,7 +5,8 @@ mod manifest;
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
 use sporec_codegen::platform::Linked;
 pub use sporec_codegen::platform::{
-    Abi, BigInt, Bindings, DataValue, Instance, Operation, Progress, Signature, Wake,
+    Abi, BigInt, Bindings, Closing, DataValue, Handle, Instance, Lease, Operation, Progress,
+    Resources, Signature, StaleHandle, Wake,
 };
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
 use sporec_typeck::platform::{self, Assembly, CheckedImage};

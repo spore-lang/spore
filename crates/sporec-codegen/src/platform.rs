@@ -1,8 +1,10 @@
 //! Typed, in-process host bindings. Only an explicitly linked platform
 //! can dispatch a request. The interpreter never loads native code from
 //! a manifest or keeps a process-global table of active instances.
+mod resources;
 use super::*;
 pub use num_bigint::BigInt;
+pub use resources::{Closing, Handle, Lease, Resources, StaleHandle};
 pub use sporec_typeck::platform::{Abi, Signature};
 use sporec_typeck::platform::{CONNECTION, CheckedImage};
 use std::{sync::Arc, task::Poll};
@@ -15,6 +17,11 @@ pub enum DataValue {
     Int(BigInt),
     Str(String),
     Strings(Vec<String>),
+    Bytes(Vec<u8>),
+    Handle(Handle),
+    HandleOk(Box<DataValue>),
+    /// Carries the expected success type, including for suspended replies.
+    StaleHandle(Abi),
 }
 
 impl DataValue {
@@ -25,6 +32,10 @@ impl DataValue {
             Self::Int(_) => Abi::Int,
             Self::Str(_) => Abi::Str,
             Self::Strings(_) => Abi::Strings,
+            Self::Bytes(_) => Abi::Bytes,
+            Self::Handle(_) => Abi::Handle,
+            Self::HandleOk(v) => Abi::HandleResult(Box::new(v.abi())),
+            Self::StaleHandle(ty) => Abi::HandleResult(Box::new(ty.clone())),
         }
     }
 
@@ -35,13 +46,20 @@ impl DataValue {
             Self::Bool(b) => Data::Atom(Bool(b).into()).into(),
             Self::Int(n) => Data::Atom(Integer(n).into()).into(),
             Self::Str(s) => string(s),
-            Self::Strings(items) => {
-                Value::list(T::builtin("Str"), items.into_iter().map(string).collect())
+            Self::Bytes(bytes) => Data::Bytes(bytes.into(), 0).into(),
+            Self::Handle(h) => Data::Handle(h).into(),
+            Self::HandleOk(v) => Value::record(
+                T::named("builtin.HandleResult.Ok"),
+                vec![("value".into(), v.into_vm())],
+            ),
+            Self::StaleHandle(_) => {
+                Value::record(T::named("builtin.HandleResult.StaleHandle"), vec![])
             }
+            Self::Strings(items) => Value::list(T::builtin("Str"), items.into_iter().map(string)),
         }
     }
 
-    fn from_vm(value: &Value, ty: Abi) -> Result<Self> {
+    fn from_vm(value: &Value, ty: &Abi) -> Result<Self> {
         match ty {
             Abi::Unit if matches!(&**value, Data::Atom(t) if matches!(&**t, Unit)) => {
                 Ok(Self::Unit)
@@ -54,6 +72,17 @@ impl DataValue {
             }
             Abi::Int => Ok(Self::Int(native::integer(value)?)),
             Abi::Str => Ok(Self::Str(native::text(value)?.to_owned())),
+            Abi::Bytes => Ok(Self::Bytes(native::raw_bytes(value)?)),
+            Abi::Handle if let Data::Handle(h) = &**value => Ok(Self::Handle(h.clone())),
+            Abi::HandleResult(ok) if value.tag() == Some("builtin.HandleResult.Ok") => {
+                Ok(Self::HandleOk(Box::new(Self::from_vm(
+                    &value.field("value").ok_or("missing handle result")?,
+                    ok,
+                )?)))
+            }
+            Abi::HandleResult(ok) if value.tag() == Some("builtin.HandleResult.StaleHandle") => {
+                Ok(Self::StaleHandle(*ok.clone()))
+            }
             Abi::Strings => Ok(Self::Strings(
                 value
                     .items()?
@@ -239,7 +268,7 @@ impl<S> Instance<'_, S> {
         if !inputs
             .iter()
             .map(DataValue::abi)
-            .eq(signature.inputs.iter().copied())
+            .eq(signature.inputs.iter().cloned())
         {
             return Err(format!(
                 "wrong arguments for export '{name}', expected {:?}",
@@ -251,7 +280,10 @@ impl<S> Instance<'_, S> {
             .field(name)
             .ok_or_else(|| format!("missing export '{name}'"))?;
         let args = inputs.into_iter().map(DataValue::into_vm).collect();
-        self.advance(Apply(f, args, Convention::default()), signature.result)
+        self.advance(
+            Apply(f, args, Convention::default()),
+            signature.result.clone(),
+        )
     }
 
     /// A rejected event leaves the suspended state available to its
@@ -271,7 +303,7 @@ impl<S> Instance<'_, S> {
         if value.abi() != *reply {
             return Err(format!("expected host reply {reply:?}"));
         }
-        self.advance(Return(value.into_vm()), *output)
+        self.advance(Return(value.into_vm()), output.clone())
     }
 
     /// A failed wait in run() leaves the call suspended. Its original
@@ -324,7 +356,7 @@ impl<S> Instance<'_, S> {
         loop {
             match self.vm.drive(control)? {
                 Boundary::Returned(value) => {
-                    let result = DataValue::from_vm(&value, output)?;
+                    let result = DataValue::from_vm(&value, &output)?;
                     // Pure connection creates no Ref and the ABI cannot
                     // carry one out. Cells live for exactly one export,
                     // including all its suspensions and cleanup steps.
@@ -343,10 +375,10 @@ impl<S> Instance<'_, S> {
                     let inputs = args
                         .iter()
                         .zip(&signature.inputs)
-                        .map(|(arg, ty)| DataValue::from_vm(arg, *ty))
+                        .map(|(arg, ty)| DataValue::from_vm(arg, ty))
                         .collect::<Result<_>>()?;
                     let wake = Wake(Arc::new(()));
-                    let reply = signature.result;
+                    let reply = signature.result.clone();
                     match operation(&mut self.state, inputs, wake.clone())? {
                         Poll::Pending => {
                             self.phase = Phase::Waiting {

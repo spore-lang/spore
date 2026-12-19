@@ -115,3 +115,17 @@ fn w_induction_exposes_one_hypothesis_for_each_child() {
         "2"
     );
 }
+
+#[test]
+fn scalar_and_utf8_reductions_agree_with_closed_lists_and_leave_open_text_neutral() {
+    check(
+        r#"import os;
+        static codes: Str.scalars("A\0中🪴") ~= [65,0,20013,129716] = refl([65,0,20013,129716]);
+        static bytes: os.Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);
+    "#,
+    );
+    reject(
+        "fn bad(s:Str) -> (Str.scalars(s) ~= [65]) {refl([65])}",
+        "type_mismatch",
+    );
+}
