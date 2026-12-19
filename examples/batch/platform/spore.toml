@@ -1,0 +1,11 @@
+[package]
+name = "batch"
+version = "0.1.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = ["jobs", "process", "workers"]
+target = "batch-v1"

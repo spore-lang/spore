@@ -703,6 +703,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "spore-batch"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "sporec-driver",
+ "tempfile",
+]
+
+[[package]]
 name = "spore-lsp"
 version = "0.1.0"
 dependencies = [

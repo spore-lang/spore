@@ -67,6 +67,8 @@ cargo run --locked -p spore -- run examples/grow.sp
 - **运行时用不到的证明，可以不检查吗？** 改动 [`Option` 的 `chain` 函数](examples/README.md#check-the-laws-of-a-family)，让其中一个分支丢弃输入。返回类型仍然匹配，但左单位律不再成立。标记为 `erased` 的证明字段也必须先通过检查，运行时才能省去。
 - **槽位又被占用了，旧句柄还能用吗？** [缓冲区和时钟服务](examples/platform/README.md#combine-a-buffer-service-and-a-clock)关闭缓冲区后复用原来的槽位。即使槽位编号再次有效，宿主也会拒绝旧句柄。
 
+在 Unix 上，运行 `cargo run --locked -p spore-batch --example report`，把一个子进程和两项 CPU 计算组合起来。[批处理宿主](examples/batch/README.md)为每个实例授权一个工具。程序通过[有限流消费器](examples/streams/src/stream.sp)读取数据，返回 `30`。
+
 ## 语言设计
 
 - **类型可以依赖值。** 例如，精化类型 `Int.NonZero` 用 `when` 要求除法的调用方提供除数非零的证据。用 `~=` 表达相等，也可以用[立方路径](examples/paths.sp) `~~` 描述两个端点之间的联系。
