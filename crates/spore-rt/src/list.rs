@@ -52,18 +52,6 @@ impl Value {
             }
         }
     }
-    pub fn items(&self) -> Result<Vec<Self>> {
-        let mut cursor = self.clone();
-        let mut out = vec![];
-        while cursor.tag() == Some("builtin.List.Item") {
-            out.push(cursor.required("value")?);
-            cursor = cursor.required("rest")?;
-        }
-        if cursor.tag() != Some("builtin.List.Empty") {
-            return Err("not a list".into());
-        }
-        Ok(out)
-    }
 }
 
 impl Runtime {

@@ -14,9 +14,6 @@ impl TaskValue for Value {
     fn required(&self, name: &str) -> Result<Self> {
         self.required(name)
     }
-    fn items(&self) -> Result<Vec<Self>> {
-        self.items()
-    }
     fn results(&self, values: Vec<Self>) -> Result<Self> {
         let item = self.required("Item")?;
         let label = match &*item.0 {

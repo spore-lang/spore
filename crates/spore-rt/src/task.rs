@@ -8,10 +8,22 @@ pub trait TaskValue: Clone {
     fn unit() -> Self;
     fn required(&self, name: &str) -> Result<Self>;
     fn tag(&self) -> Option<&str>;
-    fn items(&self) -> Result<Vec<Self>>;
     fn results(&self, values: Vec<Self>) -> Result<Self>;
     fn ticket(id: BigInt, request: Self) -> Self;
     fn ticket_id(&self) -> Result<&BigInt>;
+
+    fn items(&self) -> Result<Vec<Self>> {
+        let mut items = vec![];
+        let mut current = self.clone();
+        while current.tag() == Some("builtin.List.Item") {
+            items.push(current.required("value")?);
+            current = current.required("rest")?;
+        }
+        if current.tag() != Some("builtin.List.Empty") {
+            return Err("expected a list".into());
+        }
+        Ok(items)
+    }
 
     fn waited(&self) -> Result<Self> {
         if self.tag() != Some("task.Poll.Ready") {

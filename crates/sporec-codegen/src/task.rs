@@ -1,19 +1,17 @@
 use super::*;
 use num_bigint::BigInt;
-use spore_rt::task::{Executor, Step, TaskValue};
+use spore_rt::task::Step;
 
 impl TaskValue for Value {
     fn unit() -> Self {
-        Self::unit()
+        Data::Atom(Unit.into()).into()
     }
     fn tag(&self) -> Option<&str> {
         self.tag()
     }
     fn required(&self, name: &str) -> Result<Self> {
-        self.required(name)
-    }
-    fn items(&self) -> Result<Vec<Self>> {
-        self.items()
+        self.field(name)
+            .ok_or_else(|| format!("missing {name} in {:?}", self.tag()))
     }
     fn results(&self, values: Vec<Self>) -> Result<Self> {
         let ty = self

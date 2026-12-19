@@ -12,7 +12,7 @@ mod task;
 mod values;
 
 use Control::{Apply, Eval, Return};
-use spore_rt::task::{After, Executor};
+use spore_rt::task::{After, Executor, TaskValue};
 use sporec_typeck::Layout;
 use sporec_typeck::core::{Alternatives, Form::*, Image, Pat, Slot, Subst, T};
 use std::{
