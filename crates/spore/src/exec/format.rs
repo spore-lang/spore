@@ -1,91 +1,89 @@
+use crate::{target::resolve_sp_targets, util::fail_message};
+use sporec_diagnostics::{SourceFile, render_diagnostics_human_with_sources};
+use sporec_driver::diagnostics_for_parse_errors;
+use std::path::Path;
 use std::process::ExitCode;
 
-use owo_colors::OwoColorize;
-
-use crate::target::resolve_sp_targets;
-use crate::util::read_source;
-
-pub(crate) fn exec_format(files: &[String], check_mode: bool, diff_mode: bool) -> ExitCode {
-    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+pub(crate) fn exec_format(check: bool, diff: bool, files: &[String]) -> ExitCode {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
     let paths = match resolve_sp_targets(files, &cwd) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("{}: {e}", "error".red().bold());
-            return ExitCode::FAILURE;
-        }
+        Ok(paths) => paths,
+        Err(message) => return fail_message(&message, false),
     };
 
-    if paths.is_empty() {
-        eprintln!("note: no .sp files found");
-        return ExitCode::SUCCESS;
-    }
+    let mut unformatted = Vec::new();
+    let mut had_error = false;
 
-    let mut exit = ExitCode::SUCCESS;
-    for path_buf in &paths {
-        let path = path_buf.to_string_lossy();
-        let path = path.as_ref();
-        let source = match read_source(path) {
-            Ok(s) => s,
-            Err(c) => {
-                exit = c;
+    for path in &paths {
+        let display = path.display().to_string();
+        let source = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(err) => {
+                eprintln!("error: failed to read `{display}`: {err}");
+                had_error = true;
                 continue;
             }
         };
 
-        match sporec_driver::format(&source) {
-            Ok(formatted) => {
-                if check_mode {
-                    if formatted != source {
-                        eprintln!("{path}: {}", "not formatted".red());
-                        exit = ExitCode::FAILURE;
-                    }
-                } else if diff_mode {
-                    if formatted == source {
-                        println!("{path}: already formatted");
-                    } else {
-                        print_diff(path, &source, &formatted);
-                    }
-                } else if formatted == source {
-                    println!("{path}: already formatted");
-                } else {
-                    if let Err(e) = std::fs::write(path, &formatted) {
-                        eprintln!("{}: cannot write `{path}`: {e}", "error".red().bold());
-                        exit = ExitCode::FAILURE;
-                        continue;
-                    }
-                    println!("{path}: {}", "formatted".green());
-                }
+        let formatted = match sporec_parser::format(&source) {
+            Ok(text) => text,
+            Err(err) => {
+                let sf = SourceFile::new(display, source);
+                let diags = diagnostics_for_parse_errors(&sf, &[err]);
+                render_diagnostics_human_with_sources(&[sf], &diags);
+                had_error = true;
+                continue;
             }
-            Err(msg) => {
-                eprintln!("{}: {msg}", "error".red().bold());
-                exit = ExitCode::FAILURE;
-            }
+        };
+
+        if formatted == source {
+            continue;
+        }
+
+        if diff {
+            print_diff(path, &source, &formatted);
+            unformatted.push(display);
+        } else if check {
+            eprintln!("unformatted: {display}");
+            unformatted.push(display);
+        } else if let Err(err) = std::fs::write(path, &formatted) {
+            eprintln!("error: failed to write `{display}`: {err}");
+            had_error = true;
         }
     }
-    exit
+
+    if had_error {
+        return ExitCode::from(1);
+    }
+    if (check || diff) && !unformatted.is_empty() {
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
 }
 
-fn print_diff(path: &str, original: &str, formatted: &str) {
-    eprintln!("--- {path} (original)");
-    eprintln!("+++ {path} (formatted)");
-    for (i, (orig_line, fmt_line)) in original.lines().zip(formatted.lines()).enumerate() {
-        if orig_line != fmt_line {
-            eprintln!("@@ line {} @@", i + 1);
-            eprintln!("{}{orig_line}", "-".red());
-            eprintln!("{}{fmt_line}", "+".green());
-        }
-    }
-    let orig_count = original.lines().count();
-    let fmt_count = formatted.lines().count();
-    if fmt_count > orig_count {
-        eprintln!("@@ +{} new lines @@", fmt_count - orig_count);
-        for line in formatted.lines().skip(orig_count) {
-            eprintln!("{}{line}", "+".green());
-        }
-    } else if orig_count > fmt_count {
-        eprintln!("@@ -{} removed lines @@", orig_count - fmt_count);
-        for line in original.lines().skip(fmt_count) {
-            eprintln!("{}{line}", "-".red());
+fn print_diff(path: &Path, original: &str, formatted: &str) {
+    println!("--- {}", path.display());
+    println!("+++ {}", path.display());
+    let old_lines: Vec<&str> = original.lines().collect();
+    let new_lines: Vec<&str> = formatted.lines().collect();
+    let max = old_lines.len().max(new_lines.len());
+    for i in 0..max {
+        match (old_lines.get(i), new_lines.get(i)) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(a), Some(b)) => {
+                println!("@@ line {} @@", i + 1);
+                println!("-{a}");
+                println!("+{b}");
+            }
+            (Some(a), None) => {
+                println!("@@ line {} @@", i + 1);
+                println!("-{a}");
+            }
+            (None, Some(b)) => {
+                println!("@@ line {} @@", i + 1);
+                println!("+{b}");
+            }
+            (None, None) => {}
         }
     }
 }

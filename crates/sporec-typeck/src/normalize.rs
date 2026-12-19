@@ -1,0 +1,691 @@
+//! Definitional reduction for static positions. Stuck eliminators stay
+//! neutral. In particular a proof of Id is never an equality reflection rule.
+use super::*;
+use num_bigint::{BigInt, Sign};
+use std::cell::Cell;
+
+pub fn divide(a: &BigInt, b: &BigInt) -> Option<(BigInt, BigInt)> {
+    if b.sign() == Sign::NoSign {
+        return None;
+    }
+    let mut q = a / b;
+    let mut r = a % b;
+    if r.sign() == Sign::Minus {
+        if b.sign() == Sign::Minus {
+            q += 1;
+            r -= b
+        } else {
+            q -= 1;
+            r += b
+        }
+    }
+    Some((q, r))
+}
+pub(super) fn nat_spine(t: &T) -> Option<T> {
+    if let Natural(k) = &**t {
+        if k.sign() == Sign::NoSign {
+            return Some(Record(T::builtin("Nat.Zero"), vec![]).into());
+        }
+        return Some(
+            Record(
+                T::builtin("Nat.Succ"),
+                vec![("previous".into(), Natural(k - 1).into())],
+            )
+            .into(),
+        );
+    }
+    None
+}
+
+pub fn nat_arithmetic(n: &str, x: &BigInt, y: &BigInt) -> Option<T> {
+    Some(
+        match n {
+            "builtin.Nat.plus" => Natural(x + y),
+            "builtin.Nat.multiply" => Natural(x * y),
+            "builtin.Nat.same" => Bool(x == y),
+            "builtin.Nat.le" => Bool(x <= y),
+            "builtin.Nat.ge" => Bool(x >= y),
+            "builtin.Nat.lt" => Bool(x < y),
+            "builtin.Nat.gt" => Bool(x > y),
+            _ => return None,
+        }
+        .into(),
+    )
+}
+
+pub fn arithmetic(n: &str, x: &BigInt, y: &BigInt) -> Option<T> {
+    Some(
+        match n {
+            "builtin.Int.add" => Integer(x + y),
+            "builtin.Int.subtract" => Integer(x - y),
+            "builtin.Int.multiply" => Integer(x * y),
+            "builtin.Int.divide" => Integer(divide(x, y)?.0),
+            "builtin.Int.remainder" => Integer(divide(x, y)?.1),
+            "builtin.Int.same" => Bool(x == y),
+            "builtin.Int.le" => Bool(x <= y),
+            "builtin.Int.lt" => Bool(x < y),
+            "builtin.Int.ge" => Bool(x >= y),
+            "builtin.Int.gt" => Bool(x > y),
+            _ => return None,
+        }
+        .into(),
+    )
+}
+impl Image {
+    pub fn whnf(&self, t: &T) -> T {
+        // Pending mutual definitions may still lack a termination proof.
+        // Share the reduction allowance among branches. Exhaustion keeps
+        // a neutral term and can never supply a missing equality proof.
+        self.head_step(t, &Cell::new(4096))
+    }
+    fn head_step(&self, t: &T, budget: &Cell<usize>) -> T {
+        descend(|| self.reduce_head(t, budget))
+    }
+    fn reduce_head(&self, term: &T, budget: &Cell<usize>) -> T {
+        let mut current = term.clone();
+        // Following transparent aliases costs no beta steps. Each global
+        // can occur at most once in this segment of the reduction.
+        let mut remaining = self.definitions.len();
+        loop {
+            let t = &current;
+            match &**t {
+                Global(n, levels) => {
+                    if n == "builtin.true" || n == "builtin.false" {
+                        return Bool(n == "builtin.true").into();
+                    }
+                    let Some(d) = self.definitions.get(n) else {
+                        return t.clone();
+                    };
+                    if remaining == 0 || matches!(&*d.body, Lambda(..)) {
+                        return t.clone();
+                    }
+                    remaining -= 1;
+                    current = d.at_levels(levels);
+                }
+                Block(body)
+                | Argument {
+                    value: body,
+                    execute: false,
+                    ..
+                } => current = body.clone(),
+                _ => break,
+            }
+        }
+        let t = &current;
+        if budget.get() == 0 {
+            return t.clone();
+        }
+        if matches!(
+            &**t,
+            Call(..)
+                | Instantiate(..)
+                | Select(..)
+                | Let(..)
+                | Rebuild { .. }
+                | Match(..)
+                | Predicate(..)
+                | At(..)
+        ) || matches!(&**t,Record(ty,_) if ty.is("builtin.Nat.Succ"))
+        {
+            budget.set(budget.get() - 1);
+        }
+        let go = |x: &T| self.head_step(x, budget);
+        let next = match &**t {
+            Record(ty, _) if ty.is("builtin.Nat.Zero") => Natural(0.into()).into(),
+            Record(ty, fs) if ty.is("builtin.Nat.Succ") => {
+                let Some((_, p)) = fs.first() else {
+                    return t.clone();
+                };
+                if let Natural(n) = &*go(p) {
+                    Natural(n + 1).into()
+                } else {
+                    return t.clone();
+                }
+            }
+            Instantiate(f, args) | Call(f, args) => {
+                if args
+                    .iter()
+                    .any(|x| matches!(&**x, Argument { execute: true, .. }))
+                {
+                    return t.clone();
+                }
+                if matches!(&**t, Call(..)) {
+                    let base = if let Instantiate(x, _) = &**f { x } else { f };
+                    if let Global(n, _) = &**base
+                        && n.starts_with("builtin.")
+                    {
+                        if let Some(v) = self.intrinsic(n, f, args, budget) {
+                            return go(&v);
+                        }
+                        // An eliminator stuck on a neutral input must remain
+                        // folded, even when a source implementation exists.
+                        if n.ends_with(".inductor") || !self.definitions.contains_key(n) {
+                            return t.clone();
+                        }
+                    }
+                }
+                let mut target = go(f);
+                // Keep a reduced head even if the application is neutral.
+                // Re-enter through the same primitive and purity checks as
+                // a direct use, including for an alias with implicit arguments.
+                if &target != f {
+                    let applied = if matches!(&**t, Instantiate(..)) {
+                        target.instantiate(args.clone())
+                    } else {
+                        target.call(args.clone())
+                    };
+                    return go(&applied);
+                }
+                if let Global(n, levels) = &*target
+                    && let Some(d) = self.definitions.get(n)
+                {
+                    if d.ty
+                        .function()
+                        .is_some_and(|(_, purity, _)| !purity.is_pure())
+                    {
+                        return t.clone();
+                    }
+                    target = d.at_levels(levels);
+                }
+                if let Lambda(ps, body) = &*target
+                    && ps.len() == args.len()
+                {
+                    body.sub(&bind(ps, args))
+                } else {
+                    return t.clone();
+                }
+            }
+            Select(obj, k) => {
+                let root = go(obj);
+                let root = nat_spine(&root).unwrap_or(root);
+                if let Record(ty, fs) = &*root {
+                    if let Some((_, v)) = fs.iter().find(|(name, _)| name == k) {
+                        v.clone()
+                    } else if let Some(q) = ty.head().and_then(|n| self.method(n, k)) {
+                        T::global(q).call(vec![root])
+                    } else {
+                        return t.clone();
+                    }
+                } else {
+                    return root.select(k);
+                }
+            }
+            Let(_, v, _) if matches!(&**v, Argument { execute: true, .. }) => return t.clone(),
+            Let(key, v, b) => b.sub(&BTreeMap::from([(key.clone(), go(v))])),
+            Rebuild {
+                recur,
+                input,
+                body,
+                value,
+            } => {
+                let v = go(value);
+                if !matches!(&*v, Record(..)) {
+                    return t.clone();
+                }
+                let param = Slot::new(format!("{input}#child"), T::named("#child"));
+                let recursive = T::from(Rebuild {
+                    recur: recur.clone(),
+                    input: input.clone(),
+                    body: body.clone(),
+                    value: param.term(),
+                })
+                .lambda(&[param]);
+                body.sub(&Subst::from([
+                    (input.clone(), v),
+                    (recur.clone(), recursive),
+                ]))
+            }
+            Match(x, arms) => {
+                let value = go(x);
+                for (pat, body) in arms {
+                    let mut subst = Subst::new();
+                    match self.match_known(&value, pat, &mut subst, budget) {
+                        Some(true) => return go(&body.sub(&subst)),
+                        Some(false) => continue,
+                        None => break,
+                    }
+                }
+                return t.clone();
+            }
+            Predicate(cs) => {
+                let mut subst = Subst::new();
+                for (i, (p, x)) in cs.iter().enumerate() {
+                    let v = go(&x.sub(&subst));
+                    match self.match_known(&v, p, &mut subst, budget) {
+                        Some(true) => {}
+                        Some(false) => return T::builtin("Empty"),
+                        None if i != 0 => {
+                            return Predicate(
+                                cs[i..]
+                                    .iter()
+                                    .map(|(p, x)| (p.clone(), x.sub(&subst)))
+                                    .collect(),
+                            )
+                            .into();
+                        }
+                        None => return t.clone(),
+                    }
+                }
+                return T::builtin("Unit");
+            }
+            At(p, coords, view) => {
+                if let Some(v) = Checker::boundary(view, coords) {
+                    return go(&v);
+                }
+                let path = go(p);
+                match &*path {
+                    Lambda(vars, b) if vars.len() == coords.len() => {
+                        let sub = vars
+                            .iter()
+                            .zip(coords)
+                            .map(|(x, y)| (x.key.clone(), T::local(y)))
+                            .collect();
+                        b.sub(&sub)
+                    }
+                    _ => return t.clone(),
+                }
+            }
+            _ => return t.clone(),
+        };
+        if &next == t { next } else { go(&next) }
+    }
+    fn intrinsic(&self, n: &str, operator: &T, args: &[T], budget: &Cell<usize>) -> Option<T> {
+        if !n.starts_with("builtin.") {
+            return None;
+        }
+        let go = |x: &T| self.head_step(x, budget);
+        let base = |t: &T| {
+            let x = go(t);
+            if let Record(ty, fs) = &*x
+                && ty.is("builtin.Refined")
+                && let Some((_, v)) = fs.iter().find(|(name, _)| name == "value")
+            {
+                go(v)
+            } else {
+                x
+            }
+        };
+        match (n, args) {
+            ("builtin.Int.negate", [a]) => {
+                if let Integer(x) = &*base(a) {
+                    return Some(Integer(-x).into());
+                }
+            }
+            ("builtin.Int.is_nonzero", [a]) => {
+                if let Integer(x) = &*base(a) {
+                    return Some(Bool(x.sign() != Sign::NoSign).into());
+                }
+            }
+            ("builtin.Str.scalars", [s]) => {
+                if let Text(text) = &*go(s) {
+                    let branch = |name: &str| {
+                        T::from(Nominal(
+                            format!("builtin.List.{name}"),
+                            vec![T::builtin("Int")],
+                        ))
+                    };
+                    // Only expose the requested constructor. The shared
+                    // conversion budget also governs the literal's tail.
+                    let mut chars = text.chars();
+                    let Some(c) = chars.next() else {
+                        return Some(Record(branch("Empty"), vec![]).into());
+                    };
+                    let rest = operator.call(vec![Text(chars.as_str().into()).into()]);
+                    return Some(
+                        Record(
+                            branch("Item"),
+                            vec![
+                                ("value".into(), Integer(u32::from(c).into()).into()),
+                                ("rest".into(), rest),
+                            ],
+                        )
+                        .into(),
+                    );
+                }
+            }
+            ("builtin.Str.same", [a, b]) => {
+                if let (Text(x), Text(y)) = (&*go(a), &*go(b)) {
+                    return Some(Bool(x == y).into());
+                }
+            }
+            ("builtin.Int.of_nat" | "builtin.Int.neg_succ", [a]) => {
+                if let Natural(k) = &*go(a) {
+                    return Some(
+                        Integer(if n.ends_with("of_nat") {
+                            k.clone()
+                        } else {
+                            -k - 1
+                        })
+                        .into(),
+                    );
+                }
+            }
+            ("builtin.Int.inductor", [_, pos, neg, x]) => {
+                let v = go(x);
+                if let Integer(a) = &*v {
+                    let (branch, k) = if a.sign() == Sign::Minus {
+                        (neg, -a - 1)
+                    } else {
+                        (pos, a.clone())
+                    };
+                    return Some(branch.call(vec![Natural(k).into()]));
+                }
+                if let Call(f, xs) = &*v
+                    && let Some(head) = f.head()
+                {
+                    return match head {
+                        "builtin.Int.of_nat" => Some(pos.call(xs.clone())),
+                        "builtin.Int.neg_succ" => Some(neg.call(xs.clone())),
+                        _ => None,
+                    };
+                }
+            }
+            ("builtin.Unit.inductor", [_, u, _]) => return Some(u.clone()),
+            ("builtin.Bool.inductor", [_, no, yes, b]) => {
+                if let Bool(v) = &*go(b) {
+                    return Some(if *v { yes } else { no }.clone());
+                }
+            }
+            ("builtin.Nat.inductor", [m, z, step, x]) => {
+                let x = go(x);
+                if let Record(tag, fs) = &*nat_spine(&x).unwrap_or(x) {
+                    if tag.is("builtin.Nat.Zero") {
+                        return Some(z.clone());
+                    }
+                    if tag.is("builtin.Nat.Succ") {
+                        let child = fs.first()?.1.clone();
+                        let ih =
+                            operator.call(vec![m.clone(), z.clone(), step.clone(), child.clone()]);
+                        return Some(step.call(vec![child, ih]));
+                    }
+                }
+            }
+            ("builtin.List.inductor", [m, z, step, x]) => {
+                if let Record(tag, fs) = &*go(x) {
+                    if tag.is("builtin.List.Empty") {
+                        return Some(z.clone());
+                    }
+                    if tag.is("builtin.List.Item") {
+                        let tail = fs.iter().find(|(k, _)| k == "rest")?.1.clone();
+                        let head = fs.iter().find(|(k, _)| k == "value")?.1.clone();
+                        let ih =
+                            operator.call(vec![m.clone(), z.clone(), step.clone(), tail.clone()]);
+                        return Some(step.call(vec![head, tail, ih]));
+                    }
+                }
+            }
+            ("builtin.W.inductor", [m, step, x]) => {
+                if let Record(tag, fs) = &*go(x)
+                    && tag.is("builtin.W.Sup")
+                {
+                    let label = fs.iter().find(|(k, _)| k == "label")?.1.clone();
+                    let children = fs.iter().find(|(k, _)| k == "children")?.1.clone();
+                    let domain = tag.args().get(1)?.call(vec![label.clone()]);
+                    let i = Slot::new("#subtree", domain);
+                    let ih = operator
+                        .call(vec![m.clone(), step.clone(), children.call(vec![i.term()])])
+                        .lambda(&[i]);
+                    return Some(step.call(vec![label, children, ih]));
+                }
+            }
+            ("builtin.Either.inductor", [_, l, r, x]) => {
+                if let Record(tag, fs) = &*go(x) {
+                    return Some(
+                        if tag.is("builtin.Either.Left") { l } else { r }
+                            .call(vec![fs.first()?.1.clone()]),
+                    );
+                }
+            }
+            ("builtin.Id.inductor", [_, base, proof]) if is_refl(&go(proof), "builtin.Id.refl") => {
+                return Some(base.clone());
+            }
+            (_, [a, b]) if n.starts_with("builtin.Int.") => {
+                if let (Integer(x), Integer(y)) = (&*base(a), &*base(b)) {
+                    return arithmetic(n, x, y);
+                }
+            }
+            (_, [a, b]) if n.starts_with("builtin.Nat.") => {
+                if let (Natural(x), Natural(y)) = (&*go(a), &*go(b)) {
+                    return nat_arithmetic(n, x, y);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+    fn match_known(&self, t: &T, p: &Pat, s: &mut Subst, fuel: &Cell<usize>) -> Option<bool> {
+        if fuel.get() == 0 {
+            return None;
+        }
+        Some(match p {
+            Pat::Never => false,
+            Pat::Any => true,
+            Pat::Bind(n) => {
+                s.insert(n.clone(), t.clone());
+                true
+            }
+            Pat::Integer(x) => match &**t {
+                Integer(y) => x == y,
+                _ => return None,
+            },
+            Pat::Bool(x) => match &**t {
+                Bool(y) => x == y,
+                _ => return None,
+            },
+            Pat::Record(tag, parts) => {
+                let spine = nat_spine(t);
+                let Record(ty, fields) = &**spine.as_ref().unwrap_or(t) else {
+                    return None;
+                };
+                if ty.head() != Some(tag.as_str())
+                    && !self
+                        .parents
+                        .get(ty.head()?)
+                        .is_some_and(|ps| ps.contains(tag))
+                {
+                    return Some(false);
+                }
+                let indices = self.case_arguments(ty);
+                for (n, p) in parts {
+                    let value = &fields.iter().chain(&indices).find(|(k, _)| k == n)?.1;
+                    if !self.match_known(&self.head_step(value, fuel), p, s, fuel)? {
+                        return Some(false);
+                    }
+                }
+                true
+            }
+        })
+    }
+    pub(super) fn method(&self, head: &str, k: &str) -> Option<&str> {
+        std::iter::once(head)
+            .chain(
+                self.parents
+                    .get(head)
+                    .into_iter()
+                    .flatten()
+                    .map(String::as_str),
+            )
+            .find_map(|n| self.methods.get(&(n.into(), k.into())).map(String::as_str))
+    }
+}
+
+impl Checker {
+    pub(super) fn whnf(&self, t: &T) -> T {
+        self.report.image.whnf(t)
+    }
+
+    pub(super) fn reduce(&self, env: &Env, t: &T) -> T {
+        let mut value = t.clone();
+        if !env.facts.is_empty() {
+            let subst: Subst = env
+                .facts
+                .iter()
+                .filter_map(|(x, y)| match &**x {
+                    Local(n) => Some((n.clone(), y.clone())),
+                    _ => None,
+                })
+                .collect();
+            value = value.sub(&subst);
+            for (x, y) in env.facts.iter().rev() {
+                if &value == x
+                    || value != *y
+                        && matches!(&**x, Call(..) | Select(..))
+                        && self.conv(&Env::default(), &value, x, 16)
+                {
+                    value = y.clone();
+                    break;
+                }
+            }
+        }
+        self.whnf(&value)
+    }
+    pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
+        self.conv(env, x, y, 48)
+    }
+    fn conv(&self, env: &Env, x: &T, y: &T, n: usize) -> bool {
+        if x == y {
+            return true;
+        }
+        if n == 0 {
+            return false;
+        }
+        let a = self.reduce(env, x);
+        let b = self.reduce(env, y);
+        if a == b {
+            return true;
+        }
+        let same = |a: &T, b: &T| self.conv(env, a, b, n - 1);
+        let eta = |f: &T| {
+            self.neutral_type(env, f)
+                .is_some_and(|ty| matches!(&*self.whnf(&ty), Pi(_, p, _) if p.is_pure()))
+        };
+        let all = |a: &[T], b: &[T]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y));
+        match (&*a, &*b) {
+            (Cube(..), _) | (_, Cube(..)) => self.same_cube(env, &a, &b),
+            (Nominal(x, xs), Nominal(y, ys)) => x == y && all(xs, ys),
+            (Universe(x), Universe(y)) => self.resolve_height(x) == self.resolve_height(y),
+            (Global(x, l), Global(y, r)) => x == y && all(l, r),
+            (Select(x, k), Select(y, l)) => k == l && same(x, y),
+            (Call(x, xs), Call(y, ys)) | (Instantiate(x, xs), Instantiate(y, ys)) => {
+                same(x, y) && all(xs, ys)
+            }
+            (Lambda(xs, r), Lambda(ys, s)) | (Forall(xs, r), Forall(ys, s))
+                if xs.len() == ys.len() =>
+            {
+                let renaming = bind(xs, &ys.iter().map(Slot::term).collect::<Vec<_>>());
+                xs.iter().zip(ys).all(|(x, y)| {
+                    x.erased == y.erased && x.upper == y.upper && same(&x.ty.sub(&renaming), &y.ty)
+                }) && same(&r.sub(&renaming), s)
+            }
+            (Lambda(ps, body), _) if matches!(&**body,Call(f,xs) if xs==&ps.iter().map(Slot::term).collect::<Vec<_>>()&&eta(f)&&same(f,&b)) => {
+                true
+            }
+            (_, Lambda(ps, body)) if matches!(&**body,Call(f,xs) if xs==&ps.iter().map(Slot::term).collect::<Vec<_>>()&&eta(f)&&same(f,&a)) => {
+                true
+            }
+            (Pi(..), Pi(..)) => self.compatible(env, &a, &b) && self.compatible(env, &b, &a),
+            (Record(t, fs), Record(u, gs)) => {
+                same(t, u)
+                    && fs.len() == gs.len()
+                    && fs
+                        .iter()
+                        .all(|(k, x)| gs.iter().any(|(l, y)| l == k && same(x, y)))
+            }
+            (Record(tag, fs), _) | (_, Record(tag, fs)) => {
+                let other = if matches!(&*a, Record(..)) { &b } else { &a };
+                // Fields alone never determine which case of a sum was
+                // chosen. In particular an existential index is part of
+                // the tag even if no field mentions it.
+                let branch = tag
+                    .head()
+                    .and_then(|k| self.world.defs.get(k))
+                    .is_some_and(|d| d.item.kind == Kind::Case);
+                if branch || fs.is_empty() {
+                    let Some(ty) = self.neutral_type(env, other) else {
+                        return false;
+                    };
+                    if !same(tag, &ty) {
+                        return false;
+                    }
+                }
+                fs.iter().all(|(k, v)| same(v, &other.select(k)))
+            }
+            (Predicate(xs), Predicate(ys)) => {
+                let mut rename = Subst::new();
+                xs.len() == ys.len()
+                    && xs.iter().zip(ys).all(|((p, x), (q, y))| {
+                        same(&x.sub(&rename), y) && align_patterns(p, q, &mut rename)
+                    })
+            }
+            (Match(x, xs), Match(y, ys)) => {
+                same(x, y)
+                    && xs.len() == ys.len()
+                    && xs.iter().zip(ys).all(|((p, a), (q, b))| {
+                        let mut rename = Subst::new();
+                        align_patterns(p, q, &mut rename) && same(&a.sub(&rename), b)
+                    })
+            }
+            (At(p, is, _), At(q, js, _)) => is == js && same(p, q),
+            _ => false,
+        }
+    }
+}
+fn is_refl(t: &T, n: &str) -> bool {
+    matches!(&**t,Call(f,_) if f.head()==Some(n) || matches!(&**f,Instantiate(g,_) if g.head()==Some(n)))
+}
+
+fn align_patterns(a: &Pat, b: &Pat, names: &mut Subst) -> bool {
+    match (a, b) {
+        (Pat::Bind(x), Pat::Bind(y)) => {
+            names.insert(x.clone(), T::local(y));
+            true
+        }
+        (Pat::Record(x, fs), Pat::Record(y, gs)) => {
+            x == y
+                && fs.len() == gs.len()
+                && fs
+                    .iter()
+                    .zip(gs)
+                    .all(|((k, x), (l, y))| k == l && align_patterns(x, y, names))
+        }
+        _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reduction_projects_every_branch_and_ignores_erased_field_order() {
+        let source = "type Box { pub field raw: Int; as super = raw; }
+            static b = Box { raw: 2 };
+            static x = if true { b } else { 0 };
+            static y = match true { Bool.True {} => b, _ => 0 };
+            static sum: x + y ~= 4 = refl(4);
+            static d: Int.NonZero = Int.NonZero { valid: (), value: 2 };
+            static div: Int.divide(8, d) ~= 4 = refl(4);
+            static R = Refined[Int, _ => Int];
+            static r: R = R { valid: 100, value: 2 };
+            static z = if true { r } else { 0 };";
+        let proof = |n| {
+            let program = format!("{source} static p: z + 1 ~= {n} = refl({n});");
+            check(&[ast::parse(&program).unwrap()])
+        };
+        proof(3).unwrap();
+        assert_eq!(proof(101).unwrap_err().code, "type_mismatch");
+    }
+
+    #[test]
+    fn execute_markers_survive_definitional_reduction_even_if_the_value_is_unused() {
+        let image = Image::default();
+        let effect = T::global("action").call(vec![]).argument(true, false);
+        let body = T::from(Integer(42.into()));
+        let drop = body.lambda(&[Slot::new("x", T::builtin("Int"))]);
+        let call = drop.call(vec![effect.clone()]);
+        let block = T::from(Let("x".into(), effect, body.clone()));
+        assert_eq!(image.whnf(&call), call);
+        assert_eq!(image.whnf(&block), block);
+        assert_eq!(image.whnf(&drop.call(vec![Integer(1.into()).into()])), body);
+    }
+}

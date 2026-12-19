@@ -3,17 +3,12 @@ name = "sporec-typeck"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore type checker and effect/cost analysis"
+description = "Spore elaborator, type checker, purity, termination, erasure, and platform validator"
 repository.workspace = true
 license.workspace = true
 
 [dependencies]
-blake3.workspace = true
 num-bigint.workspace = true
 sporec-parser = { path = "../sporec-parser" }
 sporec-stdlib = { path = "../sporec-stdlib" }
 stacker.workspace = true
-
-[dev-dependencies]
-insta = { workspace = true }
-tempfile = "3"

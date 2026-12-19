@@ -111,6 +111,6 @@ hooks = [
     name = "Spore example check",
     entry = "cargo run --quiet --locked --bin spore -- check",
     language = "system",
-    files = "^examples/.*\\.sp$",
+    files = "^examples/[^/]+\\.sp$",
   },
 ]

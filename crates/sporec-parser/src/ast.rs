@@ -1,530 +1,261 @@
-//! Spore Abstract Syntax Tree definitions.
+//! Concrete syntax tree for Spore. Terms, types and proofs share the same
+//! expression grammar; dots are resolved during name collection.
 
-pub use crate::lexer::Span;
-pub use crate::lexer::{Comment, CommentKind};
+use crate::span::Span;
+use std::rc::Rc;
 
-/// A Spore module (one .spore file = one module).
+/// Source offsets are diagnostic metadata, not part of structural equality.
 #[derive(Debug, Clone)]
-pub struct Module {
-    /// Module name metadata (derived from file path by compiler/tooling).
-    pub name: String,
-    pub items: Vec<Item>,
-    /// Source-level comments preserved for the formatter.
-    pub comments: Vec<Comment>,
+pub struct Located<T> {
+    pub node: T,
+    pub span: Span,
 }
-
-/// Top-level items in a module.
-#[derive(Debug, Clone)]
-#[allow(clippy::large_enum_variant)]
-pub enum Item {
-    Function(FnDef),
-    Const(ConstDef),
-    StructDef(StructDef),
-    TypeDef(TypeDef),
-    ImplDef(ImplDef),
-    Import(ImportDecl),
-    Alias(AliasDef),
-    TraitDef(TraitDef),
-    EffectDef(EffectDef),
-    EffectAlias(EffectAlias),
-    HandlerDef(HandlerDef),
-}
-
-impl Item {
-    /// Return the source span of this item, if available.
-    pub fn span(&self) -> Option<Span> {
-        match self {
-            Item::Function(f) => f.span,
-            Item::Const(c) => c.span,
-            Item::StructDef(s) => s.span,
-            Item::TypeDef(t) => t.span,
-            Item::ImplDef(i) => i.span,
-            Item::Import(i) => match i {
-                ImportDecl::Import { span, .. } | ImportDecl::Alias { span, .. } => *span,
-            },
-            Item::Alias(a) => a.span,
-            Item::TraitDef(t) => t.span,
-            Item::EffectDef(e) => e.span,
-            Item::EffectAlias(ea) => ea.span,
-            Item::HandlerDef(h) => h.span,
-        }
+impl<T: PartialEq> PartialEq for Located<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.node == other.node
     }
 }
 
-/// Type alias: `alias X = Y`
-#[derive(Debug, Clone)]
-pub struct AliasDef {
-    pub name: String,
-    pub visibility: Visibility,
-    pub target: TypeExpr,
-    pub span: Option<Span>,
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Module {
+    pub items: Vec<Item>,
+    /// Recognition can succeed even if an operator chain has no grouping.
+    pub conflict: Option<Located<String>>,
 }
 
-/// Compile-time constant definition: `const MAX_SIZE: I64 = 1024`
-#[derive(Debug, Clone)]
-pub struct ConstDef {
-    pub name: String,
-    pub visibility: Visibility,
-    pub ty: TypeExpr,
-    pub value: Expr,
-    pub span: Option<Span>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Module,
+    Type,
+    Case,
+    Cases,
+    Fn,
+    Static,
+    Method,
+    Field,
+    Property,
+    AsType,
+    AsFn,
+    AsSuper,
+    Refines,
+    DefaultMatch,
+    Import,
+    Assertion,
+    Overload,
+    Operator,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Source {
+    #[default]
+    Ordinary,
+    Axiom,
+    Primitive,
 }
 
-/// Function definition with full Spore signature.
-///
-/// Clauses are separate syntactic constructs:
-/// - `where T: Bound`  — generic type constraints
-/// - `uses [Memory]`    — resource dependencies
-/// - `cost [1, 0, 0, 0]` — cost upper-bound vector
-#[derive(Debug, Clone)]
-pub struct FnDef {
-    pub name: String,
-    pub visibility: Visibility,
-    /// Generic type parameters: `fn foo[T, U](...)`
-    pub type_params: Vec<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fixity {
+    Prefix,
+    Left,
+    Right,
+    NonAssoc,
+}
+
+/// Priorities are unbounded decimal naturals. Comparing canonical digit
+/// counts first avoids both overflow and doing arithmetic on priorities.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Priority(usize, String);
+impl Priority {
+    pub(crate) fn new(digits: &str) -> Self {
+        let n = digits.trim_start_matches('0');
+        Self(n.len(), n.to_owned())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub kind: Kind,
+    pub name: Located<String>,
+    pub public: Option<String>,
+    pub source: Source,
+    pub erased: bool,
+    pub levels: Vec<String>,
+    pub generics: Vec<Param>,
     pub params: Vec<Param>,
-    pub return_type: Option<TypeExpr>,
-    pub errors: Vec<TypeExpr>,
-    /// Generic type constraints: `where T: Display, U: Clone`
-    pub where_clause: Option<WhereClause>,
-    /// Cost upper-bound: `cost [compute, alloc, io, parallel]`
-    pub cost_clause: Option<CostClause>,
-    /// Behavioral contract: `spec { example ... property ... }`
-    pub spec_clause: Option<SpecClause>,
-    /// Resource dependencies: `uses [Memory, FileSystem]`
-    pub uses_clause: Option<UsesClause>,
-    /// `@unbounded` annotation — skip cost analysis.
-    pub is_unbounded: bool,
-    /// `@allows[...]` annotation — default allow-list for holes in this function.
-    pub hole_allows: Option<Vec<String>>,
-    /// `foreign fn` — implemented by host platform, no body.
-    pub is_foreign: bool,
-    /// None means this is a hole (?name)
+    pub purity: ArrowPurity,
+    pub annotation: Option<Expr>,
+    pub parent: Option<Expr>,
+    pub constraints: Vec<(Expr, bool, Expr)>,
+    pub decreases: Option<Expr>,
     pub body: Option<Expr>,
-    pub span: Option<Span>,
+    pub members: Vec<Item>,
+    pub pattern: Option<Pattern>,
+    pub fixity: Option<(Fixity, Priority)>,
+    pub candidates: Vec<Expr>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
-    pub name: String,
-    pub ty: TypeExpr,
+    pub name: Located<String>,
+    pub erased: bool,
+    pub upper: bool,
+    pub variance: i8,
+    pub generics: Vec<Param>,
+    pub ty: Option<Expr>,
+}
+impl Param {
+    pub fn bare(name: String, ty: Option<Expr>) -> Self {
+        let span = ty.as_ref().map_or(Span::new(0, 0), |t| t.span);
+        Self {
+            name: Located { node: name, span },
+            erased: false,
+            upper: false,
+            variance: 0,
+            generics: vec![],
+            ty,
+        }
+    }
 }
 
-#[derive(Debug, Clone, Default)]
-pub enum Visibility {
-    #[default]
-    Private,
-    PubPkg,
-    Pub,
-}
-
-/// Generic type constraints introduced by `where`.
-///
-/// Example: `where T: Display, U: Clone`
-///
-/// This only covers type-parameter bounds. Effects, cost, and resources
-/// are expressed with their own dedicated clauses (`with`, `cost`, `uses`).
-#[derive(Debug, Clone)]
-pub struct WhereClause {
-    pub constraints: Vec<TypeConstraint>,
-}
-
-/// Cost upper-bound introduced by `cost`.
-///
-/// Example: `cost [1, O(n), 2, 3]`
-#[derive(Debug, Clone)]
-pub struct CostClause {
-    pub compute: CostExpr,
-    pub alloc: CostExpr,
-    pub io: CostExpr,
-    pub parallel: CostExpr,
-}
-
-/// Resource dependencies introduced by `uses`.
-///
-/// Example: `uses [Memory, FileSystem]`
-#[derive(Debug, Clone)]
-pub struct UsesClause {
-    pub resources: Vec<String>,
-}
-
-/// Effect coverage introduced by `handles`.
-///
-/// Example: `handles [Console, FileRead]`
-#[derive(Debug, Clone)]
-pub struct HandlesClause {
-    pub effects: Vec<String>,
-}
-
-/// Behavioral contract introduced by `spec`.
-///
-/// Contains example assertions and property-based invariants:
-/// ```text
-/// spec {
-///     example "identity": add(0, x) == x
-///     property "identity": |x: I64| x
-///     property "non_negative_identity": |x: I32 when self >= 0| x
-/// }
-/// ```
-///
-/// The original item order is preserved so formatters and diagnostics can
-/// respect the source layout.
+/// Level joins preserve the original atoms, including unsolved underscores.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SpecClause {
-    pub items: Vec<SpecItem>,
-    pub span: Option<Span>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum SpecItem {
-    Example(ExampleItem),
-    Property(PropertyItem),
-}
-
-/// A single example assertion inside a `spec` block.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ExampleItem {
-    pub label: String,
-    pub body: Box<Expr>,
-    pub span: Option<Span>,
-}
-
-/// A single property invariant inside a `spec` block.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PropertyItem {
-    pub label: String,
-    pub predicate: Box<Expr>,
-    pub span: Option<Span>,
-}
-
-#[derive(Debug, Clone)]
-pub struct TypeConstraint {
-    pub type_var: String,
-    pub bound: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CostExpr {
-    /// Integer constant.
-    Literal(u64),
-    /// Parameter variable.
+pub enum Level {
     Var(String),
-    /// Big-O linear notation: `O(n)`.
-    Linear(String),
-    /// Addition of two symbolic cost expressions.
-    Add(Box<CostExpr>, Box<CostExpr>),
-    /// Multiplication of two symbolic cost expressions.
-    Mul(Box<CostExpr>, Box<CostExpr>),
-    /// Logarithm of a symbolic cost expression.
-    Log(Box<CostExpr>),
-    /// Maximum of two symbolic cost expressions.
-    Max(Box<CostExpr>, Box<CostExpr>),
-    /// Minimum of two symbolic cost expressions.
-    Min(Box<CostExpr>, Box<CostExpr>),
-    /// Span/distance between two symbolic cost expressions.
-    Span(Box<CostExpr>, Box<CostExpr>),
+    Number(String),
+    Add(Box<Level>, String),
+    Join(Vec<Level>),
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum Face {
+    Constant(bool),
+    End(String, bool),
+    And(Box<Face>, Box<Face>),
+    Or(Box<Face>, Box<Face>),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum TypeExpr {
-    Named(String),
-    /// Type hole in signatures, e.g. `-> ?` or `x: ?`.
-    Hole(Option<String>),
-    Generic(String, Vec<TypeExpr>),
-    Tuple(Vec<TypeExpr>),
-    /// Function type with optional error set: `(I32) -> I32 ! ParseError | IoError`
-    Function(Vec<TypeExpr>, Box<TypeExpr>, Vec<TypeExpr>),
-    /// Refinement type using `when`: `{ x: I64 when x > 0 }`
-    ///
-    /// Fields: base type, binding name, predicate expression.
-    Refinement(Box<TypeExpr>, String, Box<Expr>),
-    /// Anonymous record type: `{ x: I64, y: I64 }`
-    Record(Vec<(String, TypeExpr)>),
+pub type Expr = Rc<Located<Term>>;
+pub fn expr(node: Term, span: Span) -> Expr {
+    Rc::new(Located { node, span })
 }
 
-/// Expression — everything in Spore is an expression.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Expr {
-    IntLit(i64),
-    SuffixedIntLit(i64, String),
-    FloatLit(f64),
-    StrLit(String),
-    FString(Vec<FStringPart>),
-    BoolLit(bool),
-    Var(String),
-    Call(Box<Expr>, Vec<Expr>),
-    Lambda(Vec<Param>, Box<Expr>),
-    BinOp(Box<Expr>, BinOp, Box<Expr>),
-    UnaryOp(UnaryOp, Box<Expr>),
-    FieldAccess(Box<Expr>, String),
-    Pipe(Box<Expr>, Box<Expr>),
-    If(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
-    Match(Box<Expr>, Vec<MatchArm>),
-    Block(Vec<Stmt>, Option<Box<Expr>>),
-    Try(Box<Expr>),
-    Hole(
-        Option<String>,
-        Option<Box<TypeExpr>>,
-        Option<Vec<String>>,
-        Option<Span>,
-    ),
-    StructLit(String, Vec<(String, Expr)>),
-    Spawn(Box<Expr>),
-    Await(Box<Expr>),
-    /// `Channel.new[T](buffer: N)`
-    ChannelNew {
-        elem_type: TypeExpr,
-        buffer: Box<Expr>,
-    },
-    Return(Option<Box<Expr>>),
-    Throw(Box<Expr>),
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArrowPurity {
+    Pure,
+    Runtime,
+    Explicit(Vec<Expr>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Term {
+    Number(String),
+    Str(String),
+    Hole(bool),
+    Name(String, Vec<Level>),
+    Member(Expr, String, Vec<Level>),
+    Apply(Expr, Vec<Expr>),
+    Specialize(Expr, Vec<Expr>),
+    Record(Expr, Vec<(String, Expr)>),
     List(Vec<Expr>),
-    TString(Vec<TStringPart>),
-    /// `parallel_scope { body }` or `parallel_scope(lanes: N) { body }`
-    ParallelScope {
-        lanes: Option<Box<Expr>>,
-        body: Box<Expr>,
-    },
-    /// `select { val from rx => body, ... }`
-    Select(Vec<SelectArm>),
-    /// `perform StdIO.println("hello")` — invoke an effect operation.
-    Perform {
-        effect: String,
-        operation: String,
-        args: Vec<Box<Expr>>,
-    },
-    /// `handle { body } with { use HostConsole {}, on Console.println(msg) => { ... } }`
-    /// — install named and/or inline handlers.
-    Handle {
-        body: Box<Expr>,
-        handlers: Vec<HandleBinding>,
-    },
-    /// Placeholder for partial application — desugared to lambda parameter.
-    /// `f(_, 2)` desugars to `|_p0| f(_p0, 2)`.
-    /// Should never reach codegen; the parser rewrites calls containing
-    /// placeholders into `Lambda(params, Call(...))`.
-    Placeholder,
-}
-
-/// A single item inside a `handle ... with { ... }` block.
-#[derive(Debug, Clone, PartialEq)]
-pub enum HandleBinding {
-    Use(HandlerUse),
-    On(EffectArm),
-}
-
-/// Install a named handler instance with explicit payload initialization.
-#[derive(Debug, Clone, PartialEq)]
-pub struct HandlerUse {
-    pub handler: String,
-    pub payload: Vec<(String, Expr)>,
-}
-
-/// A single inline effect handler arm in a `handle` expression.
-#[derive(Debug, Clone, PartialEq)]
-pub struct EffectArm {
-    pub effect: String,
-    pub operation: String,
-    pub params: Vec<String>,
-    pub body: Box<Expr>,
-}
-
-/// A single arm of a `select` expression.
-#[derive(Debug, Clone, PartialEq)]
-pub enum SelectArm {
-    /// `<binding> from <source> => <body>`
-    Recv {
-        binding: String,
-        source: Expr,
+    Tuple(Vec<Expr>),
+    TupleType(Vec<Param>),
+    Lambda {
+        implicit: bool,
+        params: Vec<Param>,
         body: Expr,
     },
-    /// `timeout(<duration>) => <body>`
-    Timeout { duration: Expr, body: Expr },
+    Arrow {
+        implicit: bool,
+        params: Vec<Param>,
+        purity: ArrowPurity,
+        result: Expr,
+    },
+    Dimension {
+        params: Vec<String>,
+        lambda: bool,
+        body: Expr,
+        boundary: Vec<(Face, Expr)>,
+    },
+    Project(Expr, Vec<String>),
+    Operator(String, Vec<Expr>),
+    Refine(Expr, Test),
+    Evidence(Test),
+    Block(Vec<Statement>, Option<Expr>),
+    If(Option<String>, Test, Expr, Expr),
+    Match(Expr, Vec<Branch>),
+    PurityJoin(Vec<Expr>),
+    Task(Expr),
+    Await(Expr),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum FStringPart {
-    Literal(String),
-    Expr(Expr),
+#[derive(Clone, Debug, PartialEq)]
+pub enum Statement {
+    Let {
+        levels: Vec<String>,
+        pattern: Pattern,
+        annotation: Option<Expr>,
+        initializer: Option<Expr>,
+    },
+    Decl(Box<Item>),
+    Do(Expr),
 }
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum TStringPart {
-    Literal(String),
-    Expr(Expr),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum BinOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Mod,
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-    Le,
-    Ge,
-    And,
-    Or,
-    BitAnd,
-    BitOr,
-    BitXor,
-    Shl,
-    Shr,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum UnaryOp {
-    Neg,
-    Not,
-    BitNot,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Stmt {
-    Let(String, Option<TypeExpr>, Expr),
-    Expr(Expr),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct MatchArm {
+#[derive(Clone, Debug, PartialEq)]
+pub struct Test {
     pub pattern: Pattern,
-    pub guard: Option<Expr>,
-    pub body: Expr,
+    pub subject: Expr,
 }
-
-#[derive(Debug, Clone, PartialEq)]
+pub type Branch = (Pattern, Expr);
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pattern {
-    Wildcard,
-    Var(String),
-    IntLit(i64),
-    StrLit(String),
-    BoolLit(bool),
-    Constructor(String, Vec<Pattern>),
-    Struct(String, Vec<(String, Pattern)>),
-    Or(Vec<Pattern>),
-    /// List pattern: `[head, ..tail]` — elements + optional rest binding.
-    List(Vec<Pattern>, Option<String>),
+    /// Omitted only at a test position, including inside a tuple.
+    Default,
+    Bind(String),
+    Any,
+    Number(String),
+    Tuple(Vec<Pattern>),
+    Record(Expr, Vec<(String, Pattern)>, bool),
+}
+impl Test {
+    pub fn tuple(items: Vec<Self>, span: Span) -> Self {
+        let (patterns, values) = items.into_iter().map(|t| (t.pattern, t.subject)).unzip();
+        Self {
+            pattern: Pattern::Tuple(patterns),
+            subject: expr(Term::Tuple(values), span),
+        }
+    }
+
+    /// Follow the pattern tree only while its subject is a direct product.
+    /// Stored pairs and arbitrary computations each remain one observation.
+    pub fn components(&self) -> Vec<(&Pattern, &Expr)> {
+        fn visit<'a>(p: &'a Pattern, x: &'a Expr, out: &mut Vec<(&'a Pattern, &'a Expr)>) {
+            if let (Pattern::Tuple(ps), Term::Tuple(xs)) = (p, &x.node)
+                && ps.len() == xs.len()
+                && !ps.is_empty()
+            {
+                for (field, value) in ps.iter().zip(xs) {
+                    visit(field, value, out);
+                }
+            } else {
+                out.push((p, x));
+            }
+        }
+        let mut out = Vec::new();
+        visit(&self.pattern, &self.subject, &mut out);
+        out
+    }
 }
 
-#[derive(Debug, Clone)]
-pub struct StructDef {
-    pub name: String,
-    pub visibility: Visibility,
-    pub type_params: Vec<String>,
-    pub fields: Vec<FieldDef>,
-    pub implements: Vec<ImplBlock>,
-    pub deriving: Vec<String>,
-    pub span: Option<Span>,
-}
-
-#[derive(Debug, Clone)]
-pub struct FieldDef {
-    pub name: String,
-    pub ty: TypeExpr,
-}
-
-#[derive(Debug, Clone)]
-pub struct TypeDef {
-    pub name: String,
-    pub visibility: Visibility,
-    pub type_params: Vec<String>,
-    pub variants: Vec<Variant>,
-    pub implements: Vec<ImplBlock>,
-    pub deriving: Vec<String>,
-    pub span: Option<Span>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Variant {
-    pub name: String,
-    pub fields: Vec<TypeExpr>,
-}
-
-/// Associated type declaration inside a trait/effect-style definition.
-#[derive(Debug, Clone)]
-pub struct AssocType {
-    pub name: String,
-    pub bounds: Vec<TypeExpr>,
-}
-
-/// Trait definition for type interfaces.
-#[derive(Debug, Clone)]
-pub struct TraitDef {
-    pub name: String,
-    pub visibility: Visibility,
-    pub type_params: Vec<String>,
-    pub methods: Vec<FnDef>,
-    pub assoc_types: Vec<AssocType>,
-    pub span: Option<Span>,
-}
-
-/// Atomic effect definition: `effect Console { fn println(msg: Str) -> Unit }`
-#[derive(Debug, Clone)]
-pub struct EffectDef {
-    pub name: String,
-    pub visibility: Visibility,
-    pub operations: Vec<FnDef>,
-    pub span: Option<Span>,
-}
-
-/// Effect alias (union of effects): `effect IO = Console | FileRead | FileWrite`
-#[derive(Debug, Clone)]
-pub struct EffectAlias {
-    pub name: String,
-    pub visibility: Visibility,
-    pub effects: Vec<String>,
-    pub span: Option<Span>,
-}
-
-/// Handler implementation block: `impl Console { ... }`
-#[derive(Debug, Clone)]
-pub struct HandlerImpl {
-    pub effect: String,
-    pub methods: Vec<FnDef>,
-    pub span: Option<Span>,
-}
-
-/// Unified handler definition.
-#[derive(Debug, Clone)]
-pub struct HandlerDef {
-    pub name: String,
-    pub fields: Vec<FieldDef>,
-    pub handles_clause: HandlesClause,
-    pub uses_clause: Option<UsesClause>,
-    pub impls: Vec<HandlerImpl>,
-    pub span: Option<Span>,
-}
-
-/// Top-level impl block: `impl Trait for Type { ... }`
-#[derive(Debug, Clone)]
-pub struct ImplDef {
-    pub trait_name: String,
-    pub target_type: String,
-    pub type_args: Vec<TypeExpr>,
-    pub methods: Vec<FnDef>,
-    pub span: Option<Span>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ImplBlock {
-    pub trait_name: String,
-    pub methods: Vec<(String, Expr)>,
-}
-
-#[derive(Debug, Clone)]
-pub enum ImportDecl {
-    Import {
-        path: String,
-        alias: String,
-        span: Option<Span>,
-    },
-    Alias {
-        name: String,
-        path: String,
-        span: Option<Span>,
-    },
+impl Located<Term> {
+    /// This is only a syntactic path. A local binding can still shadow its root.
+    pub fn path(&self) -> Option<String> {
+        match &self.node {
+            Term::Name(n, _) => Some(n.clone()),
+            Term::Member(e, n, _) => Some(format!("{}.{n}", e.path()?)),
+            _ => None,
+        }
+    }
+    pub fn name(&self) -> Option<&str> {
+        match &self.node {
+            Term::Name(n, _) => Some(n),
+            _ => None,
+        }
+    }
 }

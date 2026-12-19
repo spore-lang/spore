@@ -1,11 +1,11 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::process::ExitCode;
 
-use ariadne::{Color, Label, Report, ReportKind, Source};
+use ariadne::{Color, Config, IndexType, Label, Report, ReportKind, Source};
 use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
@@ -94,6 +94,22 @@ impl RelatedDiagnostic {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticRepair {
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<String>,
+}
+
+impl DiagnosticRepair {
+    pub fn new(message: impl Into<String>, replacement: Option<String>) -> Self {
+        Self {
+            message: message.into(),
+            replacement,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: Severity,
@@ -103,6 +119,12 @@ pub struct Diagnostic {
     pub notes: Vec<String>,
     pub help: Option<String>,
     pub related: Vec<RelatedDiagnostic>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub concept_refs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repair: Option<DiagnosticRepair>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub explanation_key: Option<String>,
 }
 
 impl Diagnostic {
@@ -116,6 +138,9 @@ impl Diagnostic {
             notes: Vec::new(),
             help: None,
             related: Vec::new(),
+            concept_refs: Vec::new(),
+            repair: None,
+            explanation_key: None,
         }
     }
 
@@ -143,12 +168,28 @@ impl Diagnostic {
         self.related.push(related);
         self
     }
+
+    pub fn with_concept_refs(mut self, refs: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.concept_refs = refs.into_iter().map(Into::into).collect();
+        self
+    }
+
+    pub fn with_repair(mut self, repair: DiagnosticRepair) -> Self {
+        self.repair = Some(repair);
+        self
+    }
+
+    pub fn with_explanation_key(mut self, explanation_key: impl Into<String>) -> Self {
+        self.explanation_key = Some(explanation_key.into());
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ReportStatus {
     Ok,
+    Skipped,
     Error,
     Fail,
 }
@@ -241,178 +282,6 @@ impl<'a> JsonReport<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleSummary {
-    pub event: &'static str,
-    pub holes_total: usize,
-    pub filled_this_cycle: usize,
-    pub ready_to_fill: usize,
-    pub blocked: usize,
-}
-
-impl HoleSummary {
-    pub fn new(
-        holes_total: usize,
-        filled_this_cycle: usize,
-        ready_to_fill: usize,
-        blocked: usize,
-    ) -> Self {
-        Self {
-            event: "hole_graph_update",
-            holes_total,
-            filled_this_cycle,
-            ready_to_fill,
-            blocked,
-        }
-    }
-
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("serializing hole summary")
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleLocationJson {
-    pub file: String,
-    pub line: u32,
-    pub column: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HoleCostBudgetJson {
-    pub budget_total: Option<f64>,
-    pub cost_before_hole: f64,
-    pub budget_remaining: Option<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleCostVectorJson {
-    pub compute: String,
-    pub alloc: String,
-    pub io: String,
-    pub parallel: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleResidualContextJson {
-    pub budget_declared: Option<HoleCostVectorJson>,
-    pub cost_before: HoleCostVectorJson,
-    pub budget_residual: Option<HoleCostVectorJson>,
-    pub fit_rule: Option<String>,
-    pub note: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleEffectContextJson {
-    pub discharged_effects: Vec<String>,
-    pub surviving_effects: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HoleCandidateJson {
-    pub name: String,
-    pub type_match: f64,
-    pub cost_fit: f64,
-    pub required_effects_fit: f64,
-    pub error_coverage: f64,
-    pub overall: f64,
-    pub rejection_reasons: Vec<String>,
-    pub explanation: Option<String>,
-    pub adjustments: Vec<String>,
-    pub cost_check: Option<HoleCandidateCostCheckJson>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleCandidateCostCheckJson {
-    pub candidate_cost: Option<HoleCostVectorJson>,
-    pub projected_cost: Option<HoleCostVectorJson>,
-    pub fits_budget: Option<bool>,
-    pub exceeded_dimensions: Vec<String>,
-    pub reason: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HoleTypeInferenceJson {
-    Certain,
-    Partial,
-    Unknown,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HoleCandidateRankingJson {
-    UniqueBest,
-    Ambiguous,
-    NoCandidates,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleConfidenceJson {
-    pub type_inference: HoleTypeInferenceJson,
-    pub candidate_ranking: HoleCandidateRankingJson,
-    pub ambiguous_count: usize,
-    pub recommendation: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleErrorClusterJson {
-    pub source: String,
-    pub errors: Vec<String>,
-    pub handling_suggestion: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HoleDependencyKind {
-    Type,
-    Value,
-    Cost,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleDependencyEdgeJson {
-    pub from: String,
-    pub to: String,
-    pub kind: HoleDependencyKind,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleDependencyGraphJson {
-    pub dependencies: BTreeMap<String, Vec<String>>,
-    pub edges: Vec<HoleDependencyEdgeJson>,
-    pub roots: Vec<String>,
-    pub suggested_order: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HoleInfoJson {
-    pub name: String,
-    pub display_name: String,
-    pub location: Option<HoleLocationJson>,
-    pub expected_type: String,
-    pub type_inferred_from: Option<String>,
-    pub function: String,
-    pub enclosing_signature: Option<String>,
-    pub bindings: BTreeMap<String, String>,
-    pub binding_dependencies: BTreeMap<String, Vec<String>>,
-    pub available_effects: Vec<String>,
-    pub errors_to_handle: Vec<String>,
-    pub effect_context: Option<HoleEffectContextJson>,
-    pub cost_budget: Option<HoleCostBudgetJson>,
-    pub residual_context: Option<HoleResidualContextJson>,
-    pub candidates: Vec<HoleCandidateJson>,
-    pub dependent_holes: Vec<String>,
-    pub confidence: Option<HoleConfidenceJson>,
-    pub error_clusters: Vec<HoleErrorClusterJson>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HoleReportJson {
-    pub holes: Vec<HoleInfoJson>,
-    pub dependency_graph: HoleDependencyGraphJson,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LspPosition {
     pub line: u32,
     pub character: u32,
@@ -483,17 +352,19 @@ impl SourceFile {
         &self.contents
     }
 
+    fn line_prefix(&self, offset: usize) -> (usize, &str) {
+        let end = self
+            .contents
+            .floor_char_boundary(offset.min(self.contents.len()));
+        let line = self.line_starts.partition_point(|&start| start <= end) - 1;
+        (line, &self.contents[self.line_starts[line]..end])
+    }
+
     pub fn position(&self, offset: usize) -> Position {
-        let clamped = offset.min(self.contents.len());
-        let line_index = match self.line_starts.binary_search(&clamped) {
-            Ok(index) => index,
-            Err(index) => index.saturating_sub(1),
-        };
-        let line_start = self.line_starts[line_index];
-        let col = self.contents[line_start..clamped].chars().count() + 1;
+        let (line, prefix) = self.line_prefix(offset);
         Position {
-            line: line_index + 1,
-            col,
+            line: line + 1,
+            col: prefix.chars().count() + 1,
         }
     }
 
@@ -502,19 +373,8 @@ impl SourceFile {
             return None;
         }
         let line_index = position.line - 1;
-        let line_start = *self.line_starts.get(line_index)?;
-        let raw_line_end = self
-            .line_starts
-            .get(line_index + 1)
-            .copied()
-            .unwrap_or(self.contents.len());
-        let line_end =
-            if raw_line_end > line_start && self.contents.as_bytes()[raw_line_end - 1] == b'\n' {
-                raw_line_end - 1
-            } else {
-                raw_line_end
-            };
-        let line_text = &self.contents[line_start..line_end];
+        let line_start = self.line_start(line_index)?;
+        let line_text = &self.contents[line_start..self.line_end(line_index)?];
 
         let mut current_col = 1;
         let mut byte_offset = line_start;
@@ -529,6 +389,35 @@ impl SourceFile {
             }
         }
         None
+    }
+
+    pub fn lsp_offset(&self, position: LspPosition) -> Option<usize> {
+        let line = position.line as usize;
+        let start = self.line_start(line)?;
+        let text = self.contents[start..self.line_end(line)?].trim_end_matches('\r');
+        let mut units = position.character as usize;
+        for (i, c) in text.char_indices() {
+            if units == 0 {
+                return Some(start + i);
+            }
+            units = units.checked_sub(c.len_utf16())?;
+        }
+        (units == 0).then_some(start + text.len())
+    }
+
+    fn lsp_position(&self, offset: usize) -> LspPosition {
+        let (line, prefix) = self.line_prefix(offset);
+        LspPosition {
+            line: line as u32,
+            character: prefix.encode_utf16().count() as u32,
+        }
+    }
+
+    pub fn lsp_range(&self, bytes: Range<usize>) -> LspRange {
+        LspRange {
+            start: self.lsp_position(bytes.start),
+            end: self.lsp_position(bytes.end),
+        }
     }
 
     pub fn span(&self, byte_range: Range<usize>) -> SourceSpan {
@@ -621,6 +510,7 @@ pub fn render_diagnostic<W: io::Write>(
         diagnostic.severity.report_kind(),
         (source.name.clone(), anchor.clone()),
     )
+    .with_config(Config::default().with_index_type(IndexType::Byte))
     .with_code(diagnostic.code.clone())
     .with_message(diagnostic.message.clone());
 
@@ -682,6 +572,22 @@ pub fn print_json<T: Serialize>(value: &T) {
 
 pub fn diagnostic_message_line(diagnostic: &Diagnostic) -> String {
     format!("{}: {}", diagnostic.code, diagnostic.message)
+}
+
+pub fn located_diagnostic_messages(diagnostics: &[Diagnostic]) -> Vec<String> {
+    diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let message = format!("[{}] {}", diagnostic.code, diagnostic.message);
+            match &diagnostic.primary_span {
+                Some(span) => format!(
+                    "{}:{}:{}: {message}",
+                    span.file, span.range.start.line, span.range.start.col
+                ),
+                None => message,
+            }
+        })
+        .collect()
 }
 
 pub fn diagnostic_message_lines(diagnostics: &[Diagnostic]) -> Vec<String> {
@@ -815,7 +721,7 @@ pub fn exit_with_diagnostics_error_with_sources(
         print_json(
             &JsonReport::new()
                 .with_status(ReportStatus::Error)
-                .with_message(diagnostic_message_lines(diagnostics).join("\n"))
+                .with_message(located_diagnostic_messages(diagnostics).join("\n"))
                 .with_diagnostics(diagnostics),
         );
     } else {
@@ -855,13 +761,7 @@ fn source_position_to_lsp(source: &SourceFile, position: Position) -> LspPositio
         .byte_offset(position)
         .unwrap_or(line_end)
         .clamp(line_start, line_end);
-    let character = source.contents[line_start..byte_offset]
-        .encode_utf16()
-        .count() as u32;
-    LspPosition {
-        line: line_index as u32,
-        character,
-    }
+    source.lsp_position(byte_offset)
 }
 
 fn span_to_lsp_range(source: Option<&SourceFile>, span: &SourceSpan) -> LspRange {
@@ -984,7 +884,7 @@ mod tests {
         let source = SourceFile::new("src/demo.sp", "alpha\nbeta\n");
         let diagnostic = Diagnostic::new("E0301", Severity::Error, "type mismatch")
             .with_primary_span(source.span(6..10));
-        let warnings = vec!["W0001: cost exceeded".to_string()];
+        let warnings = vec!["B0101: budget exceeded".to_string()];
         let empty: [Diagnostic; 0] = [];
         let report = JsonReport::new()
             .with_status(ReportStatus::Error)
@@ -998,7 +898,7 @@ mod tests {
         assert_eq!(value["status"], "error");
         assert_eq!(value["message"], "type mismatch");
         assert_eq!(value["diagnostics"][0]["code"], "E0301");
-        assert_eq!(value["warnings"][0], "W0001: cost exceeded");
+        assert_eq!(value["warnings"][0], "B0101: budget exceeded");
         assert!(
             value["errors"]
                 .as_array()
@@ -1007,14 +907,32 @@ mod tests {
     }
 
     #[test]
-    fn serializes_hole_summary_as_watch_event() {
-        let summary = HoleSummary::new(3, 0, 1, 2);
-        let value = serde_json::to_value(&summary).expect("serialize hole summary");
-
-        assert_eq!(value["event"], "hole_graph_update");
-        assert_eq!(value["holes_total"], 3);
-        assert_eq!(value["ready_to_fill"], 1);
-        assert_eq!(value["blocked"], 2);
+    fn lsp_offsets_respect_surrogate_pairs_and_line_boundaries() {
+        let file = SourceFile::new("test.sp", "中\r\n😀x");
+        let range = file.lsp_range(5..9);
+        assert_eq!(
+            range.end,
+            LspPosition {
+                line: 1,
+                character: 2
+            }
+        );
+        assert_eq!(file.lsp_offset(range.start), Some(5));
+        assert_eq!(file.lsp_offset(range.end), Some(9));
+        assert_eq!(
+            file.lsp_offset(LspPosition {
+                line: 1,
+                character: 1
+            }),
+            None
+        );
+        assert_eq!(
+            file.lsp_offset(LspPosition {
+                line: 0,
+                character: 2
+            }),
+            None
+        );
     }
 
     #[test]

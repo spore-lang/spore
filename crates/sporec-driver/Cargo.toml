@@ -3,7 +3,7 @@ name = "sporec-driver"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore language compiler driver (host-side, stateless: source -> compiled output)"
+description = "Spore language compiler driver (stateless: source -> checked image / runtime execution)"
 repository.workspace = true
 license.workspace = true
 
@@ -13,8 +13,13 @@ path = "src/main.rs"
 
 [dependencies]
 bpaf = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sporec-codegen = { path = "../sporec-codegen" }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-typeck = { path = "../sporec-typeck" }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

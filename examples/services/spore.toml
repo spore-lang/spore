@@ -1,0 +1,15 @@
+[package]
+name = "buffer"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "memory"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+memory = { path = "memory" }

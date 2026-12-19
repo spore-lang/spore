@@ -3,7 +3,7 @@ name = "spore"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore codebase manager (stateful: file IO, watch mode, scaffolding)"
+description = "Spore language CLI (check, run, watch, scaffold, format)"
 repository.workspace = true
 license.workspace = true
 
@@ -12,14 +12,14 @@ name = "spore"
 path = "src/main.rs"
 
 [dependencies]
-blake3 = { workspace = true }
 bpaf = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-mini = { workspace = true }
 owo-colors = { workspace = true }
-serde_json = { workspace = true }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-driver = { path = "../sporec-driver" }
+sporec-parser = { path = "../sporec-parser" }
 
 [dev-dependencies]
+serde_json = { workspace = true }
 tempfile = "3"

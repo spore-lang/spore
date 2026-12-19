@@ -1,0 +1,404 @@
+use super::*;
+
+#[test]
+fn polarity_composes_but_invariance_is_absorbing() {
+    check("type Nested[+A: Type] {pub field call: (A -> Int) -> Int;}");
+    check(
+        "type Contra[-A: Type] {pub field call:A -> Int;} type Good[+A: Type] {pub field x:Contra[Contra[A]];}",
+    );
+    for src in [
+        "type Nest[-A: Type] {pub field call: (A -> Int) -> Int;}",
+        "type Invariant[A: Type] {pub field n:A;} type Broken[+A: Type] {pub field x: Invariant[A];}",
+        "type Mixed[+A: Type] {cases {case A1; case A2{pub field consume:A -> Bool;}}}",
+        "type Index[+A: Type] { cases {case Num <: Index[Int];}}",
+        "type Mixed[+A: Type] {pub method use[X:A]() -> Int {0}}",
+    ] {
+        reject(src, "invalid_variance");
+    }
+}
+
+#[test]
+fn structural_transport_preserves_tags_and_rebuilds_every_element() {
+    assert_eq!(
+        run(
+            "type Branch[+A:Type] {cases {case R{pub field a:A;}}} type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} fn widen(v:Branch[Sub])->Branch[Base]{v} static main=widen(Branch[Sub].R{a: Sub{n: 7,b: true}});"
+        ),
+        "Branch[Base].R { a: Base { n: 7 } }"
+    );
+    assert_eq!(
+        run(
+            "type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} static child = Sub{n: 7,b:true}; type Seq[+A:Type] {cases {case End; case Add {pub field v:A; pub field tail:Seq[A];}}} fn lift(s:Seq[Sub])->Seq[Base]{s} static main=lift(Seq[Sub].Add{v:child,tail:Seq[Sub].Add{v:child,tail:Seq[Sub].End{}}});"
+        ),
+        "Seq[Base].Add { v: Base { n: 7 }, tail: Seq[Base].Add { v: Base { n: 7 }, tail: Seq[Base].End {} } }"
+    );
+}
+
+#[test]
+fn functions_and_pairs_do_not_expose_forgotten_fields() {
+    for src in [
+        "type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} static child = Sub{n: 7,b:true}; static next: Sub -> Base = (v:Base) => v; static main=next(child);",
+        "type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} static child = Sub{n: 7,b:true}; static f: () -> Base = () => child; static main=f();",
+        "type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} static child = Sub{n: 7,b:true}; fn identity(x:Base)->Base{x} type Sink[-A: Type] {pub field call:A->Base;} static f: Sink[Sub] = Sink[Base]{call:identity}; static main=f.call(child);",
+    ] {
+        assert_eq!(run(src), "Base { n: 7 }");
+    }
+    assert_eq!(
+        run(
+            "type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} static child = Sub{n: 7,b:true}; fn project(t:(:Sub, :Int))->(:Base,:Int){t} static main=project((child,6));"
+        ),
+        "(Base { n: 7 }, 6)"
+    );
+}
+
+#[test]
+fn widening_runs_the_source_once_even_when_its_fields_disappear() {
+    assert_eq!(
+        run(r#"
+            type EmptyView {}
+            type Original <: EmptyView { pub field v:Int; }
+            fn read(r:Ref[Int]) ~> Original { Ref.set(r,Ref.get(r)+1); Original { v: 7 } }
+            fn hide(r:Ref[Int]) ~> EmptyView { read(r) }
+            fn main() ~> Int { let r=Ref.new(0); hide(r); Ref.get(r)+3 }"#),
+        "4"
+    );
+    assert_eq!(
+        run(r#"
+        type Base {pub field v:Int;}
+        type Rich <: Base {pub field x:Int;}
+        fn read(r:Ref[Int]) ~> Rich { Ref.set(r,Ref.get(r)+1); Rich {v:7,x:0} }
+        fn get(r:Ref[Int]) ~> (() ~> Rich) {Ref.set(r,Ref.get(r)+1); () => read(r)}
+        fn main() ~> Int {
+            let r=Ref.new(0);
+            let f: () ~> Base = get(r);
+            let n=f().v+f().v;
+            Ref.get(r)+n
+        }"#),
+        "17"
+    );
+}
+
+#[test]
+fn nested_refinements_require_independent_retained_inputs() {
+    let source =
+        "static Positive = Int when self > 0; static Narrow = Positive when (self.value < 7);";
+    assert_eq!(
+        run(&format!(
+            "{source} static x: Narrow = 3; static main=x.value.value;"
+        )),
+        "3"
+    );
+    reject(
+        &format!("{source} static x: Narrow = 7;"),
+        "missing_evidence",
+    );
+    reject(
+        "type Loop {pub field v:Loop; refines v;}",
+        "invalid_projection",
+    );
+    reject(
+        "type Extra {pub field n:Int=0;} type R <: Extra {pub field x:Int; refines x;}",
+        "invalid_projection",
+    );
+    reject(
+        "type Packed {pub erased field carrier: Type@<0>; pub field x: carrier; refines x;}",
+        "invalid_projection",
+    );
+}
+
+#[test]
+fn refinement_checks_contextual_inputs_but_never_uses_witness_defaults() {
+    let tagged = "type Tagged { pub field n: Int; pub erased field tag: Int = 99; refines n; }";
+    assert_eq!(
+        run(&format!("{tagged} static main: Int = Tagged {{ n: 47 }};")),
+        "47"
+    );
+    reject(
+        &format!("{tagged} static bad: Tagged = 47;"),
+        "unsolved_hole",
+    );
+    reject(
+        "type Bad { pub field n: Int; as super = n; refines n; }",
+        "invalid_projection",
+    );
+    assert_eq!(
+        run("type F { pub field call: Int -> Int; refines call; }
+        type Args { pub field xs: List[Int]; refines xs; }
+        static f: F = x => x + 1;
+        static a: Args = [];
+        static main = f.call(41);"),
+        "42"
+    );
+}
+
+#[test]
+fn self_specialization_reaches_nested_results_inputs_and_aliases() {
+    let library = r#"
+        type Base {
+            pub method hold() -> () -> Self { () => self }
+            pub method keep(x: Self) -> Self { x }
+            pub method copy() -> Self { let View = Self; let v: View = self; v }
+            pub method forget() -> Base { self }
+        }
+        type Rich <: Base { pub field n: Int; }
+        static source = Rich { n: 2 };
+    "#;
+    assert_eq!(
+        run(&format!(
+            "{library} static main = source.keep(source.copy()).hold()().n;"
+        )),
+        "2"
+    );
+    assert_eq!(
+        run(&format!("{library} static main = source.forget();")),
+        "Base {}"
+    );
+    reject(
+        &format!("{library} static main = source.keep(Base {{}}).n;"),
+        "type_mismatch",
+    );
+    reject(
+        "type Base { method make() -> Self { Base {} } }",
+        "type_mismatch",
+    );
+    reject(
+        "type Base { method make() -> Self { let T = Self; T {} } }",
+        "invalid_constructor",
+    );
+    assert_eq!(
+        run(r#"
+        type Base { pub method id[Self: Type](x: Self) -> Self { x } }
+        static main = Base {}.id(42);
+    "#),
+        "42"
+    );
+}
+
+#[test]
+fn an_inherited_method_reads_the_final_fixed_slot() {
+    assert_eq!(
+        run(r#"
+        type Base { pub field x: Int; pub method read() -> Int { x } }
+        type Rich <: Base { pub property x: Int = 4; }
+        type Leaf <: Rich;
+        static main = Leaf {}.read();
+    "#),
+        "4"
+    );
+}
+
+#[test]
+fn declarations_require_concrete_implementations_of_every_parent() {
+    reject("type Unjustified <: Int;", "E_RELATION_INCOMPLETE");
+    reject(
+        "type V {pub field n:Int;} type Closed <: V {field n:Int;}",
+        "visibility_mismatch",
+    );
+    for (a, b) in [("Bool", "Int"), ("Int", "Bool")] {
+        reject(
+            &format!(
+                r#"
+            type View[A: Type] {{ pub field payload: A; }}
+            type Bad where Bad <: View[{a}], Bad <: View[{b}];
+        "#
+            ),
+            "E_PATH_COHERENCE",
+        );
+    }
+    reject(
+        r#"
+        type X { pub field n: Int = 1; }
+        type Y { pub field n: Int = 2; }
+        type Both where Both <: X, Both <: Y;
+    "#,
+        "E_PATH_COHERENCE",
+    );
+    for (a, b) in [("ViaFixed", "ViaOpen"), ("ViaOpen", "ViaFixed")] {
+        assert_eq!(
+            run(&format!(
+                r#"
+            type Root {{ pub field n: Int; }}
+            type ViaOpen <: Root;
+            type ViaFixed <: Root {{ pub property n: Int = 9; }}
+            type Leaf where Leaf <: {a}, Leaf <: {b};
+            static as_root: Root = Leaf {{}};
+            static main = as_root.n;
+        "#
+            )),
+            "9"
+        );
+    }
+}
+
+#[test]
+fn dependencies_are_checked_against_the_final_slots() {
+    assert_eq!(
+        run(r#"
+        type Registry { pub field T: Type; pub field item: T; }
+        type Ints <: Registry { pub property T: Type = Int; }
+        fn read(r: Ints) -> Int { r.item }
+        static main = read(Ints { item: 8 });
+    "#),
+        "8"
+    );
+    let template = "type Nonempty { pub field k: Int; pub field ok: when (k > 0); }";
+    assert_eq!(
+        run(&format!(
+            "{template} static main=Nonempty {{ok: _, k: 5}}.k;"
+        )),
+        "5"
+    );
+    reject(
+        &format!("{template} static main=Nonempty {{ok: _, k: 0}}.k;"),
+        "missing_evidence",
+    );
+    assert_eq!(
+        run(r#"
+        fn tick(r:Ref[Int],n:Int) ~> Int {Ref.set(r,10*Ref.get(r)+n); n}
+        type Pair { pub field T: Type; pub field x: T; pub field y: Int; }
+        fn main() ~> Int {
+            let r = Ref.new(0);
+            let p = Pair { x: tick(r,1), y: tick(r,2), T: Int };
+            Ref.get(r)
+        }
+    "#),
+        "12"
+    );
+}
+
+#[test]
+fn projection_paths_are_well_founded_and_agree_at_shared_targets() {
+    reject(
+        r#"
+        type L[A: Type] { pub field r: R[List[A]]; as super = r; }
+        type R[A: Type] { pub field l: L[List[A]]; as super = l; }
+    "#,
+        "projection_cycle",
+    );
+    reject(
+        "type Root {pub field v:Int; as super=v; cases {case Leaf;}}",
+        "invalid_projection",
+    );
+    let pair = r#"
+        type X { pub field n: Int; as super = n; }
+        type Y { pub field b: Bool; as super = b; }
+        type Pair where Pair <: X, Pair <: Y;
+    "#;
+    reject(&pair.replace("Bool", "Int"), "E_PATH_COHERENCE");
+    assert_eq!(
+        run(&format!("{pair} static main: Bool = Pair {{n:4, b:true}};")),
+        "true"
+    );
+    reject(
+        r#"
+        type Callable {
+            pub field f: Int -> Int;
+            as super = f;
+            as fn: Int -> Int = x => x;
+        }
+        fn use(v: Callable) -> Int { v(2) }
+    "#,
+        "ambiguous_interpretation",
+    );
+    assert_eq!(
+        run(r#"
+        type Wrap[A: Type] { pub field value: A; as super = value; }
+        type Cov[+A: Type] { pub field value: A; }
+        static main: Cov[Int] = Cov[Wrap[Wrap[Int]]] {
+            value: Wrap[Wrap[Int]] { value: Wrap[Int] { value: 3 } }
+        };
+    "#),
+        "Cov[Int] { value: 3 }"
+    );
+}
+
+#[test]
+fn projected_generic_bounds_use_the_checked_conversion() {
+    let library = r#"
+        type Slot { pub field n: Int; as super = n; }
+        type Reader[T <: Int] {
+            pub field source: T;
+            pub method get() -> Int { source }
+            pub fn read(x:T) -> Int { x }
+        }
+        fn read[T <: Int](x: T) -> Int { x }
+        fn forward[T <: Int](x: T) -> Int { read(x) }
+        static get: Slot -> Int = read[Slot];
+        static sample = Slot { n: 4 };
+    "#;
+    for code in [
+        "forward(sample)",
+        "get(sample)",
+        "Reader[Slot].read(sample)",
+        "Reader[Slot] {source: sample}.get()",
+    ] {
+        assert_eq!(run(&format!("{library} static main={code};")), "4");
+    }
+    assert_eq!(
+        run(r#"
+        type Cell { pub field n: Int; pub method get() -> Int { n } }
+        type Packed { pub field item: Cell; as super = item; }
+        fn read[T <: Cell](x: T) -> Int { x.n + x.get() }
+        static main = read(Packed { item: Cell { n: 8 } });
+    "#),
+        "16"
+    );
+}
+
+#[test]
+fn an_erased_law_of_the_wrong_category_operation_still_fails() {
+    let source = include_str!("../../../../examples/algebra.sp");
+    let wrong = source.replace("c.left(a, a, f)", "c.right(a, a, f)");
+    reject(&wrong, "type_mismatch");
+}
+
+#[test]
+fn option_laws_depend_on_the_implementation_at_every_element_type() {
+    let source = include_str!("../../../../examples/monad.sp");
+    let broken = source.replace("=> f(x)\n", "=> Option[b].None {}\n");
+    reject(&broken, "type_mismatch");
+    reject(
+        &source.replace("Monad[[a] => Option[a]]", "Monad[Option[Int]]"),
+        "type_mismatch",
+    );
+}
+
+#[test]
+fn eta_requires_the_tag_and_every_existential_index() {
+    let family = "type Choice {pub field n:Int; cases {case L; case R;}}";
+    for bad in [
+        "fn bogus(s:Choice) -> Id[Choice, s, Choice.L{n:s.n}] {Id.refl(s)}",
+        "fn bogus(s:Choice) -> Path[Choice, Choice.L{n:s.n}, s] {Path.refl(s)}",
+        "fn bogus(s:Choice.L) -> Id[Choice, s, Choice.R{n:s.n}] {Id.refl(s)}",
+    ] {
+        reject(&format!("{family}{bad}"), "type_mismatch");
+    }
+    check(&format!(
+        "{family} fn good(s:Choice.L) -> Id[Choice, s, Choice.L{{n:s.n}}] {{Id.refl(s)}}"
+    ));
+    let tagged = "type Box {cases {case Seal[n:Int] {pub field x:Int;}}}
+        fn good(s:Box.Seal[1]) -> Id[Box, s, Box.Seal[1]{x:s.x}] {Id.refl(s)}";
+    check(tagged);
+    reject(
+        &tagged.replace("s, Box.Seal[1]", "s, Box.Seal[2]"),
+        "type_mismatch",
+    );
+}
+
+#[test]
+fn widening_hides_subcase_fields_and_uses_the_declared_branch_map() {
+    let source = r#"
+        type Root {pub field n:Int; cases {case A; case B;}}
+        type Extra <: Root.A {pub field label: Str;}
+        type Child <: Root {cases {case X <: Root.B; case Y <: Root.A {pub field b: Bool;}}}
+        fn hide(x:Extra) -> Root {x}
+        fn lift(c: Child) -> Root {c}
+        fn eta(x:Extra) -> Id[Root, hide(x), Root.A{n:x.n}] {Id.refl(hide(x))}
+        fn observe(s:Root) -> Int {match s {Root.A{...}=>1, Root.B{...}=>2}}
+        static main=(hide(Extra{n:9,label:"secret"}),lift(Child.Y{n:1,b:true}),observe(lift(Child.X{n:7})));
+    "#;
+    assert_eq!(run(source), "(Root.A { n: 9 }, Root.A { n: 1 }, 2)");
+    reject(
+        &source.replace("hide(x), Root.A", "hide(x), Root.B"),
+        "type_mismatch",
+    );
+}

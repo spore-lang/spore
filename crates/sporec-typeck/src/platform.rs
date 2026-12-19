@@ -1,398 +1,302 @@
-//! Platform system — handled effects and startup contract validation.
-//!
-//! Platforms define the runtime environment for Spore programs.
-//! They declare handled effects and define the startup contract for the selected
-//! entry module.
+//! Link a checked application to one platform. Package resolution supplies
+//! unambiguous module identities, never source text or injected definitions.
+use super::*;
 
-use std::collections::HashMap;
-
-use crate::effect_set::EffectSet;
-use crate::module::ModuleInterface;
-
-/// A platform definition.
-#[derive(Debug, Clone)]
-pub struct Platform {
-    /// Platform name (e.g., "cli", "web", "embedded").
-    pub name: String,
-    /// Handled effects this platform provides.
-    pub handled_effects: EffectSet,
-    /// Required startup function name inside the selected entry module.
-    pub startup_function: String,
-    /// Expected parameter types for the startup function.
-    pub startup_params: Vec<String>,
-    /// Expected return type of the startup function.
-    pub startup_return: String,
-    /// Platform-specific configuration.
-    pub config: PlatformConfig,
+pub struct Assembly {
+    /// Per file, map a source import to its package-qualified module.
+    pub imports: Vec<Rc<BTreeMap<String, String>>>,
+    pub entry: String,
+    pub adapter: String,
+    pub host: String,
 }
 
-/// Platform-specific configuration.
-#[derive(Debug, Clone, Default)]
-pub struct PlatformConfig {
-    /// Maximum concurrency level (None = unlimited).
-    pub max_concurrency: Option<u32>,
-    /// Whether the platform supports async.
-    pub async_support: bool,
-    /// Runtime memory limit in bytes (None = unlimited).
-    pub memory_limit: Option<u64>,
+/// The prototype exchanges closed data across the native boundary. The
+/// App argument itself stays in Spore and can contain arbitrary closures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Abi {
+    Unit,
+    Bool,
+    Int,
+    Str,
+    Strings,
+    /// A contiguous, length-delimited encoding of the standard List[os.Byte].
+    Bytes,
+    Handle,
+    HandleResult(Box<Abi>),
 }
 
-impl Platform {
-    /// Create a CLI platform (most common).
-    ///
-    /// Grants the built-in intent-oriented effects for full CLI access.
-    pub fn cli() -> Self {
-        let handled_effects = EffectSet::from_names([
-            // ── Built-in effects ──
-            "Console".into(),
-            "FileRead".into(),
-            "FileWrite".into(),
-            "NetConnect".into(),
-            "NetListen".into(),
-            "Env".into(),
-            "Spawn".into(),
-            "Clock".into(),
-            "Random".into(),
-            "Exit".into(),
-        ]);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signature {
+    pub inputs: Vec<Abi>,
+    pub result: Abi,
+    pub runtime: bool,
+}
 
+impl Signature {
+    pub fn runtime(inputs: impl Into<Vec<Abi>>, result: Abi) -> Self {
         Self {
-            name: "cli".into(),
-            handled_effects,
-            startup_function: "main".into(),
-            startup_params: vec![],
-            startup_return: "()".into(),
-            config: PlatformConfig {
-                max_concurrency: None,
-                async_support: true,
-                memory_limit: None,
-            },
+            inputs: inputs.into(),
+            result,
+            runtime: true,
         }
     }
+}
 
-    /// Create a web/WASI platform.
-    ///
-    /// Grants a subset of built-in effects appropriate for sandboxed web
-    /// environments.
-    pub fn web() -> Self {
-        let handled_effects = EffectSet::from_names([
-            // ── Built-in effects ──
-            "Console".into(),
-            "NetConnect".into(),
-            "Random".into(),
-            "Clock".into(),
-        ]);
+/// Code, module identity and both directions of the ABI come from the
+/// same elaboration. A linker cannot swap in another program's interface.
+pub struct CheckedImage {
+    image: Image,
+    host: String,
+    operations: BTreeMap<String, Signature>,
+    exports: BTreeMap<String, Signature>,
+}
 
-        Self {
-            name: "web".into(),
-            handled_effects,
-            startup_function: "main".into(),
-            startup_params: vec![],
-            startup_return: "()".into(),
-            config: PlatformConfig {
-                max_concurrency: Some(1),
-                async_support: true,
-                memory_limit: None,
-            },
+impl CheckedImage {
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn operations(&self) -> &BTreeMap<String, Signature> {
+        &self.operations
+    }
+    pub fn exports(&self) -> &BTreeMap<String, Signature> {
+        &self.exports
+    }
+    pub fn into_image(self) -> Image {
+        self.image
+    }
+}
+
+/// Internal demand root. This name cannot be written in a source module.
+pub const CONNECTION: &str = "#platform-connect";
+
+pub(super) fn check_host_module(module: &ast::Module) -> Result<()> {
+    for d in &module.items {
+        // Imported types do not become native operations. The host file
+        // needs only the standard byte type outside the prelude.
+        if d.kind == Kind::Import && d.name.node == "os" {
+            continue;
+        }
+        if d.kind != Kind::Fn
+            || d.source != Source::Ordinary
+            || d.body.is_some()
+            || d.public.as_deref() != Some("")
+            || !d.levels.is_empty()
+            || !d.generics.is_empty()
+            || d.erased
+        {
+            return Err(error(
+                d.name.span,
+                "platform_host",
+                "the selected host module accepts only public, monomorphic runtime function signatures",
+            ));
         }
     }
+    Ok(())
+}
 
-    /// Create a minimal/embedded platform.
-    pub fn embedded() -> Self {
-        Self {
-            name: "embedded".into(),
-            handled_effects: EffectSet::new(),
-            startup_function: "main".into(),
-            startup_params: vec![],
-            startup_return: "()".into(),
-            config: PlatformConfig {
-                max_concurrency: Some(1),
-                async_support: false,
-                memory_limit: Some(64 * 1024),
-            },
-        }
+pub fn check(
+    names: &[String],
+    modules: &[ast::Module],
+    assembly: Assembly,
+) -> Result<(CheckedImage, Vec<Problem>)> {
+    let invalid = |message: &str| error(Span::new(0, 0), "platform_contract", message);
+    if names.len() != modules.len()
+        || names.len() != assembly.imports.len()
+        || !names.contains(&assembly.host)
+        || names.iter().any(|n| !n.contains("::"))
+    {
+        return Err(invalid("incomplete platform module identities"));
     }
-
-    /// Check if this platform handles a specific effect.
-    pub fn handles(&self, effect: &str) -> bool {
-        self.handled_effects.contains(effect)
+    let host = assembly.host.clone();
+    let entry = assembly.entry.clone();
+    let adapter = assembly.adapter.clone();
+    let world = World::assemble(modules, names, Some(assembly))?;
+    let mut checker = elaborate(world)?;
+    let mut operations = BTreeMap::new();
+    for q in checker.world.children_of(&host) {
+        let d = &checker.world.defs[q];
+        if d.item.kind == Kind::Import {
+            continue;
+        }
+        let ty = &checker.report.signatures[q];
+        let signature = checker.external_signature(d, ty)?;
+        if !signature.runtime {
+            return Err(d.error(
+                "platform_host",
+                "a native operation must use a runtime arrow",
+            ));
+        }
+        operations.insert(d.item.name.node.clone(), signature);
     }
-
-    /// Validate that a function's required effects are handled by this platform.
-    pub fn validate_required_effects(&self, required: &EffectSet) -> Result<(), Vec<String>> {
-        let missing = self.handled_effects.missing_from(required);
-        if missing.is_empty() {
-            Ok(())
-        } else {
-            Err(missing)
-        }
+    let definition = |q: &str| {
+        let decl = checker
+            .world
+            .defs
+            .get(q)
+            .ok_or_else(|| invalid(&format!("missing platform binding '{q}'")))?;
+        let def = checker
+            .report
+            .image
+            .definitions
+            .get(q)
+            .filter(|d| d.levels.is_empty() && !decl.item.erased)
+            .ok_or_else(|| {
+                decl.error(
+                    "platform_contract",
+                    format!("'{q}' needs a concrete definition"),
+                )
+            })?;
+        Ok((decl, &def.ty))
+    };
+    let (connect, ty) = definition(&adapter)?;
+    let bad_connect = || {
+        connect.error(
+            "platform_contract",
+            "expected a pure connect(app: App) -> Exports function",
+        )
+    };
+    let shape = checker.whnf(ty);
+    let Some(([input], purity, result)) = shape.function() else {
+        return Err(bad_connect());
+    };
+    if connect.item.kind != Kind::Fn
+        || !purity.is_pure()
+        || input.erased
+        || input.upper
+        || result.contains(&input.key)
+    {
+        return Err(bad_connect());
     }
+    let exports = checker.export_fields(connect, result)?;
+    let (decl, ty) = definition(&entry)?;
+    let app = decl.clone();
+    let value = Value::new(T::global(&entry), ty.clone());
+    let site = Rc::new(ast::Located {
+        span: app.span(),
+        node: Term::Name(app.item.name.node.clone(), vec![]),
+    });
+    // Checking subtyping alone would lose the actual coercion for e.g.
+    // an entry returning a wrapper with an `as super` projection.
+    let argument = checker
+        .expect(&Env::at(&app), value, &input.ty, &site)
+        .map_err(|e| app.error("platform_entry", format!("entry '{entry}': {}", e.message)))?;
+    argument.flow.pure(site.span).map_err(|e| e.at(app.file))?;
+    // Use one ordinary, closed call as the root for runtime demand. Its
+    // argument can be private and all exported callbacks remain reachable.
+    checker.report.image.definitions.insert(
+        CONNECTION.into(),
+        core::Definition {
+            body: T::global(&adapter).call(vec![argument.term]),
+            levels: vec![],
+            ty: result.clone(),
+        },
+    );
+    Ok((
+        CheckedImage {
+            image: checker.report.image,
+            host,
+            operations,
+            exports,
+        },
+        checker.report.warnings,
+    ))
+}
 
-    /// Validate the startup function against the platform startup contract.
-    pub fn validate_startup_function(
-        &self,
-        startup_name: &str,
-        param_count: usize,
-        return_type: &str,
-    ) -> Vec<PlatformWarning> {
-        let mut warnings = Vec::new();
-
-        if startup_name != self.startup_function {
-            warnings.push(PlatformWarning {
-                kind: PlatformWarningKind::MissingStartupFunction,
-                message: format!(
-                    "platform `{}` expects startup function `{}`, but it was not found",
-                    self.name, self.startup_function
-                ),
-            });
-        }
-
-        if param_count != self.startup_params.len() {
-            warnings.push(PlatformWarning {
-                kind: PlatformWarningKind::WrongStartupSignature,
-                message: format!(
-                    "startup function `{}` should take {} parameters, takes {}",
-                    self.startup_function,
-                    self.startup_params.len(),
-                    param_count
-                ),
-            });
-        }
-
-        if return_type != self.startup_return {
-            warnings.push(PlatformWarning {
-                kind: PlatformWarningKind::WrongStartupSignature,
-                message: format!(
-                    "startup function `{}` should return `{}`, returns `{}`",
-                    self.startup_function, self.startup_return, return_type
-                ),
-            });
-        }
-
-        warnings
-    }
-
-    /// Validate the selected entry module against the platform startup contract.
-    pub fn validate_entry_startup(
-        &self,
-        entry_iface: &ModuleInterface,
-    ) -> Result<(), PlatformStartupError> {
-        let module_name = entry_iface.qualified_name();
-        let Some((params, ret_ty)) = entry_iface.functions.get(&self.startup_function) else {
-            return Err(PlatformStartupError {
-                kind: PlatformStartupErrorKind::MissingStartupFunction,
-                message: format!(
-                    "entry module `{module_name}` does not define required startup function `{}` for platform `{}`",
-                    self.startup_function, self.name
-                ),
-            });
+impl Checker {
+    fn export_fields(&self, connect: &Decl, ty: &T) -> Result<BTreeMap<String, Signature>> {
+        let invalid = || {
+            connect.error(
+                "platform_exports",
+                "expected a record with public callable export fields",
+            )
         };
-
-        let actual_params: Vec<String> = params.iter().map(ToString::to_string).collect();
-        if actual_params != self.startup_params {
-            return Err(PlatformStartupError {
-                kind: PlatformStartupErrorKind::WrongStartupSignature,
-                message: format!(
-                    "startup function `{}` in entry module `{module_name}` should take ({}) for platform `{}`, found ({})",
-                    self.startup_function,
-                    self.startup_params.join(", "),
-                    self.name,
-                    actual_params.join(", ")
-                ),
-            });
+        let result = self.whnf(ty);
+        let Nominal(q, args) = &*result else {
+            return Err(invalid());
+        };
+        let record = self.world.defs.get(q).ok_or_else(invalid)?;
+        if record.item.kind != Kind::Type
+            || !args.is_empty()
+            || record.item.parent.is_some()
+            || self.world.branches.contains_key(q)
+        {
+            return Err(invalid());
         }
-
-        let actual_return = ret_ty.to_string();
-        if actual_return != self.startup_return {
-            return Err(PlatformStartupError {
-                kind: PlatformStartupErrorKind::WrongStartupSignature,
-                message: format!(
-                    "startup function `{}` in entry module `{module_name}` should return `{}` for platform `{}`, found `{}`",
-                    self.startup_function, self.startup_return, self.name, actual_return
-                ),
-            });
+        let mut exports = BTreeMap::new();
+        for name in self.world.children_of(q) {
+            let d = &self.world.defs[name];
+            if d.item.kind != Kind::Field || d.item.public.as_deref() != Some("") {
+                continue;
+            }
+            let ty = self
+                .report
+                .image
+                .field_types
+                .get(q)
+                .and_then(|fields| fields.get(&d.item.name.node))
+                .ok_or_else(invalid)?;
+            exports.insert(d.item.name.node.clone(), self.external_signature(d, ty)?);
         }
-
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlatformStartupError {
-    pub kind: PlatformStartupErrorKind,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlatformStartupErrorKind {
-    MissingStartupFunction,
-    WrongStartupSignature,
-    UnsupportedEffect,
-    InvalidPlatformContract,
-}
-
-/// Platform-related warnings.
-#[derive(Debug, Clone)]
-pub struct PlatformWarning {
-    pub kind: PlatformWarningKind,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PlatformWarningKind {
-    MissingStartupFunction,
-    WrongStartupSignature,
-    UnsupportedEffect,
-}
-
-/// Registry of available platforms.
-#[derive(Debug, Clone, Default)]
-pub struct PlatformRegistry {
-    platforms: HashMap<String, Platform>,
-}
-
-impl PlatformRegistry {
-    pub fn new() -> Self {
-        Self::default()
+        if exports.is_empty() {
+            return Err(invalid());
+        }
+        Ok(exports)
     }
 
-    /// Create a registry with built-in platforms.
-    pub fn with_builtins() -> Self {
-        let mut reg = Self::new();
-        reg.register(Platform::cli());
-        reg.register(Platform::web());
-        reg.register(Platform::embedded());
-        reg
-    }
-
-    pub fn register(&mut self, platform: Platform) {
-        self.platforms.insert(platform.name.clone(), platform);
-    }
-
-    pub fn get(&self, name: &str) -> Option<&Platform> {
-        self.platforms.get(name)
-    }
-
-    pub fn all_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.platforms.keys().cloned().collect();
-        names.sort();
-        names
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cli_platform_has_handled_effects() {
-        let p = Platform::cli();
-        // Built-in effects
-        assert!(p.handles("Console"));
-        assert!(p.handles("FileRead"));
-        assert!(p.handles("FileWrite"));
-        assert!(p.handles("NetConnect"));
-        assert!(p.handles("NetListen"));
-        assert!(p.handles("Env"));
-        assert!(p.handles("Spawn"));
-        assert!(p.handles("Clock"));
-        assert!(p.handles("Random"));
-        assert!(p.handles("Exit"));
-        // Not granted
-        assert!(!p.handles("Gpu"));
-    }
-
-    #[test]
-    fn embedded_platform_has_no_handled_effects() {
-        let p = Platform::embedded();
-        assert!(!p.handles("Console"));
-        assert!(!p.handles("FileRead"));
-    }
-
-    #[test]
-    fn validate_required_effects_ok() {
-        let p = Platform::cli();
-        let required = EffectSet::from_names(["Console".into(), "FileRead".into()]);
-        assert!(p.validate_required_effects(&required).is_ok());
-    }
-
-    #[test]
-    fn validate_required_effects_missing() {
-        let p = Platform::embedded();
-        let required = EffectSet::from_names(["NetConnect".into()]);
-        let result = p.validate_required_effects(&required);
-        assert!(result.is_err());
-        assert!(result.unwrap_err().contains(&"NetConnect".to_string()));
-    }
-
-    #[test]
-    fn startup_function_validation() {
-        let p = Platform::cli();
-        let warnings = p.validate_startup_function("main", 0, "()");
-        assert!(warnings.is_empty());
-
-        let warnings = p.validate_startup_function("main", 0, "Str");
-        assert!(
-            warnings
-                .iter()
-                .any(|w| w.kind == PlatformWarningKind::WrongStartupSignature)
-        );
-    }
-
-    #[test]
-    fn entry_startup_validation_rejects_missing_function() {
-        let platform = Platform::cli();
-        let entry = ModuleInterface::new(vec!["app".into()]);
-
-        let err = platform
-            .validate_entry_startup(&entry)
-            .expect_err("missing startup should fail");
-        assert_eq!(err.kind, PlatformStartupErrorKind::MissingStartupFunction);
-        assert!(err.message.contains("required startup function `main`"));
-    }
-
-    #[test]
-    fn entry_startup_validation_rejects_wrong_return_type() {
-        let platform = Platform::cli();
-        let mut entry = ModuleInterface::new(vec!["app".into()]);
-        entry
-            .functions
-            .insert("main".into(), (vec![], crate::types::Ty::I64));
-
-        let err = platform
-            .validate_entry_startup(&entry)
-            .expect_err("wrong return type should fail");
-        assert_eq!(err.kind, PlatformStartupErrorKind::WrongStartupSignature);
-        assert!(err.message.contains("should return `()`"));
-    }
-
-    #[test]
-    fn entry_startup_validation_accepts_matching_signature() {
-        let platform = Platform::cli();
-        let mut entry = ModuleInterface::new(vec!["app".into()]);
-        entry
-            .functions
-            .insert("main".into(), (vec![], crate::types::Ty::Unit));
-
-        platform
-            .validate_entry_startup(&entry)
-            .expect("matching startup signature should pass");
-    }
-
-    #[test]
-    fn platform_registry() {
-        let reg = PlatformRegistry::with_builtins();
-        assert!(reg.get("cli").is_some());
-        assert!(reg.get("web").is_some());
-        assert!(reg.get("embedded").is_some());
-        assert!(reg.get("nonexistent").is_none());
-        assert_eq!(reg.all_names().len(), 3);
-    }
-
-    #[test]
-    fn web_platform_limited_concurrency() {
-        let p = Platform::web();
-        assert_eq!(p.config.max_concurrency, Some(1));
-        assert!(p.config.async_support);
+    fn external_signature(&self, d: &Decl, ty: &T) -> Result<Signature> {
+        let unsupported = || d.error("platform_abi", format!("unsupported native signature {ty}"));
+        let shape = self.whnf(ty);
+        let (inputs, purity, result) = shape.function().ok_or_else(unsupported)?;
+        if inputs.iter().any(|p| p.erased || p.upper) || !(purity.is_runtime() || purity.is_pure())
+        {
+            return Err(unsupported());
+        }
+        let abi = |ty: &T| match &*self.whnf(ty) {
+            Nominal(n, args) if args.is_empty() => match n.as_str() {
+                "builtin.Unit" => Ok(Abi::Unit),
+                "builtin.Bool" => Ok(Abi::Bool),
+                "builtin.Int" => Ok(Abi::Int),
+                "builtin.Str" => Ok(Abi::Str),
+                "builtin.HostHandle" => Ok(Abi::Handle),
+                _ => Err(unsupported()),
+            },
+            Nominal(n, args) if n == "builtin.List" && args.len() == 1 => {
+                let element = self.whnf(&args[0]);
+                if element == T::builtin("Str") {
+                    Ok(Abi::Strings)
+                } else if element == self.whnf(&T::global("os.Byte")) {
+                    Ok(Abi::Bytes)
+                } else {
+                    Err(unsupported())
+                }
+            }
+            _ => Err(unsupported()),
+        };
+        let inputs = inputs
+            .iter()
+            .map(|p| abi(&p.ty))
+            .collect::<Result<Vec<_>>>()?;
+        let result = match &*self.whnf(result) {
+            Nominal(n, args) if n == "builtin.HandleResult" && args.len() == 1 => {
+                Abi::HandleResult(Box::new(abi(&args[0])?))
+            }
+            _ => abi(result)?,
+        };
+        // A host operation that uses a resource must be able to report a
+        // stale token as ordinary data. Exports can handle that case in Spore.
+        if d.item.kind == Kind::Fn
+            && inputs.contains(&Abi::Handle)
+            && !matches!(result, Abi::HandleResult(_))
+        {
+            return Err(d.error(
+                "platform_abi",
+                "operations on HostHandle must return HandleResult",
+            ));
+        }
+        Ok(Signature {
+            inputs,
+            runtime: purity.is_runtime(),
+            result,
+        })
     }
 }
