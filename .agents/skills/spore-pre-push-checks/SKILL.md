@@ -23,7 +23,8 @@ Run checks via [`mise.toml`](../../../mise.toml) and record exact results:
 
 - `mise run check` — validates `mise.toml`, `prek.toml`, `.pre-commit-hooks.yaml`,
   and all read-only pre-commit hooks (Rust fmt/clippy, TOML, GitHub Actions
-  `jactionlint`/`zizmor`, Markdown `rumdl`/`lychee`, `gitleaks`, `typos`).
+  `zizmor`, Markdown `rumdl`/`lychee`, `gitleaks`, `typos`); CI also runs the
+  official `jdx/arbitre` action for GitHub Actions workflow linting.
 - `mise run msrv` — verifies workspace compilation against Rust 1.95 with
   `--locked`.
 - `mise run test` — runs the full workspace Rust test suite with `--locked`.
@@ -39,8 +40,8 @@ Report any skipped or unavailable gate explicitly instead of implying it ran.
   (`zendev` profile).
 - PR descriptions must use the exact headings in
   [`.github/pull_request_template.md`](../../../.github/pull_request_template.md)
-  (`## Summary`, `## Validation`, `## Notes`) with concise final-state facts—no
-  task diaries or stale CI claims from older commits.
+  (`## 动机`, `## 解决方案`, optional `## 说明` / `## 后续工作`) with concise
+  final-state facts—no task diaries or stale CI claims from older commits.
 - For stacked PRs: verify the base branch matches the immediately preceding
   layer, replay upper layers cleanly after any lower-layer fix, and preserve the
   required `main` ruleset status checks (`PR message`, `Pre-commit Checks`,
