@@ -282,6 +282,87 @@ fn resolved_sources_cannot_grant_permissions_or_bypass_proof_checking() {
 }
 
 #[test]
+fn concurrent_checkouts_share_one_link_but_not_the_executable_or_checks() {
+    use std::{env, os::unix::fs::PermissionsExt, process::Stdio};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    sdk(root);
+    let bin = root.join("bin");
+    fs::create_dir(&bin).unwrap();
+    let wrapper = bin.join("rustc");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+PATH=${PATH#*:}
+if [ "$1" != -vV ]; then echo compile >> "$LINKS"; fi
+exec rustc "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    let links = root.join("links");
+    let path = env::var_os("PATH").unwrap();
+    let path = env::join_paths([bin].into_iter().chain(env::split_paths(&path))).unwrap();
+    let build = |tree: &str, source| {
+        let work = root.join(tree);
+        fs::create_dir(&work).unwrap();
+        fs::write(work.join("main.sp"), source).unwrap();
+        Command::new(COMPILER)
+            .current_dir(work)
+            .env("PATH", &path)
+            .env("LINKS", &links)
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .args([
+                "build",
+                "--managed",
+                "--runtime",
+                "../release",
+                "main.sp",
+                "-o",
+                "app",
+            ])
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let source = "static main = 18446744073709551616;";
+    for child in [build("a", source), build("b", source)] {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    let a = root.join("a/app");
+    let b = root.join("b/app");
+    assert_eq!(
+        fs::metadata(&a).unwrap().permissions(),
+        fs::metadata(&b).unwrap().permissions()
+    );
+    fs::write(a, "edited").unwrap();
+    let out = build("c", source).wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(&links).unwrap(), "compile\n");
+    for path in [b, root.join("c/app")] {
+        let out = Command::new(path).env_clear().output().unwrap();
+        assert_eq!(out.stdout, b"18446744073709551616\n");
+    }
+    let bad = build(
+        "bad",
+        "fn broken() -> Int { 1 / 0 } static main = 18446744073709551616;",
+    )
+    .wait_with_output()
+    .unwrap();
+    assert!(!bad.status.success() && !root.join("bad/app").exists());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("missing_evidence"));
+    let runtime = root.join("release/libspore_rt.rlib");
+    fs::rename(&runtime, root.join("old.rlib")).unwrap();
+    fs::write(runtime, "invalid SDK").unwrap();
+    let stale = build("stale", source).wait_with_output().unwrap();
+    assert!(!stale.status.success() && !root.join("stale/app").exists());
+    assert_eq!(fs::read_to_string(links).unwrap().lines().count(), 2);
+}
+
+#[test]
 fn managed_build_requires_a_valid_entry_and_an_explicit_runtime() {
     let dir = tempfile::tempdir().unwrap();
     for (source, reason) in [

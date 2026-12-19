@@ -164,6 +164,47 @@ Unix CLI waits on a pending provider call with its original wake; child
 processes and timers run concurrently. This synchronous entry is distinct
 from the interpreter's externally stepped embedding API.
 
+### Sharing native builds across checkouts
+
+On macOS or Linux, point `sporec` at a trusted, local cache directory. The
+cache is off by default. No daemon or Cargo wrapper is required. Use the
+same release compiler and SDK in each checkout:
+
+```bash
+export SPORE_NATIVE_CACHE="$HOME/.cache/spore"
+export SPORE_NATIVE_CACHE_REPORT=1
+compiler="$PWD/target/release/sporec"
+out=$(mktemp -d)
+"$compiler" build --managed examples/monad.sp -o "$out/first"
+"$compiler" build --managed examples/monad.sp -o "$out/second"
+"$compiler" cache stats
+```
+
+Reports on stderr identify hits, misses and bypasses. Every build still
+checks source, proofs and erasure. A scalar build reuses individual Cranelift
+functions, resolves their relocations in the new object and still runs `cc`
+unless you pass `--object`. Managed builds and `spore build --native SDK`
+reuse an executable only for the same generated Rust (including project
+grants), compiler, SDK and provider library inputs, and tool fingerprints.
+The cache never supplies permissions or the result of running a program.
+
+- Use an absolute path outside the source tree. `spore-native-v1/` must be
+  private and owned by you. Use only trusted storage and tools: checksums
+  detect corruption, not hostile writers. Concurrent writers coordinate by
+  key. Each output is a separate file; existing outputs are never replaced.
+- `SPORE_NATIVE_CACHE_MODE` is `read-write` by default. `read-only` allows
+  hits without updating ages or storing misses. `off` bypasses the cache.
+  If a cache lookup fails, the compiler builds normally.
+- `SPORE_NATIVE_CACHE_BYTES` limits stored entry bytes (default 512 MiB).
+  Writes trim the least recently used entries first. `sporec cache gc --dry-run`
+  previews a smaller budget; `sporec cache gc` applies it. Both report JSON
+  with the entry count and bytes before collection, budget, reclaimable bytes
+  and bytes removed. Locks and filesystem overhead are not counted.
+- Managed keys hash library candidates in `deps/` and probe `rustc`, `cc`
+  and `ld`. Keep the toolchain and SDK stable during builds. Change
+  `SPORE_NATIVE_CACHE_SALT` when changing other inputs such as system libraries
+  or custom wrapper configuration. See the [fingerprint inputs](crates/sporec-driver/src/build/cache/key.rs).
+
 ## Workspace Architecture
 
 | Crate | Role |
