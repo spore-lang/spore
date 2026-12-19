@@ -15,11 +15,12 @@ a specification; do not link to them from formal docs. Use real dates in
 
 ## Maintainer skills
 
-Read only the skills that match the task. For writing Spore programs, use
-[skills/spore](skills/spore/SKILL.md).
+Read only the relevant skills under `.agents/skills/`:
 
 - [Review a diff or PR](.agents/skills/spore-code-review/SKILL.md)
 - [Sync the compiler, stdlib or observers with `spore-spec`](.agents/skills/spore-spec-sync/SKILL.md)
 - [Change the parser, formatter, type checker, diagnostics or LSP](.agents/skills/spore-compiler-change/SKILL.md)
 - [Debug evaluation, Task execution or Platform hosts](.agents/skills/spore-runtime-debug/SKILL.md)
 - [Check a branch or PR stack before pushing](.agents/skills/spore-pre-push-checks/SKILL.md)
+
+For writing Spore programs, use [skills/spore](skills/spore/SKILL.md).
