@@ -3,6 +3,8 @@
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications
 see [Platform projects and event loops](platform/README.md).
+The [format example](formats/README.md) uses four local Spore packages to decode UTF-8,
+parse TOML and JSON, and audit translation identities against a documentation report.
 
 ```sh
 cargo run --locked -p spore -- check --verbose examples/algebra.sp

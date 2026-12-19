@@ -117,11 +117,30 @@ fn w_induction_exposes_one_hypothesis_for_each_child() {
 }
 
 #[test]
+fn scalar_encoding_rejects_the_first_invalid_index_not_the_byte_offset() {
+    assert_eq!(
+        run(r#"import os;
+        fn first(xs: List[Int]) -> Int {
+            match os.encode_scalars(xs) {
+                Either.Left { value: let i } => i,
+                Either.Right { ... } => -1,
+            }
+        }
+        static main = (first([]), first([0, 55295, 57344, 1114111]),
+            first([-1]), first([20013, 55296, -1]), first([0, 57343]), first([1, 2, 1114112]));
+    "#),
+        "(-1, -1, 0, 1, 1, 2)"
+    );
+}
+
+#[test]
 fn scalar_and_utf8_reductions_agree_with_closed_lists_and_leave_open_text_neutral() {
     check(
         r#"import os;
         static codes: Str.scalars("A\0中🪴") ~= [65,0,20013,129716] = refl([65,0,20013,129716]);
         static bytes: os.Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);
+        static out: Either[Int, List[os.Byte]] = Either[Int, List[os.Byte]].Right { value: [228,184,173] };
+        static encoded: os.encode_scalars([20013]) ~= out = refl(out);
     "#,
     );
     reject(
