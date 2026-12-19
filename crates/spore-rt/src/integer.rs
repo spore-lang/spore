@@ -1,8 +1,17 @@
-use super::{BigInt, Node, Result, Value};
+use super::{BigInt, Node, Result, Runtime, Value};
 use num_bigint::Sign;
 use std::rc::Rc;
 
 impl Value {
+    pub fn natural(n: BigInt) -> Self {
+        Self(Rc::new(Node::Natural(n)))
+    }
+    pub fn nat(&self) -> Result<&BigInt> {
+        match &*self.0 {
+            Node::Natural(n) => Ok(n),
+            _ => Err("not a natural number".into()),
+        }
+    }
     pub fn int(n: impl Into<BigInt>) -> Self {
         Self(Rc::new(Node::Int(n.into())))
     }
@@ -27,6 +36,43 @@ impl Value {
             _ => Err("not an integer".into()),
         }
     }
+}
+
+impl Runtime {
+    pub fn fold_nat(&mut self, mut acc: Value, step: &Value, n: &BigInt) -> Result<Value> {
+        let mut k = BigInt::from(0);
+        while &k < n {
+            acc = self.call(step.clone(), vec![Value::natural(k.clone()), acc])?;
+            k += 1;
+        }
+        Ok(acc)
+    }
+    pub fn split_int(&mut self, positive: &Value, negative: &Value, n: &BigInt) -> Result<Value> {
+        let (step, k) = if n.sign() == Sign::Minus {
+            (negative, -n - 1)
+        } else {
+            (positive, n.clone())
+        };
+        self.call(step.clone(), vec![Value::natural(k)])
+    }
+}
+
+pub fn render_nat(out: &mut String, n: &BigInt) -> Result<()> {
+    let count = usize::try_from(n).map_err(|_| "natural number too large to print in unary")?;
+    out.try_reserve(
+        count
+            .checked_mul(25)
+            .ok_or("natural number too large to print in unary")?,
+    )
+    .map_err(|_| "insufficient space for unary natural")?;
+    for _ in 0..count {
+        out.push_str("Nat.Succ { previous: ");
+    }
+    out.push_str("Nat.Zero {}");
+    for _ in 0..count {
+        out.push_str(" }");
+    }
+    Ok(())
 }
 
 pub fn divide(a: &BigInt, b: &BigInt) -> Result<(BigInt, BigInt)> {

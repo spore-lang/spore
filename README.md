@@ -95,7 +95,7 @@ unsupported program silently falls back to the interpreter.
 Spore `Int` remains unbounded. After erasure, this backend rejects integer
 constants outside the signed 64-bit range. An out-of-range intermediate result
 fails at runtime, even if the final value would fit. Division keeps Spore's
-nonnegative remainder rule. Use `run` for arbitrary-precision computations.
+nonnegative remainder rule. Use `run` or `build --managed` for arbitrary-precision computations.
 
 `sporec build --object input.sp -o output.o` skips `cc` and also permits
 explicit `Int` parameters. For `fn main(x: Int, y: Int) -> Int`, the host C
@@ -126,8 +126,16 @@ directory via `--runtime DIR`. Only the scalar backend exports `--object`.
 Managed standalone programs take no arguments. They may use `Ref` and
 `task.run` with a Spore driver (try [driver.sp](examples/driver.sp)). Strings support equality and
 Unicode scalar traversal. List induction sees the original tail, including
-when a byte list is backed by a shared slice. Unsupported primitives and
-unresolved runtime axioms fail the build.
+when a byte list is backed by a shared slice. Natural numbers use compact
+magnitudes; induction supplies each predecessor and its result. Tree
+induction computes a subtree only when its hypothesis is called. Paths
+compile to functions on coordinates. None of these execution rules change
+definitional equality or permit a runtime axiom.
+
+The [native observer](tools/conformance/README.md#observe-managed-native-programs)
+compiles and runs each requested binding independently. The scalar ABI is
+not used in this comparison. Unsupported programs are errors, not requests
+to run the reference evaluator.
 
 ### Compiling Unix basic-cli projects
 

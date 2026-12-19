@@ -11,6 +11,10 @@ license.workspace = true
 name = "sporec"
 path = "src/main.rs"
 
+[[example]]
+name = "observe_native"
+required-features = ["native"]
+
 [dependencies]
 bpaf = { workspace = true }
 serde = { workspace = true }
