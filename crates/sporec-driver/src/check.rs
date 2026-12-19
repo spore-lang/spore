@@ -138,6 +138,15 @@ impl CheckedFiles {
     }
 
     pub fn run_with(&self, host: Host) -> Result<String, String> {
+        sporec_codegen::run_with(&self.image, &self.entry(), host)
+    }
+
+    #[cfg(feature = "native")]
+    pub fn native_object(&self) -> Result<sporec_codegen::aot::Object, String> {
+        sporec_codegen::aot::compile(&self.image, &self.entry())
+    }
+
+    fn entry(&self) -> String {
         let prefix = self
             .entry_module
             .as_ref()
@@ -147,7 +156,7 @@ impl CheckedFiles {
         if !self.signatures.contains_key(&entry) {
             entry = format!("{prefix}answer");
         }
-        sporec_codegen::run_with(&self.image, &entry, host)
+        entry
     }
 
     pub fn run_binding(&self, entry: &str) -> Result<String, String> {
