@@ -16,6 +16,14 @@
 
 `Cleanup[Req, Reply]` 仅含 `Done` 与 `Step`，与 `Task` 分离。执行器必须通过 `Driver.submit_cleanup` 应答其中的每一步，不得取消清理请求，从而在数据结构层区分普通请求与清理义务。[任务语法与展开](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#s-task)、[任务执行契约](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#d-task)与[纯组合子案例](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/dynamic/ok/task-pure-combinators.sp)
 
+### 按需读取
+
+[可执行示例](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/dynamic/ok/task-stream.sp)在普通库中定义 `Stream[R, P, S, A]`，由初始状态 `S` 和纯函数 `pull: S -> task.Task[R, P, Step[S, A]]` 组成。`Step` 要么结束，要么返回一个元素和后继状态。示例让状态、元素和折叠结果在同一宇宙层，符合当前 `Task.bind` 的约束。该库没有加入预加载模块或 `task` 的声明。
+
+`fold` 以自然数为上界，在前一次拉取完成后才决定下一次拉取。用尽次数不预读，遇到结束后不再拉取。`take` 用这个折叠保持来源顺序。上界为零时不读取，若外层已经获取资源，仍须释放。一次拉取可以运行多个请求，次数上界不能限制单次请求的字节量和等待时间。无限交互由 `Machine` 与平台事件循环驱动。
+
+复制计划只复制普通值。对于纯数据源，从同一状态可以重新计算。若状态含资源句柄，重用时仍要逐次检查，不能假定游标可回退、资源仍存活或并发读取彼此独立。可重跑的消费计划应把获取、读取和关闭一起置于 `Task.with_resource` 中。示例的两次执行分别开关资源，提前取消也在取得确认后关闭一次。见[按需读取的证明](https://github.com/spore-lang/spore-spec/blob/main/proofs/Task/Stream.agda)。
+
 ### 组合多个服务
 
 一棵任务树共用 `Req` 和 `Reply`。例如[字节读取与计时](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/dynamic/ok/task-shared-protocol.sp)把 `Bytes` 与 `Tick` 放在同一请求类型中。前者返回 `List[os.Byte]`，后者返回 `Int`。`Task.race` 用 `Either` 保留胜者类型。`Task.all` 则先把字节列表映射为整数，两个整数按输入顺序返回。平台提供这些封装与相应驱动。[混用不同协议](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/static/reject/task-mixed-protocols.sp)会被拒绝。

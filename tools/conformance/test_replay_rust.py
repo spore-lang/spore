@@ -95,6 +95,16 @@ class ReplayRustTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 services(bad)
 
+    def test_report_only_supplies_an_observed_number_to_the_proof(self) -> None:
+        # Even an incorrect result reaches Agda, which owns the comparison.
+        self.assertEqual(
+            replay_rust.report("31\n"),
+            ("Process.Report.Verified 31", "Process.Report.verify refl"),
+        )
+        for invalid in ("", "3 0", "30\n\n", "30\npostulate", "\uff13", "0;"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                replay_rust.report(invalid)
+
     def test_scalar_sweep_covers_exactly_the_unicode_scalars(self) -> None:
         endpoint = 0
         for batch in replay_rust.scalar_batches():
