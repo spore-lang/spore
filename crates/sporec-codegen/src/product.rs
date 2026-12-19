@@ -18,13 +18,13 @@ pub(super) fn direct(t: &T) -> Option<&[(String, T)]> {
     }
 }
 
-enum Shape {
+pub(super) enum Shape {
     Leaf(usize),
     Product(Vec<Shape>),
 }
 
 impl Shape {
-    fn collect(term: &T, inputs: &mut VecDeque<T>, layout: &Layout) -> Self {
+    pub(super) fn collect(term: &T, inputs: &mut VecDeque<T>, layout: &Layout) -> Self {
         if let Some(fields) = direct(term) {
             let tag = T::named("#tuple");
             return Self::Product(

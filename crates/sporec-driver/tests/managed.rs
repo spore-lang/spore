@@ -60,6 +60,55 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
             (x, [f(x), x % -3], square.area, text == "a🤖中", n)
         }
     "#;
+    compare(root, source);
+}
+
+#[test]
+fn native_driver_releases_before_continuing_and_matches_product_prefixes_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    sdk(root);
+    fs::write(
+        root.join("driver.sp"),
+        include_str!("../../../examples/driver.sp"),
+    )
+    .unwrap();
+    let output = compare(
+        root,
+        r#"
+        import driver;
+        import task;
+        fn probe(log: Ref[Int], n: Int) ~> Bool {
+            Ref.set(log, Ref.get(log) * 10 + n);
+            n > 1
+        }
+        fn main() ~> (: Int, : Int, : List[Int], : Int) {
+            let log = Ref.new(0);
+            let host = driver.sequential(log);
+            let action = task.Task.with_resource[Int,driver.Reply,Int](
+                1, _ => driver.issue(2), _ => task.Cleanup.request[Int,driver.Reply](3)
+            );
+            let total = task.run(host,task { let x = await action; x + await driver.issue(4) });
+            let ordered = task.run(host,task.Task.all[Int,driver.Reply,Int]([
+                task.Task.done[Int,driver.Reply,Int](total), driver.issue(5)
+            ]));
+            let trace = Ref.new(0);
+            match (probe(trace,1), (probe(trace,2),probe(trace,3))) {
+                (Bool.True {}, _) => (),
+                (Bool.False {}, (Bool.False {}, _)) => (),
+                _ => (),
+            };
+            (Ref.get(log), total, ordered, Ref.get(trace))
+        }
+    "#,
+    );
+    assert_eq!(
+        output,
+        "(12345, 6, List[Int].Item { value: 6, rest: List[Int].Item { value: 5, rest: List[Int].Empty {} } }, 12)\n"
+    );
+}
+
+fn compare(root: &Path, source: &str) -> String {
     fs::write(root.join("input.sp"), source).unwrap();
     let reference = Command::new(COMPILER)
         .current_dir(root)
@@ -81,7 +130,12 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
-    fs::remove_file(root.join("input.sp")).unwrap();
+    for path in fs::read_dir(root).unwrap() {
+        let path = path.unwrap().path();
+        if path.extension().is_some_and(|ext| ext == "sp") {
+            fs::remove_file(path).unwrap();
+        }
+    }
     let result = Command::new(root.join("app"))
         .current_dir(root)
         .env_clear()
@@ -90,6 +144,7 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
     assert!(result.status.success(), "{result:?}");
     assert_eq!(result.stdout, reference.stdout);
     assert!(result.stderr.is_empty());
+    String::from_utf8(result.stdout).unwrap()
 }
 
 #[test]

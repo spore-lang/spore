@@ -1,11 +1,13 @@
 //! Runtime for compiled programs. The only executable payload is a Rust
 //! function pointer. No source, checker, or expression tree is needed.
 #![forbid(unsafe_code)]
+mod effects;
 mod integer;
 mod list;
+pub mod task;
 pub use integer::*;
 use num_bigint::BigInt;
-use std::{io::Write, process::ExitCode, rc::Rc};
+use std::{borrow::Cow, io::Write, process::ExitCode, rc::Rc};
 
 pub type Result<T> = std::result::Result<T, String>;
 pub type Code = fn(&mut Runtime, &[Value], Vec<Value>) -> Result<Next>;
@@ -26,9 +28,14 @@ enum Node {
     Type(&'static str),
     Bytes(Rc<[u8]>, usize),
     Handle(Box<dyn std::any::Any>),
+    Reference(usize),
+    Ticket {
+        id: BigInt,
+        request: Value,
+    },
     Record {
         tag: &'static str,
-        label: &'static str,
+        label: Cow<'static, str>,
         fields: Vec<(&'static str, Value)>,
     },
     Closure(Code, Vec<Value>),
@@ -39,6 +46,7 @@ impl Node {
         match self {
             Self::Record { fields, .. } => pending.extend(fields.drain(..).map(|(_, v)| v)),
             Self::Closure(_, captures) => pending.append(captures),
+            Self::Ticket { request, .. } => pending.push(std::mem::replace(request, Value::unit())),
             _ => {}
         }
     }
@@ -100,14 +108,19 @@ impl Value {
     }
     pub fn record(
         tag: &'static str,
-        label: &'static str,
+        label: impl Into<Cow<'static, str>>,
         fields: Vec<(&'static str, Self)>,
     ) -> Self {
-        Self(Rc::new(Node::Record { tag, label, fields }))
+        Self(Rc::new(Node::Record {
+            tag,
+            label: label.into(),
+            fields,
+        }))
     }
     pub fn tag(&self) -> Option<&'static str> {
         match &*self.0 {
             Node::Record { tag, .. } => Some(tag),
+            Node::Ticket { .. } => Some("task.Ticket"),
             Node::Bytes(bytes, i) => Some(if *i == bytes.len() {
                 "builtin.List.Empty"
             } else {
@@ -118,6 +131,8 @@ impl Value {
     }
     pub fn field(&self, key: &str) -> Option<Self> {
         match &*self.0 {
+            Node::Ticket { id, .. } if key == "id" => Some(Self::int(id.clone())),
+            Node::Ticket { request, .. } if key == "request" => Some(request.clone()),
             Node::Bytes(bytes, i) if key == "value" => bytes.get(*i).copied().map(Self::byte),
             Node::Bytes(bytes, i) if key == "rest" && *i < bytes.len() => {
                 Some(Self(Rc::new(Node::Bytes(bytes.clone(), i + 1))))
@@ -163,6 +178,8 @@ impl Value {
                     .render(),
                 ),
                 Node::Handle(_) => text.push_str("<host handle>"),
+                Node::Ticket { .. } => text.push_str("<ticket>"),
+                Node::Reference(_) => text.push_str("<ref>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
                 Node::Closure(..) => text.push_str("<function>"),
@@ -199,6 +216,8 @@ impl Value {
 #[derive(Default)]
 pub struct Runtime {
     host: Option<Box<dyn std::any::Any>>,
+    heap: Vec<Value>,
+    next_ticket: BigInt,
 }
 
 impl Runtime {

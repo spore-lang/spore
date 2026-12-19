@@ -174,6 +174,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 5. 按[记录规则](https://github.com/spore-lang/spore-spec/pull/62)，`as super = raw;` 只提供向上投影，`refines raw;` 还允许从唯一保留的字段自动构造记录。其余字段必须擦除，证据不能取自默认值。`from` 恢复为普通名字。
 6. `sporec build` 将已检查的纯标量程序降为[运行时指令](crates/sporec-codegen/src/aot/ir.rs)，由 Cranelift 生成本机目标文件。可单独导出接收整数的函数，也可链接无参入口。解释执行保留为对照。
 7. SemVer 和 UTF-8 检查器需要在启动后读取参数和字节。项目管理器向 `sporec link` 交付同一份已解析的模块源码和导入关系。编译器重新检查源码，编译连接函数和导出入口，链接构建者指定的 Unix 提供者。源码快照不能携带授权，也不被当成可信的已检查程序。
+8. Sprout 将进程批次和截止时间放在同一次竞争中。把[任务调度器](crates/spore-rt/src/task.rs)从解释器抽出，两条路径共用提交、应答、取消与清理的状态转移。原生程序调用编译后的驱动函数，解释器仍可在宿主等待时交还控制权。
 
 ### 理由
 
