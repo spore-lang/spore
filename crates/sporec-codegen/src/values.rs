@@ -70,9 +70,6 @@ impl Drop for Data {
 }
 
 impl Value {
-    pub(super) fn unit() -> Self {
-        Data::Atom(Unit.into()).into()
-    }
     pub(super) fn record(tag: T, fields: Vec<(String, Value)>) -> Self {
         if tag.is("builtin.Nat.Zero") {
             return Data::Natural(0.into()).into();
@@ -85,24 +82,6 @@ impl Value {
         }
         Data::Record(tag, fields).into()
     }
-    pub(super) fn required(&self, name: &str) -> Result<Value> {
-        self.field(name)
-            .ok_or_else(|| format!("missing {name} in {:?}", self.tag()))
-    }
-
-    pub(super) fn items(&self) -> Result<Vec<Value>> {
-        let mut items = vec![];
-        let mut current = self.clone();
-        while current.tag() == Some("builtin.List.Item") {
-            items.push(current.required("value")?);
-            current = current.required("rest")?;
-        }
-        if current.tag() != Some("builtin.List.Empty") {
-            return Err("expected a list".into());
-        }
-        Ok(items)
-    }
-
     pub(super) fn list(ty: T, values: impl DoubleEndedIterator<Item = Value>) -> Value {
         let tag = |n| Nominal(format!("builtin.List.{n}"), vec![ty.clone()]).into();
         values

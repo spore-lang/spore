@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 impl Value {
     pub fn list(
-        empty: &'static str,
-        item: &'static str,
+        empty: impl Into<std::borrow::Cow<'static, str>>,
+        item: impl Into<std::borrow::Cow<'static, str>> + Clone,
         values: impl DoubleEndedIterator<Item = Self>,
     ) -> Self {
         values.rev().fold(
@@ -12,7 +12,7 @@ impl Value {
             |tail, value| {
                 Self::record(
                     "builtin.List.Item",
-                    item,
+                    item.clone(),
                     vec![("value", value), ("rest", tail)],
                 )
             },
@@ -51,18 +51,6 @@ impl Value {
                 _ => return Err("not a byte list".into()),
             }
         }
-    }
-    pub fn items(&self) -> Result<Vec<Self>> {
-        let mut cursor = self.clone();
-        let mut out = vec![];
-        while cursor.tag() == Some("builtin.List.Item") {
-            out.push(cursor.required("value")?);
-            cursor = cursor.required("rest")?;
-        }
-        if cursor.tag() != Some("builtin.List.Empty") {
-            return Err("not a list".into());
-        }
-        Ok(out)
     }
 }
 

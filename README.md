@@ -123,7 +123,8 @@ target/release/sporec build --managed examples/calendar.sp -o target/days
 Use the same Rust toolchain for the release SDK and the application. Keep
 `libspore_rt.rlib` and its `deps/` beside `sporec` or supply a trusted release
 directory via `--runtime DIR`. Only the scalar backend exports `--object`.
-Managed standalone programs take no arguments. Strings support equality and
+Managed standalone programs take no arguments. They may use `Ref` and
+`task.run` with a Spore driver (try [driver.sp](examples/driver.sp)). Strings support equality and
 Unicode scalar traversal. List induction sees the original tail, including
 when a byte list is backed by a shared slice. Unsupported primitives and
 unresolved runtime axioms fail the build.
@@ -141,11 +142,18 @@ never a field in the snapshot. Without an explicit grant, file reads, terminal
 access and command execution are denied. The builder and SDK must use the
 same Rust toolchain; these Rust libraries are not a stable plugin ABI.
 
+The interpreter and generated functions use [one task scheduler](crates/spore-rt/src/task.rs).
+It issues a fresh ticket per submission, buffers replies during cleanup and
+waits for losing branches to cancel and release before resuming a race. The
+Unix CLI waits on a pending provider call with its original wake; child
+processes and timers run concurrently. This synchronous entry is distinct
+from the interpreter's externally stepped embedding API.
+
 ## Workspace Architecture
 
 | Crate | Role |
 | --- | --- |
-| [`crates/spore-rt`](crates/spore-rt) | Managed native value representation, closures and tail calls |
+| [`crates/spore-rt`](crates/spore-rt) | Managed native values, closures, tail calls, and the shared task scheduler |
 | [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds core standard library [`stdlib/`](stdlib/README.md) (`builtin`, `os`, `task`) |
 | [`crates/sporec-parser`](crates/sporec-parser) | Lexer, recursive-descent parser, operator precedence, AST |
 | [`crates/sporec-typeck`](crates/sporec-typeck) | Elaborator, normalizer, universe/purity/termination/erasure/platform checker |

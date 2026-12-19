@@ -12,6 +12,7 @@ mod task;
 mod values;
 
 use Control::{Apply, Eval, Return};
+use spore_rt::task::{After, Executor, TaskValue};
 use sporec_typeck::Layout;
 use sporec_typeck::core::{Alternatives, Form::*, Image, Pat, Slot, Subst, T};
 use std::{
@@ -61,7 +62,7 @@ enum Action {
 }
 
 enum Frame {
-    Task(Box<task::Executor>, task::After),
+    Task(Box<Executor<Value>>, After<Value>),
     Let(String, T, Context),
     Product(Box<product::Trial>),
     AtLevels(Subst),
@@ -307,7 +308,10 @@ impl<'a> Machine<'a> {
 
     fn next(&mut self, frame: Frame, value: Value) -> Result<Control> {
         Ok(match frame {
-            Frame::Task(executor, after) => executor.returned(self, after, value)?,
+            Frame::Task(mut executor, after) => {
+                executor.returned(after, value)?;
+                self.advance_task(executor)?
+            }
             Frame::Product(trial) => self.advance_product(trial, Some(value))?,
             Frame::AtLevels(levels) => Return(value.at_levels(&levels)),
             Frame::Let(n, b, mut env) => {

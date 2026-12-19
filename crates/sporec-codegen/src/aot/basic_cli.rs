@@ -3,6 +3,7 @@ use spore_batch::{
     Host,
     cli::{self, Bindings, Handle, Value as Data},
 };
+use spore_rt::task::TaskValue;
 use std::process::ExitCode;
 
 struct Provider {
