@@ -298,7 +298,7 @@ impl Image {
             let x = go(t);
             if let Record(ty, fs) = &*x
                 && ty.is("builtin.Refined")
-                && let Some((_, v)) = fs.first()
+                && let Some((_, v)) = fs.iter().find(|(name, _)| name == "value")
             {
                 go(v)
             } else {
@@ -628,6 +628,26 @@ fn align_patterns(a: &Pat, b: &Pat, names: &mut Subst) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reduction_projects_every_branch_and_ignores_erased_field_order() {
+        let source = "type Box { pub field raw: Int; as super = raw; }
+            static b = Box { raw: 2 };
+            static x = if true { b } else { 0 };
+            static y = match true { Bool.True {} => b, _ => 0 };
+            static sum: x + y ~= 4 = refl(4);
+            static d: Int.NonZero = Int.NonZero { valid: (), value: 2 };
+            static div: Int.divide(8, d) ~= 4 = refl(4);
+            static R = Refined[Int, _ => Int];
+            static r: R = R { valid: 100, value: 2 };
+            static z = if true { r } else { 0 };";
+        let proof = |n| {
+            let program = format!("{source} static p: z + 1 ~= {n} = refl({n});");
+            check(&[ast::parse(&program).unwrap()])
+        };
+        proof(3).unwrap();
+        assert_eq!(proof(101).unwrap_err().code, "type_mismatch");
+    }
 
     #[test]
     fn execute_markers_survive_definitional_reduction_even_if_the_value_is_unused() {
