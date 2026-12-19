@@ -1,6 +1,6 @@
 # Core Standard Library Reference
 
-Spore bundles three core modules synced verbatim from `spore-spec`:
+Spore provides three built-in core standard library modules:
 
 - **`builtin`** — preloaded automatically in every module (no `import` needed).
 - **`os`** — opt-in via `import os;`.

@@ -167,10 +167,10 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 1. 应用可通过 `spore.toml` 选择本地平台。普通纯函数 `connect(app)` 产生宿主可调用的导出记录。私有宿主操作按来源、目标和签名装配，每个实例保存自己的状态。共用执行器在虚拟机栈里保存任务进度，阻塞与分步入口复用相同的取消、清理和应答顺序。见[命令行与回调宿主示例](examples/platform/README.md)。
 2. 归档旧引导编译器到 tag `archive/bootstrap-v0`，移除 `next` 分支与 `--next` 双轨开关，直接将 `main` 切换至新 Spore 语言编译器与运行时。
-3. 根 `stdlib/` 直接逐字同步 `spore-spec` 的 `builtin.sp`、`os.sp`、`task.sp`，并在 `stdlib/UPSTREAM.toml` 固定上游来源与校验和，不再保留手工精简副本。
+3. 根 [`stdlib/`](stdlib/README.md) 直接在主仓作为一级资产维护（包含 `builtin.sp`、`os.sp`、`task.sp` 及其模块手册、目录与译文），Rust 符合性观察与 Agda 重放脚本迁入 [`tools/conformance/`](tools/conformance/README.md)；`spore-spec` 仅保留语言规范、形式化证明、最小文法预设 `spec/grammar/prelude.sp` 与实现中立的检查工具。
 4. [执行器](examples/platform/README.md)逐次签发凭证，宿主把资源核验与取得操作权合并。不同服务共用平台请求与依赖应答族。单请求可在清理后交付高层计划。标准库通过标量遍历实现 UTF-8 编码，平台独立传递原始字节。见[六项决策与证明](https://github.com/spore-lang/spore-spec/blob/4b7dbd014a01140f81f21ea2c9374962787d7d6b/proofs/DesignReview.md)。
 5. 按[记录规则](https://github.com/spore-lang/spore-spec/pull/62)，`as super = raw;` 只提供向上投影，`refines raw;` 还允许从唯一保留的字段自动构造记录。其余字段必须擦除，证据不能取自默认值。`from` 恢复为普通名字。
 
 ### 理由
 
-入口类型和模块可见性可沿用现有检查规则。把 I/O 和唤醒交给宿主，执行器就能在等待时交还控制权，同时保留清理义务。直接将 `main` 切到单一新语言实现并逐字锁定上游标准库，可以消除双轨语法与标准库漂移，让后续格式化器、LSP 与用户 skill 都建立在同一套语义事实上。一次提交的身份、暂停调用的恢复权与资源的使用权各有生命周期，分别核验可以避免误收旧应答或操作复用后的资源。记录的自动构造只补证据，不选择其他运行时数据；分支合并后显式投影，保证定义归约与执行读取同一字段。
+入口类型和模块可见性可沿用现有检查规则。把 I/O 和唤醒交给宿主，执行器就能在等待时交还控制权，同时保留清理义务。直接将 `main` 切到单一新语言实现，并将标准库与 Rust 符合性适配器收回主仓维护、让 `spore-spec` 专注语言标准与实现中立检查工具，可以消除跨仓耦合与双轨漂移，让后续格式化器、LSP 与用户 skill 都建立在同一套语义事实上。一次提交的身份、暂停调用的恢复权与资源的使用权各有生命周期，分别核验可以避免误收旧应答或操作复用后的资源。记录的自动构造只补证据，不选择其他运行时数据；分支合并后显式投影，保证定义归约与执行读取同一字段。

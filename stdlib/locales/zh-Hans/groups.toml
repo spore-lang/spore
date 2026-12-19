@@ -1,0 +1,81 @@
+format = 1
+language = "zh-Hans"
+module = "groups"
+
+[[entry]]
+kind = "group"
+name = "basic"
+based_on = "v1:sha256:439b1e11677d3e21b769e7e3dcf3fc7beba0b60e9aadd64828f2cd4fa8573f5f"
+title = "基础类型"
+
+[[entry]]
+kind = "group"
+name = "operations"
+based_on = "v1:sha256:439e83c2f9b74cb6efba3320b635ee45d883d731cf1e39d21cfde224c8ed9831"
+title = "算术与相等判定"
+
+[[entry]]
+kind = "group"
+name = "inductive_data"
+based_on = "v1:sha256:85dbad9cd3a681db2c98b06957162d66dcc0250dfdb0455ec832ff0c29313d8e"
+title = "归纳数据"
+
+[[entry]]
+kind = "group"
+name = "identity"
+based_on = "v1:sha256:c70d2cf4b1d956948f64b1136d1d1b003982601173a5294d1785ef2e19e68208"
+title = "同一与运输"
+
+[[entry]]
+kind = "group"
+name = "uniqueness"
+based_on = "v1:sha256:d708fe9ac2cb2c23fbd246155eb45a9c9c1f082ad26522785563d983687f69af"
+title = "唯一性与外延性"
+
+[[entry]]
+kind = "group"
+name = "paths"
+based_on = "v1:sha256:752cff2066af12c7540848dad61c786ef3f5fff43b7a6b99181cdb0a738c068e"
+title = "立方路径"
+
+[[entry]]
+kind = "group"
+name = "bridges"
+based_on = "v1:sha256:ea4006791a04ddee0411347551bf8869343f0960c91343380e8fe25ebaedadda"
+title = "路径与同一的转换"
+
+[[entry]]
+kind = "group"
+name = "byte_paths"
+based_on = "v1:sha256:6d22a647d02ac7d8abf0ea8b06eaa1cdc6ec7ee99a88dc469b7f2327891583fa"
+title = "字节路径"
+
+[[entry]]
+kind = "group"
+name = "results"
+based_on = "v1:sha256:eae4abf9963483f8dc125eddf400dbecfef71c12e842c94352b9d911f5d97f25"
+title = "结果与错误"
+
+[[entry]]
+kind = "group"
+name = "directories"
+based_on = "v1:sha256:4a0efc009ccb2df57564f1e1d3f556395b0523f65b2c9f7aaf2b07f240449918"
+title = "目录访问"
+
+[[entry]]
+kind = "group"
+name = "tasks"
+based_on = "v1:sha256:5a0bedc3d74497d48d7aa3c478857405a6b924f11ecf6dd826682d8bdc7b9107"
+title = "结构化任务与清理"
+
+[[entry]]
+kind = "group"
+name = "machines"
+based_on = "v1:sha256:a2b5c8278da9eda91d28591a298df0db7a6efa893ee5d08d4d358c010514db15"
+title = "纯状态机"
+
+[[entry]]
+kind = "group"
+name = "runtime_driver"
+based_on = "v1:sha256:61616059b6e6967b79d5058778d2d744817ad2e2a3d83356bc67fd09107dc3d6"
+title = "平台异步驱动"

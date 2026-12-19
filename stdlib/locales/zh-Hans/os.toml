@@ -1,0 +1,189 @@
+format = 1
+language = "zh-Hans"
+module = "os"
+
+[[entry]]
+kind = "module"
+name = "os"
+based_on = "v1:sha256:10516a4e3a1a9626eeeef28d20a9ae20fba42c5b83503d539c34a0280f9cae7f"
+text = "Unix 字节路径和只读目录访问。显式 `import os;` 后可使用路径、操作结果和目录接口。"
+
+[[entry]]
+kind = "static"
+name = "os.Byte"
+based_on = "v1:sha256:0a3268509225ea9a18d1d4010932ff9cf45c118e59eaf2a8be741eda71d36203"
+text = "取值为 0 到 255 的整数，含两个端点。字节列表可直接跨越宿主边界，无需转换为文本。"
+
+[[entry]]
+kind = "type"
+name = "os.Path"
+based_on = "v1:sha256:b8c6fc35301a6f222591cfb396c342cc275d5a8fd85f0604043dcfbbdb6df0a5"
+text = "按原样保存 Unix 路径字节。直接构造此值只记录字节，目标可以尚不存在。"
+
+[[entry]]
+kind = "field"
+name = "os.Path.bytes"
+based_on = "v1:sha256:04504c707fba44771edc48995cd93d780bf7ac70a6f6515068114273e9acdcc1"
+text = "路径的原始字节序列，可包含非 UTF-8 字节、NUL 或空序列。"
+
+[[entry]]
+kind = "fn"
+name = "os.Path.from_text"
+based_on = "v1:sha256:0dddc22be164863339f9727b1fdcbb4a3450f2df29072cd1d7c193961c3fcd94"
+text = "将文本按 UTF-8 编码为路径，保留空串和 NUL。"
+
+[[entry]]
+kind = "method"
+name = "os.Path.is_absolute"
+based_on = "v1:sha256:78f4a7ee1e8107ed7a737e8eed8f0bfe626c33894e932ffcd0752d1b5888a584"
+text = "首字节为斜杠（47）时返回 `true`，空路径返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "os.Path.join"
+based_on = "v1:sha256:cd5459811cf01bb80ed8114bc4ab820e572aee11743f0833a0d3d44ff280fbd3"
+text = '''
+在绝对基路径后拼接相对路径。相对路径为空时返回基路径。
+
+只在边界缺少斜杠时补一个。例如 `/a/` 与 `../b` 拼成 `/a/../b`。
+不解析 `..`，也不检查目标是否存在。需要验证目录时使用 `os.Directory.open`。'''
+
+[[entry]]
+kind = "type"
+name = "os.Error"
+based_on = "v1:sha256:3c0bad89a6c270b6ec33288a208ef2cdaf8affb64eae39faaa3d93ecb253faca"
+text = "记录一次文件系统操作的失败原因。"
+
+[[entry]]
+kind = "field"
+name = "os.Error.reason"
+based_on = "v1:sha256:fcc900d5e5b08db40a60b7c0d3047e9fcaa0373ffcad6ab7c06bc81efd3a0cfb"
+text = "供调用方报告的失败说明。"
+
+[[entry]]
+kind = "type"
+name = "os.Result"
+based_on = "v1:sha256:164fd5077877c8d949b183f0d9b5622c41446fad08eda439ee56fbb390ae4ef3"
+text = "只读文件系统操作的结果，成功时携带值，失败时携带 `Error`。"
+
+[[entry]]
+kind = "case"
+name = "os.Result.Ok"
+based_on = "v1:sha256:e6cc65374aade28ed0a0da3940a4060c6cb02a152c935823a96be9794012af06"
+text = "操作成功，保存返回值。"
+
+[[entry]]
+kind = "field"
+name = "os.Result.Ok.value"
+based_on = "v1:sha256:ee7a9278f1c4f321dcc5391ba7816002394938234d62fb071d691a9763fe0b8b"
+text = "成功分支的返回值。"
+
+[[entry]]
+kind = "case"
+name = "os.Result.Err"
+based_on = "v1:sha256:a288265b46a1da14576c1073c75d00f85a3a715efc93e4b856b1c3f14c104388"
+text = "操作失败，保存对应的错误。"
+
+[[entry]]
+kind = "field"
+name = "os.Result.Err.error"
+based_on = "v1:sha256:4e2251c3e07d69aee594f50a38f0dcd6900b67b7da612c33960a6f6c3ebcdf44"
+text = "导致本次操作失败的错误。"
+
+[[entry]]
+kind = "method"
+name = "os.Result.map"
+based_on = "v1:sha256:2f7f1bc34957888abf6bc9d60b9044dad561d609fd1270602d3a9986dd5b65e9"
+text = '''
+成功时调用 `transform` 一次并将结果包装为 `Ok`。失败时传递原错误并跳过回调。调用处保留回调的纯度。
+如果回调本身返回 `Result`，使用 `os.Result.and_then` 可以避免嵌套。'''
+
+[[entry]]
+kind = "method"
+name = "os.Result.and_then"
+based_on = "v1:sha256:37acedabb9d9e7ed94f786b07434d25d4184ee4194e6283e045efe3e18c669bc"
+text = "成功时调用 `next` 一次并直接返回其 `Result`。失败时传递原错误并跳过回调。调用处保留回调的纯度。"
+
+[[entry]]
+kind = "fn"
+name = "os.current_dir"
+based_on = "v1:sha256:1563cb7b2c420944ddc078c8228dc4e050af57c6c6a557f72b95e9a20ce75f89"
+text = "通过能力 `fs` 读取进程当前目录，成功时返回绝对字节路径，读取失败时返回 `Err`。"
+
+[[entry]]
+kind = "type"
+name = "os.PathInfo"
+based_on = "v1:sha256:5243e3980371627e488dd4ef5d47613db8cf33f710b79c767778f0a722da998d"
+text = "记录一次对指定路径的观察，结果通过类型参数与该路径关联。"
+
+[[entry]]
+kind = "case"
+name = "os.PathInfo.Directory"
+based_on = "v1:sha256:7a45083bc37775cb2414cf8da3bd7f59baf47bb6be4c68c0695c1dd35f6e02cc"
+text = "目标是目录，同时记录检查时观察到的两项访问权限。"
+
+[[entry]]
+kind = "field"
+name = "os.PathInfo.Directory.readable"
+based_on = "v1:sha256:0afdec3390c0be2b6dad97a99079146732fe454755a8e08481aa6f31af3f01d8"
+text = "检查时该目录是否可读。"
+
+[[entry]]
+kind = "field"
+name = "os.PathInfo.Directory.searchable"
+based_on = "v1:sha256:a88b4f5781cf953cf0a06481c5481907cdd3207902ea9649aa7ad17e9a8755c3"
+text = "检查时是否可以通过该目录查找其中的名字。"
+
+[[entry]]
+kind = "case"
+name = "os.PathInfo.Other"
+based_on = "v1:sha256:ccff2d1ff420da49d4bec46f8ec44213b8a976006cd9e3648c06bd30c32e472b"
+text = "检查时目标存在，且属于目录以外的类型。"
+
+[[entry]]
+kind = "type"
+name = "os.FileRead"
+based_on = "v1:sha256:7a33bbd7515aa2338ac3d28d2c0f18cc9583f3cac447eccc06d3e377e3f191da"
+text = "由宿主平台提供的只读文件系统能力记录。每个字段都是运行时操作；`inspect_path` 返回以目标路径为索引的观察结果。"
+
+[[entry]]
+kind = "field"
+name = "os.FileRead.current_dir"
+based_on = "v1:sha256:d37ebdf1001a459be9c30511dad1948c4417cfc95005cfd29e9c30bc41bd5443"
+text = "读取进程当前工作目录。"
+
+[[entry]]
+kind = "field"
+name = "os.FileRead.canonicalize"
+based_on = "v1:sha256:5137dcb3f08ae34780d1626d0884f8c49f02abf35a52d2c8898691e2f27e33f0"
+text = "解析相对路径并跟随符号链接，返回规范绝对路径。"
+
+[[entry]]
+kind = "field"
+name = "os.FileRead.inspect_path"
+based_on = "v1:sha256:1317457ebb4f40ea71c3f459a20b3ea0c9dca3c6f15ba4f1858d2f03407bef04"
+text = "检查已解析的路径，返回以 `target` 为索引的观察结果。"
+
+[[entry]]
+kind = "type"
+name = "os.Directory"
+based_on = "v1:sha256:1ed63fd272244fd17e8752660d53c5fcde610c26a1cd21dfb3e8b610c8c8c630"
+text = "保存通过可读和可搜索检查的目录路径。后续访问仍可能失败。"
+
+[[entry]]
+kind = "field"
+name = "os.Directory.path"
+based_on = "v1:sha256:dfc7f3a505a31ef6f6fcd8720b823da6d1c0937d21c9701d511edb2da839fdce"
+text = "本次检查所得的绝对规范路径。"
+
+[[entry]]
+kind = "fn"
+name = "os.Directory.open"
+based_on = "v1:sha256:a2501d5e670d287cd8ad37b4d7da53d3f3331fe69798d9cb95d47feca3eee76a"
+text = "通过 `fs` 解析相对路径并跟随符号链接，检查目标是可读、可搜索的目录。成功时返回目录，解析或检查失败时返回 `Err`。"
+
+[[entry]]
+kind = "overload"
+name = "os.open_dir"
+based_on = "v1:sha256:d3cbf7943fafb5439b405c4074665583dc719b0ca6b7b483a7e07e4393157e49"
+text = "通过 `fs` 根据字节路径或字符串打开目录。仅字符串需要经过 UTF-8 编码。"

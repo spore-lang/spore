@@ -1,0 +1,55 @@
+format = 1
+source_language = "en"
+translations = ["zh-Hans"]
+
+[groups.basic]
+title = "Basic types"
+members = ["builtin.Int", "builtin.Str", "builtin.Unit", "builtin.Empty", "builtin.Refined", "builtin.Either", "builtin.Bool", "builtin.false", "builtin.true", "builtin.Ref", "builtin.HostHandle", "builtin.HandleResult"]
+
+[groups.operations]
+title = "Arithmetic and equality"
+members = ["builtin.add", "builtin.multiply", "builtin.same"]
+
+[groups.inductive_data]
+title = "Inductive data"
+members = ["builtin.Nat", "builtin.List", "builtin.W"]
+
+[groups.identity]
+title = "Identity and transport"
+members = ["builtin.Id", "builtin.refl", "builtin.transport", "builtin.symm", "builtin.compose", "builtin.congr_arg"]
+
+[groups.uniqueness]
+title = "Uniqueness and extensionality"
+members = ["builtin.Subsingleton", "builtin.UniqueId", "builtin.squash", "builtin.funext"]
+
+[groups.paths]
+title = "Cubical paths"
+members = ["builtin.Path", "builtin.UniquePath", "builtin.path_squash", "builtin.path_symm", "builtin.path_congr_arg", "builtin.function_path_from_pointwise", "builtin.path_transport", "builtin.path_transport_refl", "builtin.path_compose"]
+
+[groups.bridges]
+title = "Converting between paths and identity"
+members = ["builtin.id_to_path", "builtin.path_to_id"]
+
+[groups.byte_paths]
+title = "Byte paths"
+members = ["os.Byte", "os.Path"]
+
+[groups.results]
+title = "Results and errors"
+members = ["os.Error", "os.Result"]
+
+[groups.directories]
+title = "Directory access"
+members = ["os.FileRead", "os.current_dir", "os.PathInfo", "os.Directory", "os.open_dir"]
+
+[groups.tasks]
+title = "Structured tasks and cleanup"
+members = ["task.Cleanup", "task.Task"]
+
+[groups.machines]
+title = "Pure state machines"
+members = ["task.Machine", "task.run_machine"]
+
+[groups.runtime_driver]
+title = "Platform async driver"
+members = ["task.Ticket", "task.Completed", "task.Poll", "task.CancelOutcome", "task.Driver", "task.run"]
