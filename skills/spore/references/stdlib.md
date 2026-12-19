@@ -62,6 +62,7 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
 ## `os` (`import os;`)
 
 - `os.Byte` — `Int when byte_range(self)` (`0..=255`); `List[os.Byte]` crosses host boundaries without UTF-8 loss.
+- `os.encode_scalars(xs: List[Int]) -> Either[Int, List[os.Byte]]` — first invalid scalar index in `Left`, UTF-8 bytes in `Right`.
 - `os.Path` — raw Unix byte paths:
   - `os.Path.from_text(text: Str) -> os.Path` (pure UTF-8 encoding via `Str.scalars`)
   - `path.is_absolute() -> Bool`

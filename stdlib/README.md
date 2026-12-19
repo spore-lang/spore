@@ -67,7 +67,7 @@ spore doc --stdlib stdlib --spec-repo ../spore-spec -f examples -o cases.json
 
 ## Unix 路径与目录访问
 
-`import os;` 后可用 `os.Path` 表示文件系统的字节路径。`os.open_dir` 接受字节路径或字符串。纯路径操作、`Result` 和只读目录访问的宿主契约见 [os 模块](os.md)，定义见 [os.sp](os.sp)。
+`import os;` 后可用 `os.encode_scalars` 将计算得到的标量序列编码成 UTF-8 字节，用 `os.Path` 表示文件系统的字节路径。`os.open_dir` 接受字节路径或字符串。纯路径操作、`Result` 和只读目录访问的宿主契约见 [os 模块](os.md)，定义见 [os.sp](os.sp)。
 
 ## 异步任务、结构化清理与状态机
 

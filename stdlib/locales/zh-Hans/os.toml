@@ -49,6 +49,15 @@ text = '''
 不解析 `..`，也不检查目标是否存在。需要验证目录时使用 `os.Directory.open`。'''
 
 [[entry]]
+kind = "fn"
+name = "os.encode_scalars"
+based_on = "v1:sha256:c32e4a84a3e07fa699edf23dc663e91b4f7e88719b3acda29d29427df33bc995"
+text = '''
+按顺序将 Unicode 标量编码为 UTF-8 字节，用 `Right` 返回。
+若整数超出 0..0x10FFFF 或落在代理区间 0xD800..0xDFFF，`Left` 携带第一个非法整数的下标，从零起算。
+不插入字节序标记或替换字符。'''
+
+[[entry]]
 kind = "type"
 name = "os.Error"
 based_on = "v1:sha256:3c0bad89a6c270b6ec33288a208ef2cdaf8affb64eae39faaa3d93ecb253faca"
