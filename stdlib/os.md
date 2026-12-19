@@ -14,7 +14,7 @@
 
 ## 从文本到字节
 
-`os.Path.from_text(text)` 调用本模块的纯函数 `encode_utf8`。它取得 [Str.scalars](builtin.md#文本与宿主资源) 的结果，按原顺序把每个标量编码为一至四个字节。取余只保留各段载荷位，加入相应前缀后核对 `Byte` 精化。空串、内嵌 NUL 和组合字符的顺序都保留。比如 `"中"` 对应单个标量 20013，编码为 `[228, 184, 173]`。这段算法随普通库源码检查，不索取 `FileRead`，也不向平台请求编码。
+`os.Path.from_text(text)` 调用本模块的纯函数 `encode_utf8`。它对 [Str.scalars](builtin.md#文本与宿主资源) 的结果做[右折叠](builtin.md#列表与分块扫描)，把当前标量的一至四个字节放在已编码的尾部之前。取余只保留各段载荷位，加入相应前缀后核对 `Byte` 精化。空串、内嵌 NUL 和组合字符的顺序都保留。比如 `"中"` 对应单个标量 20013，编码为 `[228, 184, 173]`。这段算法随普通库源码检查，不索取 `FileRead`，也不向平台请求编码。
 
 [平台字节通道](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#s-platform)直接传递 `List[os.Byte]`。例如 `[0, 255, 65]` 含 NUL 和无效 UTF-8 字节，传输后仍可按普通列表匹配和读取。详见[标量与字节案例](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/dynamic/ok/scalar-utf8.sp)。
 

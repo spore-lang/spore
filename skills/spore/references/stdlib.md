@@ -28,6 +28,9 @@ Use `spore doc Id.inductor` to check a declaration and its examples, `spore doc 
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.inductor`).
 - `Str` — Unicode scalar sequences (`Str.same`, `Str.scalars(text: Str) -> List[Int]`).
 - `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.inductor`.
+  - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.
+  - `List.fold_left[A, S](step, initial, xs)` takes a pure `(S, A) -> S` step. `List.fold_right[A, S]` takes `(A, S) -> S`.
+  - `List.fold_left_append[A, S](step, initial, xs, ys)` proves that folding over `List.append[A](xs, ys)` equals carrying the state from `xs` into `ys`.
 - `Either[A, B]` — `Either[A, B].Left { value: a }`, `Either[A, B].Right { value: b }`, `Either.inductor`.
 - `W[A, B]` — well-founded trees `W[A, B].Sup { label: a, children: f }`, `W.inductor`.
 
@@ -48,7 +51,7 @@ Use `spore doc Id.inductor` to check a declaration and its examples, `spore doc 
 
 ```spore
 fn sum_list(xs: List[Int]) -> Int {
-    List.inductor[Int](_ => Int, 0, (x, _, acc) => x + acc, xs)
+    List.fold_left[Int, Int](Int.add, 0, xs)
 }
 
 fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {

@@ -53,6 +53,8 @@ spore doc --stdlib stdlib --spec-repo ../spore-spec -f examples -o cases.json
 
 `builtin` 提供 MLTT 基础类型、依赖消去器和具有 Kan 结构的同一类型 `Id`（`a ~= b`）。[模块接口](builtin.md#mltt-基础)按类型列出构造与计算，[builtin.sp](builtin.sp) 给出声明和定义体。
 
+`List` 提供左右折叠、拼接、计数和逐项检查。[列表与分块扫描](builtin.md#列表与分块扫描)展示如何用 `List.fold_left_append` 证明两段输入可以分开处理。
+
 ## 算术与相等比较
 
 `add`、`multiply` 和 `same` 是预加载的[具名重载集](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#s-overload)。`+`、`*` 和 `==` 依次引用这三个集合。输入类型和选定的函数见[普通运算符](builtin.md#普通运算符)。
