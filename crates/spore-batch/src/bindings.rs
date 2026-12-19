@@ -54,6 +54,22 @@ pub(crate) fn operations() -> Result<Bindings<Host>, String> {
         },
     )?;
     host.operation(
+        "sum_squares",
+        Signature::runtime([Abi::Bytes], Abi::Int),
+        |host, mut args, _| {
+            let Some(Value::Bytes(input)) = args.pop() else {
+                return Err("expected bytes".into());
+            };
+            let key = host.submit(host.compute.then_some(Job::SumSquares(input)))?;
+            Ok(Poll::Ready(Value::Int(key.into())))
+        },
+    )?;
+    jobs(&mut host)?;
+    Ok(host)
+}
+
+pub(super) fn jobs(host: &mut Bindings<Host>) -> Result<(), String> {
+    host.operation(
         "capture",
         Signature::runtime([Abi::Str, Abi::Strings, Abi::Bytes], Abi::Int),
         |host, args, _| {
@@ -64,17 +80,6 @@ pub(crate) fn operations() -> Result<Bindings<Host>, String> {
                 return Err("expected tool, argument vector and bytes".into());
             };
             let key = host.capture(Request { tool, args, input })?;
-            Ok(Poll::Ready(Value::Int(key.into())))
-        },
-    )?;
-    host.operation(
-        "sum_squares",
-        Signature::runtime([Abi::Bytes], Abi::Int),
-        |host, mut args, _| {
-            let Some(Value::Bytes(input)) = args.pop() else {
-                return Err("expected bytes".into());
-            };
-            let key = host.submit(host.compute.then_some(Job::SumSquares(input)))?;
             Ok(Poll::Ready(Value::Int(key.into())))
         },
     )?;
@@ -162,5 +167,5 @@ pub(crate) fn operations() -> Result<Bindings<Host>, String> {
         host.selected.take().ok_or("no reply to finish")?;
         Ok(Poll::Ready(Value::Unit))
     })?;
-    Ok(host)
+    Ok(())
 }

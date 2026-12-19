@@ -4,6 +4,32 @@ use std::ffi::OsString;
 use crate::exec::doc;
 use crate::util::VERSION;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Permissions {
+    pub read_argv: bool,
+    pub terminal: bool,
+    pub exec_argv: Option<(usize, String)>,
+}
+
+fn permissions() -> impl Parser<Permissions> {
+    let read_argv = long("allow-argv-read")
+        .help("Allow reading stdin and paths supplied as arguments")
+        .switch();
+    let terminal = long("allow-terminal")
+        .help("Allow prompts on the controlling terminal")
+        .switch();
+    let exec_argv = long("allow-argv-exec").help("Allow each absolute command in argv once, after skipping N arguments and splitting on SEP")
+        .argument::<String>("N,SEP").parse(|value| {
+            let (n, sep) = value.split_once(',').filter(|(_, sep)| !sep.is_empty()).ok_or("expected N,SEP")?;
+            Ok::<_, &str>((n.parse::<usize>().map_err(|_| "invalid skip count")?, sep.to_owned()))
+        }).optional();
+    construct!(Permissions {
+        read_argv,
+        terminal,
+        exec_argv
+    })
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
     Doc(doc::Options),
@@ -17,6 +43,7 @@ pub(crate) enum Cmd {
         file: String,
         json: bool,
         allow_file_read: bool,
+        permissions: Permissions,
         args: Vec<OsString>,
     },
     Test {
@@ -90,13 +117,15 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
             .help("Allow read-only Unix directory access via os.FileRead")
             .switch();
         let file = input();
+        let permissions = permissions();
         let args = positional::<OsString>("ARG")
-            .help("Arguments forwarded to a console platform project after `--`")
+            .help("Arguments forwarded to a platform project after `--`")
             .strict()
             .many();
         construct!(Cmd::Run {
             json,
             allow_file_read,
+            permissions,
             file,
             args,
         })

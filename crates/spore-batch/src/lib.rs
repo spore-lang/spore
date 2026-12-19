@@ -1,4 +1,4 @@
-//! Instance-local host for the batch-v1 example platform.
+//! Instance-local Unix jobs shared by batch-v1 and basic-cli.
 //!
 //! The embedding program supplies a trusted platform root and creates each
 //! instance with its own authorization policy. No command is authorized by
@@ -8,6 +8,7 @@
 
 mod bindings;
 mod capture;
+pub mod cli;
 mod worker;
 
 #[cfg(test)]
@@ -82,6 +83,7 @@ enum Outcome {
     StartFailed,
     Finished(capture::Finished),
     Sum(u128),
+    Elapsed,
 }
 
 type Key = u64;
@@ -96,6 +98,7 @@ enum Selection {
 
 pub struct Host {
     policy: Box<Policy>,
+    cli: cli::Io,
     commands: VecDeque<Vec<String>>,
     report: Option<Box<Report>>,
     compute: bool,
@@ -121,6 +124,7 @@ impl Host {
         let (notify, events) = mpsc::channel();
         Self {
             policy: Box::new(policy),
+            cli: cli::Io::default(),
             commands: VecDeque::new(),
             report: None,
             compute: false,

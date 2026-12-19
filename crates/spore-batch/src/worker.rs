@@ -8,17 +8,30 @@ use std::{
         mpsc::Sender,
     },
     thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
 
 pub(crate) enum Job {
     Capture(Command, Vec<u8>),
     SumSquares(Vec<u8>),
+    Delay(Duration),
 }
 
 impl Job {
     fn run(self, limits: Limits, stop: impl Fn() -> bool) -> io::Result<Option<Outcome>> {
         match self {
             Self::Capture(command, bytes) => capture::run(command, &bytes, limits, stop),
+            Self::Delay(duration) => {
+                let start = Instant::now();
+                while !stop() {
+                    let remaining = duration.saturating_sub(start.elapsed());
+                    if remaining.is_zero() {
+                        return Ok(Some(Outcome::Elapsed));
+                    }
+                    thread::park_timeout(remaining);
+                }
+                Ok(None)
+            }
             Self::SumSquares(bytes) => {
                 let mut total = 0u128;
                 for chunk in bytes.chunks(4096) {
@@ -74,6 +87,7 @@ impl Worker {
         let _ = self
             .state
             .compare_exchange(RUNNING, CANCEL, Ordering::AcqRel, Ordering::Acquire);
+        self.handle.thread().unpark();
     }
 
     pub fn join(self) -> Result<Option<Outcome>, String> {
@@ -82,6 +96,21 @@ impl Worker {
             .map_err(|_| "batch worker panicked")?
             .map_err(|e| e.to_string())
     }
+}
+
+#[test]
+fn cancelling_a_timer_wakes_and_joins_the_waiter() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let timer = Worker::start(
+        7,
+        tx,
+        Job::Delay(Duration::from_secs(60)),
+        Limits::default(),
+    )
+    .unwrap();
+    timer.cancel();
+    assert_eq!(rx.recv_timeout(Duration::from_secs(3)).unwrap(), 7);
+    assert!(timer.join().unwrap().is_none());
 }
 
 #[test]
