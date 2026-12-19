@@ -4,6 +4,14 @@ import task;
 
 pub static Bytes = List[os.Byte];
 
+## Read one argument vector supplied by this instance. An empty list ends the batch.
+pub fn next_command() ~> List[Str] { native.next_command() }
+
+## Deliver a result to the instance's explicit report sink, not the process console.
+pub fn report(status: Int, stdout: Bytes, stderr: Bytes) ~> Unit {
+    native.report(status, stdout, stderr)
+}
+
 pub type Command {
     pub field tool: Str;
     pub field args: List[Str];

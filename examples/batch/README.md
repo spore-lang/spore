@@ -51,6 +51,11 @@ of untrusted manifests. The example uses its own checked-in provider.
 
 - `Host::default()` denies all tools and computation. Calling
   `with_computation()` enables the fixed byte-oriented CPU service.
+- `with_batch(commands, report)` supplies a queue of nonempty argument
+  vectors and a report callback, as in [Sprout](../applications.md#sprout).
+  Neither grants permission to execute the commands. Without it,
+  `jobs.next_command()` returns the empty end marker and `jobs.report`
+  fails rather than writing to a global console.
 - `Host::new(limits, policy)` calls the policy on every submission, including
   raw requests and cleanup. Inspect the logical name, **all** arguments and
   input. Return `None` to deny. Keep this synchronous check nonblocking.

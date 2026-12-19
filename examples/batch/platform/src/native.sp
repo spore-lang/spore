@@ -1,5 +1,8 @@
 import os;
 
+pub fn next_command() ~> List[Str];
+pub fn report(status: Int, stdout: List[os.Byte], stderr: List[os.Byte]) ~> Unit;
+
 # A key identifies a job inside this host instance. Only the driver keeps tickets.
 pub fn capture(tool: Str, args: List[Str], input: List[os.Byte]) ~> Int;
 pub fn sum_squares(input: List[os.Byte]) ~> Int;

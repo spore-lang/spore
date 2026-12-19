@@ -1,5 +1,8 @@
 # Spore Examples
 
+Start with the [applications and their guarantees](applications.md) to
+run a release check, validate raw input or try the verified stack compiler.
+
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications
 see [Platform projects and event loops](platform/README.md) and the
@@ -27,6 +30,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 | [paths.sp](paths.sp) | `9` | A dimension lambda applied at the right endpoint |
 | [algebra.sp](algebra.sp) | `41` | Three dependent structures with checked, erased laws |
 | [monad.sp](monad.sp) | `(Option[Int].Some { value: 41 }, Option[Int].None {})` | A higher-kinded family, its bind laws and functor laws by function extensionality |
+| [exprc.sp](exprc.sp) | `-41` and a stack containing `-41` | Direct evaluation and a proved compiler to a stack machine |
 | [directory.sp](directory.sp) | `true` in an accessible directory | Explicit Unix host access, described below |
 
 ## Observe which computations run
