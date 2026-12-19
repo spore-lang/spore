@@ -339,8 +339,7 @@ impl Checker {
         let mut view = env.clone();
         let mut ty = want.cloned();
         let mut patterns = vec![];
-        let mut arms = vec![];
-        let mut flow = Purity::default();
+        let mut bodies = vec![];
         for (p, e) in branches {
             let mut scope = view.clone();
             let pat = self.pattern(&mut scope, p, subject, false, &mut BTreeSet::new(), span)?;
@@ -358,11 +357,10 @@ impl Checker {
                     ty = Some(self.join_branches(env, t, &b.ty, e)?);
                 }
             } else {
-                ty = Some(b.ty)
+                ty = Some(b.ty.clone())
             }
-            flow.merge(b.flow);
-            patterns.push(pat.clone());
-            arms.push((pat, b.term));
+            patterns.push(pat);
+            bodies.push((b, e));
         }
         let Some(support) = self.coverage(env, &subject.ty, &patterns)? else {
             return Err(error(
@@ -371,7 +369,6 @@ impl Checker {
                 format!("pattern set does not cover {}", subject.ty),
             ));
         };
-        self.close_coverage(&mut arms, support);
         let ty = ty.ok_or_else(|| {
             error(
                 span,
@@ -379,6 +376,17 @@ impl Checker {
                 "empty elimination needs a result type",
             )
         })?;
+        // A later arm can widen the result type of every earlier arm.
+        let mut arms = Vec::with_capacity(patterns.len());
+        let mut flow = Purity::default();
+        for (pat, (mut body, e)) in patterns.into_iter().zip(bodies) {
+            if want.is_none() {
+                body = self.expect(env, body, &ty, e)?;
+            }
+            flow.merge(body.flow);
+            arms.push((pat, body.term));
+        }
+        self.close_coverage(&mut arms, support);
         Ok((arms, ty, flow))
     }
 
@@ -596,14 +604,17 @@ impl Checker {
                     .insert(n.into(), Value::new(refutation(), contra));
             }
         }
-        let good = self.infer(&success, yes, want)?;
+        let mut good = self.infer(&success, yes, want)?;
         self.branch_scope(env, &success, &good, want, yes.span)?;
-        let bad = self.infer(&failure, no, want)?;
+        let mut bad = self.infer(&failure, no, want)?;
         self.branch_scope(env, &failure, &bad, want, no.span)?;
         let ty = if let Some(t) = want {
             t.clone()
         } else {
-            self.join_branches(env, &good.ty, &bad.ty, no)?
+            let ty = self.join_branches(env, &good.ty, &bad.ty, no)?;
+            good = self.expect(env, good, &ty, yes)?;
+            bad = self.expect(env, bad, &ty, no)?;
+            ty
         };
         flow.merge(good.flow);
         flow.merge(bad.flow);

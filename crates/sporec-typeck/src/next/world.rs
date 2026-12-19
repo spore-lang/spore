@@ -20,7 +20,6 @@ pub(super) fn special(k: Kind) -> &'static str {
         Kind::AsType => "as type",
         Kind::AsFn => "as fn",
         Kind::AsSuper => "as super",
-        Kind::From => "from",
         Kind::DefaultMatch => "match",
         _ => unreachable!(),
     }
@@ -43,9 +42,7 @@ pub(super) fn local_name(d: &Item) -> String {
             &d.name.node,
             d.fixity.as_ref().unwrap().0 == ast::Fixity::Prefix,
         ),
-        Kind::AsType | Kind::AsFn | Kind::AsSuper | Kind::From | Kind::DefaultMatch => {
-            special(d.kind).into()
-        }
+        Kind::AsType | Kind::AsFn | Kind::AsSuper | Kind::DefaultMatch => special(d.kind).into(),
         _ => d.name.node.clone(),
     }
 }
@@ -76,6 +73,7 @@ impl Decl {
 pub(super) struct World {
     pub defs: BTreeMap<String, Decl>,
     pub assertions: Vec<Decl>,
+    pub inputs: BTreeMap<String, Decl>,
     pub children: BTreeMap<String, Vec<String>>,
     pub branches: BTreeMap<String, Vec<String>>,
     pub files: BTreeSet<String>,
@@ -194,6 +192,13 @@ impl World {
                     return Err(d.error("invalid_cases", "cases must belong to exactly one type"));
                 }
                 self.collect_scope(scope, &item.members, file, trusted)?;
+                continue;
+            }
+            if k == Kind::From {
+                if self.inputs.contains_key(scope) {
+                    return Err(d.error("duplicate_name", "duplicate input field rule"));
+                }
+                self.inputs.insert(scope.into(), d);
                 continue;
             }
             if k == Kind::Assertion {
