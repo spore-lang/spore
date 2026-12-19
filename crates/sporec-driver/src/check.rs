@@ -39,6 +39,18 @@ pub struct CheckedFiles {
     pub signatures: BTreeMap<String, Type>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Standalone {
+    image: Image,
+    entry: String,
+}
+
+impl Standalone {
+    pub fn run(&self) -> Result<String, String> {
+        sporec_codegen::run(&self.image, &self.entry)
+    }
+}
+
 impl CheckedFiles {
     pub fn check(paths: &[&str]) -> Result<Self, CheckFailure> {
         Self::load(read_sources(paths)?, &mut Vec::new(), sibling)
@@ -138,6 +150,19 @@ impl CheckedFiles {
     }
 
     pub fn run_with(&self, host: Host) -> Result<String, String> {
+        sporec_codegen::run_with(&self.image, &self.entry(), host)
+    }
+
+    pub fn into_standalone(self) -> Result<Standalone, String> {
+        let entry = self.entry();
+        sporec_codegen::validate_entry(&self.image, &entry, Host::Pure)?;
+        Ok(Standalone {
+            image: self.image,
+            entry,
+        })
+    }
+
+    fn entry(&self) -> String {
         let prefix = self
             .entry_module
             .as_ref()
@@ -147,7 +172,7 @@ impl CheckedFiles {
         if !self.signatures.contains_key(&entry) {
             entry = format!("{prefix}answer");
         }
-        sporec_codegen::run_with(&self.image, &entry, host)
+        entry
     }
 
     pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {

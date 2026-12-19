@@ -3,6 +3,7 @@
 mod manifest;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
+use serde::{Deserialize, Serialize};
 use sporec_codegen::platform::Linked;
 pub use sporec_codegen::platform::{
     Abi, BigInt, Bindings, Closing, DataValue, Handle, Instance, Lease, Operation, Progress,
@@ -12,8 +13,9 @@ use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
 use sporec_typeck::platform::{self, Assembly, CheckedImage};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
+    #[serde(skip)]
     pub root: PathBuf,
     pub package: String,
     pub version: String,
@@ -29,11 +31,14 @@ struct Snapshot {
     assembly: Assembly,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Checked {
     name: String,
     origin: Origin,
+    #[serde(skip)]
     pub sources: Vec<SourceFile>,
     checked: CheckedImage,
+    #[serde(skip)]
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -94,6 +99,10 @@ impl Checked {
 
     pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
         crate::check::tests(self.checked.image(), &format!("{}::", self.name))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn origin(&self) -> &Origin {

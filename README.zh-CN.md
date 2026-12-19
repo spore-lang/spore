@@ -95,6 +95,19 @@ spore doc -l zh-Hans -f html -o stdlib.html
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
 
+### 为当前机器构建程序
+
+```sh
+spore build examples/exprc.sp -o target/exprc
+target/exprc
+spore build examples/platform -o target/echo
+target/echo hello
+```
+
+`spore build` 检查入口和宿主接口，不执行程序。它把已检查的程序、解释器和内置宿主打包成一个可执行文件，不会把应用编译成机器码。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换之前的打包产物，不会覆盖无关文件。
+
+独立脚本打包后不具备宿主能力。项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。校验和只能检测意外损坏，不能防篡改。macOS 上用 `/usr/bin/codesign` 对单架构 64 位可执行文件做临时签名和验证，发行签名与公证仍需另行处理。
+
 ## 验证边界与开放问题
 
 Spore 编译器检查程序里的证明。[符合性套件](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance)把[编译器的实际结果](tools/conformance/README.md)与规范预期逐项对照。[Agda 证明](https://github.com/spore-lang/spore-spec/tree/main/proofs)讨论的是形式模型的性质。目前还没有覆盖 Rust 编译器和运行时的端到端正确性证明。

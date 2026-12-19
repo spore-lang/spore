@@ -124,7 +124,11 @@ pub fn run_test(image: &Image, entry: &str) -> Result<bool> {
     Err("test did not return a boolean".into())
 }
 
-fn evaluate<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Value, &'a T)> {
+pub fn validate_entry(image: &Image, entry: &str, host: Host) -> Result<()> {
+    prepare(image, entry, host).map(|_| ())
+}
+
+fn prepare<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Layout, Control, &'a T)> {
     let local = format!("#root.{entry}");
     let entry = if image.definitions.contains_key(&local) {
         &local
@@ -168,8 +172,13 @@ fn evaluate<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Value, &'a
         term = term.call(args);
         result = ty;
     }
+    Ok((layout, Eval(term, initial), result))
+}
+
+fn evaluate<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Value, &'a T)> {
+    let (layout, control, result) = prepare(image, entry, host)?;
     let mut machine = Machine::new(image, &layout);
-    match machine.drive(Eval(term, initial))? {
+    match machine.drive(control)? {
         Boundary::Returned(value) => Ok((value, result)),
         Boundary::Request(name, _) => Err(format!("unavailable runtime primitive '{name}'")),
     }

@@ -1,5 +1,6 @@
 //! `spore` — Spore language CLI.
 
+mod bundle;
 mod cli;
 mod exec;
 mod target;
@@ -9,6 +10,11 @@ use cli::{Cmd, build_parser};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    match bundle::launch() {
+        Ok(Some(status)) => return status,
+        Err(err) => return util::fail_message(&err.to_string(), false),
+        Ok(None) => (),
+    }
     let cmd = build_parser().run();
     match cmd {
         Cmd::Doc(options) => exec::doc::exec(options),
@@ -25,6 +31,17 @@ fn main() -> ExitCode {
             permissions,
             args,
         } => exec::run::exec_run(&file, json, allow_file_read, permissions, args),
+        Cmd::Build {
+            file,
+            output,
+            permissions,
+        } => match bundle::build(&file, output, permissions) {
+            Ok(path) => {
+                println!("built {}", path.display());
+                ExitCode::SUCCESS
+            }
+            Err(err) => util::fail_message(&err.to_string(), false),
+        },
         Cmd::Test { file } => exec::check::exec_test(&file),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {
