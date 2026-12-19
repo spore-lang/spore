@@ -27,6 +27,8 @@ calling the entry point or granting any host operations.
 spore check path/to/spore.toml
 spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2
+spore build path/to/spore.toml -o target/app  # checked core + host runtime
+./target/app arg1 arg2
 ```
 
 For standalone scripts that take `os.FileRead`, opt in explicitly:

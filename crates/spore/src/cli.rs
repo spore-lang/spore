@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use crate::exec::doc;
 use crate::util::VERSION;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Permissions {
     pub read_argv: bool,
     pub terminal: bool,
@@ -48,6 +48,11 @@ pub(crate) enum Cmd {
     },
     Test {
         file: String,
+    },
+    Build {
+        file: String,
+        output: Option<std::path::PathBuf>,
+        permissions: Permissions,
     },
     New {
         name: String,
@@ -110,6 +115,23 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
             .to_options()
             .descr("Run pure test_ functions in a project or file")
             .command("test")
+    };
+    let build_cmd = {
+        let file = input();
+        let output = short('o')
+            .long("output")
+            .help("Executable path (default: target/<name>)")
+            .argument("FILE")
+            .optional();
+        let permissions = permissions();
+        construct!(Cmd::Build {
+            permissions,
+            output,
+            file
+        })
+        .to_options()
+        .descr("Bundle an application and its checked program for this machine")
+        .command("build")
     };
     let run_cmd = {
         let json = json_flag();
@@ -177,7 +199,7 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
 
     let doc_cmd = doc::parser().map(Cmd::Doc);
     construct!([
-        check_cmd, run_cmd, test_cmd, doc_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd
+        check_cmd, run_cmd, test_cmd, build_cmd, doc_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd
     ])
     .to_options()
     .descr("Spore language CLI")

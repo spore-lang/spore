@@ -3,7 +3,7 @@ name = "spore"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore language CLI (check, run, doc, watch, scaffold, format)"
+description = "Spore language CLI (check, test, run, build, doc, watch, scaffold, format)"
 repository.workspace = true
 license.workspace = true
 
@@ -13,11 +13,13 @@ path = "src/main.rs"
 
 [dependencies]
 bpaf = { workspace = true }
+crc32fast = "1"
 icu_locale = { workspace = true }
 indexmap = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-mini = { workspace = true }
 owo-colors = { workspace = true }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
 pulldown-cmark = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

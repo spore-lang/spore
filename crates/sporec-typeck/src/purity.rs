@@ -2,7 +2,9 @@
 //! Runtime absorbs all variables, including after substitution.
 use super::*;
 
-#[derive(Default, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Default, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub struct Purity(BTreeSet<T>);
 
 impl Purity {

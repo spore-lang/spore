@@ -95,6 +95,19 @@ The [standard library reference](stdlib/README.md) works offline. Use `-l zh-Han
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
+### Build for the current machine
+
+```sh
+spore build examples/exprc.sp -o target/exprc
+target/exprc
+spore build examples/platform -o target/echo
+target/echo hello
+```
+
+`spore build` checks the entry point and host interface without running the program. It bundles the checked program, interpreter and built-in providers in one executable, not native code for the application. Without `-o`, it writes `target/<name>`. Rebuilding can replace a previous bundle, not an unrelated file.
+
+Standalone bundles have no host capabilities. Project bundles apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. The checksum detects corruption, not tampering. On macOS, `/usr/bin/codesign` signs and verifies a single-architecture 64-bit executable ad hoc; release signing and notarization remain separate.
+
 ## Verification and open questions
 
 Spore checks proofs in your program. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) establish properties of formal models. There is no end-to-end proof of the Rust compiler or runtime.
