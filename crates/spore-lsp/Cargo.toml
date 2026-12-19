@@ -12,4 +12,8 @@ name = "spore-lsp"
 path = "src/main.rs"
 
 [dependencies]
+serde_json = { workspace = true }
+sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-driver = { path = "../sporec-driver" }
+sporec-parser = { path = "../sporec-parser" }
+sporec-stdlib = { path = "../sporec-stdlib" }

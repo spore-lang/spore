@@ -503,7 +503,11 @@ dependencies = [
 name = "spore-lsp"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
+ "sporec-diagnostics",
  "sporec-driver",
+ "sporec-parser",
+ "sporec-stdlib",
 ]
 
 [[package]]
