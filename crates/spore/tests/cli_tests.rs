@@ -10,6 +10,26 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
+fn denied_warnings_keep_structured_diagnostics() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("main.sp");
+    std::fs::write(&file, "fn keep[A, unused:A](item:A) -> A { item }").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .args(["check", "--deny-warnings", "--json"])
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let events = serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter::<serde_json::Value>()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(events[0]["diagnostic"]["code"], "W_IMPLICIT_UNINFERABLE");
+    assert_eq!(events[1]["status"], "error");
+    assert_eq!(events[1]["warning_diagnostics"][0], events[0]["diagnostic"]);
+}
+
+#[test]
 fn scaffold_check_and_run_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("demo");

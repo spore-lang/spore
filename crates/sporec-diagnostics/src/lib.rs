@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::io;
 use std::ops::Range;
 use std::path::Path;
@@ -282,170 +282,6 @@ impl<'a> JsonReport<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleSummary {
-    pub event: &'static str,
-    pub holes_total: usize,
-    pub filled_this_cycle: usize,
-    pub ready_to_fill: usize,
-    pub blocked: usize,
-}
-
-impl HoleSummary {
-    pub fn new(
-        holes_total: usize,
-        filled_this_cycle: usize,
-        ready_to_fill: usize,
-        blocked: usize,
-    ) -> Self {
-        Self {
-            event: "hole_graph_update",
-            holes_total,
-            filled_this_cycle,
-            ready_to_fill,
-            blocked,
-        }
-    }
-
-    pub fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("serializing hole summary")
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleLocationJson {
-    pub file: String,
-    pub line: u32,
-    pub column: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleEffectContextJson {
-    pub discharged_effects: Vec<String>,
-    pub surviving_effects: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleBudgetConstraintJson {
-    pub field: String,
-    pub limit: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleBudgetObservationJson {
-    pub field: String,
-    pub observed: u64,
-    pub remaining: Option<u64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleBudgetContextJson {
-    pub constraints: Vec<HoleBudgetConstraintJson>,
-    pub observations: Vec<HoleBudgetObservationJson>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HolePropertyContextJson {
-    pub properties: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HoleCandidateJson {
-    pub name: String,
-    pub type_match: f64,
-    pub budget_fit: f64,
-    pub required_effects_fit: f64,
-    pub error_coverage: f64,
-    pub overall: f64,
-    pub rejection_reasons: Vec<String>,
-    pub explanation: Option<String>,
-    pub adjustments: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HoleTypeInferenceJson {
-    Certain,
-    Partial,
-    Unknown,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HoleCandidateRankingJson {
-    UniqueBest,
-    Ambiguous,
-    NoCandidates,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleConfidenceJson {
-    pub type_inference: HoleTypeInferenceJson,
-    pub candidate_ranking: HoleCandidateRankingJson,
-    pub ambiguous_count: usize,
-    pub recommendation: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleErrorClusterJson {
-    pub source: String,
-    pub errors: Vec<String>,
-    pub handling_suggestion: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum HoleDependencyKind {
-    Type,
-    Value,
-    Effect,
-    Budget,
-    Property,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleDependencyEdgeJson {
-    pub from: String,
-    pub to: String,
-    pub kind: HoleDependencyKind,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HoleDependencyGraphJson {
-    pub dependencies: BTreeMap<String, Vec<String>>,
-    pub edges: Vec<HoleDependencyEdgeJson>,
-    pub roots: Vec<String>,
-    pub suggested_order: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HoleInfoJson {
-    pub name: String,
-    pub display_name: String,
-    pub location: Option<HoleLocationJson>,
-    pub expected_type: String,
-    pub type_inferred_from: Option<String>,
-    pub function: String,
-    pub enclosing_signature: Option<String>,
-    pub bindings: BTreeMap<String, String>,
-    pub binding_dependencies: BTreeMap<String, Vec<String>>,
-    pub available_effects: Vec<String>,
-    pub errors_to_handle: Vec<String>,
-    pub effect_context: Option<HoleEffectContextJson>,
-    pub budget_context: Option<HoleBudgetContextJson>,
-    pub property_context: Option<HolePropertyContextJson>,
-    pub candidates: Vec<HoleCandidateJson>,
-    pub dependent_holes: Vec<String>,
-    pub confidence: Option<HoleConfidenceJson>,
-    pub error_clusters: Vec<HoleErrorClusterJson>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct HoleReportJson {
-    pub holes: Vec<HoleInfoJson>,
-    pub dependency_graph: HoleDependencyGraphJson,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LspPosition {
     pub line: u32,
     pub character: u32,
@@ -516,17 +352,19 @@ impl SourceFile {
         &self.contents
     }
 
+    fn line_prefix(&self, offset: usize) -> (usize, &str) {
+        let end = self
+            .contents
+            .floor_char_boundary(offset.min(self.contents.len()));
+        let line = self.line_starts.partition_point(|&start| start <= end) - 1;
+        (line, &self.contents[self.line_starts[line]..end])
+    }
+
     pub fn position(&self, offset: usize) -> Position {
-        let clamped = offset.min(self.contents.len());
-        let line_index = match self.line_starts.binary_search(&clamped) {
-            Ok(index) => index,
-            Err(index) => index.saturating_sub(1),
-        };
-        let line_start = self.line_starts[line_index];
-        let col = self.contents[line_start..clamped].chars().count() + 1;
+        let (line, prefix) = self.line_prefix(offset);
         Position {
-            line: line_index + 1,
-            col,
+            line: line + 1,
+            col: prefix.chars().count() + 1,
         }
     }
 
@@ -535,19 +373,8 @@ impl SourceFile {
             return None;
         }
         let line_index = position.line - 1;
-        let line_start = *self.line_starts.get(line_index)?;
-        let raw_line_end = self
-            .line_starts
-            .get(line_index + 1)
-            .copied()
-            .unwrap_or(self.contents.len());
-        let line_end =
-            if raw_line_end > line_start && self.contents.as_bytes()[raw_line_end - 1] == b'\n' {
-                raw_line_end - 1
-            } else {
-                raw_line_end
-            };
-        let line_text = &self.contents[line_start..line_end];
+        let line_start = self.line_start(line_index)?;
+        let line_text = &self.contents[line_start..self.line_end(line_index)?];
 
         let mut current_col = 1;
         let mut byte_offset = line_start;
@@ -562,6 +389,35 @@ impl SourceFile {
             }
         }
         None
+    }
+
+    pub fn lsp_offset(&self, position: LspPosition) -> Option<usize> {
+        let line = position.line as usize;
+        let start = self.line_start(line)?;
+        let text = self.contents[start..self.line_end(line)?].trim_end_matches('\r');
+        let mut units = position.character as usize;
+        for (i, c) in text.char_indices() {
+            if units == 0 {
+                return Some(start + i);
+            }
+            units = units.checked_sub(c.len_utf16())?;
+        }
+        (units == 0).then_some(start + text.len())
+    }
+
+    fn lsp_position(&self, offset: usize) -> LspPosition {
+        let (line, prefix) = self.line_prefix(offset);
+        LspPosition {
+            line: line as u32,
+            character: prefix.encode_utf16().count() as u32,
+        }
+    }
+
+    pub fn lsp_range(&self, bytes: Range<usize>) -> LspRange {
+        LspRange {
+            start: self.lsp_position(bytes.start),
+            end: self.lsp_position(bytes.end),
+        }
     }
 
     pub fn span(&self, byte_range: Range<usize>) -> SourceSpan {
@@ -905,13 +761,7 @@ fn source_position_to_lsp(source: &SourceFile, position: Position) -> LspPositio
         .byte_offset(position)
         .unwrap_or(line_end)
         .clamp(line_start, line_end);
-    let character = source.contents[line_start..byte_offset]
-        .encode_utf16()
-        .count() as u32;
-    LspPosition {
-        line: line_index as u32,
-        character,
-    }
+    source.lsp_position(byte_offset)
 }
 
 fn span_to_lsp_range(source: Option<&SourceFile>, span: &SourceSpan) -> LspRange {
@@ -1057,14 +907,32 @@ mod tests {
     }
 
     #[test]
-    fn serializes_hole_summary_as_watch_event() {
-        let summary = HoleSummary::new(3, 0, 1, 2);
-        let value = serde_json::to_value(&summary).expect("serialize hole summary");
-
-        assert_eq!(value["event"], "hole_graph_update");
-        assert_eq!(value["holes_total"], 3);
-        assert_eq!(value["ready_to_fill"], 1);
-        assert_eq!(value["blocked"], 2);
+    fn lsp_offsets_respect_surrogate_pairs_and_line_boundaries() {
+        let file = SourceFile::new("test.sp", "中\r\n😀x");
+        let range = file.lsp_range(5..9);
+        assert_eq!(
+            range.end,
+            LspPosition {
+                line: 1,
+                character: 2
+            }
+        );
+        assert_eq!(file.lsp_offset(range.start), Some(5));
+        assert_eq!(file.lsp_offset(range.end), Some(9));
+        assert_eq!(
+            file.lsp_offset(LspPosition {
+                line: 1,
+                character: 1
+            }),
+            None
+        );
+        assert_eq!(
+            file.lsp_offset(LspPosition {
+                line: 0,
+                character: 2
+            }),
+            None
+        );
     }
 
     #[test]

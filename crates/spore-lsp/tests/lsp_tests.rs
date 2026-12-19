@@ -167,6 +167,53 @@ fn initialize_diagnostics_hover_symbols_definition_completion_and_formatting() {
 }
 
 #[test]
+fn discovers_transitive_unsaved_imports_before_checking_the_entry() {
+    let mut server = Server::new();
+    let mut open = |name: &str, text: &str| {
+        let messages = server.handle_message(&json!({
+            "jsonrpc": "2.0", "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": format!("file:///workspace/{name}.sp"), "text": text}}
+        }));
+        messages[0]["params"]["diagnostics"].clone()
+    };
+    assert_eq!(open("leaf", "pub static n = 1;"), json!([]));
+    assert_eq!(
+        open("middle", "import leaf; pub static n = leaf.n;"),
+        json!([])
+    );
+    let diagnostics = open("main", "import middle; static main: Bool = middle.n;");
+    assert_eq!(diagnostics[0]["code"], "type_mismatch");
+}
+
+#[test]
+fn unicode_queries_and_edits_use_utf16_positions() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/unicode.sp";
+    let prefix = "static  a=\"😀\"; static ";
+    let text = format!("{prefix}颜色 = 42;");
+    server.handle_message(&json!({
+        "jsonrpc":"2.0", "method":"textDocument/didOpen",
+        "params":{"textDocument":{"uri": uri, "text": text}}
+    }));
+    let start = prefix.encode_utf16().count();
+    let mut request = |method: &str| {
+        server.handle_message(&json!({
+            "jsonrpc":"2.0", "id":1, "method":format!("textDocument/{method}"),
+            "params":{"textDocument":{"uri":uri}, "position":{"line":0,"character":start}}
+        }))[0]["result"]
+            .clone()
+    };
+    let range = json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+2}});
+    assert_eq!(request("hover")["range"], range);
+    assert_eq!(request("definition")["range"], range);
+    assert_eq!(request("documentSymbol")[1]["selectionRange"], range);
+    assert_eq!(
+        request("formatting")[0]["range"]["end"]["character"],
+        text.encode_utf16().count()
+    );
+}
+
+#[test]
 fn stdio_framing_handles_initialize_shutdown_exit() {
     let mut input = Vec::new();
     for msg in [

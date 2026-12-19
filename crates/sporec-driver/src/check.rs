@@ -1,22 +1,13 @@
 use crate::diagnostics::diagnostics_for_parse_errors;
-use crate::files::read_sources;
+use crate::files::{read_source, read_sources};
 pub use sporec_codegen::Host;
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
-use sporec_parser::{Item, Kind};
+use sporec_parser::{Item, Kind, Module};
 use sporec_typeck::{Problem, Type, core::Image};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
-
-#[derive(Debug, Clone)]
-pub enum CheckReport {
-    Success {
-        sources: Vec<SourceFile>,
-        warnings: Vec<Diagnostic>,
-    },
-    Failure(CheckFailure),
-}
 
 #[derive(Debug, Clone)]
 pub enum CheckFailure {
@@ -50,18 +41,33 @@ pub struct CheckedFiles {
 
 impl CheckedFiles {
     pub fn check(paths: &[&str]) -> Result<Self, CheckFailure> {
-        let sources = read_sources(paths)?;
-        Self::load(sources, true)
+        Self::load(read_sources(paths)?, &mut Vec::new(), sibling)
+    }
+
+    /// Return the entry syntax even on type errors, so editor queries can reuse it.
+    pub fn check_document(
+        source: SourceFile,
+        overlay: impl Fn(&Path) -> Option<SourceFile>,
+    ) -> (Option<Module>, Result<Self, CheckFailure>) {
+        let mut modules = Vec::new();
+        let result = Self::load(vec![source], &mut modules, |path| match overlay(path) {
+            Some(source) => Ok(Some(source)),
+            None => sibling(path),
+        });
+        (modules.into_iter().next(), result)
     }
 
     /// In-memory callers supply their own complete source snapshot. No
     /// file is opened when resolving imports in this mode.
     pub fn from_sources(sources: Vec<SourceFile>) -> Result<Self, CheckFailure> {
-        Self::load(sources, false)
+        Self::load(sources, &mut Vec::new(), |_| Ok(None))
     }
 
-    fn load(mut sources: Vec<SourceFile>, discover: bool) -> Result<Self, CheckFailure> {
-        let mut modules = vec![];
+    fn load(
+        mut sources: Vec<SourceFile>,
+        modules: &mut Vec<Module>,
+        resolve: impl Fn(&Path) -> Result<Option<SourceFile>, CheckFailure>,
+    ) -> Result<Self, CheckFailure> {
         let mut diagnostics = vec![];
         let mut names = sources.iter().map(module_name).collect::<Vec<_>>();
         let mut known = names.iter().cloned().collect::<BTreeSet<_>>();
@@ -70,30 +76,23 @@ impl CheckedFiles {
             let source = &sources[index];
             match sporec_parser::parse(source.contents()) {
                 Ok(module) => {
-                    if discover {
-                        let dir = Path::new(source.name())
-                            .parent()
-                            .unwrap_or_else(|| Path::new(""));
-                        let mut imports = BTreeSet::new();
-                        imported_modules(&module.items, &mut imports);
-                        let mut files = vec![];
-                        for name in imports {
-                            if matches!(name, "builtin" | "os" | "task") || known.contains(name) {
-                                continue;
-                            }
-                            let file = dir.join(format!("{name}.sp"));
-                            if file.is_file() {
-                                files.push(file);
-                                names.push(name.to_owned());
-                                known.insert(name.to_owned());
-                            }
+                    modules.push(module);
+                    let mut imports = BTreeSet::new();
+                    imported_modules(&modules.last().unwrap().items, &mut imports);
+                    let dir = Path::new(source.name())
+                        .parent()
+                        .unwrap_or(Path::new(""))
+                        .to_owned();
+                    for name in imports {
+                        if matches!(name, "builtin" | "os" | "task") || known.contains(name) {
+                            continue;
                         }
-                        for path in files {
-                            let deps = read_sources(&[path.to_string_lossy().as_ref()])?;
-                            sources.extend(deps);
+                        if let Some(file) = resolve(&dir.join(format!("{name}.sp")))? {
+                            names.push(name.to_owned());
+                            known.insert(name.to_owned());
+                            sources.push(file);
                         }
                     }
-                    modules.push(module);
                 }
                 Err(e) => diagnostics.extend(diagnostics_for_parse_errors(source, &[e])),
             }
@@ -105,7 +104,7 @@ impl CheckedFiles {
                 diagnostics,
             });
         }
-        match sporec_typeck::check_package(&names, &modules) {
+        match sporec_typeck::check_package(&names, modules) {
             Err(problem) => {
                 diagnostics.push(problem_diagnostic(&sources, problem, Severity::Error));
                 Err(CheckFailure::Diagnostics {
@@ -154,6 +153,12 @@ impl CheckedFiles {
     pub fn run_binding(&self, entry: &str) -> Result<String, String> {
         sporec_codegen::run(&self.image, entry)
     }
+}
+
+fn sibling(path: &Path) -> Result<Option<SourceFile>, CheckFailure> {
+    path.is_file()
+        .then(|| read_source(&path.to_string_lossy()))
+        .transpose()
 }
 
 fn module_name(source: &SourceFile) -> String {

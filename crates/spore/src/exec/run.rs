@@ -1,9 +1,4 @@
-use crate::{
-    exec::console,
-    report::{report_batch_failure, report_warnings},
-    util::fail_message,
-};
-use sporec_driver::{CheckedFiles, Host};
+use crate::{exec::console, util::fail_message};
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -28,25 +23,5 @@ pub(crate) fn exec_run(
             json,
         );
     }
-    let checked = match CheckedFiles::check(&[file]) {
-        Ok(checked) => checked,
-        Err(err) => return report_batch_failure(err, json),
-    };
-    report_warnings(&checked.sources, &checked.warnings, json, false);
-    let host = if allow_file_read {
-        Host::FileRead
-    } else {
-        Host::Pure
-    };
-    match checked.run_with(host) {
-        Ok(value) => {
-            if json {
-                println!("{}", serde_json::json!({ "status": "ok", "value": value }));
-            } else {
-                println!("{value}");
-            }
-            ExitCode::SUCCESS
-        }
-        Err(message) => fail_message(&message, json),
-    }
+    sporec_driver::cli::run(file, allow_file_read, json)
 }
