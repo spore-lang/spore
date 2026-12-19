@@ -1,4 +1,4 @@
-//! Resolve a closed set of local packages. The legacy effect-based
+//! Resolve a closed set of local and pinned packages. The legacy effect-based
 //! manifest is deliberately not a source of native bindings.
 use super::*;
 use serde::Deserialize;
@@ -54,9 +54,10 @@ struct Entry {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Dependency {
-    path: PathBuf,
+#[serde(untagged, deny_unknown_fields)]
+enum Dependency {
+    Local { path: PathBuf },
+    Git { git: String, rev: String },
 }
 
 #[derive(Deserialize)]
@@ -72,7 +73,7 @@ struct Platform {
 struct PackageFiles {
     root: PathBuf,
     manifest: Manifest,
-    modules: BTreeMap<String, PathBuf>,
+    modules: BTreeMap<String, SourceFile>,
 }
 
 type Graph = BTreeMap<String, PackageFiles>;
@@ -93,7 +94,11 @@ fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))
 }
 
-fn sources(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
+fn module_name(name: &str) -> bool {
+    identifier(name) && !matches!(name, "builtin" | "os" | "task")
+}
+
+fn sources(root: &Path) -> Result<BTreeMap<String, SourceFile>, String> {
     let dir = root.join("src");
     let mut modules = BTreeMap::new();
     for file in fs::read_dir(&dir).map_err(|e| format!("cannot read '{}': {e}", dir.display()))? {
@@ -105,16 +110,16 @@ fn sources(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        if !identifier(name)
-            || matches!(name, "builtin" | "os" | "task")
-            || canonical(&path)? != path
-        {
+        if !module_name(name) || canonical(&path)? != path {
             return Err(format!(
                 "invalid or reserved platform project module '{}'",
                 path.display()
             ));
         }
-        modules.insert(name.to_owned(), path);
+        modules.insert(
+            name.to_owned(),
+            crate::source_file(path.display().to_string(), read(&path)?),
+        );
     }
     Ok(modules)
 }
@@ -122,12 +127,32 @@ fn sources(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
 fn visit(
     graph: &mut Graph,
     ancestry: &mut Vec<String>,
-    root: &Path,
+    parent: &Path,
+    spec: &Dependency,
     expected: Option<&str>,
+    fetch: bool,
 ) -> Result<String, String> {
-    let root = canonical(root)?;
+    let (root, contents, pinned) = match spec {
+        Dependency::Local { path } => {
+            let root = canonical(&parent.join(path))?;
+            let contents = read(&root.join("spore.toml"))?;
+            (root, contents, None)
+        }
+        Dependency::Git { git, rev } => {
+            let package = git::load(git, rev, fetch)?;
+            let mut modules = BTreeMap::new();
+            for (name, text) in package.sources {
+                if !module_name(&name) {
+                    return Err(format!("invalid Git module name: {name}"));
+                }
+                let file = crate::source_file(format!("{git}@{rev}/src/{name}.sp"), text);
+                modules.insert(name, file);
+            }
+            (package.root, package.manifest, Some(modules))
+        }
+    };
     let path = root.join("spore.toml");
-    let manifest: Manifest = toml::from_str(&read(&path)?)
+    let manifest: Manifest = toml::from_str(&contents)
         .map_err(|e| format!("invalid manifest '{}': {e}", path.display()))?;
     let name = manifest.package.name.clone();
     if expected.is_some_and(|e| e != name)
@@ -166,10 +191,18 @@ fn visit(
     }
     ancestry.push(name.clone());
     for (dep, spec) in &manifest.dependencies {
-        visit(graph, ancestry, &root.join(&spec.path), Some(dep))?;
+        if pinned.is_some() && matches!(spec, Dependency::Local { .. }) {
+            return Err(format!(
+                "Git package '{name}' cannot access local dependency '{dep}'"
+            ));
+        }
+        visit(graph, ancestry, &root, spec, Some(dep), fetch)?;
     }
     ancestry.pop();
-    let modules = sources(&root)?;
+    let modules = match pinned {
+        Some(modules) => modules,
+        None => sources(&root)?,
+    };
     graph.insert(
         name.clone(),
         PackageFiles {
@@ -243,9 +276,16 @@ fn imports(
     Ok(visible)
 }
 
-pub(super) fn resolve(root: &Path) -> Result<Snapshot, String> {
+pub(super) fn resolve(root: &Path, fetch: bool) -> Result<Snapshot, String> {
     let mut graph = Graph::new();
-    let name = visit(&mut graph, &mut vec![], root, None)?;
+    let name = visit(
+        &mut graph,
+        &mut vec![],
+        root,
+        &Dependency::Local { path: ".".into() },
+        None,
+        fetch,
+    )?;
     let app = &graph[&name];
     let project = app
         .manifest
@@ -322,11 +362,9 @@ pub(super) fn resolve(root: &Path) -> Result<Snapshot, String> {
     };
     for (owner, package) in &graph {
         let visible = Rc::new(imports(&graph, package, project)?);
-        for (module, path) in &package.modules {
+        for (module, file) in &package.modules {
             snapshot.names.push(qualified(owner, module));
-            snapshot
-                .sources
-                .push(crate::source_file(path.display().to_string(), read(path)?));
+            snapshot.sources.push(file.clone());
             snapshot.assembly.imports.push(visible.clone());
         }
     }

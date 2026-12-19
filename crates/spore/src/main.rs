@@ -42,6 +42,15 @@ fn main() -> ExitCode {
             }
             Err(err) => util::fail_message(&err.to_string(), false),
         },
+        Cmd::Fetch { file } => {
+            let Some(root) = target::project(&file) else {
+                return util::fail_message("expected a project directory or spore.toml", false);
+            };
+            match sporec_driver::platform::fetch(root) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => util::fail_message(&err, false),
+            }
+        }
         Cmd::Test { file } => exec::check::exec_test(&file),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {
