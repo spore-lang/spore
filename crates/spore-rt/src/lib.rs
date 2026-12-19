@@ -3,14 +3,26 @@
 #![forbid(unsafe_code)]
 mod effects;
 mod integer;
+mod levels;
 mod list;
 pub mod task;
 pub use integer::*;
+pub use levels::Label;
 use num_bigint::BigInt;
-use std::{borrow::Cow, io::Write, process::ExitCode, rc::Rc};
+use std::{io::Write, process::ExitCode, rc::Rc};
 
 pub type Result<T> = std::result::Result<T, String>;
 pub type Code = fn(&mut Runtime, &[Value], Vec<Value>) -> Result<Next>;
+
+/// Instantiated by the generated printer, never passed as an erased input.
+#[derive(Clone, Default)]
+pub struct Hint {
+    pub id: usize,
+    pub text: Rc<str>,
+    pub args: Rc<[Self]>,
+}
+
+pub type Labels = fn(&Hint, &str, &Label) -> Option<(String, Vec<(&'static str, Hint)>)>;
 
 pub enum Next {
     Done(Value),
@@ -26,7 +38,8 @@ enum Node {
     Int(BigInt),
     Natural(BigInt),
     Text(String),
-    Type(&'static str),
+    Type(Label),
+    Level(levels::Level),
     Bytes(Rc<[u8]>, usize),
     Handle(Box<dyn std::any::Any>),
     Reference(usize),
@@ -36,7 +49,7 @@ enum Node {
     },
     Record {
         tag: &'static str,
-        label: Cow<'static, str>,
+        label: Label,
         fields: Vec<(&'static str, Value)>,
     },
     Closure(Code, Vec<Value>),
@@ -84,8 +97,8 @@ impl Value {
             _ => Err("not a boolean".into()),
         }
     }
-    pub fn ty(label: &'static str) -> Self {
-        Self(Rc::new(Node::Type(label)))
+    pub fn ty(label: impl Into<Label>) -> Self {
+        Self(Rc::new(Node::Type(label.into())))
     }
     pub fn text(s: impl Into<String>) -> Self {
         Self(Rc::new(Node::Text(s.into())))
@@ -113,7 +126,7 @@ impl Value {
     }
     pub fn record(
         tag: &'static str,
-        label: impl Into<Cow<'static, str>>,
+        label: impl Into<Label>,
         fields: Vec<(&'static str, Self)>,
     ) -> Self {
         if tag == "builtin.Nat.Zero" {
@@ -170,25 +183,30 @@ impl Value {
     }
 
     pub fn render(&self) -> Result<String> {
+        self.render_with(Hint::default(), |_, _, _| None)
+    }
+
+    fn render_with(&self, root: Hint, labels: Labels) -> Result<String> {
         enum Part<'a> {
-            Item(&'a Value),
+            Item(&'a Value, Hint),
             Text(&'a str),
         }
         use Part::*;
         let mut text = String::new();
-        let mut work = vec![Item(self)];
+        let mut work = vec![Item(self, root)];
         while let Some(part) = work.pop() {
-            let value = match part {
+            let (value, hint) = match part {
                 Text(s) => {
                     text.push_str(s);
                     continue;
                 }
-                Item(v) => v,
+                Item(v, ty) => (v, ty),
             };
             match &*value.0 {
                 Node::Int(n) => text.push_str(&n.to_string()),
                 Node::Natural(n) => render_nat(&mut text, n)?,
-                Node::Type(label) => text.push_str(label),
+                Node::Type(label) => text.push_str(&label.render()),
+                Node::Level(_) => return Err("unexpected standalone level".into()),
                 Node::Text(s) => text.push_str(&format!("{s:?}")),
                 Node::Bytes(bytes, i) => text.push_str(
                     &Self::list(
@@ -205,12 +223,20 @@ impl Value {
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
                 Node::Closure(..) | Node::Primitive(_) => text.push_str("<function>"),
                 Node::Record { tag, label, fields } => {
+                    let view = labels(&hint, tag, label);
+                    // The compiler appends hidden case indices after source fields.
+                    let visible = fields.partition_point(|(key, _)| !key.starts_with("#index:"));
+                    let fields = &fields[..visible];
                     let tuple = *tag == "#tuple";
                     if tuple {
                         text.push('(');
                         work.push(Text(if fields.len() == 1 { ",)" } else { ")" }));
                     } else {
-                        text.push_str(label);
+                        if let Some((name, _)) = &view {
+                            text.push_str(name);
+                        } else {
+                            text.push_str(&label.render());
+                        }
                         text.push_str(" {");
                         work.push(Text(if fields.is_empty() { "}" } else { " }" }));
                         if !fields.is_empty() {
@@ -218,7 +244,14 @@ impl Value {
                         }
                     }
                     for (i, (key, field)) in fields.iter().enumerate().rev() {
-                        work.push(Item(field));
+                        let child = if tuple {
+                            hint.args.get(i)
+                        } else {
+                            view.as_ref().and_then(|(_, fields)| {
+                                fields.iter().find(|(k, _)| k == key).map(|(_, ty)| ty)
+                            })
+                        };
+                        work.push(Item(field, child.cloned().unwrap_or_default()));
                         if !tuple {
                             work.push(Text(": "));
                             work.push(Text(key));
@@ -279,12 +312,16 @@ impl Runtime {
     }
 }
 
-pub fn standalone(entry: fn(&mut Runtime) -> Result<Value>) -> ExitCode {
+pub fn standalone(
+    entry: fn(&mut Runtime) -> Result<Value>,
+    root: Hint,
+    labels: Labels,
+) -> ExitCode {
     if std::env::args_os().len() > 1 {
         eprintln!("standalone scripts do not accept arguments");
         return ExitCode::from(2);
     }
-    match entry(&mut Runtime::default()).and_then(|v| v.render()) {
+    match entry(&mut Runtime::default()).and_then(|v| v.render_with(root, labels)) {
         Ok(value) => {
             let mut out = std::io::stdout().lock();
             ExitCode::from(u8::from(
