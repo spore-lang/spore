@@ -18,6 +18,34 @@ fn evaluates_pure_arithmetic_and_builtin_stdlib() {
 }
 
 #[test]
+fn discarding_a_deep_parser_stack_preserves_its_shared_base() {
+    let src = r#"
+        type Frame {
+            cases {
+                case Root;
+                case Open { pub field mark: Int; pub field parent: Frame; }
+            }
+        }
+        fn top(f: Frame) -> Int {
+            match f { Frame.Open { mark: let n, ... } => n, _ => 0 }
+        }
+        fn inspect(base: Frame) -> Int {
+            let frames = List.inductor[Int](_ => Frame, base,
+                (c, _, parent) => Frame.Open { mark: c, parent: parent }, Str.scalars("INPUT"));
+            match frames { Frame.Open { parent: let p, ... } => top(p), _ => 0 }
+        }
+        fn main() -> (: Int, : Int) {
+            let base = Frame.Open { mark: 7, parent: Frame.Root {} };
+            (inspect(base), top(base))
+        }
+    "#;
+    assert_eq!(
+        run_entry(&src.replace("INPUT", &"[".repeat(50_000)), "#root.main"),
+        "(91, 7)"
+    );
+}
+
+#[test]
 fn inferred_branches_return_the_projected_value() {
     let src = "type Box { pub field raw: Int; as super = raw; }
         fn main() -> Int {
