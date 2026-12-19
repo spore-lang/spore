@@ -1,0 +1,334 @@
+//! Resolve a closed set of local packages. The legacy effect-based
+//! manifest is deliberately not a source of native bindings.
+use super::*;
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    rc::Rc,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    package: Package,
+    project: Option<Project>,
+    platform: Option<Platform>,
+    #[serde(default)]
+    dependencies: BTreeMap<String, Dependency>,
+    #[serde(default)]
+    entries: BTreeMap<String, Entry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Package {
+    name: String,
+    version: String,
+    #[serde(rename = "type")]
+    kind: Kind,
+}
+
+#[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Application,
+    Package,
+    Platform,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct Project {
+    platform: String,
+    default_entry: Option<String>,
+    #[serde(default)]
+    platform_packages: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    path: String,
+    binding: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Dependency {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct Platform {
+    contract_module: String,
+    adapter_function: String,
+    host_module: String,
+    target: String,
+    exposes: Vec<String>,
+}
+
+struct PackageFiles {
+    root: PathBuf,
+    manifest: Manifest,
+    modules: BTreeMap<String, PathBuf>,
+}
+
+type Graph = BTreeMap<String, PackageFiles>;
+
+fn identifier(s: &str) -> bool {
+    s.as_bytes()
+        .first()
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn canonical(path: &Path) -> Result<PathBuf, String> {
+    path.canonicalize()
+        .map_err(|e| format!("cannot resolve '{}': {e}", path.display()))
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))
+}
+
+fn sources(root: &Path) -> Result<BTreeMap<String, PathBuf>, String> {
+    let dir = root.join("src");
+    let mut modules = BTreeMap::new();
+    for file in fs::read_dir(&dir).map_err(|e| format!("cannot read '{}': {e}", dir.display()))? {
+        let path = file.map_err(|e| e.to_string())?.path();
+        if path.extension().is_none_or(|e| e != "sp") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        if !identifier(name)
+            || matches!(name, "builtin" | "os" | "task")
+            || canonical(&path)? != path
+        {
+            return Err(format!(
+                "invalid or reserved platform project module '{}'",
+                path.display()
+            ));
+        }
+        modules.insert(name.to_owned(), path);
+    }
+    Ok(modules)
+}
+
+fn visit(
+    graph: &mut Graph,
+    ancestry: &mut Vec<String>,
+    root: &Path,
+    expected: Option<&str>,
+) -> Result<String, String> {
+    let root = canonical(root)?;
+    let path = root.join("spore.toml");
+    let manifest: Manifest = toml::from_str(&read(&path)?)
+        .map_err(|e| format!("invalid manifest '{}': {e}", path.display()))?;
+    let name = manifest.package.name.clone();
+    if expected.is_some_and(|e| e != name)
+        || name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        || manifest.package.version.is_empty()
+    {
+        return Err(format!(
+            "invalid package identity '{name}' at '{}', expected {expected:?}",
+            root.display()
+        ));
+    }
+    if ancestry.contains(&name) {
+        return Err(format!(
+            "cyclic dependency {} -> {name}",
+            ancestry.join(" -> ")
+        ));
+    }
+    if let Some(previous) = graph.get(&name) {
+        if previous.root != root {
+            return Err(format!(
+                "conflicting sources for '{name}': '{}' and '{}'",
+                previous.root.display(),
+                root.display()
+            ));
+        }
+        return Ok(name);
+    }
+    if (manifest.package.kind == Kind::Application) != ancestry.is_empty()
+        || (manifest.package.kind == Kind::Platform) != manifest.platform.is_some()
+        || (manifest.platform.is_some() && manifest.project.is_some())
+    {
+        return Err(format!("invalid package role at '{}'", path.display()));
+    }
+    ancestry.push(name.clone());
+    for (dep, spec) in &manifest.dependencies {
+        visit(graph, ancestry, &root.join(&spec.path), Some(dep))?;
+    }
+    ancestry.pop();
+    let modules = sources(&root)?;
+    graph.insert(
+        name.clone(),
+        PackageFiles {
+            root,
+            manifest,
+            modules,
+        },
+    );
+    Ok(name)
+}
+
+fn qualified(package: &str, module: &str) -> String {
+    format!("{package}::{module}")
+}
+
+fn imports(
+    graph: &Graph,
+    package: &PackageFiles,
+    project: &Project,
+) -> Result<BTreeMap<String, String>, String> {
+    let manifest = &package.manifest;
+    let owner = &manifest.package.name;
+    let mut visible = BTreeMap::new();
+    let mut add = |dep: &str, module: &str| {
+        let id = qualified(dep, module);
+        if let Some(previous) = visible.insert(module.to_owned(), id.clone()) {
+            return Err(format!(
+                "ambiguous module in '{owner}': '{previous}' and '{id}'"
+            ));
+        }
+        Ok(())
+    };
+    for name in package.modules.keys() {
+        add(owner, name)?;
+    }
+    for dep in manifest.dependencies.keys() {
+        let dependency = &graph[dep];
+        if let Some(platform) = &dependency.manifest.platform {
+            if dep != &project.platform {
+                return Err(format!(
+                    "second platform via '{owner}' -> '{dep}', selected '{}'",
+                    project.platform
+                ));
+            }
+            if manifest.project.as_ref().is_none_or(|p| &p.platform != dep)
+                || (manifest.package.kind != Kind::Application
+                    && !project.platform_packages.contains(owner))
+            {
+                return Err(format!(
+                    "platform access not granted for '{owner}' -> '{dep}'"
+                ));
+            }
+            for name in &platform.exposes {
+                add(dep, name)?;
+            }
+        } else {
+            for name in dependency.modules.keys() {
+                add(dep, name)?;
+            }
+        }
+    }
+    if let Some(requirement) = &manifest.project
+        && (!manifest.dependencies.contains_key(&requirement.platform)
+            || requirement.platform != project.platform)
+    {
+        return Err(format!(
+            "'{owner}' requires a direct dependency on the selected platform '{}'",
+            project.platform
+        ));
+    }
+    Ok(visible)
+}
+
+pub(super) fn resolve(root: &Path) -> Result<Snapshot, String> {
+    let mut graph = Graph::new();
+    let name = visit(&mut graph, &mut vec![], root, None)?;
+    let app = &graph[&name];
+    let project = app
+        .manifest
+        .project
+        .as_ref()
+        .ok_or("the final application must select one platform")?;
+    let dep = &project.platform;
+    let platform = graph
+        .get(dep)
+        .filter(|_| app.manifest.dependencies.contains_key(dep))
+        .ok_or_else(|| format!("platform '{dep}' must be a direct dependency of '{name}'"))?;
+    let config = platform
+        .manifest
+        .platform
+        .as_ref()
+        .ok_or_else(|| format!("'{dep}' is not a platform"))?;
+    for pkg in &project.platform_packages {
+        if !graph.get(pkg).is_some_and(|p| {
+            p.manifest.package.kind == Kind::Package && p.manifest.project.is_some()
+        }) {
+            return Err(format!("unknown platform-specific package '{pkg}'"));
+        }
+    }
+    if !platform.modules.contains_key(&config.contract_module)
+        || !platform.modules.contains_key(&config.host_module)
+        || config.contract_module == config.host_module
+        || !identifier(&config.adapter_function)
+        || config.target.is_empty()
+    {
+        return Err(format!(
+            "invalid contract, host module or target for '{dep}'"
+        ));
+    }
+    for exposed in &config.exposes {
+        if !platform.modules.contains_key(exposed) || exposed == &config.host_module {
+            return Err(format!("invalid exposed module '{dep}::{exposed}'"));
+        }
+    }
+    let entry = project
+        .default_entry
+        .as_ref()
+        .and_then(|key| app.manifest.entries.get(key))
+        .ok_or("missing default application entry")?;
+    let stem = entry
+        .path
+        .strip_suffix(".sp")
+        .filter(|n| app.modules.contains_key(*n) && identifier(&entry.binding))
+        .ok_or("expected an application entry file under src and a binding name")?;
+    let mut snapshot = Snapshot {
+        name,
+        origin: Origin {
+            root: platform.root.clone(),
+            package: dep.clone(),
+            version: platform.manifest.package.version.clone(),
+            module: config.host_module.clone(),
+            target: config.target.clone(),
+        },
+        names: vec![],
+        sources: vec![],
+        assembly: Assembly {
+            entry: format!(
+                "{}.{}",
+                qualified(&app.manifest.package.name, stem),
+                entry.binding
+            ),
+            adapter: format!(
+                "{}.{}",
+                qualified(dep, &config.contract_module),
+                config.adapter_function
+            ),
+            host: qualified(dep, &config.host_module),
+            imports: vec![],
+        },
+    };
+    for (owner, package) in &graph {
+        let visible = Rc::new(imports(&graph, package, project)?);
+        for (module, path) in &package.modules {
+            snapshot.names.push(qualified(owner, module));
+            snapshot
+                .sources
+                .push(crate::source_file(path.display().to_string(), read(path)?));
+            snapshot.assembly.imports.push(visible.clone());
+        }
+    }
+    Ok(snapshot)
+}

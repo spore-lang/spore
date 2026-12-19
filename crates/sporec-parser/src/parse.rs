@@ -1,0 +1,321 @@
+use crate::ast::*;
+use crate::error::ParseError;
+use crate::lex;
+use crate::span::Span;
+use std::collections::BTreeMap;
+
+mod declarations;
+mod expressions;
+mod patterns;
+
+type Result<T> = std::result::Result<T, ParseError>;
+
+// Delimiters are paired iteratively. Grammar recursion (including bare
+// arrows, prefixes and pattern heads) may exceed a small worker stack.
+fn descend<A>(parse: impl FnOnce() -> A) -> A {
+    stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, parse)
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Full,
+    Header,
+    Target,
+    Control,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Module,
+    Type,
+    Block,
+}
+
+pub fn parse(source: &str) -> Result<Module> {
+    let tokens = lex::scan(source)?;
+    let mut mate = vec![0; tokens.len()];
+    let mut pending = vec![];
+    for (i, &span) in tokens.iter().enumerate() {
+        let text = &source[span.start..span.end];
+        match text {
+            "(" | "[" | "{" => pending.push((
+                i,
+                match text {
+                    "(" => ")",
+                    "[" => "]",
+                    _ => "}",
+                },
+            )),
+            ")" | "]" | "}" => {
+                if let Some((j, expected)) = pending.pop()
+                    && expected == text
+                {
+                    mate[j] = i;
+                } else {
+                    return Err(ParseError {
+                        span,
+                        message: "unmatched closing delimiter".into(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((i, expected)) = pending.pop() {
+        return Err(ParseError {
+            span: tokens[i],
+            message: format!("missing '{expected}'"),
+        });
+    }
+    let mut p = Parser {
+        source,
+        tokens,
+        mate,
+        pos: 0,
+        fixities: BTreeMap::new(),
+        conflict: None,
+    };
+    if p.doc("module") {
+        p.attribute(true)?;
+    }
+    let items = p.items(Scope::Module, "")?;
+    Ok(Module {
+        items,
+        conflict: p.conflict,
+    })
+}
+
+struct Parser<'s> {
+    source: &'s str,
+    tokens: Vec<Span>,
+    mate: Vec<usize>,
+    pos: usize,
+    fixities: BTreeMap<(String, bool), (Fixity, Priority)>,
+    conflict: Option<Located<String>>,
+}
+impl<'s> Parser<'s> {
+    fn at(&self, i: usize) -> &'s str {
+        let Some(s) = self.tokens.get(i) else {
+            return "";
+        };
+        &self.source[s.start..s.end]
+    }
+    fn text(&self) -> &'s str {
+        self.at(self.pos)
+    }
+    fn ahead(&self, n: usize) -> &'s str {
+        self.at(self.pos + n)
+    }
+    fn span(&self) -> Span {
+        self.tokens[self.pos]
+    }
+    fn since(&self, start: usize) -> Span {
+        Span::new(start, self.tokens[self.pos.saturating_sub(1)].end)
+    }
+    fn bump(&mut self) -> &'s str {
+        let text = self.text();
+        if !text.is_empty() {
+            self.pos += 1;
+        }
+        text
+    }
+    fn eat(&mut self, s: &str) -> bool {
+        if self.text() == s {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+    fn error(&self, message: impl Into<String>) -> ParseError {
+        ParseError {
+            span: self.span(),
+            message: message.into(),
+        }
+    }
+    fn need(&mut self, s: &str) -> Result<()> {
+        if self.eat(s) {
+            Ok(())
+        } else {
+            Err(self.error(format!("expected '{s}', found '{}'", self.text())))
+        }
+    }
+    fn adjacent(&self) -> bool {
+        self.pos > 0 && self.tokens[self.pos - 1].end == self.span().start
+    }
+    fn attempt<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Option<T> {
+        let mark = self.pos;
+        let previous = self.conflict.clone();
+        match f(self) {
+            Ok(v) => Some(v),
+            Err(_) => {
+                self.pos = mark;
+                self.conflict = previous;
+                None
+            }
+        }
+    }
+    fn name(&mut self) -> Result<String> {
+        if lex::ident(self.text()) {
+            Ok(self.bump().to_owned())
+        } else {
+            Err(self.error("expected an identifier"))
+        }
+    }
+    fn param_name(&mut self) -> Result<String> {
+        if self.eat("_") {
+            Ok("_".into())
+        } else {
+            self.name()
+        }
+    }
+    fn natural(&mut self) -> Result<String> {
+        if self.text().is_empty() || !self.text().bytes().all(|c| c.is_ascii_digit()) {
+            return Err(self.error("expected a decimal natural number"));
+        }
+        Ok(self.bump().into())
+    }
+    fn list<T>(
+        &mut self,
+        end: &str,
+        nonempty: bool,
+        mut f: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let mut result = vec![];
+        if !nonempty && self.eat(end) {
+            return Ok(result);
+        }
+        loop {
+            result.push(f(self)?);
+            if self.eat(end) {
+                break;
+            }
+            self.need(",")?;
+            if self.eat(end) {
+                break;
+            }
+        }
+        Ok(result)
+    }
+    fn levels(&mut self) -> Result<Vec<Level>> {
+        if self.eat("@<") {
+            self.list(">", true, Self::level)
+        } else {
+            Ok(vec![])
+        }
+    }
+    fn level(&mut self) -> Result<Level> {
+        let mut xs = vec![];
+        loop {
+            let mut atom = if self.eat("(") {
+                let l = self.level()?;
+                self.need(")")?;
+                l
+            } else if self.text().starts_with(|c: char| c.is_ascii_digit()) {
+                Level::Number(self.natural()?)
+            } else {
+                Level::Var(self.param_name()?)
+            };
+            while self.eat("+") {
+                atom = Level::Add(Box::new(atom), self.natural()?)
+            }
+            xs.push(atom);
+            if !self.eat("\\/") {
+                break;
+            }
+        }
+        Ok(if xs.len() == 1 {
+            xs.remove(0)
+        } else {
+            Level::Join(xs)
+        })
+    }
+    fn level_params(&mut self) -> Result<Vec<String>> {
+        if self.eat("@<") {
+            self.list(">", true, Self::name)
+        } else {
+            Ok(vec![])
+        }
+    }
+    fn generics(&mut self, ty: bool) -> Result<Vec<Param>> {
+        if !self.eat("[") {
+            return Ok(vec![]);
+        }
+        self.list("]", true, |p| {
+            let start = p.span().start;
+            let variance = if ty && p.eat("+") {
+                1
+            } else if ty && p.eat("-") {
+                -1
+            } else {
+                0
+            };
+            let erased = !ty && p.erased();
+            let mut param = Param::bare(p.name()?, None);
+            param.variance = variance;
+            param.erased = erased;
+            p.constraint(&mut param, false)?;
+            param.name.span = p.since(start);
+            Ok(param)
+        })
+    }
+    fn erased(&mut self) -> bool {
+        (matches!(self.ahead(1), "field" | "_") || lex::ident(self.ahead(1))) && self.eat("erased")
+    }
+    fn constraint(&mut self, p: &mut Param, required: bool) -> Result<()> {
+        p.upper = self.eat("<:");
+        if p.upper || self.eat(":") {
+            p.ty = Some(self.full()?);
+        } else if required {
+            return Err(self.error("expected a parameter constraint"));
+        }
+        Ok(())
+    }
+    fn param(&mut self, required: bool) -> Result<Param> {
+        let start = self.span().start;
+        let erased = self.erased();
+        let mut param = Param::bare(self.param_name()?, None);
+        param.erased = erased;
+        if param.name.node != "_" {
+            param.generics = self.generics(false)?
+        }
+        self.constraint(&mut param, required)?;
+        param.name.span = self.since(start);
+        Ok(param)
+    }
+    fn params(&mut self) -> Result<Vec<Param>> {
+        self.need("(")?;
+        self.list(")", false, |p| p.param(true))
+    }
+    fn scope<T>(&mut self, body: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let saved = self.fixities.clone();
+        let mut i = self.pos;
+        // Fixity declarations cover the entire scope, including earlier uses.
+        while !matches!(self.at(i), "}" | "") {
+            if let Some(role) = fixity(self.at(i))
+                && self.at(i + 1) == ":"
+                && self.at(i + 2).bytes().all(|c| c.is_ascii_digit())
+                && let Some(s) = self
+                    .at(i + 3)
+                    .strip_prefix('"')
+                    .and_then(|s| s.strip_suffix('"'))
+            {
+                self.fixities.insert(
+                    (s.into(), role == Fixity::Prefix),
+                    (role, Priority::new(self.at(i + 2))),
+                );
+            }
+            i = self.mate[i].max(i) + 1;
+        }
+        let value = body(self);
+        self.fixities = saved;
+        value
+    }
+}
+fn fixity(token: &str) -> Option<Fixity> {
+    match token {
+        "prefix" => Some(Fixity::Prefix),
+        "infix" => Some(Fixity::NonAssoc),
+        "infixl" => Some(Fixity::Left),
+        "infixr" => Some(Fixity::Right),
+        _ => None,
+    }
+}

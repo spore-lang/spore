@@ -1,0 +1,15 @@
+[package]
+name = "echo"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "console"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+console = { path = "console" }

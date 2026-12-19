@@ -1,0 +1,11 @@
+[package]
+name = "mailbox"
+version = "0.1.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "queue"
+exposes = ["messages"]
+target = "event-loop-v1"

@@ -1,0 +1,291 @@
+use super::*;
+
+#[test]
+fn distinguish_acquisition_from_invocation_through_aliases_and_arguments() {
+    for body in [
+        "let alias = back; alias()",
+        "let thunk = () => back(); thunk()",
+        "call(back)",
+        "let saved = Job { run: back }; saved.run()",
+        "let next = store(back); next()",
+    ] {
+        let source = format!(
+            r#"
+          type Job {{pub field run: () -> Int;}}
+          fn call(f: () -> Int) -> Int {{f()}}
+          fn store(f: () -> Int) -> (() -> Int) {{ f }}
+          fn back() -> Int {{ {body} }}
+        "#
+        );
+        reject(&source, "purity_mismatch");
+    }
+    let p = r#"
+        fn call(f: () -> Int) -> Int { f() }
+        fn value() -> Int { 31 }
+        fn inner() -> Int { call(value) }
+        fn ignore(f: () -> Int) -> Int { 9 }
+        fn main() -> Int { let unused = () => main(); call(inner) + ignore(main) }
+    "#;
+    assert_eq!(run(p), "40");
+}
+
+#[test]
+fn reevaluate_use_sites_when_recursion_changes_an_inferred_arrow() {
+    let group = r#"
+      fn fast() { if true {slow()} else {2} }
+      fn slow() { if true {fast()} else {3} }
+    "#;
+    for consumer in [
+        "fn lie() -> Int { fast() }",
+        "static lie = slow();",
+        "fn call(f: () -> Int) -> Int { f() } fn lie() -> Int { call(fast) }",
+    ] {
+        let code = if consumer.contains("call(") {
+            "type_mismatch"
+        } else {
+            "purity_mismatch"
+        };
+        reject(&format!("{group}\n{consumer}"), code);
+        reject(&format!("{consumer}\n{group}"), code);
+    }
+    assert_eq!(check(group).signatures["slow"].to_string(), "() ~> Int");
+}
+
+#[test]
+fn recursive_callbacks_can_flow_through_both_sides_of_a_record() {
+    reject(
+        r#"
+        type Supply { pub field fetch: () -> (() -> Int); }
+        fn recur() -> Int {
+            let cap = Supply { fetch: () => recur };
+            let f = cap.fetch(); f()
+        }"#,
+        "purity_mismatch",
+    );
+    reject(
+        r#"
+        type Visit { pub field visit: (() -> Int) -> Int; }
+        fn recur() -> Int { let v = Visit { visit: f => f() }; v.visit(recur) }
+    "#,
+        "purity_mismatch",
+    );
+}
+
+#[test]
+fn cyclic_initializers_are_not_total_constants() {
+    reject("static never: Int = never;", "cyclic_definition");
+    reject(
+        "static first: Int = second(); fn second() -> Int { first }",
+        "cyclic_definition",
+    );
+}
+
+#[test]
+fn reject_negative_cycles_even_inside_other_families() {
+    for source in [
+        "type FnBox { pub field apply: FnBox -> Empty; }",
+        "type A { pub field b: B; } type B {pub field from_a: A -> Unit;}",
+        "type K[A] { pub field apply: A -> Int; } type Loop { pub field k: K[Loop]; }",
+        "type Tree { cases {case Neg {pub field f: Tree -> Empty;} } }",
+        "type T { pub field delayed: (T -> Int) -> Int; }",
+        "static Input = R -> Empty; type R { pub field func: Input; }",
+    ] {
+        reject(source, "negative_recursion");
+    }
+    check(
+        r#"
+        type Tree { cases { case Done; case Fork { pub field grow: Int -> Tree; } } }
+        type Forest {cases {case Branch {pub field next: List[Forest];} case Stop;}}
+        fn descend(t: W[Unit, _ => Unit]) -> Int {
+            match t { W.Sup { label: _, children: let child } => descend(child(())) }
+        }
+    "#,
+    );
+}
+
+#[test]
+fn composition_must_keep_a_strict_path_through_a_permutation() {
+    let rotate = r#"
+        fn rotate(a: Nat, b: Nat) -> Int {
+            match a {
+                Nat.Zero {} => 5,
+                Nat.Succ {previous: let rest} => rotate(b, rest)
+            }
+        }
+        fn main() -> Int { rotate(Nat.Succ {previous: Nat.Zero {}}, Nat.Zero {}) }
+    "#;
+    assert_eq!(run(rotate), "5");
+    reject(
+        &rotate.replace(
+            "rotate(b, rest)",
+            "rotate(Nat.Succ { previous: rest }, rest)",
+        ),
+        "purity_mismatch",
+    );
+}
+
+#[test]
+fn nested_applications_receive_independent_callbacks() {
+    let nested = r#"
+        fn invoke(f: () -> Int) -> Int { f() }
+        fn main() -> Int { invoke(() => invoke(() => 42)) }
+    "#;
+    assert_eq!(run(nested), "42");
+    reject(&nested.replace("() => 42", "main"), "purity_mismatch");
+    assert_eq!(
+        run(r#"
+        type Wrap[X] {
+            pub field value:X;
+            pub method use(f: X -> Int) -> Int { f(value) }
+        }
+        fn main() -> Int {
+            Wrap[Int] { value: 9 }.use(x => Wrap[Int] { value: 5 }.use(y => x-y))
+        }
+    "#),
+        "4"
+    );
+}
+
+#[test]
+fn descent_follows_the_bound_receiver_across_argument_groups_and_aliases() {
+    let source = |call: &str| {
+        format!(
+            r#"
+        type Chain {{
+            cases {{ case End; case More {{pub field rest: Chain;}} }}
+            pub method again() -> Int {{ self.length() }}
+            pub method length() -> Int {{
+                match self {{
+                    Chain.End {{}} => 0,
+                    Chain.More {{rest: let r}} => 1 + {{ {call} }},
+                }}
+            }}
+        }}
+        fn next(s: Chain) -> Int {{ s.length() }}
+        fn main() -> Int {{Chain.More {{rest: Chain.More {{rest: Chain.End {{}}}}}}.length()}}
+    "#
+        )
+    };
+    for step in [
+        "r.length()",
+        "let f = r.length; f()",
+        "r.again()",
+        "next(r)",
+    ] {
+        assert_eq!(run(&source(step)), "2");
+    }
+    for step in [
+        "self.length()",
+        "let f = self.length; f()",
+        "self.again()",
+        "next(self)",
+    ] {
+        reject(&source(step), "purity_mismatch");
+    }
+}
+
+#[test]
+fn computed_measures_use_call_arguments_and_the_current_branch() {
+    assert_eq!(
+        run(r#"
+        type Counter { pub field n: Nat; }
+        fn count(x: Counter) -> Int decreases x.n {
+            let current=x.n;
+            match current {
+                Nat.Zero {} => 0,
+                Nat.Succ {previous: let j} => 1+count(Counter{n:j}),
+            }
+        }
+        static main=count(Counter{n:Nat.Succ{previous:Nat.Succ{previous:Nat.Zero{}}}});
+    "#),
+        "2"
+    );
+    let by_length = r#"
+        fn size(xs: List[Int]) -> Nat {
+            match xs {
+                List.Empty {} => Nat.Zero {},
+                List.Item { rest:let more,... } => Nat.Succ { previous:size(more) },
+            }
+        }
+        fn walk(xs: List[Int], offset: Nat) -> Int decreases Nat.plus(offset, size(xs)) {
+            match xs {
+                List.Empty {} => 0,
+                List.Item { rest:let rest,... } => 1 + walk(rest,offset),
+            }
+        }
+        static main=walk([5,6,7],Nat.Zero{});
+    "#;
+    assert_eq!(run(by_length), "3");
+    reject(
+        &by_length.replace("walk(rest,offset)", "walk(xs,offset)"),
+        "invalid_decreases",
+    );
+    reject(
+        &by_length.replace("walk(rest,offset)", "walk(rest,Nat.Succ{previous:offset})"),
+        "invalid_decreases",
+    );
+}
+
+#[test]
+fn a_measure_must_be_independently_total_and_cannot_be_an_assumption() {
+    for prefix in [
+        "axiom fn size(n: Nat) -> Nat;",
+        "fn size(n: Nat) -> Nat { Nat.Zero {} }",
+        "fn size(n: Nat) -> Nat { loop(n) }",
+        "fn size(n: Nat) ~> Nat { size(n) }",
+    ] {
+        reject(
+            &format!(
+                r#"
+          {prefix}
+          fn loop(n: Nat) -> Nat decreases size(n) {{
+            match n {{ Nat.Zero {{}} => n, Nat.Succ {{previous:let p}} => loop(p) }}
+          }}
+        "#
+            ),
+            "invalid_decreases",
+        );
+    }
+}
+
+#[test]
+fn projection_calls_a_dimension_abstraction_and_tracks_its_result() {
+    for bad in [
+        "fn cycle() -> Empty { (@i => cycle())@1 }",
+        "fn cycle(x:Int) -> Int { let line = @i => cycle(x); line@1 }",
+        "fn cycle() -> Int { let s = @(i,j) => cycle(); let p = s@0; p@1 }",
+    ] {
+        reject(bad, "effectful_index");
+    }
+    reject(
+        "fn loop(x:Int) -> Int {let f= @i => (x:Int) => loop(x); f@0(x)}",
+        "purity_mismatch",
+    );
+    assert_eq!(
+        run("fn stop() -> Int {let p = @i => stop(); 1} static main=stop();"),
+        "1"
+    );
+}
+
+#[test]
+fn transporting_a_callback_is_distinct_from_calling_it() {
+    for expression in [
+        "path_transport[Int,3,3](x => ()->Int, Path.refl(3), loop)",
+        "transport[Int,3,3](x => ()->Int, Id.refl(3), loop)",
+        "let cast = path_transport[Int,3,3]; cast(x => ()->Int, Path.refl(3), loop)",
+        "path_transport_refl[Int,3](x => ()->Int, loop)@1",
+        "Int.inductor(_ => ()->Int, _ => loop, _ => loop, 1)",
+        "let pick = Int.inductor; pick(_ => ()->Int, _ => loop, _ => loop, 1)",
+    ] {
+        reject(
+            &format!("fn loop() -> Int {{ {expression}() }}"),
+            "purity_mismatch",
+        );
+        let finite = format!("fn loop() -> Int {{ {expression}; 1 }} static main=loop();");
+        assert_eq!(run(&finite), "1");
+    }
+    reject(
+        "fn loop() -> Int { let select = Int.inductor; select(_=>Int, _=>loop(), _=>1, 7) }",
+        "type_mismatch",
+    );
+}

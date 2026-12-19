@@ -1,336 +1,294 @@
-//! Internal type representation for Spore's type checker.
-
-use std::collections::BTreeSet;
-use std::fmt;
-
-use sporec_parser::ast::TypeExpr;
-
-use crate::is_synthetic_hole_name;
-
-pub use crate::effect_set::EffectSet;
-
-/// A set of error types that a function may throw.
-pub type ErrorSet = BTreeSet<String>;
-
-/// Canonicalize error names into a stable, order-insensitive error set.
-pub fn canonical_error_set<I, S>(names: I) -> ErrorSet
-where
-    I: IntoIterator<Item = S>,
-    S: Into<String>,
-{
-    names.into_iter().map(Into::into).collect()
-}
-
-/// Re-canonicalize an existing error set to make normalization explicit at boundaries.
-pub fn canonicalize_error_set(errors: &ErrorSet) -> ErrorSet {
-    canonical_error_set(errors.iter().cloned())
-}
-
-/// Extract and canonicalize a declared `! E1 | E2` error set from parsed type expressions.
-pub fn declared_error_set(error_exprs: &[TypeExpr]) -> ErrorSet {
-    canonical_error_set(error_exprs.iter().filter_map(|expr| match expr {
-        TypeExpr::Named(name) => Some(name.clone()),
-        _ => None,
-    }))
-}
-
-/// Return the canonical missing subset `required \ available`.
-pub fn missing_errors<'a>(required: &'a ErrorSet, available: &ErrorSet) -> Vec<&'a str> {
-    required
-        .iter()
-        .filter(|name| !available.contains(*name))
-        .map(String::as_str)
-        .collect()
-}
-
-/// The internal type representation used during type checking.
-/// This is separate from the AST's `TypeExpr` — resolved and normalized.
-#[derive(Debug, Clone)]
-#[must_use]
-pub enum Ty {
-    /// Primitive integer types
-    I8,
-    I16,
-    I32,
-    I64,
-    U8,
-    U16,
-    U32,
-    U64,
-    // Future: F16
-    F32,
-    F64,
-    Bool,
-    Str,
-    /// Unit type (empty tuple / void)
-    Unit,
-    /// Bottom type — subtype of all types
-    Never,
-
-    /// Named type (structs, type aliases, type params)
-    Named(String),
-
-    /// Generic type application: `List[I64]`, `Result[T, E]`
-    App(String, Vec<Ty>),
-
-    /// Tuple: `(I64, Str)`
-    Tuple(Vec<Ty>),
-
-    /// Function type: `(params) -> return [uses caps] [! errors]`
-    Fn(Vec<Ty>, Box<Ty>, EffectSet, ErrorSet),
-
-    /// Type variable (for future inference / generics)
-    Var(u32),
-
-    /// The type of a hole — we know the expected type but it's unfilled
-    Hole(String),
-
-    /// Anonymous record type: `{ x: I64, y: I64 }`
-    Record(Vec<(String, Ty)>),
-
-    /// Refinement type: base type with decidable predicate.
-    /// L0 only supports: comparisons, arithmetic on constants, len(), boolean connectives.
-    Refined(Box<Ty>, String, Box<sporec_parser::ast::Expr>),
-
-    /// Error sentinel — allows type checking to continue after errors
-    Error,
-}
-
-impl Ty {
-    /// Check if this type is an integer type.
-    pub fn is_integer(&self) -> bool {
-        matches!(
-            self,
-            Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64 | Ty::U8 | Ty::U16 | Ty::U32 | Ty::U64
-        )
-    }
-
-    /// Check if this type is numeric (any integer, F32, or F64).
-    pub fn is_numeric(&self) -> bool {
-        self.is_integer() || matches!(self, Ty::F32 | Ty::F64)
-    }
-
-    /// Check if this type is the error sentinel.
-    pub fn is_error(&self) -> bool {
-        matches!(self, Ty::Error)
-    }
-
-    /// Extract the base type, stripping refinement if present.
-    pub fn base_type(&self) -> &Ty {
-        match self {
-            Ty::Refined(base, _, _) => base.base_type(),
-            other => other,
-        }
-    }
-
-    /// Recursively transform this type bottom-up.
-    /// `f` is called on each sub-type after its children have been transformed.
-    pub fn fold<F>(self, f: &mut F) -> Ty
-    where
-        F: FnMut(Ty) -> Ty,
-    {
-        let folded = match self {
-            Ty::Fn(params, ret, caps, errors) => Ty::Fn(
-                params.into_iter().map(|p| p.fold(f)).collect(),
-                Box::new((*ret).fold(f)),
-                caps,
-                errors,
-            ),
-            Ty::App(name, args) => Ty::App(name, args.into_iter().map(|a| a.fold(f)).collect()),
-            Ty::Tuple(ts) => Ty::Tuple(ts.into_iter().map(|t| t.fold(f)).collect()),
-            Ty::Record(fields) => {
-                Ty::Record(fields.into_iter().map(|(n, t)| (n, t.fold(f))).collect())
+use super::*;
+impl Checker {
+    pub(super) fn params(
+        &mut self,
+        env: &mut Env,
+        params: &[Param],
+        generic: bool,
+    ) -> Result<Vec<Slot>> {
+        let mut seen = BTreeSet::new();
+        let mut slots = vec![];
+        for p in params {
+            let s = p.ty.as_ref().map_or(Span::new(0, 0), |x| x.span);
+            if p.name.node != "_" && !seen.insert(p.name.node.clone()) {
+                return Err(error(
+                    s,
+                    "duplicate_parameter",
+                    format!("duplicate parameter '{}'", p.name.node),
+                ));
             }
-            Ty::Refined(base, var, pred) => Ty::Refined(Box::new((*base).fold(f)), var, pred),
-            other => other,
-        };
-        f(folded)
-    }
-
-    /// Walk this type, calling `f` on each sub-type (read-only visitor).
-    pub fn visit<F>(&self, f: &mut F)
-    where
-        F: FnMut(&Ty),
-    {
-        f(self);
-        match self {
-            Ty::Fn(params, ret, _, _) => {
-                for p in params {
-                    p.visit(f);
-                }
-                ret.visit(f);
-            }
-            Ty::App(_, args) => {
-                for a in args {
-                    a.visit(f);
-                }
-            }
-            Ty::Tuple(ts) => {
-                for t in ts {
-                    t.visit(f);
-                }
-            }
-            Ty::Record(fields) => {
-                for (_, t) in fields {
-                    t.visit(f);
-                }
-            }
-            Ty::Refined(base, _, _) => {
-                base.visit(f);
-            }
-            _ => {}
-        }
-    }
-
-    /// Recursively transform this type by reference, top-down.
-    /// `f` is called on each sub-type; if it returns `Some(ty)`, that result
-    /// is used directly (no further recursion). If it returns `None`, recursion
-    /// continues into children and the node is reconstructed.
-    pub fn fold_ref<F>(&self, f: &mut F) -> Ty
-    where
-        F: FnMut(&Ty) -> Option<Ty>,
-    {
-        if let Some(result) = f(self) {
-            return result;
-        }
-        match self {
-            Ty::Fn(params, ret, caps, errors) => Ty::Fn(
-                params.iter().map(|p| p.fold_ref(f)).collect(),
-                Box::new(ret.fold_ref(f)),
-                caps.clone(),
-                errors.clone(),
-            ),
-            Ty::App(name, args) => {
-                Ty::App(name.clone(), args.iter().map(|a| a.fold_ref(f)).collect())
-            }
-            Ty::Tuple(ts) => Ty::Tuple(ts.iter().map(|t| t.fold_ref(f)).collect()),
-            Ty::Record(fields) => Ty::Record(
-                fields
-                    .iter()
-                    .map(|(n, t)| (n.clone(), t.fold_ref(f)))
-                    .collect(),
-            ),
-            Ty::Refined(base, var, pred) => {
-                Ty::Refined(Box::new(base.fold_ref(f)), var.clone(), pred.clone())
-            }
-            other => other.clone(),
-        }
-    }
-}
-
-impl PartialEq for Ty {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Ty::I8, Ty::I8)
-            | (Ty::I16, Ty::I16)
-            | (Ty::I32, Ty::I32)
-            | (Ty::I64, Ty::I64)
-            | (Ty::U8, Ty::U8)
-            | (Ty::U16, Ty::U16)
-            | (Ty::U32, Ty::U32)
-            | (Ty::U64, Ty::U64)
-            | (Ty::F32, Ty::F32)
-            | (Ty::F64, Ty::F64)
-            | (Ty::Bool, Ty::Bool)
-            | (Ty::Str, Ty::Str)
-            | (Ty::Unit, Ty::Unit)
-            | (Ty::Never, Ty::Never)
-            | (Ty::Error, Ty::Error) => true,
-            (Ty::Named(a), Ty::Named(b)) => a == b,
-            (Ty::App(n1, a1), Ty::App(n2, a2)) => n1 == n2 && a1 == a2,
-            (Ty::Tuple(a), Ty::Tuple(b)) => a == b,
-            (Ty::Fn(p1, r1, c1, e1), Ty::Fn(p2, r2, c2, e2)) => {
-                p1 == p2 && r1 == r2 && c1 == c2 && e1 == e2
-            }
-            (Ty::Var(a), Ty::Var(b)) => a == b,
-            (Ty::Hole(a), Ty::Hole(b)) => a == b,
-            (Ty::Record(a), Ty::Record(b)) => a == b,
-            // Refined types: compare base, variable, and predicate structurally
-            (Ty::Refined(b1, v1, p1), Ty::Refined(b2, v2, p2)) => b1 == b2 && v1 == v2 && p1 == p2,
-            _ => false,
-        }
-    }
-}
-
-impl Eq for Ty {}
-
-impl fmt::Display for Ty {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Ty::I8 => write!(f, "I8"),
-            Ty::I16 => write!(f, "I16"),
-            Ty::I32 => write!(f, "I32"),
-            Ty::I64 => write!(f, "I64"),
-            Ty::U8 => write!(f, "U8"),
-            Ty::U16 => write!(f, "U16"),
-            Ty::U32 => write!(f, "U32"),
-            Ty::U64 => write!(f, "U64"),
-            Ty::F32 => write!(f, "F32"),
-            Ty::F64 => write!(f, "F64"),
-            Ty::Bool => write!(f, "Bool"),
-            Ty::Str => write!(f, "Str"),
-            Ty::Unit => write!(f, "()"),
-            Ty::Never => write!(f, "Never"),
-            Ty::Named(n) => write!(f, "{n}"),
-            Ty::App(name, args) => {
-                write!(f, "{name}[")?;
-                for (i, a) in args.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
+            let mut inner = env.clone();
+            let implicit = if p.generics.is_empty() {
+                vec![]
+            } else {
+                self.params(&mut inner, &p.generics, true)?
+            };
+            let ty = if let Some(x) = &p.ty {
+                if x.name() == Some("Purity") {
+                    if !generic
+                        || p.erased
+                        || p.upper
+                        || !matches!(&x.node,Term::Name(_,ls) if ls.is_empty())
+                    {
+                        return Err(error(s, "invalid_purity", "Purity is a single static sort"));
                     }
-                    write!(f, "{a}")?;
-                }
-                write!(f, "]")
-            }
-            Ty::Tuple(ts) => {
-                write!(f, "(")?;
-                for (i, t) in ts.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{t}")?;
-                }
-                write!(f, ")")
-            }
-            Ty::Fn(params, ret, caps, errors) => {
-                write!(f, "(")?;
-                for (i, p) in params.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{p}")?;
-                }
-                write!(f, ") -> {ret}")?;
-                if !caps.is_empty() {
-                    let cap_list: Vec<&str> = caps.iter().map(|s| s.as_str()).collect();
-                    write!(f, " uses [{}]", cap_list.join(", "))?;
-                }
-                if !errors.is_empty() {
-                    let err_list: Vec<&str> = errors.iter().map(|s| s.as_str()).collect();
-                    write!(f, " ! {}", err_list.join(" | "))?;
-                }
-                Ok(())
-            }
-            Ty::Record(fields) => {
-                write!(f, "{{ ")?;
-                for (i, (name, ty)) in fields.iter().enumerate() {
-                    if i > 0 {
-                        write!(f, ", ")?;
-                    }
-                    write!(f, "{name}: {ty}")?;
-                }
-                write!(f, " }}")
-            }
-            Ty::Var(id) => write!(f, "?T{id}"),
-            Ty::Hole(name) => {
-                if is_synthetic_hole_name(name) {
-                    write!(f, "?")
+                    T::named("Purity")
                 } else {
-                    write!(f, "?{name}")
+                    self.type_term(&inner, x)?
+                }
+            } else {
+                T::unknown(&format!(":input:{}", self.key(&p.name.node)))
+            };
+            self.telescope(&inner, &p.generics, &implicit, &ty, None);
+            let slot = Slot {
+                key: self.key(&p.name.node),
+                erased: p.erased,
+                upper: p.upper,
+                ty: ty.abstract_over(&sub_slots(&implicit, &self.input_kinds)),
+            };
+            env.insert(&p.name.node, &slot);
+            slots.push(slot)
+        }
+        Ok(slots)
+    }
+
+    pub(super) fn type_term(&mut self, env: &Env, x: &Expr) -> Result<T> {
+        let env = &env.logic();
+        match &x.node {
+            Term::Arrow { .. }
+            | Term::TupleType(_)
+            | Term::Evidence(_)
+            | Term::Refine(..)
+            | Term::Dimension { lambda: false, .. } => self.formation(env, x),
+            Term::Name(n, ls)
+                if n == "Type"
+                    && !env.locals.contains_key(n)
+                    && self.world.resolve(&env.scope, n).is_none() =>
+            {
+                let height = match ls.as_slice() {
+                    [] => self.fresh_level(),
+                    [l] => self.level(env, l, x.span)?,
+                    _ => return Err(error(x.span, "level_arity", "Type takes one level")),
+                };
+                Ok(Universe(height).into())
+            }
+            _ => {
+                let mut value = self.infer(env, x, None)?;
+                value.flow.pure(x.span)?;
+                if let Meta(k) = &*value.ty
+                    && k.starts_with(":input:")
+                {
+                    let kind = T::from(Universe(self.fresh_level()));
+                    self.input_kinds.insert(k.clone(), kind.clone());
+                    value.ty = kind;
+                }
+                if matches!(&*self.whnf(&value.ty), Universe(_)) {
+                    return Ok(value.term);
+                }
+                if let Some(v) = self.interpret(env, &value, Kind::AsType, x.span)? {
+                    v.flow.pure(x.span)?;
+                    if matches!(&*self.whnf(&v.ty), Universe(_)) {
+                        return Ok(v.term);
+                    }
+                }
+                Err(error(
+                    x.span,
+                    "unknown_type",
+                    format!("{} does not denote a type", value.term),
+                ))
+            }
+        }
+    }
+    pub(super) fn formation(&mut self, env: &Env, x: &Expr) -> Result<T> {
+        let mut scope = env.logic();
+        Ok(match &x.node {
+            Term::Arrow {
+                implicit,
+                params,
+                purity,
+                result,
+            } => {
+                let ps = self.params(&mut scope, params, *implicit)?;
+                let purity = self.purity(&scope, purity)?;
+                let b = self.type_term(&scope, result)?;
+                let ps = sub_slots(&ps, &self.input_kinds);
+                if *implicit && purity.is_pure() {
+                    self.telescope(&scope, params, &ps, &b, None);
+                    Forall(ps, b).into()
+                } else {
+                    Pi(ps, purity, b).into()
                 }
             }
-            Ty::Refined(base, _var, _pred) => write!(f, "{base} when <predicate>"),
-            Ty::Error => write!(f, "<error>"),
+            Term::TupleType(ps) if ps.is_empty() => T::builtin("Unit"),
+            Term::TupleType(ps) => Sigma(self.params(&mut scope, ps, false)?).into(),
+            Term::Evidence(cs) => self.predicate(&scope, cs)?,
+            Term::Refine(base, cs) => {
+                let ty = self.type_term(&scope, base)?;
+                let var = Slot::new(self.key("self"), ty.clone());
+                scope.insert("self", &var);
+                let test = self.predicate(&scope, cs)?.lambda(&[var]);
+                Nominal("builtin.Refined".into(), vec![ty, test]).into()
+            }
+            Term::Dimension {
+                params,
+                body,
+                boundary,
+                ..
+            } => self.cube(&scope, params, body, boundary, x.span)?,
+            _ => return self.type_term(env, x),
+        })
+    }
+    pub(super) fn compatible(&self, env: &Env, actual: &T, expected: &T) -> bool {
+        self.subtype(env, actual, expected, &mut BTreeSet::new(), true)
+    }
+    pub(super) fn directly_compatible(&self, env: &Env, actual: &T, expected: &T) -> bool {
+        self.subtype(env, actual, expected, &mut BTreeSet::new(), false)
+    }
+    fn subtype(&self, env: &Env, a: &T, b: &T, seen: &mut BTreeSet<(T, T)>, project: bool) -> bool {
+        if a == b {
+            return true;
         }
+        let a = self.reduce(env, a);
+        let b = self.reduce(env, b);
+        if a == b {
+            return true;
+        }
+        if seen.len() > 80 || !seen.insert((a.clone(), b.clone())) {
+            return false;
+        }
+        let result = match (&*a, &*b) {
+            (Pi(xs, _, _), Pi(ys, _, _)) if xs.len() != ys.len() => false,
+            (Cube(..), _) | (_, Cube(..)) => self.same_cube(env, &a, &b),
+            (Universe(h), Universe(k)) => {
+                let h = self.resolve_height(h);
+                let k = self.resolve_height(k);
+                h == k
+            }
+            (Predicate(_), Predicate(_)) => self.equal(env, &a, &b),
+            (Local(n), _) if env.bounds.contains_key(n) => {
+                self.subtype(env, &env.bounds[n], &b, seen, true)
+            }
+            (Pi(xs, e, r), Pi(ys, f, s)) => {
+                let mut names = Subst::new();
+                xs.iter().zip(ys).all(|(x, y)| {
+                    let ok = (x.erased == y.erased)
+                        && x.upper == y.upper
+                        && self.subtype(env, &y.ty, &x.ty.sub(&names), seen, true);
+                    if x.key != "_" {
+                        names.insert(x.key.clone(), y.term());
+                    }
+                    ok
+                }) && e.sub(&names).is_subset(f)
+                    && self.subtype(env, &r.sub(&names), s, seen, true)
+            }
+            (Forall(xs, r), Forall(ys, s)) if xs.len() == ys.len() => {
+                let mut names = Subst::new();
+                xs.iter().zip(ys).all(|(x, y)| {
+                    let ok = (x.erased == y.erased)
+                        && x.upper == y.upper
+                        && self.subtype(env, &y.ty, &x.ty.sub(&names), seen, true);
+                    if x.key != "_" {
+                        names.insert(x.key.clone(), y.term());
+                    }
+                    ok
+                }) && self.subtype(env, &r.sub(&names), s, seen, true)
+            }
+            (Sigma(xs), Sigma(ys)) if xs.len() == ys.len() => {
+                let sub = bind(xs, &ys.iter().map(Slot::term).collect::<Vec<_>>());
+                xs.iter()
+                    .zip(ys)
+                    .all(|(x, y)| self.subtype(env, &x.ty.sub(&sub), &y.ty, seen, true))
+            }
+            (Nominal(n, xs), Nominal(m, ys))
+                if n == m
+                    && matches!(n.as_str(), "builtin.Id" | "builtin.Path")
+                    && xs.len() == 3
+                    && ys.len() == 3 =>
+            {
+                self.subtype(env, &xs[0], &ys[0], seen, true)
+                    && self.equal_at(env, &ys[0], &xs[1], &ys[1])
+                    && self.equal_at(env, &ys[0], &xs[2], &ys[2])
+            }
+            (Nominal(n, xs), Nominal(m, ys)) if n == m && xs.len() == ys.len() => {
+                xs.iter().zip(ys).enumerate().all(|(i, (x, y))| {
+                    let variance = self.variance(n, i);
+                    if variance > 0 {
+                        self.subtype(env, x, y, seen, true)
+                    } else if variance < 0 {
+                        self.subtype(env, y, x, seen, true)
+                    } else {
+                        self.equal(env, x, y)
+                    }
+                })
+            }
+            (Nominal(..), _) => self
+                .parents(&a)
+                .iter()
+                .any(|p| self.subtype(env, p, &b, seen, false)),
+            _ => self.equal(env, &a, &b),
+        };
+        let projected = !result && project && self.project_to(env, &a, &b).is_some();
+        seen.remove(&(a, b));
+        result || projected
+    }
+
+    pub(super) fn expect(&mut self, env: &Env, value: Value, want: &T, x: &Expr) -> Result<Value> {
+        if &value.ty == want {
+            return Ok(value);
+        }
+        if want.open() && !value.ty.open() {
+            let mut sub = Subst::new();
+            self.constrain(env, want, &value.ty, &mut sub, x.span)?;
+            let ty = want.solved(&sub);
+            if !ty.open() {
+                return self.expect(env, value, &ty, x);
+            }
+            return Err(error(
+                x.span,
+                "ambiguous_argument",
+                "undetermined implicit argument in target type",
+            ));
+        }
+        if matches!(&**want, Meta(_)) {
+            return Ok(value);
+        }
+        let expected = self.reduce(env, want);
+        let actual = self.reduce(env, &value.ty);
+        if let (Universe(a), Universe(b)) = (&*actual, &*expected) {
+            self.equate_levels(a, b, x.span)?;
+            return Ok(Value {
+                ty: self.resolve_levels(want),
+                ..value
+            });
+        }
+        if matches!(&*expected, Universe(_))
+            && !matches!(&*actual, Universe(_))
+            && let Some(v) = self.interpret(env, &value, Kind::AsType, x.span)?
+        {
+            if !matches!(&*self.whnf(&v.ty), Universe(_)) {
+                return Err(self.problem(x, want, &value.ty));
+            }
+            return self.expect(env, v, want, x);
+        }
+        self.unify_levels(env, &actual, &expected, x.span)?;
+        if self.compatible(env, &actual, &expected) {
+            let term = self.restrict_view(env, &value, &actual, &expected, x.span)?;
+            return Ok(Value {
+                term,
+                ty: want.clone(),
+                ..value
+            });
+        }
+        if let Some(term) = self.adapt_cube(env, &value, &actual, &expected, x.span)? {
+            return Ok(Value {
+                term,
+                ty: want.clone(),
+                ..value
+            });
+        }
+        if let Some(v) = self.convert_record(env, &value, &expected, x)? {
+            return Ok(v);
+        }
+        Err(self.problem(x, want, &value.ty))
     }
 }

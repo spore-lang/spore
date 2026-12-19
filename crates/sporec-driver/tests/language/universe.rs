@@ -1,0 +1,233 @@
+use super::*;
+
+#[test]
+fn implicit_and_explicit_arguments_obey_the_same_universe_equations() {
+    reject(
+        "fn@<u> need[A:Type@<u>](x:A) -> A {x} static main = need@<0>(Type@<0>);",
+        "universe_mismatch",
+    );
+    reject(
+        "fn keep[A: Type](x:A)->A{x} static main=keep@<0>(Type@<0>);",
+        "universe_mismatch",
+    );
+    reject(
+        "fn@<u> f[A: Type@<u>,B: Type@<u>](x:A,y:B) -> A {x} static a = f(1,Int);",
+        "universe_mismatch",
+    );
+    reject("static bad: Type@<0> = Type;", "universe_mismatch");
+    let prog = check("fn keep[A: Type](x:A)->A{x} static a=keep(1); static b=keep(Type@<0>);");
+    assert_eq!(prog.signatures["a"].to_string(), "Int");
+    assert_eq!(prog.signatures["b"].to_string(), "Type@<1>");
+}
+
+#[test]
+fn levels_specialize_dependent_fields_and_identify_nominal_instances() {
+    check("type@<u> Box {pub field ty: Type@<u>;} static small: Box@<0> = Box@<0>{ty:Int};");
+    reject(
+        "type@<u> Box {pub field ty: Type@<u>;} static bad: Box@<1> = Box@<0>{ty:Int};",
+        "type_mismatch",
+    );
+    reject(
+        "type@<u> Box {pub field ty: Type@<u>;} static wrong = Box@<0>{ty:Type@<0>};",
+        "universe_mismatch",
+    );
+    reject(
+        "type@<u> Marker; fn bad(m:Marker@<0>)->Marker@<1>{m}",
+        "type_mismatch",
+    );
+    check("type@<u> X[A:Type@<u>]{pub field x:A;} static t:X@<0>[Int]= X[Int]{x:2};");
+    reject(
+        "type@<u> X[A:Type@<u>]{pub field x:A;} static wrong=X@<0>[Type@<0>]{x:Int};",
+        "universe_mismatch",
+    );
+    check("type@<u> Box {pub field ty: Type@<u>;} static TypeBox: Type@<1> = Box@<0>;");
+}
+
+#[test]
+fn sum_formation_counts_each_branch_but_ignores_derived_members() {
+    reject(
+        "type Summed:Type@<0> {cases {case A {pub field ty: Type@<0>;} case B;}}",
+        "universe_mismatch",
+    );
+    reject(
+        "type Big {pub field ty: Type@<0>;} type Wide {cases {case A {pub field value: Big;} case B;}} static bad: Type@<0> = Wide;",
+        "universe_mismatch",
+    );
+    check("type Index:Type@<0> { pub property t: Type@<1> = Type@<0>; }");
+}
+
+#[test]
+fn successor_universe_is_exact_and_mutable_cells_are_level_polymorphic() {
+    check("static@<i> Universe: Type@<i + 1> = Type@<i>;");
+    for level in ["i", "i + 2"] {
+        reject(
+            &format!("static@<i> Wrong: Type@<{level}> = Type@<i>;"),
+            "universe_mismatch",
+        );
+    }
+    check("fn@<i> create() ~> Ref[Type@<i+1>] {Ref.new[Type@<i+1>](Type@<i>)}");
+    reject(
+        "fn@<i> bad() ~> Ref[Type@<i>] { Ref.new[Type@<i>](Type@<i>) }",
+        "universe_mismatch",
+    );
+}
+
+#[test]
+fn successors_and_substitution_never_saturate_at_the_machine_limit() {
+    reject(
+        "static same: Type@<18446744073709551615> = Type@<18446744073709551615>;",
+        "universe_mismatch",
+    );
+    check(
+        r#"
+        static above: Type@<18446744073709551616> = Type@<18446744073709551615>;
+        static@<u> shift: Type@<u + 1844674407370955161601> = Type@<u+1844674407370955161600>;
+        static higher:Type@<1844674407370955161609> = shift@<8>;
+    "#,
+    );
+}
+
+#[test]
+fn nested_level_equations_share_a_single_solution_across_the_telescope() {
+    for source in [
+        "fn@<u> id(a: Type@<u>) -> Type@<u> {a} static bad: Type@<0> -> Type@<1> = id;",
+        "fn retain(a: Type) -> Type {a} static bad: Type@<1> -> Type@<0> = retain;",
+        "fn@<u> constant(a: Type@<u>, b: Type@<u>) -> Int {1}
+         static mixed: (Type@<1>, Type@<0>) -> Int = constant;",
+    ] {
+        reject(source, "universe_mismatch");
+    }
+    check("type@<u> Marker; static filled:Marker@<1>=Marker{};");
+    check(
+        "type F[family: [a:Type] -> Type] {}
+           static x: F[[a] => List[a]]=F[[b: Type@<0>] => List[b]] {};",
+    );
+    check(
+        "fn retain(a: Type) -> Type {a}
+           static first: Type@<0> -> Type@<0> = retain;
+           static other: Type@<3> -> Type@<3> = retain;",
+    );
+}
+
+#[test]
+fn the_evaluator_and_conversion_specialize_the_same_level_arguments() {
+    assert_eq!(
+        run(r#"
+        fn@<u> universe() -> Type@<u + 1> { Type@<u> }
+        static proof: universe@<1>() ~= Type@<1> = refl(Type@<1>);
+        static inferred: Type@<3> = universe();
+        static main = (inferred, universe@<4>(), universe@<1>());
+    "#),
+        "(Type@<2>, Type@<4>, Type@<1>)"
+    );
+    assert_eq!(run("type@<u> M; static main:M@<1> = M{};"), "M@<1> {}");
+    assert_eq!(run("static main:Type@<3> = Type;"), "Type@<2>");
+    assert_eq!(
+        run(r#"
+        static f:[A:Type] -> A -> A =[A] => x => x;
+        static small = f[Int](2);
+        static main = (small, f[Type@<1>](Type@<0>));
+    "#),
+        "(2, Type@<0>)"
+    );
+    for source in [
+        "static main = Type;",
+        "static main = {let t = Type; 8};",
+        "type@<u> M; static main = M{};",
+        "fn@<u> pick(x:Int) -> Int {x} static main=pick(3);",
+    ] {
+        reject(source, "ambiguous_level");
+    }
+    assert!(
+        check("fn@<u> main() -> Type@<u+1>{Type@<u>}")
+            .run()
+            .unwrap_err()
+            .to_string()
+            .contains("level arguments")
+    );
+}
+
+#[test]
+fn a_family_level_is_supplied_by_the_owner_and_checked_before_arguments() {
+    let family = "type@<u> F[A:Type@<u>] {pub fn view()->Type@<u> {A}}";
+    assert_eq!(
+        run(&format!("{family} static main = F@<1>[Type@<0>].view();")),
+        "Type@<0>"
+    );
+    reject(
+        &format!("{family} static bad = F@<0>[Type@<0>].view();"),
+        "universe_mismatch",
+    );
+    let header = "type@<u> F {pub fn high() -> Type@<u+1>{Type@<u>}}";
+    assert_eq!(
+        run(&format!("{header} static main=F@<1>.high();")),
+        "Type@<1>"
+    );
+    reject(
+        &format!("{header} static main=F.high();"),
+        "missing_arguments",
+    );
+}
+
+#[test]
+fn local_level_abstraction_specializes_a_value_without_replaying_its_initializer() {
+    assert_eq!(
+        run(r#"
+        static main = {
+            let@<u> item: Type@<u + 1>;
+            let@<v> item = Type@<v>;
+            let@<w> later = () => item@<w>;
+            let proof: item@<2> ~= Type@<2> = refl(Type@<2>);
+            (later@<3>(), item@<1>)
+        };
+    "#),
+        "(Type@<3>, Type@<1>)"
+    );
+    assert_eq!(
+        run(r#"
+        fn main() ~> Int {
+            let r = Ref.new(0);
+            let@<u> b = { Ref.set(r, Ref.get(r) + 1); Type@<u> };
+            let x = b@<1>;
+            let y = b@<4>;
+            Ref.get(r)
+        }
+    "#),
+        "1"
+    );
+}
+
+#[test]
+fn references_preserve_the_element_level_and_tasks_store_a_type() {
+    let source = r#"
+        import task;
+        fn answer(q:Int) -> Type { Int }
+        static@<i> Cell: Type@<i+1> = Ref[Type@<i>];
+        static Program: Type@<1> = task.Task[Int,answer,Int];
+    "#;
+    check(source);
+    for (from, to) in [
+        ("Cell: Type@<i+1>", "Cell: Type@<i>"),
+        ("Program: Type@<1>", "Program: Type@<0>"),
+    ] {
+        reject(&source.replace(from, to), "universe_mismatch");
+    }
+}
+
+#[test]
+fn a_symbolic_predecessor_must_work_at_every_valuation() {
+    let get = "fn@<u> get() -> Type@<u + 1> { Type@<u> }";
+    reject(
+        &format!(r"{get} static@<x> bad:Type@<x \/ 1>=get();"),
+        "universe_mismatch",
+    );
+    assert_eq!(
+        run(&format!(
+            r"{get}
+        static@<x> good: Type@<x + 1 \/ 3> = get();
+        static main = (good@<1>, good@<4>);
+    "
+        )),
+        "(Type@<2>, Type@<4>)"
+    );
+}

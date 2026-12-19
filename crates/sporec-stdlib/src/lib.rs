@@ -1,3 +1,6 @@
+//! Bundled Spore core standard library modules synced verbatim from
+//! `spore-spec/spec/stdlib/` (pinned in `stdlib/UPSTREAM.toml`).
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StdlibModule {
     pub logical_name: &'static str,
@@ -5,85 +8,26 @@ pub struct StdlibModule {
     pub source: &'static str,
 }
 
-/// Core language-coupled standard library modules synced verbatim from
-/// `spore-spec/spec/stdlib/` (pinned in `next/UPSTREAM.toml`).
-pub const NEXT: [StdlibModule; 3] = [
+/// Core language-coupled standard library modules (`builtin`, `os`, `task`).
+pub const MODULES: [StdlibModule; 3] = [
     StdlibModule {
         logical_name: "builtin",
-        file_name: "next/builtin.sp",
-        source: include_str!("../next/builtin.sp"),
+        file_name: "builtin.sp",
+        source: include_str!("../../../stdlib/builtin.sp"),
     },
     StdlibModule {
         logical_name: "os",
-        file_name: "next/os.sp",
-        source: include_str!("../next/os.sp"),
+        file_name: "os.sp",
+        source: include_str!("../../../stdlib/os.sp"),
     },
     StdlibModule {
         logical_name: "task",
-        file_name: "next/task.sp",
-        source: include_str!("../next/task.sp"),
+        file_name: "task.sp",
+        source: include_str!("../../../stdlib/task.sp"),
     },
 ];
 
-static MODULES: [StdlibModule; 11] = [
-    StdlibModule {
-        logical_name: "prelude",
-        file_name: "prelude.sp",
-        source: include_str!("../../../stdlib/prelude.sp"),
-    },
-    StdlibModule {
-        logical_name: "math",
-        file_name: "math.sp",
-        source: include_str!("../../../stdlib/math.sp"),
-    },
-    StdlibModule {
-        logical_name: "string",
-        file_name: "string.sp",
-        source: include_str!("../../../stdlib/string.sp"),
-    },
-    StdlibModule {
-        logical_name: "collections",
-        file_name: "collections.sp",
-        source: include_str!("../../../stdlib/collections.sp"),
-    },
-    StdlibModule {
-        logical_name: "dict",
-        file_name: "dict.sp",
-        source: include_str!("../../../stdlib/dict.sp"),
-    },
-    StdlibModule {
-        logical_name: "set",
-        file_name: "set.sp",
-        source: include_str!("../../../stdlib/set.sp"),
-    },
-    StdlibModule {
-        logical_name: "char",
-        file_name: "char.sp",
-        source: include_str!("../../../stdlib/char.sp"),
-    },
-    StdlibModule {
-        logical_name: "spore.combine",
-        file_name: "spore/combine.sp",
-        source: include_str!("../../../stdlib/spore/combine.sp"),
-    },
-    StdlibModule {
-        logical_name: "spore.merge",
-        file_name: "spore/merge.sp",
-        source: include_str!("../../../stdlib/spore/merge.sp"),
-    },
-    StdlibModule {
-        logical_name: "spore.order",
-        file_name: "spore/order.sp",
-        source: include_str!("../../../stdlib/spore/order.sp"),
-    },
-    StdlibModule {
-        logical_name: "spore.laws",
-        file_name: "spore/laws.sp",
-        source: include_str!("../../../stdlib/spore/laws.sp"),
-    },
-];
-
-pub fn prelude() -> &'static StdlibModule {
+pub fn builtin() -> &'static StdlibModule {
     &MODULES[0]
 }
 
@@ -102,7 +46,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
-    use super::{MODULES, all, get, prelude};
+    use super::{MODULES, all, builtin, get};
 
     fn workspace_root() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -138,41 +82,19 @@ mod tests {
     }
 
     #[test]
-    fn prelude_lookup_round_trips() {
-        assert_eq!(Some(prelude()), get("prelude"));
-    }
-
-    #[test]
-    fn compositional_module_lookup_round_trips() {
-        assert_eq!(Some(&MODULES[8]), get("spore.merge"));
-        assert_eq!(Some(&MODULES[10]), get("spore.laws"));
+    fn module_lookup_round_trips() {
+        assert_eq!(Some(builtin()), get("builtin"));
+        assert_eq!(Some(&MODULES[1]), get("os"));
+        assert_eq!(Some(&MODULES[2]), get("task"));
+        assert_eq!(None, get("unknown"));
     }
 
     #[test]
     fn registry_matches_stdlib_directory() {
         let expected = collect_stdlib_files(workspace_root().join("stdlib"));
-
         let actual: BTreeSet<_> = all()
             .iter()
             .map(|module| module.file_name.to_string())
-            .collect();
-
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn next_registry_matches_embedded_snapshot_directory() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("next");
-        let expected = collect_stdlib_files(dir);
-        let actual: BTreeSet<_> = super::NEXT
-            .iter()
-            .map(|module| {
-                module
-                    .file_name
-                    .strip_prefix("next/")
-                    .expect("next module path must start with next/")
-                    .to_string()
-            })
             .collect();
         assert_eq!(actual, expected);
     }
@@ -181,7 +103,6 @@ mod tests {
     fn python_packaging_includes_stdlib_tree() {
         let pyproject = std::fs::read_to_string(workspace_root().join("pyproject.toml"))
             .expect("pyproject.toml should exist");
-
         assert!(
             pyproject.contains("stdlib/**/*.sp"),
             "python packaging must include the bundled stdlib tree",
