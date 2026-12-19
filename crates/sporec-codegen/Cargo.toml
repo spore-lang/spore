@@ -3,19 +3,13 @@ name = "sporec-codegen"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore execution and future backend experiments"
+description = "Spore core evaluator, resumable Task VM, and Platform runtime"
 repository.workspace = true
 license.workspace = true
 
 [dependencies]
-cranelift-codegen = { workspace = true }
-cranelift-control = { workspace = true }
-cranelift-frontend = { workspace = true }
-cranelift-jit = { workspace = true }
-cranelift-module = { workspace = true }
-cranelift-native = { workspace = true }
 num-bigint.workspace = true
-object = { workspace = true }
-sporec-parser = { path = "../sporec-parser" }
-sporec-stdlib = { path = "../sporec-stdlib" }
 sporec-typeck = { path = "../sporec-typeck" }
+
+[dev-dependencies]
+sporec-parser = { path = "../sporec-parser" }

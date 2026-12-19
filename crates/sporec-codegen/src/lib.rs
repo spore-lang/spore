@@ -1,444 +1,420 @@
-/// sporec-codegen — Spore code generation / execution
-///
-/// PoC: tree-walking interpreter for direct AST evaluation.
-/// Future native backends can be added without exposing unused scaffolding today.
-pub mod effect_handler;
-pub mod interpret;
-pub mod native;
-pub mod next;
-pub mod value;
+//! Stack machine for the checked next-edition core. Every run owns its
+//! mutable cells. A closure captures values, including stable cell indices.
+#[cfg(unix)]
+mod file_read;
+mod native;
+mod output;
+pub mod platform;
+mod product;
+mod task;
+mod values;
 
-use effect_handler::{CliPlatformHandler, PackageHostHandler, RuntimeSignal};
-use interpret::{Interpreter, RuntimeError};
-use sporec_parser::ast::{Module, SpecItem, TypeExpr};
-use value::Value;
-
-pub use effect_handler::{RuntimePlatform, RuntimeSignal as ProjectRuntimeSignal};
-pub use native::{
-    NativeError, NativeProgram, call_native, compile_native, emit_native_object, run_native,
+use Control::{Apply, Eval, Return};
+use sporec_typeck::Layout;
+use sporec_typeck::core::{Alternatives, Form::*, Image, Pat, Slot, Subst, T};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    rc::Rc,
 };
+use values::{Bindings, Data, Value};
 
-/// Result of evaluating a single spec clause.
-#[derive(Debug, Clone)]
-pub struct SpecResult {
-    pub fn_name: String,
-    pub label: String,
-    pub kind: SpecKind,
-    pub passed: bool,
-    pub error: Option<String>,
+type Result<A> = std::result::Result<A, String>;
+
+#[derive(Default, Clone)]
+struct Context {
+    locals: Bindings,
 }
 
-/// What kind of spec clause was evaluated.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SpecKind {
-    Example,
-    Property,
+#[derive(Clone, Copy, Default)]
+struct Convention {
+    direct: bool,
+    implicit: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum ProjectRunOutcome {
-    Completed(Value),
-    Exited(u8),
-}
-
-/// Execute a Spore module by calling its current default startup function
-/// (`main`).
-pub fn run(module: &Module) -> Result<Value, RuntimeError> {
-    let mut interp = Interpreter::new();
-    interp.register_effect_handler(Box::new(CliPlatformHandler));
-    interp.load_prelude();
-    interp.load_module(module);
-    interp.call_function("main", vec![])
-}
-
-/// Execute a named function with arguments.
-pub fn call(module: &Module, name: &str, args: Vec<Value>) -> Result<Value, RuntimeError> {
-    let mut interp = Interpreter::new();
-    interp.register_effect_handler(Box::new(CliPlatformHandler));
-    interp.load_prelude();
-    interp.load_module(module);
-    interp.call_function(name, args)
-}
-
-fn register_project_runtime_handler(interp: &mut Interpreter, runtime_platform: RuntimePlatform) {
-    match runtime_platform {
-        RuntimePlatform::Cli => interp.register_effect_handler(Box::new(CliPlatformHandler)),
-        RuntimePlatform::PackageHost => {
-            // Registered by `project_interpreter`, which has access to the module graph.
-        }
+impl Convention {
+    fn sends(self, layout: &Layout, p: &Slot) -> bool {
+        !p.erased && (!self.direct || layout.variables.contains(&p.key))
     }
 }
 
-fn project_interpreter(
-    entry: &Module,
-    imports: &[(String, Module)],
-    runtime_platform: RuntimePlatform,
-) -> Interpreter {
-    let mut interp = Interpreter::new();
-    register_project_runtime_handler(&mut interp, runtime_platform);
-    if matches!(runtime_platform, RuntimePlatform::PackageHost) {
-        interp.register_effect_handler(Box::new(PackageHostHandler::from_modules(entry, imports)));
+enum Boundary {
+    Returned(Value),
+    Request(String, Vec<Value>),
+}
+
+enum Control {
+    Request(String, Vec<Value>),
+    Eval(T, Context),
+    Return(Value),
+    Apply(Value, Vec<Value>, Convention),
+}
+
+enum Action {
+    Invoke {
+        target: Value,
+        mode: Convention,
+        position: usize,
+    },
+    Construct(T, Vec<Option<String>>),
+}
+
+enum Frame {
+    Task(Box<task::Executor>, task::After),
+    Let(String, T, Context),
+    Product(Box<product::Trial>),
+    AtLevels(Subst),
+    Select(String),
+    Match(Alternatives, Context),
+    Callee(Vec<T>, Context, Convention),
+    ApplyTo(Value),
+    Inputs(Action, Vec<Value>, VecDeque<T>, Context, bool),
+    Fold {
+        step: Value,
+        prefix: Vec<Value>,
+    },
+    Subtree {
+        inductor: Value,
+        motive: Value,
+        step: Value,
+    },
+}
+
+struct Machine<'a> {
+    image: &'a Image,
+    layout: &'a Layout,
+    stack: Vec<Frame>,
+    heap: Vec<Value>,
+}
+
+/// The host supplies only explicitly selected capabilities.
+#[derive(Default, Clone, Copy)]
+pub enum Host {
+    #[default]
+    Pure,
+    FileRead,
+}
+
+/// A static binding computes its initializer. Functions may receive a
+/// single FileRead capability when the host explicitly grants one.
+pub fn run(image: &Image, entry: &str) -> Result<String> {
+    run_with(image, entry, Host::Pure)
+}
+
+pub fn run_with(image: &Image, entry: &str, host: Host) -> Result<String> {
+    let local = format!("#root.{entry}");
+    let entry = if image.definitions.contains_key(&local) {
+        &local
+    } else {
+        entry
+    };
+    let mut initial = Context::default();
+    let def = image
+        .definitions
+        .get(entry)
+        .ok_or_else(|| format!("missing executable entry '{entry}'"))?;
+    if !def.levels.is_empty() {
+        return Err("entry needs level arguments".into());
     }
-    interp.load_prelude();
-
-    for (path, module) in imports {
-        interp.load_module_functions(path, module);
+    let layout = image.layout(entry, native::accelerated);
+    if !layout.assumptions.is_empty() {
+        return Err(format!("'{entry}' depends on a runtime axiom"));
     }
-
-    interp.load_module(entry);
-    interp
-}
-
-/// Execute a Spore project with cross-module imports.
-///
-/// Loads imported modules first (making their public symbols available),
-/// then loads the entry module and calls the resolved startup function.
-pub fn run_project(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-) -> Result<Value, RuntimeError> {
-    run_project_on_platform(entry, imports, startup_function, RuntimePlatform::Cli)
-}
-
-/// Execute a Spore project against a selected runtime host profile.
-pub fn run_project_on_platform(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-    runtime_platform: RuntimePlatform,
-) -> Result<Value, RuntimeError> {
-    match run_project_with_outcome_on_platform(entry, imports, startup_function, runtime_platform)?
-    {
-        ProjectRunOutcome::Completed(value) => Ok(value),
-        ProjectRunOutcome::Exited(code) => Err(RuntimeError::signal(RuntimeSignal::Exit(code))),
-    }
-}
-
-/// Execute a Spore project by routing startup through a platform adapter.
-pub fn run_project_with_adapter(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-    adapter_function: &str,
-) -> Result<Value, RuntimeError> {
-    run_project_with_adapter_on_platform(
-        entry,
-        imports,
-        startup_function,
-        adapter_function,
-        RuntimePlatform::Cli,
-    )
-}
-
-/// Execute a Spore project through a platform adapter and runtime host profile.
-pub fn run_project_with_adapter_on_platform(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-    adapter_function: &str,
-    runtime_platform: RuntimePlatform,
-) -> Result<Value, RuntimeError> {
-    match run_project_with_adapter_outcome_on_platform(
-        entry,
-        imports,
-        startup_function,
-        adapter_function,
-        runtime_platform,
-    )? {
-        ProjectRunOutcome::Completed(value) => Ok(value),
-        ProjectRunOutcome::Exited(code) => Err(RuntimeError::signal(RuntimeSignal::Exit(code))),
-    }
-}
-
-pub fn run_project_with_outcome(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-) -> Result<ProjectRunOutcome, RuntimeError> {
-    run_project_with_outcome_on_platform(entry, imports, startup_function, RuntimePlatform::Cli)
-}
-
-pub fn run_project_with_outcome_on_platform(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-    runtime_platform: RuntimePlatform,
-) -> Result<ProjectRunOutcome, RuntimeError> {
-    let mut interp = project_interpreter(entry, imports, runtime_platform);
-    project_run_outcome(interp.call_function(startup_function, vec![]))
-}
-
-pub fn run_project_with_adapter_outcome(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-    adapter_function: &str,
-) -> Result<ProjectRunOutcome, RuntimeError> {
-    run_project_with_adapter_outcome_on_platform(
-        entry,
-        imports,
-        startup_function,
-        adapter_function,
-        RuntimePlatform::Cli,
-    )
-}
-
-pub fn run_project_with_adapter_outcome_on_platform(
-    entry: &Module,
-    imports: &[(String, Module)],
-    startup_function: &str,
-    adapter_function: &str,
-    runtime_platform: RuntimePlatform,
-) -> Result<ProjectRunOutcome, RuntimeError> {
-    let mut interp = project_interpreter(entry, imports, runtime_platform);
-    let app_main = interp.named_function_value(startup_function)?;
-    project_run_outcome(interp.call_function(adapter_function, vec![app_main]))
-}
-
-fn project_run_outcome(
-    result: Result<Value, RuntimeError>,
-) -> Result<ProjectRunOutcome, RuntimeError> {
-    match result {
-        Ok(value) => Ok(ProjectRunOutcome::Completed(value)),
-        Err(error) => match error.runtime_signal() {
-            Some(RuntimeSignal::Exit(code)) => Ok(ProjectRunOutcome::Exited(code)),
-            None => Err(error),
-        },
-    }
-}
-
-/// Generate test input values for a given type.
-///
-/// Refinement types reuse the base type's sample values and keep only those
-/// that satisfy the `when` predicate.
-fn test_values_for_type(interp: &mut Interpreter, ty: &TypeExpr) -> Vec<Value> {
-    match ty {
-        TypeExpr::Named(name) => match name.as_str() {
-            "I8" | "I16" | "I32" | "I64" => vec![
-                Value::Int(0),
-                Value::Int(1),
-                Value::Int(-1),
-                Value::Int(42),
-                Value::Int(100),
-            ],
-            "U8" | "U16" | "U32" | "U64" => vec![
-                Value::Int(0),
-                Value::Int(1),
-                Value::Int(42),
-                Value::Int(100),
-            ],
-            "Bool" => vec![Value::Bool(true), Value::Bool(false)],
-            "Str" => vec![Value::Str(String::new()), Value::Str("hello".into())],
-            "F32" | "F64" => vec![Value::Float(0.0), Value::Float(1.0), Value::Float(-1.0)],
-            _ => vec![],
-        },
-        TypeExpr::Refinement(base, binding, predicate) => test_values_for_type(interp, base)
-            .into_iter()
-            .filter(|candidate| {
-                matches!(
-                    interp.eval_expr_with_bindings(
-                        predicate,
-                        &[(binding.clone(), candidate.clone())],
-                    ),
-                    Ok(Value::Bool(true))
-                )
-            })
-            .collect(),
-        _ => vec![],
-    }
-}
-
-/// Build the cartesian product of test value lists for each parameter.
-fn cartesian_product(param_values: &[Vec<Value>]) -> Vec<Vec<Value>> {
-    if param_values.is_empty() {
-        return vec![vec![]];
-    }
-    let mut result = vec![vec![]];
-    for values in param_values {
-        let mut next = Vec::new();
-        for combo in &result {
-            for val in values {
-                let mut extended = combo.clone();
-                extended.push(val.clone());
-                next.push(extended);
-            }
-        }
-        result = next;
-    }
-    result
-}
-
-/// Run all spec clauses in a module.
-///
-/// For each function with a `spec` block:
-/// - Examples: evaluate the body expression; pass if result is `Bool(true)`
-/// - Properties: evaluate the lambda to get a closure, call both the property
-///   and the function under test with generated inputs, and require the
-///   returned values to match for every sampled input
-pub fn test_specs(module: &Module) -> Result<Vec<SpecResult>, RuntimeError> {
-    test_specs_with_imports(module, &[])
-}
-
-/// Run all spec clauses in a project module's entry file, with imported modules
-/// pre-loaded so that spec bodies can call helper functions defined in those
-/// modules.
-///
-/// This is the project-aware counterpart of [`test_specs`]: callers provide the
-/// parsed entry module together with all of its imported modules (as returned by
-/// `collect_runtime_import_modules`), and the interpreter loads them in the same
-/// order that `run_project_with_outcome_on_platform` uses.
-pub fn test_specs_with_imports(
-    module: &Module,
-    imports: &[(String, Module)],
-) -> Result<Vec<SpecResult>, RuntimeError> {
-    let mut interp = Interpreter::new();
-    interp.register_effect_handler(Box::new(CliPlatformHandler));
-    interp.load_prelude();
-    // Load imported helper modules first so their public symbols are visible to
-    // spec bodies in the entry module.
-    for (path, import_module) in imports {
-        interp.load_module_functions(path, import_module);
-    }
-    interp.load_module(module);
-
-    run_specs_on_interpreter(&mut interp)
-}
-
-/// Execute all spec clauses on a fully-set-up interpreter, collecting results.
-fn run_specs_on_interpreter(interp: &mut Interpreter) -> Result<Vec<SpecResult>, RuntimeError> {
-    let specs = interp.functions_with_specs();
-    let mut results = Vec::new();
-
-    for (fn_name, fndef) in &specs {
-        let spec = fndef.spec_clause.as_ref().unwrap();
-        for item in &spec.items {
-            match item {
-                SpecItem::Example(ex) => {
-                    let result = interp.eval_expr(&ex.body);
-                    let (passed, error) = match result {
-                        Ok(Value::Bool(true)) => (true, None),
-                        Ok(Value::Bool(false)) => (false, Some("returned false".into())),
-                        Ok(other) => (
-                            false,
-                            Some(format!("expected Bool, got {}: {other}", other.type_name())),
-                        ),
-                        Err(e) => (false, Some(e.message.clone())),
-                    };
-                    results.push(SpecResult {
-                        fn_name: fn_name.clone(),
-                        label: ex.label.clone(),
-                        kind: SpecKind::Example,
-                        passed,
-                        error,
-                    });
+    let mut result = &def.ty;
+    let mut term = T::global(entry);
+    if image.functions.contains(entry) {
+        let Pi(ps, _, ty) = &*def.ty else {
+            return Err("entry needs implicit arguments".into());
+        };
+        let args = match ps.as_slice() {
+            [] => vec![],
+            [p] if !p.erased && p.ty.is("os.FileRead") => {
+                if !matches!(host, Host::FileRead) {
+                    return Err("os.FileRead requires --allow-file-read".into());
                 }
-                SpecItem::Property(prop) => {
-                    let closure_result = interp.eval_expr(&prop.predicate);
-                    match closure_result {
-                        Ok(Value::Closure(closure)) => {
-                            let param_types: Vec<&TypeExpr> =
-                                if let sporec_parser::ast::Expr::Lambda(params, _) =
-                                    prop.predicate.as_ref()
-                                {
-                                    params.iter().map(|p| &p.ty).collect()
-                                } else {
-                                    vec![]
-                                };
+                #[cfg(not(unix))]
+                return Err("os.FileRead requires a Unix host".into());
+                #[cfg(unix)]
+                {
+                    initial.locals.insert("#fs".into(), file_read::capability());
+                    vec![T::local("#fs")]
+                }
+            }
+            _ => return Err("entry must take no arguments or one os.FileRead".into()),
+        };
+        term = term.call(args);
+        result = ty;
+    }
+    let mut machine = Machine::new(image, &layout);
+    match machine.drive(Eval(term, initial))? {
+        Boundary::Returned(value) => value.display(image, Some(result)),
+        Boundary::Request(name, _) => Err(format!("unavailable runtime primitive '{name}'")),
+    }
+}
 
-                            let mut param_value_lists = Vec::with_capacity(param_types.len());
-                            for ty in &param_types {
-                                param_value_lists.push(test_values_for_type(interp, ty));
-                            }
+impl<'a> Machine<'a> {
+    fn new(image: &'a Image, layout: &'a Layout) -> Self {
+        Self {
+            image,
+            layout,
+            stack: vec![],
+            heap: vec![],
+        }
+    }
 
-                            let combos = cartesian_product(&param_value_lists);
+    fn drive(&mut self, mut state: Control) -> Result<Boundary> {
+        loop {
+            state = match state {
+                Eval(t, env) => self.eval(t, env)?,
+                Apply(f, args, mode) => self.invoke(f, args, mode)?,
+                Control::Request(name, args) => return Ok(Boundary::Request(name, args)),
+                Return(value) if self.stack.is_empty() => return Ok(Boundary::Returned(value)),
+                Return(value) => {
+                    let frame = self.stack.pop().unwrap();
+                    self.next(frame, value)?
+                }
+            };
+        }
+    }
 
-                            if combos.is_empty() || combos.iter().all(|c| c.is_empty()) {
-                                results.push(SpecResult {
-                                    fn_name: fn_name.clone(),
-                                    label: prop.label.clone(),
-                                    kind: SpecKind::Property,
-                                    passed: true,
-                                    error: Some("no test inputs generated (skipped)".into()),
-                                });
-                                continue;
-                            }
-
-                            let mut all_passed = true;
-                            let mut first_error = None;
-
-                            for combo in &combos {
-                                let expected_result = interp.call_value_pub(
-                                    &Value::Closure(closure.clone()),
-                                    combo.clone(),
-                                );
-
-                                let expected = match expected_result {
-                                    Ok(value) => value,
-                                    Err(e) => {
-                                        all_passed = false;
-                                        first_error = Some(e.message.clone());
-                                        break;
-                                    }
-                                };
-
-                                let actual_result = interp.call_function(fn_name, combo.clone());
-                                match actual_result {
-                                    Ok(actual) if actual == expected => {}
-                                    Ok(actual) => {
-                                        all_passed = false;
-                                        let args_str: Vec<String> =
-                                            combo.iter().map(|v| format!("{v}")).collect();
-                                        first_error = Some(format!(
-                                            "failed for ({}) : expected {}, got {}",
-                                            args_str.join(", "),
-                                            expected,
-                                            actual
-                                        ));
-                                        break;
-                                    }
-                                    Err(e) => {
-                                        all_passed = false;
-                                        first_error = Some(e.message.clone());
-                                        break;
-                                    }
-                                }
-                            }
-
-                            results.push(SpecResult {
-                                fn_name: fn_name.clone(),
-                                label: prop.label.clone(),
-                                kind: SpecKind::Property,
-                                passed: all_passed,
-                                error: first_error,
-                            });
+    fn eval(&mut self, t: T, mut env: Context) -> Result<Control> {
+        Ok(match &*t {
+            Natural(n) => Return(Data::Natural(n.clone()).into()),
+            Local(n) => Return(
+                env.locals
+                    .get(n)
+                    .cloned()
+                    .ok_or_else(|| format!("unbound runtime name '{n}'"))?,
+            ),
+            Global(n, levels) => {
+                if native::accelerated(n) {
+                    Return(Data::Native(n.clone(), vec![]).into())
+                } else if let Some(def) = self.image.definitions.get(n) {
+                    Eval(def.at_levels(levels), Context::default())
+                } else if self.image.assumptions.contains(n) {
+                    return Err(format!("attempted to evaluate axiom '{n}'"));
+                } else {
+                    Return(Data::Native(n.clone(), vec![]).into())
+                }
+            }
+            Lambda(ps, b) => {
+                env.locals
+                    .retain(|k, _| self.layout.variables.contains(k) && t.contains(k));
+                Return(Data::Closure(ps.clone(), b.clone(), env.locals).into())
+            }
+            Argument {
+                execute: false,
+                erased: true,
+                ..
+            }
+            | Witness(_) => Return(Value::unit()),
+            Argument { value, .. } | Block(value) => Eval(value.clone(), env),
+            Let(k, x, b) => {
+                if !self.layout.variables.contains(k)
+                    && !matches!(&**x, Argument { execute: true, .. })
+                {
+                    Eval(b.clone(), env)
+                } else {
+                    self.stack
+                        .push(Frame::Let(k.clone(), b.clone(), env.clone()));
+                    Eval(x.clone(), env)
+                }
+            }
+            Select(x, key) => {
+                self.stack.push(Frame::Select(key.clone()));
+                Eval(x.clone(), env)
+            }
+            Call(f, args) | Instantiate(f, args) => {
+                self.stack.push(Frame::Callee(
+                    args.clone(),
+                    env.clone(),
+                    Convention {
+                        direct: self
+                            .image
+                            .direct_parameters(f, native::accelerated)
+                            .is_some(),
+                        implicit: matches!(&*t, Instantiate(..)),
+                    },
+                ));
+                Eval(f.clone(), env)
+            }
+            Record(ty, fields) => {
+                let head = env.resolve(ty);
+                let indices = self.image.case_arguments(ty);
+                let mut inputs = VecDeque::new();
+                let mut names = vec![];
+                for (name, x) in fields.iter().chain(&indices) {
+                    let keep = !matches!(&**x, Argument { erased: true, .. })
+                        && self.layout.keeps(ty, name);
+                    if keep || matches!(&**x, Argument { execute: true, .. }) {
+                        inputs.push_back(x.clone());
+                        names.push(keep.then(|| name.clone()));
+                    }
+                }
+                self.inputs(Action::Construct(head, names), vec![], inputs, env)?
+            }
+            Match(x, arms) if product::direct(x).is_some() => {
+                self.advance_product(product::Trial::new(x, arms, env, self.layout), None)?
+            }
+            Match(x, arms) => {
+                self.stack.push(Frame::Match(arms.clone(), env.clone()));
+                Eval(x.clone(), env)
+            }
+            Rebuild {
+                recur,
+                input,
+                body,
+                value,
+            } => {
+                let fun = Data::Mapper {
+                    recur: recur.clone(),
+                    input: input.clone(),
+                    body: body.clone(),
+                    closed: env.locals.clone(),
+                };
+                self.stack.push(Frame::ApplyTo(fun.into()));
+                Eval(value.clone(), env)
+            }
+            AtLevels(value, levels) => {
+                self.stack.push(Frame::AtLevels(levels.clone()));
+                Eval(value.clone(), env)
+            }
+            At(p, coords, _) => {
+                let args = coords
+                    .iter()
+                    .map(|n| {
+                        if matches!(n.as_str(), "0" | "1") {
+                            T::named(n)
+                        } else {
+                            T::local(n)
                         }
-                        Ok(other) => {
-                            results.push(SpecResult {
-                                fn_name: fn_name.clone(),
-                                label: prop.label.clone(),
-                                kind: SpecKind::Property,
-                                passed: false,
-                                error: Some(format!(
-                                    "predicate did not evaluate to a closure, got {}",
-                                    other.type_name()
-                                )),
-                            });
-                        }
-                        Err(e) => {
-                            results.push(SpecResult {
-                                fn_name: fn_name.clone(),
-                                label: prop.label.clone(),
-                                kind: SpecKind::Property,
-                                passed: false,
-                                error: Some(e.message.clone()),
-                            });
-                        }
+                    })
+                    .collect();
+                self.stack
+                    .push(Frame::Callee(args, env.clone(), Convention::default()));
+                Eval(p.clone(), env)
+            }
+            Impossible(_) => return Err("reached an eliminated empty case".into()),
+            Meta(n) => return Err(format!("unsolved runtime variable '{n}'")),
+            _ => Return(Data::Atom(env.resolve(&t)).into()),
+        })
+    }
+
+    fn next(&mut self, frame: Frame, value: Value) -> Result<Control> {
+        Ok(match frame {
+            Frame::Task(executor, after) => executor.returned(self, after, value)?,
+            Frame::Product(trial) => self.advance_product(trial, Some(value))?,
+            Frame::AtLevels(levels) => Return(value.at_levels(&levels)),
+            Frame::Let(n, b, mut env) => {
+                env.locals.insert(n, value);
+                Eval(b, env)
+            }
+            Frame::ApplyTo(f) => Apply(f, vec![value], Convention::default()),
+            Frame::Select(n) => {
+                if let Some(field) = value.field(&n) {
+                    Return(field)
+                } else if let Some(q) = value.tag().and_then(|tag| {
+                    std::iter::once(tag)
+                        .chain(
+                            self.image
+                                .parents
+                                .get(tag)
+                                .into_iter()
+                                .flatten()
+                                .map(String::as_str),
+                        )
+                        .find_map(|owner| self.image.methods.get(&(owner.into(), n.clone())))
+                }) {
+                    let body = &self.image.definitions[q].body;
+                    let Lambda(ps, b) = &**body else {
+                        return Err(format!("invalid receiver for {q}"));
+                    };
+                    Apply(
+                        Data::Closure(ps.clone(), b.clone(), Bindings::new()).into(),
+                        vec![value],
+                        Convention::default(),
+                    )
+                } else {
+                    return Err(format!("runtime value has no field '{n}'"));
+                }
+            }
+            Frame::Match(arms, env) => self.choose(value, arms, env)?,
+            Frame::Callee(args, env, mode) => self.inputs(
+                Action::Invoke {
+                    target: value,
+                    mode,
+                    position: 0,
+                },
+                vec![],
+                args.into(),
+                env,
+            )?,
+            Frame::Inputs(action, mut values, pending, env, keep) => {
+                if keep {
+                    values.push(value);
+                }
+                self.inputs(action, values, pending, env)?
+            }
+            Frame::Fold { step, mut prefix } => {
+                prefix.push(value);
+                Apply(step, prefix, Convention::default())
+            }
+            Frame::Subtree {
+                inductor,
+                motive,
+                step,
+            } => Apply(inductor, vec![motive, step, value], Convention::default()),
+        })
+    }
+
+    fn inputs(
+        &mut self,
+        mut action: Action,
+        values: Vec<Value>,
+        mut rest: VecDeque<T>,
+        env: Context,
+    ) -> Result<Control> {
+        while let Some(arg) = rest.pop_front() {
+            let mut keep = true;
+            if let Action::Invoke {
+                target,
+                mode,
+                position,
+            } = &mut action
+            {
+                let slot = target.slot(*position);
+                *position += 1;
+                if let Some(p) = slot {
+                    keep = mode.sends(self.layout, p);
+                    if !keep && !matches!(&*arg, Argument { execute: true, .. }) {
+                        continue;
                     }
                 }
             }
+            self.stack
+                .push(Frame::Inputs(action, values, rest, env.clone(), keep));
+            return Ok(Eval(arg, env));
+        }
+        match action {
+            Action::Invoke { target, mode, .. } => Ok(Apply(target, values, mode)),
+            Action::Construct(ty, names) => {
+                let fields = names
+                    .into_iter()
+                    .zip(values)
+                    .filter_map(|(name, v)| name.map(|n| (n, v)))
+                    .collect();
+                Ok(Return(Value::record(ty, fields)))
+            }
         }
     }
 
-    Ok(results)
+    fn choose(&self, value: Value, arms: Alternatives, mut env: Context) -> Result<Control> {
+        for (p, b) in arms {
+            let mut bindings = Bindings::new();
+            if value.matches(&p, &mut bindings, self.image, self.layout) {
+                env.locals.extend(bindings);
+                return Ok(Eval(b, env));
+            }
+        }
+        Err("no arm covers this value".into())
+    }
 }

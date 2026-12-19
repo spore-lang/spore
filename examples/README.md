@@ -1,0 +1,149 @@
+# Spore Examples
+
+Run these commands from the repository root with Rust 1.95. Each file
+in the table contains its own entry point. For multi-file applications
+see [Platform projects and event loops](platform/README.md).
+
+```sh
+cargo run --locked -p spore -- check --verbose examples/algebra.sp
+cargo run --locked -p spore -- run examples/algebra.sp
+```
+
+| File | Expected value | What to inspect |
+| --- | --- | --- |
+| [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
+| [products.sp](products.sp) | `(1, 12, 12)` | Short-circuit matching, strict construction and reuse across arms |
+| [tasks.sp](tasks.sp) | `41` | A pure task that completes without requests |
+| [driver.sp](driver.sp) | `(1256, 10)` | A suspended test, a skipped request and a release before the continuation |
+| [counter.sp](counter.sp) | `1` | A structural decrease through the receiver of a method |
+| [projection.sp](projection.sp) | `7` | A parent view, a definitional equality and an erased proof |
+| [paths.sp](paths.sp) | `9` | A dimension lambda applied at the right endpoint |
+| [algebra.sp](algebra.sp) | `41` | Three dependent structures with checked, erased laws |
+| [monad.sp](monad.sp) | `(Option[Int].Some { value: 41 }, Option[Int].None {})` | A higher-kinded family, its bind laws and functor laws by function extensionality |
+| [directory.sp](directory.sp) | `true` in an accessible directory | Explicit Unix host access, described below |
+
+## Observe which computations run
+
+In [products.sp](products.sp), each call appends a digit to a mutable
+log and reports whether the digit exceeds one. The first `if` stops at
+the failed test for 1. The second reads an already constructed pair,
+so the log already contains 12. The two arms of `match` share the first
+result. Only the second arm needs to evaluate the second component.
+Ordinary `let` destructuring must cover every possible input. Use
+`if` or `match` for a pattern that can fail.
+
+## Run a bracketed task
+
+In [driver.sp](driver.sp) the acquisition submits 1. Request 2 returns
+2, which fails the pattern 0. This skips request 3 and returns 4 from
+the body. The driver completes cleanup 5 before the continuation can
+submit 6. The log is 1256 and the result is 4 + 6.
+
+A `task` block builds ordinary library data. Each `await` sequences a
+task on the selected path. Only `task.run` invokes the driver's runtime
+operations. The example has at most one live request. A concurrent
+driver must preserve ticket identity and supply each matching reply
+exactly once. If an acquisition finishes during cancellation,
+`AlreadyCompleted` supplies the reply needed for cleanup. These driver
+obligations and the lifetime of an acquired handle still depend on the
+implementation.
+
+`Race` advances the left branch first. An immediate left result skips
+the right submission. A pending left request and an immediate right
+result require a cancellation. If a sibling completes during a release,
+the executor checks and buffers the reply until the cleanup finishes.
+A buffered acquisition still needs release when its branch loses.
+`All` submits the initial requests in input order before polling and
+returns the results in input order. A host can suspend while waiting
+for a cancellation acknowledgement or a release. The [same executor](../crates/sporec-codegen/src/task.rs)
+also handles a blocking driver.
+
+## Check a proof before erasure
+
+[algebra.sp](algebra.sp) gives small types as objects and functions as
+arrows. The carrier of the endomorphism monoid is `c.Hom(a, a)`. Its unit,
+multiplication and laws come from that particular category and object.
+The identity functor transports the composition of doubling and incrementing
+to the same category. At `20` the composite produces `41`.
+
+Try replacing `c.left(a, a, f)` with `c.right(a, a, f)` inside
+`endomorphisms`. The endpoints involve different compositions for an
+abstract category. Checking fails even though neither proof occupies a
+runtime field. Conversely, an erased parameter does not excuse skipping
+an effectful argument. Such arguments still execute once in source order.
+
+## Read directory metadata
+
+```sh
+cargo run --locked -p spore -- check examples/directory.sp
+cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
+```
+
+The second command opts into obtaining the current directory, canonicalizing
+paths and inspecting directory metadata with the process's permissions on
+Unix. It does not confine paths to the project tree. The interface has no
+write operation. The entry requires a value of type `os.FileRead`. Without the
+flag execution fails before any request. A program can also construct a
+record of its own to simulate filesystem calls. Directory paths are byte lists. Text paths enter
+through the embedded library's private UTF-8 encoder.
+
+## Checking boundaries
+
+- Each import binds one private module name. For example, `import service;`
+  looks up `service.sp` next to the caller. Write `service.read()` to call its
+  public function. Member paths, aliases and visibility modifiers in imports
+  are syntax errors. The prototype checks the assembled source snapshot. The
+  in-memory driver requires callers to supply all files. It has no external
+  package registry or separately compiled interface format for this edition.
+- Non-cumulative universes use arbitrary-precision offsets and finite maxima.
+  `Task.bind` currently keeps input and result in the same universe.
+  Higher-order inference and conversion are
+  conservative. Unknown solutions, incomplete terms and ambiguous overloads
+  cannot become executable code by picking an arbitrary candidate.
+- Structural recursion uses size-change relations, including mutually
+  recursive calls. Explicit `decreases` accepts natural measures and
+  lexicographic tuples when each recursive edge has a verified decrease.
+  The checker reduces transparent computations and compares sums of
+  nonnegative terms. It does not search for arbitrary well-founded relations.
+  Recursion without a termination certificate requires `~>`. An unproved
+  explicit measure is an error even on a runtime arrow. A runtime entry
+  can run forever.
+- The embedded library reserves its pure UTF-8 encoder and shared
+  task executor. The selected platform may additionally bind public
+  runtime signatures from its own private host module. This adds no
+  conversion rules. [Host linking](platform/README.md) documents the
+  checked data types and the obligations left to native code.
+- Coverage, strict positivity, path coherence and erased demand are checked
+  on the elaborated program. Ordinary pattern bindings must be exhaustive.
+  The conversion procedure bounds speculative unfolding of recursive terms.
+  Passing these checks gives prototype evidence, with no machine-checked
+  correspondence between the Rust compiler and a mathematical semantics.
+- Structural dimensions support endpoints, compatible boundary systems,
+  grouped and partial application. The interpreter handles the supplied
+  identity and path primitives. It exposes no general user-defined Kan
+  operations or univalence rule.
+
+## Check the laws of a family
+
+In [monad.sp](monad.sp), `[a] => Option[a]` supplies the whole type family.
+The input and output types of `bind` may differ. Its three laws use the final
+implementations of `pure` and `bind`. Both functor laws are equalities of
+functions. The identity law uses `funext` with the right unit proof. The
+composition law checks both constructors under the pointwise binder.
+
+Change the body of the `Some` arm in `chain` to `Option[b].None {}`.
+The code still returns an element of `Option[b]`, but `left` no longer
+checks. The runtime can omit the law fields only after that check succeeds.
+
+## Reproduce an observation
+
+```sh
+printf '%s\n' '{"stage":"dynamic","source":"static answer = 6 * 7;","bindings":["answer"]}' \
+  | cargo run --quiet --locked -p sporec-driver --example observe
+```
+
+The [observer](../crates/sporec-driver/examples/observe.rs) reads
+one JSON request per line. It reports syntax, signatures, warnings, errors
+and requested values. The example returns `"42"` in `values.answer`.
+Callers compare the observations with their own expectations. Neither
+expected results nor case identifiers enter the compiler.

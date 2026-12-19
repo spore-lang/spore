@@ -1,0 +1,15 @@
+[package]
+name = "inbox"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "mailbox"
+default-entry = "app"
+
+[entries.app]
+path = "inbox.sp"
+binding = "on_message"
+
+[dependencies]
+mailbox = { path = "mailbox" }

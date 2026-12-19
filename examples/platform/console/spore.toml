@@ -1,0 +1,11 @@
+[package]
+name = "console"
+version = "0.1.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = ["cli"]
+target = "spore-console-v1"
