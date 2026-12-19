@@ -79,6 +79,13 @@ hooks = [
     always_run = true,
   },
   {
+    id = "local-files",
+    name = "Keep local environment and build artifacts out of Git",
+    entry = "Do not commit .env files or local artifacts.",
+    language = "fail",
+    files = '(^|/)(\.env$|\.artifacts/)|^(target|dist)/',
+  },
+  {
     id = "gitleaks",
     name = "Detect hardcoded secrets",
     entry = "gitleaks dir --redact --no-banner .",
