@@ -5,6 +5,7 @@
 pub mod effect_handler;
 pub mod interpret;
 pub mod native;
+pub mod next;
 pub mod value;
 
 use effect_handler::{CliPlatformHandler, PackageHostHandler, RuntimeSignal};
