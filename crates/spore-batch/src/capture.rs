@@ -198,14 +198,16 @@ fn a_retained_writer_is_incomplete_even_without_truncation() {
     // Hold a second writer here to model a descendant without orphaning
     // a process or racing a sleep against a time limit.
     let (read, retained) = io::pipe().unwrap();
-    let mut child = Command::new("/bin/sh")
+    let child = Command::new("/bin/sh")
         .args(["-c", "printf x; exit 3"])
         .stdin(Stdio::piped())
         .stdout(retained.try_clone().unwrap())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let err = child.stderr.take().unwrap();
+    // A parallel fork can temporarily inherit a pipe writer until exec.
+    // With zero drain time the control stream needs unconditional EOF.
+    let err = std::fs::File::open("/dev/null").unwrap();
     let limits = Limits {
         drain: Duration::ZERO,
         ..Limits::default()
