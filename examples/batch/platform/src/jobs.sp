@@ -1,0 +1,163 @@
+import os;
+import native;
+import task;
+
+pub static Bytes = List[os.Byte];
+
+pub type Command {
+    pub field tool: Str;
+    pub field args: List[Str];
+    pub field input: Bytes;
+}
+
+pub type Output {
+    pub field bytes: Bytes;
+    pub field truncated: Bool;
+    pub field eof: Bool;
+}
+
+pub type Termination {
+    cases {
+        case Exited { pub field code: Int; }
+        case Signaled { pub field signal: Int; }
+    }
+}
+
+pub type Outcome {
+    cases {
+        case Denied;
+        case Unavailable;
+        case StartFailed;
+        case Finished {
+            pub field status: Termination;
+            pub field written: Bool;
+            pub field stdout: Output;
+            pub field stderr: Output;
+        }
+    }
+}
+
+pub type Sum {
+    cases {
+        case Denied;
+        case Unavailable;
+        case Value { pub field value: Int; }
+    }
+}
+
+pub type Request {
+    cases {
+        case Capture { pub field command: Command; }
+        case SumSquares { pub field input: Bytes; }
+    }
+}
+
+pub fn Reply(q: Request) -> Type {
+    match q {
+        Request.Capture { ... } => Outcome,
+        Request.SumSquares { ... } => Sum,
+    }
+}
+
+fn submit(q: Request) ~> Int {
+    match q {
+        Request.Capture { command: let cmd } => native.capture(cmd.tool, cmd.args, cmd.input),
+        Request.SumSquares { input: let data } => native.sum_squares(data),
+    }
+}
+
+fn output(stderr: Bool) ~> Output {
+    Output { bytes: native.bytes(stderr), truncated: native.truncated(stderr), eof: native.eof(stderr) }
+}
+
+fn outcome() ~> Outcome {
+    if native.denied() { Outcome.Denied {} } else if native.available() {
+        if native.started() {
+            let code = native.result();
+            let status = if code < 0 {
+                Termination.Signaled { signal: 0 - code }
+            } else {
+                Termination.Exited { code: code }
+            };
+            Outcome.Finished { status: status, written: native.written(), stdout: output(false), stderr: output(true) }
+        } else { Outcome.StartFailed {} }
+    } else { Outcome.Unavailable {} }
+}
+
+fn reply(q: Request) ~> Reply(q) {
+    match q {
+        Request.Capture { ... } => outcome(),
+        Request.SumSquares { ... } => if native.denied() {
+            Sum.Denied {}
+        } else if native.available() {
+            Sum.Value { value: native.result() }
+        } else { Sum.Unavailable {} },
+    }
+}
+
+static Ticket = task.Ticket[Request, Reply];
+static Answer = task.Poll[Request, Reply];
+type Entry { pub field key: Int; pub field ticket: Ticket; }
+
+fn remove(table: Ref[List[Entry]], key: Int) ~> Unit {
+    let entries = Ref.get(table);
+    let keep = List.inductor[Entry](_ => List[Entry], [], (e, _, rest) =>
+        if e.key == key { rest } else { List[Entry].Item { value: e, rest: rest } },
+        entries
+    );
+    Ref.set(table, keep)
+}
+
+fn wait(table: Ref[List[Entry]]) ~> Answer {
+    let key = native.wait_any();
+    let entries = Ref.get(table);
+    let found = List.inductor[Entry](_ => List[Ticket], [], (e, _, rest) =>
+        if e.key == key { [e.ticket] } else { rest },
+        entries
+    );
+    match found {
+        # The executor rejects Pending from wait_any as a driver error.
+        List[Ticket].Empty {} => task.Poll[Request, Reply].Pending {},
+        List[Ticket].Item { value: let t, ... } => {
+            remove(table, key);
+            let value = reply(t.request);
+            native.finish();
+            task.Poll[Request, Reply].Ready { completed: task.Completed[Request, Reply] { ticket: t, reply: value } }
+        },
+    }
+}
+
+fn driver() ~> task.Driver[Request, Reply] {
+    let table = Ref.new[List[Entry]]([]);
+    let send = (t: Ticket) => {
+        let key = submit(t.request);
+        let e = Entry { key: key, ticket: t };
+        Ref.set(table, List[Entry].Item { value: e, rest: Ref.get(table) })
+    };
+    task.Driver[Request, Reply] {
+        submit: send,
+        submit_cleanup: send,
+        poll: () => task.Poll[Request, Reply].Pending {},
+        wait_any: () => wait(table),
+        cancel: t => {
+            let entries = Ref.get(table);
+            let key = List.inductor[Entry](_ => Int, 0, (e, _, rest) =>
+                if e.ticket.same(t) { e.key } else { rest },
+                entries
+            );
+            remove(table, key);
+            if native.cancel(key) {
+                let value = reply(t.request);
+                native.finish();
+                task.CancelOutcome[Request, Reply, t.request].AlreadyCompleted { reply: value }
+            } else {
+                task.CancelOutcome[Request, Reply, t.request].Cancelled {}
+            }
+        },
+    }
+}
+
+## Run one composed job in a fresh ticket scope.
+pub fn@<w> execute[A: Type@<w>](plan: task.Task[Request, Reply, A]) ~> A {
+    task.run(driver(), plan)
+}

@@ -107,6 +107,13 @@ cover package access, application records and link failures. The
 compare immediate replies, blocking waits and callback-driven execution
 at every operation, including cancellation and nested release.
 
+## Run processes and CPU jobs
+
+The [Unix batch example](../batch/README.md) uses the same executor with
+real child processes and workers. Its host checks each instance's grants,
+retains bounded binary output and joins cancelled workers before reporting
+completion. Its application imports an ordinary Spore stream package.
+
 ## Combine a buffer service and a clock
 
 Run the [Rust host](../../crates/sporec-driver/examples/platform_resources.rs)

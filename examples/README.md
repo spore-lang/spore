@@ -2,7 +2,9 @@
 
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications
-see [Platform projects and event loops](platform/README.md).
+see [Platform projects and event loops](platform/README.md) and the
+[Unix process and CPU report](batch/README.md). The report imports a
+[reusable stream package](streams/src/stream.sp).
 The [format example](formats/README.md) uses four local Spore packages to decode UTF-8,
 parse TOML and JSON, and audit translation identities against a documentation report.
 

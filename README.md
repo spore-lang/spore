@@ -67,6 +67,8 @@ Review the diff. The compiler checks the property you wrote. It cannot tell if s
 - **Erase a proof without losing the check.** [Change one branch of `Option`'s `chain`](examples/README.md#check-the-laws-of-a-family) to discard a value. The result type still fits, but the left identity law fails. Spore checks `erased` proof fields before dropping them at runtime.
 - **Try to reuse a closed handle.** A [buffer and clock service](examples/platform/README.md#combine-a-buffer-service-and-a-clock) reuses a slot. The host rejects the old handle even though its slot number is valid again.
 
+On Unix, run `cargo run --locked -p spore-batch --example report` to combine a subprocess with two CPU jobs. The [batch host](examples/batch/README.md) grants one tool per instance. The program uses a [finite stream consumer](examples/streams/src/stream.sp) and returns `30`.
+
 ## How Spore works
 
 - **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
