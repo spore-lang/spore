@@ -69,8 +69,13 @@ jobs:
           wheel_path="$repo_root/dist/$(basename dist/*.whl)"
           tmp_dir="$(mktemp -d)"
           uv tool run --no-build --from "$wheel_path" spore new "$tmp_dir/package-smoke"
-          uv tool run --no-build --from "$wheel_path" spore check "$tmp_dir/package-smoke/src/main.sp"
-          uv tool run --no-build --from "$wheel_path" spore run "$tmp_dir/package-smoke/src/main.sp"
+          uv tool run --no-build --from "$wheel_path" spore fetch "$tmp_dir/package-smoke"
+          uv tool run --no-build --from "$wheel_path" spore check "$tmp_dir/package-smoke"
+          uv tool run --no-build --from "$wheel_path" spore test "$tmp_dir/package-smoke"
+          if [[ "$RUNNER_OS" != Windows ]]; then
+            uv tool run --no-build --from "$wheel_path" spore build "$tmp_dir/package-smoke" -o "$tmp_dir/hello"
+            test "$("$tmp_dir/hello")" = 'Hello, Spore!'
+          fi
           uv tool run --no-build --from "$wheel_path" spore check "$repo_root/examples/algebra.sp"
           test "$(uv tool run --no-build --from "$wheel_path" spore run "$repo_root/examples/algebra.sp")" = "41"
           uv tool run --no-build --from "$wheel_path" spore check "$repo_root/examples/platform/spore.toml"

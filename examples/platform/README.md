@@ -20,12 +20,38 @@ checks that the result is in 0 through 255. `spore check` accepts
 `--allow-file-read`. The standalone file mode still offers the explicit
 Unix `os.FileRead` capability.
 
+## Package sources
+
+Use a local `path` dependency while editing two packages together. For a
+public GitHub package, replace `path` with `git` and a full lowercase `rev`
+([new project manifest](../../crates/spore/src/exec/template/spore.toml)).
+Use the repository URL, not a branch, PR URL or tag. Keep the commit reachable
+upstream; after a squash merge, repin to a published commit before deleting
+the source branch. A pin identifies code; it does not grant access to files
+or processes.
+
+`spore fetch [PROJECT]` retrieves missing Git commits over HTTPS. Review the
+package graph before fetching. Git packages cannot request local path
+dependencies. Spore reads `spore.toml` and flat `src/*.sp` blobs from each
+commit, not a mutable checkout, and rejects symlinks in those inputs. No
+submodules or build scripts are run. Only `fetch` invokes Git. It saves a
+source snapshot for each pin in the trusted local cache (`~/.spore/git` by
+default; set `SPORE_HOME` to an absolute directory to isolate it).
+
+`check`, `test`, `run` and `build` read and check those sources offline.
+If a snapshot is missing, damaged or predates this format, run `spore fetch`
+again. It can rebuild the snapshot from existing Git objects. Checksums
+detect accidental corruption, not hostile writers. A missing commit never
+falls back to a branch. For the compiler's own tests `mise run test` prepares the cache
+under `.artifacts/`; before invoking `cargo test` directly, run
+`cargo run --locked -p spore -- fetch crates/spore/src/exec/template` once.
+
 ## Select and connect a platform
 
 1. The [application manifest](spore.toml) names one direct platform
    dependency and selects an entry file and binding. An entry may also
    be a record of callbacks. Every package supplies its name, version
-   and type. The prototype reads local path dependencies and flat
+   and type. The resolver reads local or commit-pinned dependencies and flat
    `src/*.sp` modules. Local module names are ASCII identifiers.
 2. The [platform manifest](console/spore.toml) selects a target, the
    contract module and adapter, the private host module and the public
@@ -43,7 +69,7 @@ Unix `os.FileRead` capability.
    and specifies the public export fields it expects. Source identity,
    target, module, operation names, argument and result types, purity
    and both sets of names must agree before execution.
-5. Each instance owns its host state and interpreter. Instantiation runs
+5. Each instance owns its host state and runtime values. Instantiation runs
    the pure adapter once. Its closures can call runtime operations later.
    In the console project, only the exported `run` reads argv, invokes
    the application and translates its exit value.
@@ -54,6 +80,31 @@ dependencies. A platform-specific library declares the same
 also has to list that library in `[project].platform-packages`.
 A library can always be given a narrower callback explicitly. A visible
 operation can still be denied by the instance or fail at the device.
+
+## Run a Unix basic-cli application
+
+The launcher binds a fixed native interface to the selected Spore sources.
+Review those sources and the application before opting in: the permissions
+apply to the entire instance. There is no dynamic plugin loading. Console
+output, argv and cancellable monotonic delays are available by default.
+File input, terminal prompts and process execution are not.
+
+- `spore run --allow-argv-read APP -- file1 file2` permits stdin (`-`) and
+  the literal path arguments. This is not a directory sandbox: ordinary OS
+  path resolution, including symlinks, still applies.
+- `--allow-terminal` permits reading a submitted line from `/dev/tty`, not a
+  redirected stdin. EOF before a newline is not confirmation.
+- `--allow-argv-exec '1,:::'` skips one argument after the program name and
+  splits the rest at exact `:::` tokens. Each resulting absolute command and
+  argument vector is allowed once with empty input and environment, in the
+  current directory. Only use trusted arguments. The invoked programs are
+  **not** sandboxed. A manifest cannot grant these permissions.
+
+The [provider](../../crates/spore-batch/src/cli.rs) uses instance-local
+handles, reads at most 4096 bytes at a time and flushes each write. It shares
+nine worker slots between timers and captured processes. Losing a race wakes
+a parked timer without spawning a subprocess. The [batch limits](../batch/README.md)
+on capture and direct-child cancellation apply here too.
 
 ## Supply an event-driven host
 
@@ -75,7 +126,8 @@ Both instances can suspend before the host starts draining the queue.
   callbacks and exports in `Bindings`, then call `link`. A manifest
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
-  `native`. Other targets use the Rust embedding API.
+  `native`. On Unix it also implements `spore-basic-cli-v1` for
+  `basic-cli` 0.2.0. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
@@ -106,6 +158,13 @@ cover package access, application records and link failures. The
 [executor tests](../../crates/sporec-driver/tests/platform/executor.rs)
 compare immediate replies, blocking waits and callback-driven execution
 at every operation, including cancellation and nested release.
+
+## Run processes and CPU jobs
+
+The [Unix batch example](../batch/README.md) uses the same executor with
+real child processes and workers. Its host checks each instance's grants,
+retains bounded binary output and joins cancelled workers before reporting
+completion. Its application imports an ordinary Spore stream package.
 
 ## Combine a buffer service and a clock
 

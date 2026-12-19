@@ -61,6 +61,9 @@ impl CheckedImage {
     pub fn exports(&self) -> &BTreeMap<String, Signature> {
         &self.exports
     }
+    pub fn image(&self) -> &Image {
+        &self.image
+    }
     pub fn into_image(self) -> Image {
         self.image
     }

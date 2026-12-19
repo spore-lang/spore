@@ -1,8 +1,18 @@
 # Spore Examples
 
+Start with the [applications and their guarantees](applications.md) to
+run a release check, validate raw input or try the verified stack compiler.
+Use `spore fetch` with Git to obtain pinned packages. After that, `spore`
+alone can build and run the examples. The executables require neither tool.
+Use `spore run --interpret` for a reference result instead of native execution.
+
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications
-see [Platform projects and event loops](platform/README.md).
+see [Platform projects and event loops](platform/README.md) and the
+[Unix process and CPU report](batch/README.md). The report imports a
+[reusable stream package](streams/src/stream.sp).
+The [format example](formats/README.md) uses four local Spore packages to decode UTF-8,
+parse TOML and JSON, and audit translation identities against a documentation report.
 
 ```sh
 cargo run --locked -p spore -- check --verbose examples/algebra.sp
@@ -11,17 +21,20 @@ cargo run --locked -p spore -- run examples/algebra.sp
 
 | File | Expected value | What to inspect |
 | --- | --- | --- |
-| [calendar.sp](calendar.sp) | `146097` | Days in a 400-year Gregorian cycle; compare [native and interpreted execution](../README.md#native-compilation-experimental) |
+| [calendar.sp](calendar.sp) | `146097` | Days in a Gregorian cycle and the [scalar C interface](applications.md#export-a-scalar-function-to-c) |
+| [grow.sp](grow.sp) | `42` | A proof that the result is one greater than the input for every integer |
 | [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
 | [products.sp](products.sp) | `(1, 12, 12)` | Short-circuit matching, strict construction and reuse across arms |
 | [tasks.sp](tasks.sp) | `41` | A pure task that completes without requests |
 | [driver.sp](driver.sp) | `(1256, 10)` | A suspended test, a skipped request and a release before the continuation |
+| [cancellation.sp](cancellation.sp) | `(19, 197)` | The same timeout wins twice, but only one acquisition needs cleanup |
 | [plan.sp](plan.sp) | `(125, 1253, 3)` | A first run that hands back a task after cleanup and a second run that executes it |
 | [counter.sp](counter.sp) | `1` | A structural decrease through the receiver of a method |
 | [projection.sp](projection.sp) | `7` | A parent view, a definitional equality and an erased proof |
 | [paths.sp](paths.sp) | `9` | A dimension lambda applied at the right endpoint |
 | [algebra.sp](algebra.sp) | `41` | Three dependent structures with checked, erased laws |
 | [monad.sp](monad.sp) | `(Option[Int].Some { value: 41 }, Option[Int].None {})` | A higher-kinded family, its bind laws and functor laws by function extensionality |
+| [exprc.sp](exprc.sp) | `-41` and a stack containing `-41` | Direct evaluation and a proved compiler to a stack machine |
 | [directory.sp](directory.sp) | `true` in an accessible directory | Explicit Unix host access, described below |
 
 ## Observe which computations run
@@ -62,6 +75,26 @@ A buffered acquisition still needs release when its branch loses.
 returns the results in input order. A host can suspend while waiting
 for a cancellation acknowledgement or a release. The [same executor](../crates/sporec-codegen/src/task.rs)
 also handles a blocking driver.
+
+## Cancel an acquisition
+
+```sh
+cargo run --locked -p spore -- run examples/cancellation.sp
+```
+
+In [cancellation.sp](cancellation.sp), a simulated host leaves an open
+request (`1`) pending. An immediate timeout wins the race. The executor
+asks the host to cancel (`9`). What if it already opened the resource?
+
+| Host reply | Log | What happened before `task.run` returned |
+| --- | --- | --- |
+| `Cancelled` | `19` | The open never took effect. There was nothing to close. |
+| `AlreadyCompleted` | `197` | The host returned handle `7`. The executor submitted its release and waited for the reply. |
+
+Neither run submitted the use request (`2`). Try changing the handle in
+`AlreadyCompleted` from `7` to `5`: only the last digit of the second log
+changes. The driver controls the timing and replies, so the experiment
+needs no files or real clock. See [what the model proves](../docs/verification.md#cancellation-and-cleanup).
 
 ## Check a proof before erasure
 

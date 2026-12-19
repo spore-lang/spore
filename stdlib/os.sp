@@ -98,8 +98,29 @@ fn encode_scalar(n: Int, tail: List[Byte]) -> List[Byte] {
 }
 
 fn encode_utf8(text: Str) -> List[Byte] {
-    List.inductor[Int](_ => List[Byte], [],
-        (n, _, tail) => encode_scalar(n, tail), Str.scalars(text))
+    List.fold_right[Int, List[Byte]](encode_scalar, [], Str.scalars(text))
+}
+
+fn is_scalar(n: Int) -> Bool {
+    if n >= 0, n <= 1114111 {
+        if n >= 55296, n < 57344 { false } else { true }
+    } else { false }
+}
+
+@doc("""
+Encodes Unicode scalars in order as UTF-8 bytes in `Right`.
+`Left` carries the zero-based index of the first integer outside 0..0x10FFFF or in the surrogate range 0xD800..0xDFFF.
+No byte order mark or replacement character is inserted.
+""")
+pub fn encode_scalars(scalars: List[Int]) -> Either[Int, List[Byte]] {
+    List.fold_right[Int, Either[Int, List[Byte]]]((n, tail) => {
+        if is_scalar(n) {
+            match tail {
+                Either.Left { value: let at } => Either[Int, List[Byte]].Left { value: at + 1 },
+                Either.Right { value: let bytes } => Either[Int, List[Byte]].Right { value: encode_scalar(n, bytes) }
+            }
+        } else { Either[Int, List[Byte]].Left { value: 0 } }
+    }, Either[Int, List[Byte]].Right { value: [] }, scalars)
 }
 
 ## Records why a file system operation failed.

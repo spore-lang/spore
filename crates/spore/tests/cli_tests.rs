@@ -39,29 +39,63 @@ fn scaffold_check_and_run_round_trip() {
         .unwrap();
     assert!(new_out.status.success(), "{new_out:?}");
 
-    let entry = app.join("src/main.sp");
-    let check_out = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .args(["check", entry.to_str().unwrap()])
+    let invoke = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.current_dir(&app);
+        cmd
+    };
+    let empty = dir.path().join("empty");
+    let cold = invoke()
+        .env("SPORE_HOME", &empty)
+        .arg("check")
         .output()
         .unwrap();
-    assert!(check_out.status.success(), "{check_out:?}");
-
-    let run_out = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .args(["run", entry.to_str().unwrap()])
-        .output()
-        .unwrap();
-    assert!(run_out.status.success(), "{run_out:?}");
-    assert_eq!(String::from_utf8_lossy(&run_out.stdout).trim(), "41");
+    assert!(!cold.status.success());
+    assert!(!empty.exists());
+    for verb in ["check", "test"] {
+        let out = invoke().arg(verb).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+    #[cfg(unix)]
+    {
+        let run = invoke().arg("run").output().unwrap();
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"Hello, Spore!\n");
+    }
+    let manifest = app.join("spore.toml");
+    let original = std::fs::read_to_string(&manifest).unwrap();
+    for fields in [
+        "rev = 'main'",
+        "path = '.', rev = 'main'",
+        "branch = 'main'",
+    ] {
+        let (prefix, _) = original.split_once("rev = ").unwrap();
+        std::fs::write(&manifest, format!("{prefix}{fields} }}")).unwrap();
+        let out = invoke()
+            .env("SPORE_HOME", &empty)
+            .arg("fetch")
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(!empty.exists());
+    }
 }
 
 #[test]
 fn canonical_examples_check_and_run_with_expected_values() {
     let examples = repo_root().join("examples");
     let expected = [
+        ("calendar.sp", "146097"),
+        (
+            "exprc.sp",
+            "(-41, List[Int].Item { value: -41, rest: List[Int].Empty {} })",
+        ),
+        ("grow.sp", "42"),
         ("tick.sp", "23"),
         ("products.sp", "(1, 12, 12)"),
         ("tasks.sp", "41"),
         ("driver.sp", "(1256, 10)"),
+        ("cancellation.sp", "(19, 197)"),
         ("plan.sp", "(125, 1253, 3)"),
         ("counter.sp", "1"),
         ("projection.sp", "7"),
@@ -79,6 +113,12 @@ fn canonical_examples_check_and_run_with_expected_values() {
             .output()
             .unwrap();
         assert!(run_out.status.success(), "{file}: {run_out:?}");
+        let reference = Command::new(env!("CARGO_BIN_EXE_spore"))
+            .args(["run", "--interpret", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(reference.status.success(), "{file}: {reference:?}");
+        assert_eq!(run_out.stdout, reference.stdout, "{file}");
         assert_eq!(
             String::from_utf8_lossy(&run_out.stdout).trim(),
             want,

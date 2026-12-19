@@ -1,0 +1,252 @@
+#![cfg(unix)]
+
+mod support;
+
+use std::{
+    fs,
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+};
+use support::{app, build};
+
+fn sprout(dir: &Path) -> Command {
+    app(dir, "sprout")
+}
+
+#[test]
+fn each_example_has_passing_host_free_tests() {
+    for name in ["semver", "exprc.sp", "utf8check", "sprout"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_spore"))
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"))
+            .args(["test", name])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{name}: {out:?}");
+    }
+}
+
+#[test]
+fn release_check_runs_all_three_products_with_no_tools_on_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    build(dir, "sprout", &["--allow-argv-exec", "1,:::"]);
+    build(dir, "utf8check", &["--allow-argv-read"]);
+    build(dir, "semver", &[]);
+    build(dir, "exprc.sp", &[]);
+    fs::write(dir.join("sample"), "中文").unwrap();
+    for (version, status, verdict) in [("1.0.0-rc.1", 0, "valid"), ("1.0.0-rc.01", 1, "invalid")] {
+        let out = sprout(dir)
+            .arg("30")
+            .arg(dir.join("semver"))
+            .args(["validate", version, ":::"])
+            .arg(dir.join("utf8check"))
+            .args(["sample", ":::"])
+            .arg(dir.join("exprc"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(status), "{out:?}");
+        assert_eq!(
+            out.stdout,
+            format!(
+                "{verdict}\n(-41, List[Int].Item {{ value: -41, rest: List[Int].Empty {{}} }})\n"
+            )
+            .as_bytes()
+        );
+        assert_eq!(
+            out.stderr,
+            format!("[sprout 1] status {status}\n[sprout 2] status 0\n[sprout 3] status 0\n")
+                .as_bytes()
+        );
+    }
+}
+
+#[test]
+fn native_run_and_build_share_code_without_sharing_grants_or_results() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/utf8check");
+    let invoke = |verb: &str, read: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.current_dir(root)
+            .env("PATH", "")
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .arg(verb)
+            .arg(&source);
+        if read {
+            cmd.arg("--allow-argv-read");
+        }
+        if verb == "run" {
+            cmd.args(["--", "sample"]);
+        } else {
+            cmd.args(["-o", "checker"]);
+        }
+        cmd.output().unwrap()
+    };
+    fs::write(root.join("sample"), b"ok").unwrap();
+    let build = invoke("build", true);
+    assert!(build.status.success(), "{build:?}");
+    assert_eq!(invoke("run", false).status.code(), Some(2));
+    assert_eq!(invoke("run", true).status.code(), Some(0));
+    fs::write(root.join("sample"), [255]).unwrap();
+    assert_eq!(invoke("run", true).status.code(), Some(1));
+    let denied = invoke("build", false);
+    assert!(denied.status.success(), "{denied:?}");
+    assert_eq!(
+        app(root, "checker")
+            .arg("sample")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn no_grant_is_inferred_from_the_application_or_its_arguments() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    build(dir, "sprout", &[]);
+    let denied = sprout(dir)
+        .args(["10", "/bin/echo", "hello"])
+        .output()
+        .unwrap();
+    assert_eq!(denied.status.code(), Some(1));
+    assert!(denied.stdout.is_empty());
+    assert_eq!(denied.stderr, b"[sprout 1] denied\n");
+    build(dir, "utf8check", &[]);
+    fs::write(dir.join("secret"), [255]).unwrap();
+    let denied = app(dir, "utf8check").arg("secret").output().unwrap();
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(denied.stdout.is_empty());
+}
+
+#[test]
+fn batch_keeps_order_duplicates_and_literal_arguments_but_not_partial_timeouts() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    build(dir, "sprout", &["--allow-argv-exec", "1,:::"]);
+    let out = sprout(dir)
+        .args([
+            "10",
+            "/bin/echo",
+            "* $HOME",
+            ":::",
+            "/usr/bin/false",
+            ":::",
+            "/bin/echo",
+            "* $HOME",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stdout, b"* $HOME\n* $HOME\n");
+    assert_eq!(
+        out.stderr,
+        b"[sprout 1] status 0\n[sprout 2] status 1\n[sprout 3] status 0\n"
+    );
+    let timeout = sprout(dir)
+        .args(["1", "/bin/echo", "ready", ":::", "/bin/sleep", "30"])
+        .output()
+        .unwrap();
+    assert_eq!(timeout.status.code(), Some(124));
+    assert!(timeout.stdout.is_empty());
+    assert_eq!(timeout.stderr, b"sprout: timed out\n");
+    for args in [
+        vec!["1"],
+        vec!["0", "/bin/echo"],
+        vec!["10", "echo"],
+        vec!["1", "/bin/echo", ":::"],
+    ] {
+        assert_eq!(
+            sprout(dir).args(args).output().unwrap().status.code(),
+            Some(2)
+        );
+    }
+}
+
+#[test]
+fn invalid_utf8_on_stdin_and_missing_inputs_are_distinct() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    build(dir, "utf8check", &["--allow-argv-read"]);
+    let mut child = app(dir, "utf8check")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"ok\xed\xa0\x80")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.stderr, b"-: invalid UTF-8 at byte 2\n");
+    assert_eq!(
+        app(dir, "utf8check")
+            .arg("missing")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn every_buffer_split_matches_the_standard_utf8_decoder() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    build(dir, "utf8check", &["--allow-argv-read"]);
+    let mut cmd = app(dir, "utf8check");
+    let mut expected = String::new();
+    for (index, bytes) in [
+        &b""[..],
+        b"\0\x7f",
+        "Aé中𠮷".as_bytes(),
+        b"\xc2\x80\xdf\xbf",
+        b"\xe0\xa0\x80\xed\x9f\xbf\xee\x80\x80",
+        b"\xf0\x90\x80\x80\xf4\x8f\xbf\xbf",
+        b"\x80",
+        b"\xc0\x80",
+        b"\xc1\xbf",
+        b"\xe0\x9f\xbf",
+        b"\xed\xa0\x80",
+        b"\xf0\x8f\xbf\xbf",
+        b"\xf4\x90\x80\x80",
+        b"\xf5\x80\x80\x80",
+        b"\xff",
+        b"ok\xc2",
+        b"ok\xe1\x80",
+        b"ok\xf0\x90\x80",
+        b"x\xe1\x80\x7f\xff",
+        b"\xc3\xa9\xf0\x90\xc0",
+        b"\xf0\x90\x80\x80\xc2",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for split in 0..=bytes.len() {
+            let path = format!("{index}-{split}");
+            let mut input = vec![b'a'; 4096 - split];
+            input.extend_from_slice(bytes);
+            fs::write(dir.join(&path), &input).unwrap();
+            cmd.arg(&path);
+            if let Err(err) = std::str::from_utf8(&input) {
+                expected.push_str(&format!(
+                    "{path}: invalid UTF-8 at byte {}\n",
+                    err.valid_up_to()
+                ));
+            }
+        }
+    }
+    let out = cmd.output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), expected);
+}

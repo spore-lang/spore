@@ -1,106 +1,132 @@
-//! The console target is one provider of the public platform API.
-use crate::util::fail_message;
+//! Closed provider selection. The manifest never selects a native library to load.
+use crate::{cli::Permissions, util::fail_message};
 use sporec_driver::{
-    CheckFailure, cli,
-    platform::{Abi, Bindings, Checked, DataValue, Program, Signature},
+    build::{self, Entry},
+    platform::{
+        Bindings, Checked, DataValue, Program,
+        console::{self, Console},
+    },
 };
-use std::{
-    ffi::OsString,
-    io::{self, Write},
-    path::Path,
-    process::ExitCode,
-    task::Poll,
-};
+use std::{ffi::OsString, process::ExitCode};
 
-pub(crate) fn project(file: &str) -> Option<&Path> {
-    let path = Path::new(file);
-    if path.file_name()? != "spore.toml" {
-        return None;
+enum Selected {
+    Console(Bindings<Console>),
+    #[cfg(unix)]
+    Basic(Bindings<spore_batch::Host>),
+}
+
+fn select(checked: &Checked, permissions: &Permissions) -> Result<Selected, String> {
+    let origin = checked.origin();
+    match (origin.target.as_str(), origin.module.as_str()) {
+        ("spore-console-v1", "native") if permissions == &Permissions::default() => {
+            console::bindings().map(Selected::Console)
+        }
+        #[cfg(unix)]
+        ("spore-basic-cli-v1", "native")
+            if origin.package == "basic-cli" && origin.version == "0.2.0" =>
+        {
+            spore_batch::cli::operations().map(Selected::Basic)
+        }
+        _ => Err(format!(
+            "no compatible provider for {} ({}) with these permissions",
+            origin.package, origin.target
+        )),
     }
-    Some(
-        path.parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new(".")),
-    )
 }
 
-struct Console {
-    args: Vec<String>,
-}
-
-fn bindings() -> Result<Bindings<Console>, String> {
-    let mut bindings = Bindings::<Console>::new();
-    bindings.export("run", Signature::runtime([], Abi::Int))?;
-    bindings.operation(
-        "argv",
-        Signature::runtime([], Abi::Strings),
-        |state, _, _| Ok(Poll::Ready(DataValue::Strings(state.args.clone()))),
-    )?;
-    bindings.operation(
-        "stdout_write",
-        Signature::runtime([Abi::Str], Abi::Int),
-        |_, args, _| {
-            let [DataValue::Str(text)] = args.as_slice() else {
-                return Err("expected a string".into());
-            };
-            let mut out = io::stdout().lock();
-            let status = match out.write_all(text.as_bytes()).and_then(|_| out.flush()) {
-                Ok(()) => 0,
-                Err(err) => err.raw_os_error().unwrap_or(1),
-            };
-            Ok(Poll::Ready(DataValue::Int(status.into())))
-        },
-    )?;
-    Ok(bindings)
-}
-
-fn load(root: &Path) -> Result<Program<Console>, CheckFailure> {
-    let checked = Checked::load(root)?;
-    let mut provider = checked.origin().clone();
-    provider.target = "spore-console-v1".into();
-    provider.module = "native".into();
-    checked.link(&provider, bindings().map_err(CheckFailure::Message)?)
-}
-
-pub(crate) fn check(root: &Path, verbose: bool, json: bool, deny: bool) -> ExitCode {
-    let program = match load(root) {
-        Ok(checked) => checked,
-        Err(e) => return cli::report_failure(e, json),
-    };
-    if verbose && !json {
-        println!("{} linked to spore-console-v1", program.name);
+pub(crate) fn compile(
+    checked: &Checked,
+    permissions: &Permissions,
+) -> Result<build::Program, String> {
+    match select(checked, permissions)? {
+        Selected::Console(bindings) => checked.native(&bindings, Entry::Console),
+        #[cfg(unix)]
+        Selected::Basic(bindings) => checked.native(
+            &bindings,
+            Entry::Basic {
+                read: permissions.read_argv,
+                terminal: permissions.terminal,
+                exec: permissions.exec_argv.clone(),
+            },
+        ),
     }
-    cli::report_check(&program.sources, &program.warnings, json, deny)
 }
 
-pub(crate) fn run(root: &Path, arguments: Vec<OsString>) -> ExitCode {
-    let program = match load(root) {
-        Ok(checked) => checked,
-        Err(e) => return cli::report_failure(e, false),
-    };
-    cli::report_warnings(&program.sources, &program.warnings, false);
-    let mut args = vec![program.name.clone()];
-    for arg in arguments {
-        let Ok(text) = arg.into_string() else {
-            eprintln!("console arguments must be valid UTF-8");
-            return ExitCode::from(2);
+pub(crate) enum Provider {
+    Console(Program<Console>),
+    #[cfg(unix)]
+    Basic(Program<spore_batch::Host>),
+}
+
+pub(crate) fn link(checked: Checked, permissions: &Permissions) -> Result<Provider, String> {
+    let origin = checked.origin().clone();
+    match select(&checked, permissions)? {
+        Selected::Console(bindings) => checked.link(&origin, bindings).map(Provider::Console),
+        #[cfg(unix)]
+        Selected::Basic(bindings) => checked.link(&origin, bindings).map(Provider::Basic),
+    }
+    .map_err(|e| e.to_string())
+}
+
+impl Provider {
+    pub(crate) fn run(self, arguments: Vec<OsString>, permissions: &Permissions) -> ExitCode {
+        let package = match &self {
+            Self::Console(p) => &p.name,
+            #[cfg(unix)]
+            Self::Basic(p) => &p.name,
         };
-        args.push(text);
-    }
-    let result = program
-        .instantiate(Console { args })
-        .and_then(|mut instance| {
-            let code = instance.run("run", vec![], |_, _| {
-                Err("unexpected pending console operation".into())
-            })?;
-            instance.close()?;
-            let DataValue::Int(n) = code else {
-                return Err("expected an integer exit code".into());
+        let mut args = vec![package.clone()];
+        for arg in arguments {
+            let Ok(text) = arg.into_string() else {
+                eprintln!("console arguments must be valid UTF-8");
+                return ExitCode::from(2);
             };
-            u8::try_from(n).map_err(|_| "platform exit code outside 0..255".into())
-        });
-    match result {
-        Ok(code) => ExitCode::from(code),
-        Err(message) => fail_message(&message, false),
+            args.push(text);
+        }
+        let result = match self {
+            Self::Console(program) => {
+                program
+                    .instantiate(Console { args })
+                    .and_then(|mut instance| {
+                        let code = instance.run("run", vec![], |_, _| {
+                            Err("unexpected pending console operation".into())
+                        })?;
+                        instance.close()?;
+                        Ok(code)
+                    })
+            }
+            #[cfg(unix)]
+            Self::Basic(program) => {
+                let commands = permissions
+                    .exec_argv
+                    .as_ref()
+                    .map(|(n, sep)| (*n, sep.as_str()));
+                let host = spore_batch::cli::instance(
+                    args,
+                    permissions.read_argv,
+                    permissions.terminal,
+                    commands,
+                );
+                program.instantiate(host).and_then(|mut instance| {
+                    let code = instance.run("run", vec![], spore_batch::Host::wait)?;
+                    if instance.state().outstanding() != 0 {
+                        return Err("unfinished platform work".into());
+                    }
+                    instance.close()?;
+                    Ok(code)
+                })
+            }
+        };
+        match result {
+            Ok(DataValue::Int(n)) => match u8::try_from(n) {
+                Ok(code) => ExitCode::from(code),
+                Err(_) => fail_message("platform exit code outside 0..255", false),
+            },
+            Ok(_) => fail_message("expected an integer exit code", false),
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(2)
+            }
+        }
     }
 }

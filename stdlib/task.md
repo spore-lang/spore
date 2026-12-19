@@ -11,7 +11,7 @@
 - `Bracket` / `Task.with_resource`：将原子获取请求 `acquire`、使用体 `use`、不可中断清理 `release: Reply(acquire) -> Cleanup[Req, Reply]` 与后续续接 `next` 打包为同一结构节点。一旦获取完成，退出该作用域前必须执行一次 `release`。正常路径随后执行 `next`，取消路径跳过 `next`。
 - `Race` / `Task.race`：先推进左侧。它立即完成时不启动右侧，否则再推进右侧，两路均等待时可以并发。取消败者并等到取消确认及必要清理全部结束，才执行 `next`。
 - `All` / `Task.all`：并发提交列表中的全部子任务，按原输入顺序收集结果；外层取消时取消全部活跃子任务，每个分支内部的嵌套清理按后进先出执行。
-- `Task.sequence`：严格按从左到右顺序依次执行任务列表。
+- `Task.sequence`：用右折叠把每项任务接在剩余计划之前，执行时严格从左到右，结果也保持输入顺序。
 - `Task.bind` 与 `Task.map`：按结构递归续接结果，且只延展 `Bracket`/`Race`/`All` 的 `next` 字段，严格守住资源释放与败者取消的作用域边界。两者当前要求输入结果类型与输出结果类型处于同一宇宙层。
 
 `Cleanup[Req, Reply]` 仅含 `Done` 与 `Step`，与 `Task` 分离。执行器必须通过 `Driver.submit_cleanup` 应答其中的每一步，不得取消清理请求，从而在数据结构层区分普通请求与清理义务。[任务语法与展开](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#s-task)、[任务执行契约](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#d-task)与[纯组合子案例](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/dynamic/ok/task-pure-combinators.sp)
@@ -39,7 +39,7 @@
 长期运行或无界交互程序不放入良基 `Task`，而是用 `Machine[S, Event, Command]` 表示：`initial` 给出初态，`update: (S, Event) -> (: S, : List[Command])` 是纯全状态转移函数。
 
 - `Machine.step` 执行单步转移。
-- `Machine.simulate` 在纯 `->` 世界里对有限事件序列做确定性仿真。
+- `Machine.simulate` 从 `initial` 出发，按输入顺序对有限事件序列做[左折叠](builtin.md#列表与分块扫描)，只保留最终状态，不执行命令。
 - `run_machine` 在 `~>` 运行时边界无限拉取外部事件，并用 `run` 与 `Task.all` 执行每次转移发出的命令列表。[状态机语义](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#d-machine)
 
 `Driver[Req, Reply]` 是普通运行时记录，既能封装平台私有的宿主操作，也能用脚本模拟。`run` 使用[共用执行器](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#d-platform)。平台实施实际 I/O 和唤醒，执行器按 [D-task](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#d-task) 决定何时恢复续接。

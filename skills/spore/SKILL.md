@@ -1,6 +1,6 @@
 ---
 name: spore
-description: Write, check, format, debug, and structure Spore language programs (`*.sp`, `spore.toml`), including dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
+description: Write, check, format, debug, and structure Spore programs (`*.sp`, `spore.toml`), including filling explicit holes (`@{}`) under a fixed specification, dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
 ---
 
 # Writing Spore Programs
@@ -18,12 +18,25 @@ spore format --check path/to/file.sp # verify canonical formatting (or drop --ch
 spore run path/to/file.sp            # execute standalone `main`
 ```
 
-For multi-file Platform projects, pass `spore.toml`:
+For Platform projects, pass a directory or `spore.toml`, or run inside the project.
+`check` validates the project without linking a host. Put pure nullary Boolean
+functions named `test_*` in the application's modules; `test` runs them without
+calling the entry point or granting any host operations.
 
 ```bash
+spore fetch path/to/spore.toml  # once for a new Git pin, after reviewing its URL
 spore check path/to/spore.toml
+spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2
+spore build path/to/spore.toml -o target/app  # standalone native executable
+./target/app arg1 arg2
 ```
+
+`spore build` and `spore run` compile to machine code using the installed
+CLI. Only `fetch` needs Git. For a differential check, run the same input
+with `spore run --interpret` and the same explicit grants. Report native
+build errors rather than switching modes to make a test pass. See
+[native limits](../../examples/applications.md#build-machine-code).
 
 For standalone scripts that take `os.FileRead`, opt in explicitly:
 
@@ -31,25 +44,13 @@ For standalone scripts that take `os.FileRead`, opt in explicitly:
 spore run --allow-file-read path/to/file.sp
 ```
 
-If the separate `sporec` compiler is installed, `sporec build file.sp -o app`
-links a pure scalar entry with `cc`. Use a new output path. This experimental
-backend checks signed 64-bit arithmetic and does not support general records,
-closures, tasks or Platform projects. Use `spore run` as the reference for
-mathematical integers; a native build never falls back to it. With a matching
-release `spore-rt` SDK and `rustc`, `sporec build --managed file.sp -o app`
-compiles nullary programs with records, recursive calls, closures, unbounded
-integers, natural numbers, induction, paths, `Ref` and `task.run`. Runtime
-arrows do not grant host operations. `--object` is only for the scalar
-backend. For a Unix basic-cli
-project use a compatible project CLI with `spore build --native SDK`. It
-resolves and checks the package graph before calling `sporec link`; do not
-pass a project manifest as a standalone script or infer host grants.
+## Fill a hole under a fixed specification
 
-To share native builds locally, set `SPORE_NATIVE_CACHE` to an absolute,
-trusted directory outside the checkouts. Use `SPORE_NATIVE_CACHE_REPORT=1`
-for hit and miss diagnostics, `sporec cache stats` for usage, and
-`SPORE_NATIVE_CACHE_MODE=off` for an uncached comparison. Always choose a
-fresh output path. Cache hits do not bypass type or proof checks.
+An explicit `@{}` marks unfinished work. Unlike `_`, it does not ask the checker to infer a solution.
+
+1. Locate the requested hole, its expected type, the bindings in scope and any laws that mention the definition. Check the original file or project first so you can distinguish existing diagnostics from new ones.
+2. Replace only the requested hole. Keep the signatures, purity, preconditions, law statements and tests fixed. Do not introduce an axiom to discharge a goal. If the goal seems false, report the conflicting obligation or a counterexample instead.
+3. Inspect the diff and recheck the enclosing file or project. Report any remaining holes or failed checks. A passing example only covers the inputs it ran.
 
 ## Minimal Complete Examples
 

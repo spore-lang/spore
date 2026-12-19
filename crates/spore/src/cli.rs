@@ -1,10 +1,39 @@
 use bpaf::*;
 use std::ffi::OsString;
 
+use crate::exec::doc;
 use crate::util::VERSION;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Permissions {
+    pub read_argv: bool,
+    pub terminal: bool,
+    pub exec_argv: Option<(usize, String)>,
+}
+
+fn permissions() -> impl Parser<Permissions> {
+    let read_argv = long("allow-argv-read")
+        .help("Allow reading stdin and paths supplied as arguments")
+        .switch();
+    let terminal = long("allow-terminal")
+        .help("Allow prompts on the controlling terminal")
+        .switch();
+    let exec_argv = long("allow-argv-exec").help("Allow each absolute command in argv once, after skipping N arguments and splitting on SEP")
+        .argument::<String>("N,SEP").parse(|value| {
+            let (n, sep) = value.split_once(',').filter(|(_, sep)| !sep.is_empty()).ok_or("expected N,SEP")?;
+            Ok::<_, &str>((n.parse::<usize>().map_err(|_| "invalid skip count")?, sep.to_owned()))
+        }).optional();
+    construct!(Permissions {
+        read_argv,
+        terminal,
+        exec_argv
+    })
+}
 
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
+    Doc(doc::Options),
+    Cache(bool),
     Check {
         files: Vec<String>,
         verbose: bool,
@@ -15,7 +44,20 @@ pub(crate) enum Cmd {
         file: String,
         json: bool,
         allow_file_read: bool,
+        interpret: bool,
+        permissions: Permissions,
         args: Vec<OsString>,
+    },
+    Fetch {
+        file: String,
+    },
+    Test {
+        file: String,
+    },
+    Build {
+        file: String,
+        output: Option<std::path::PathBuf>,
+        permissions: Permissions,
     },
     New {
         name: String,
@@ -66,25 +108,67 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
         .command("check")
     };
 
+    let input = || {
+        positional::<String>("PATH")
+            .non_strict()
+            .help("Spore source file, project directory or spore.toml (default: current project)")
+            .fallback(".".to_owned())
+    };
+    let fetch_cmd = {
+        let file = input();
+        construct!(Cmd::Fetch { file })
+            .to_options()
+            .descr("Fetch missing pinned Git dependencies")
+            .command("fetch")
+    };
+    let test_cmd = {
+        let file = input();
+        construct!(Cmd::Test { file })
+            .to_options()
+            .descr("Run pure test_ functions in a project or file")
+            .command("test")
+    };
+    let build_cmd = {
+        let file = input();
+        let output = short('o')
+            .long("output")
+            .help("Executable path (default: target/<name>)")
+            .argument("FILE")
+            .optional();
+        let permissions = permissions();
+        construct!(Cmd::Build {
+            permissions,
+            output,
+            file
+        })
+        .to_options()
+        .descr("Compile a script or project to a standalone native executable")
+        .command("build")
+    };
     let run_cmd = {
         let json = json_flag();
+        let interpret = long("interpret")
+            .help("Use the reference interpreter instead of native compilation")
+            .switch();
         let allow_file_read = long("allow-file-read")
             .help("Allow read-only Unix directory access via os.FileRead")
             .switch();
-        let file = positional::<String>("FILE")
-            .help("Spore source file or platform spore.toml to execute");
+        let file = input();
+        let permissions = permissions();
         let args = positional::<OsString>("ARG")
-            .help("Arguments forwarded to a console platform project after `--`")
+            .help("Arguments forwarded to a platform project after `--`")
             .strict()
             .many();
         construct!(Cmd::Run {
             json,
             allow_file_read,
+            interpret,
+            permissions,
             file,
             args,
         })
         .to_options()
-        .descr("Check and run a Spore source file or platform project")
+        .descr("Compile and run a Spore source file or platform project")
         .command("run")
     };
 
@@ -129,8 +213,13 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
         .descr("Format Spore source files (alias for format)")
         .command("fmt");
 
-    construct!([check_cmd, run_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd])
-        .to_options()
-        .descr("Spore language CLI")
-        .version(VERSION)
+    let doc_cmd = doc::parser().map(Cmd::Doc);
+    let cache_cmd = sporec_driver::cli::cache_command().map(Cmd::Cache);
+    construct!([
+        check_cmd, run_cmd, test_cmd, build_cmd, cache_cmd, fetch_cmd, doc_cmd, new_cmd, watch_cmd,
+        format_cmd, fmt_cmd
+    ])
+    .to_options()
+    .descr("Spore language CLI")
+    .version(VERSION)
 }

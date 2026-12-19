@@ -4,28 +4,10 @@ use std::{fs, path::Path, process::Command};
 
 const COMPILER: &str = env!("CARGO_BIN_EXE_sporec");
 
-fn sdk(dir: &Path) {
-    let status = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--offline",
-            "--locked",
-            "--release",
-            "-p",
-            "spore-rt",
-            "--target-dir",
-        ])
-        .arg(dir)
-        .status()
-        .unwrap();
-    assert!(status.success());
-}
-
 #[test]
 fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    sdk(root);
     let source = r#"
         type Expr {
             cases {
@@ -66,7 +48,6 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
 #[test]
 fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
     let dir = tempfile::tempdir().unwrap();
-    sdk(dir.path());
     let output = compare(
         dir.path(),
         r#"
@@ -101,7 +82,6 @@ fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
 #[test]
 fn erased_constructors_use_the_result_type_without_replaying_initializers() {
     let dir = tempfile::tempdir().unwrap();
-    sdk(dir.path());
     let output = compare(
         dir.path(),
         r#"
@@ -133,7 +113,6 @@ fn erased_constructors_use_the_result_type_without_replaying_initializers() {
 #[test]
 fn opened_indices_remain_computable_but_are_not_extra_fields() {
     let dir = tempfile::tempdir().unwrap();
-    sdk(dir.path());
     let output = compare(
         dir.path(),
         r#"
@@ -156,7 +135,6 @@ fn opened_indices_remain_computable_but_are_not_extra_fields() {
 #[test]
 fn recursive_views_erase_only_the_forgotten_field() {
     let dir = tempfile::tempdir().unwrap();
-    sdk(dir.path());
     compare(dir.path(), include_str!("language/structural-map.sp"));
 }
 
@@ -164,7 +142,6 @@ fn recursive_views_erase_only_the_forgotten_field() {
 fn native_driver_releases_before_continuing_and_matches_product_prefixes_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    sdk(root);
     fs::write(
         root.join("driver.sp"),
         include_str!("../../../examples/driver.sp"),
@@ -215,15 +192,9 @@ fn compare(root: &Path, source: &str) -> String {
     assert!(reference.status.success(), "{reference:?}");
     let build = Command::new(COMPILER)
         .current_dir(root)
-        .args([
-            "build",
-            "--managed",
-            "--runtime",
-            "release",
-            "input.sp",
-            "-o",
-            "app",
-        ])
+        .env_clear()
+        .env("PATH", "")
+        .args(["build", "--managed", "input.sp", "-o", "app"])
         .output()
         .unwrap();
     assert!(build.status.success(), "{build:?}");
@@ -245,93 +216,34 @@ fn compare(root: &Path, source: &str) -> String {
 }
 
 #[test]
-fn resolved_sources_cannot_grant_permissions_or_bypass_proof_checking() {
-    use std::{io::Write, process::Stdio};
-    let dir = tempfile::tempdir().unwrap();
-    let mut source = serde_json::json!({
-        "names": ["app::main", "basic-cli::bridge", "basic-cli::native"],
-        "sources": ["fn main() ~> Int { 1 / 0 }",
-            "pub type Exports { pub field run: () ~> Int; } pub fn connect(app: () ~> Int) -> Exports { Exports { run: app } }",
-            "pub fn argv() ~> List[Str];"],
-        "imports": [{}, {}, {}],
-        "entry": "app::main.main", "adapter": "basic-cli::bridge.connect", "host": "basic-cli::native"
-    });
-    for expected in ["missing_evidence", "unknown field"] {
-        let mut child = Command::new(COMPILER)
-            .current_dir(dir.path())
-            .args(["link", "--host", "missing.rlib", "-o", "app"])
-            .stdin(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(source.to_string().as_bytes())
-            .unwrap();
-        let out = child.wait_with_output().unwrap();
-        assert!(!out.status.success());
-        assert!(
-            String::from_utf8_lossy(&out.stderr).contains(expected),
-            "{out:?}"
-        );
-        assert!(!dir.path().join("app").exists());
-        source["permissions"] = serde_json::json!({"read_argv": true});
-    }
-}
-
-#[test]
 fn concurrent_checkouts_share_one_link_but_not_the_executable_or_checks() {
-    use std::{env, os::unix::fs::PermissionsExt, process::Stdio};
+    use std::process::Stdio;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    sdk(root);
-    let bin = root.join("bin");
-    fs::create_dir(&bin).unwrap();
-    let wrapper = bin.join("rustc");
-    fs::write(
-        &wrapper,
-        r#"#!/bin/sh
-PATH=${PATH#*:}
-if [ "$1" != -vV ]; then echo compile >> "$LINKS"; fi
-exec rustc "$@"
-"#,
-    )
-    .unwrap();
-    fs::set_permissions(wrapper, fs::Permissions::from_mode(0o700)).unwrap();
-    let links = root.join("links");
-    let path = env::var_os("PATH").unwrap();
-    let path = env::join_paths([bin].into_iter().chain(env::split_paths(&path))).unwrap();
     let build = |tree: &str, source| {
         let work = root.join(tree);
         fs::create_dir(&work).unwrap();
         fs::write(work.join("main.sp"), source).unwrap();
         Command::new(COMPILER)
             .current_dir(work)
-            .env("PATH", &path)
-            .env("LINKS", &links)
+            .env("PATH", "")
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
             .env("SPORE_NATIVE_CACHE", root.join("cache"))
             .env("SPORE_NATIVE_CACHE_MODE", "read-write")
             .env_remove("SPORE_NATIVE_CACHE_BYTES")
-            .args([
-                "build",
-                "--managed",
-                "--runtime",
-                "../release",
-                "main.sp",
-                "-o",
-                "app",
-            ])
+            .args(["build", "--managed", "main.sp", "-o", "app"])
             .stderr(Stdio::piped())
             .spawn()
             .unwrap()
     };
     let source = "static main = 18446744073709551616;";
+    let mut misses = 0;
     for child in [build("a", source), build("b", source)] {
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success(), "{out:?}");
+        misses += usize::from(String::from_utf8_lossy(&out.stderr).contains("miss managed"));
     }
+    assert_eq!(misses, 1);
     let a = root.join("a/app");
     let b = root.join("b/app");
     assert_eq!(
@@ -341,7 +253,7 @@ exec rustc "$@"
     fs::write(a, "edited").unwrap();
     let out = build("c", source).wait_with_output().unwrap();
     assert!(out.status.success(), "{out:?}");
-    assert_eq!(fs::read_to_string(&links).unwrap(), "compile\n");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("hit managed"));
     for path in [b, root.join("c/app")] {
         let out = Command::new(path).env_clear().output().unwrap();
         assert_eq!(out.stdout, b"18446744073709551616\n");
@@ -354,19 +266,30 @@ exec rustc "$@"
     .unwrap();
     assert!(!bad.status.success() && !root.join("bad/app").exists());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("missing_evidence"));
-    let runtime = root.join("release/libspore_rt.rlib");
-    fs::rename(&runtime, root.join("old.rlib")).unwrap();
-    fs::write(runtime, "invalid SDK").unwrap();
-    let stale = build("stale", source).wait_with_output().unwrap();
-    assert!(!stale.status.success() && !root.join("stale/app").exists());
-    assert_eq!(fs::read_to_string(links).unwrap().lines().count(), 2);
+    let changed = build("changed", "static main = 42;")
+        .wait_with_output()
+        .unwrap();
+    assert!(
+        changed.status.success()
+            && String::from_utf8_lossy(&changed.stderr).contains("miss managed")
+    );
+    assert_eq!(
+        Command::new(root.join("changed/app"))
+            .output()
+            .unwrap()
+            .stdout,
+        b"42\n"
+    );
 }
 
 #[test]
-fn managed_build_requires_a_valid_entry_and_an_explicit_runtime() {
+fn managed_build_requires_a_valid_entry_and_proofs() {
     let dir = tempfile::tempdir().unwrap();
     for (source, reason) in [
-        ("fn main(x: Int) -> Int { x }", "without arguments"),
+        (
+            "fn main(x: Int) -> Int { x }",
+            "entry must take no arguments",
+        ),
         (
             "fn@<u> main() -> Type@<u+1> { Type@<u> }",
             "level arguments",
@@ -376,20 +299,11 @@ fn managed_build_requires_a_valid_entry_and_an_explicit_runtime() {
             "axiom static n: Nat; static main = Int.of_nat(n);",
             "runtime axiom",
         ),
-        ("static main = 42;", "libspore_rt.rlib"),
     ] {
         fs::write(dir.path().join("input.sp"), source).unwrap();
         let out = Command::new(COMPILER)
             .current_dir(dir.path())
-            .args([
-                "build",
-                "--managed",
-                "--runtime",
-                ".",
-                "input.sp",
-                "-o",
-                "app",
-            ])
+            .args(["build", "--managed", "input.sp", "-o", "app"])
             .output()
             .unwrap();
         assert!(!out.status.success());

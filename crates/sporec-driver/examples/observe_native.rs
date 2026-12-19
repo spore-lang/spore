@@ -2,29 +2,15 @@
 mod observation;
 
 use sporec_typeck::core::Image;
-use std::{env, fs, io, process::Command};
+use std::{env, io, process::Command};
 
 fn execute(image: &Image, name: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let source = sporec_codegen::aot::standalone(image, name)?;
+    let program = sporec_codegen::aot::standalone(image, name, sporec_driver::Host::Pure)?;
     let dir = tempfile::tempdir()?;
     let root = dir.path();
-    fs::write(root.join("program.rs"), source)?;
-    let exe = env::current_exe()?;
-    let sdk = exe
-        .ancestors()
-        .nth(2)
-        .ok_or("missing Cargo profile directory")?;
-    let status = sporec_driver::managed_rustc(sdk, !cfg!(debug_assertions))?
-        .current_dir(root)
-        .args(["program.rs", "-o", "app"])
-        .status()?;
-    if !status.success() {
-        return Err(format!("rustc failed: {status}").into());
-    }
-    let output = Command::new(root.join("app"))
-        .current_dir(root)
-        .env_clear()
-        .output()?;
+    let app = root.join(format!("app{}", env::consts::EXE_SUFFIX));
+    sporec_driver::build::executable(program, &app)?;
+    let output = Command::new(app).current_dir(root).env_clear().output()?;
     if !output.stderr.is_empty() {
         let message = String::from_utf8(output.stderr)?;
         return Err(message.strip_suffix('\n').unwrap_or(&message).into());

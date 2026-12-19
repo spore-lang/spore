@@ -1,10 +1,10 @@
-//! Ahead-of-time compilation of the pure scalar subset. Compilation consumes
-//! the same checked image as the evaluator but never runs the entry point.
+//! Both native ABIs consume the same checked image as the evaluator without
+//! running the entry point.
 mod emit;
 mod ir;
 mod managed;
 pub use cranelift_codegen::incremental_cache::CacheKvStore;
-pub use managed::{basic_cli, standalone};
+pub use managed::{Program, project, standalone};
 
 use super::Result;
 use sporec_typeck::core::Image;

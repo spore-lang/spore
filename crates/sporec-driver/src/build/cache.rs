@@ -3,10 +3,16 @@
 mod key;
 mod store;
 
-use super::{CheckedFiles, Object, Result};
+use super::{CheckedFiles, Object, Program, Result};
 use blake3::Hash;
 use sporec_codegen::aot::CacheKvStore;
-use std::{borrow::Cow, cell::Cell, env, fs, io, path::Path};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    env, fs,
+    io::{self, Write},
+    path::Path,
+};
 use store::{Lookup, Store};
 
 fn report(kind: &str, status: &str, detail: impl std::fmt::Display) {
@@ -77,49 +83,48 @@ pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
     Ok(result?)
 }
 
+pub(super) fn write_app(dir: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = fs::File::options();
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o777);
+    file.write(true)
+        .create_new(true)
+        .open(dir.join("app"))?
+        .write_all(bytes)
+}
+
 pub(super) fn managed(
     dir: &Path,
-    source: &str,
-    sdk: &Path,
-    host: Option<&Path>,
-    emit: impl FnOnce() -> Result<()>,
+    program: Program,
+    emit: impl FnOnce(Program) -> Result<()>,
 ) -> Result<()> {
-    let kind = if host.is_some() { "project" } else { "managed" };
-    let output = dir.join("app");
+    let kind = if program.is_project() {
+        "project"
+    } else {
+        "managed"
+    };
     let lookup = || -> Result<_> {
         let store = Store::open(true)?;
-        let key = key::managed(dir, source, sdk, host)?;
+        // The lowered program includes the selected provider and grants. A
+        // separate domain avoids collisions with the scalar stencil keyspace.
+        let mut hash = blake3::Hasher::new_keyed(key::compiler()?.as_bytes());
+        hash.update(b"spore-app-v1").update(&program.key()?);
+        let key = hash.finalize();
         let entry = store.lookup(&key, kind)?;
         Ok((store, key, entry))
     };
     let (store, key, _lock) = match lookup() {
-        Ok((_, _, Lookup::Hit(bytes))) => {
-            // Recreate a normal linker output under the caller's umask, not
-            // a hard link whose contents or permissions affect future hits.
-            use io::Write;
-            let mut file = fs::File::options();
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o777);
-            file.write(true)
-                .create_new(true)
-                .open(output)?
-                .write_all(&bytes)?;
-            return Ok(());
-        }
-        Ok((_, _, Lookup::Miss(None))) => return emit(),
+        Ok((_, _, Lookup::Hit(bytes))) => return Ok(write_app(dir, &bytes)?),
+        Ok((_, _, Lookup::Miss(None))) => return emit(program),
         Ok((store, key, Lookup::Miss(Some(lock)))) => (store, key, lock),
         Err(reason) => {
             report(kind, "bypass", reason);
-            return emit();
+            return emit(program);
         }
     };
-    emit()?;
+    emit(program)?;
     let save = || -> io::Result<()> {
-        // An SDK rebuild can replace its libraries while rustc is running.
-        if key::managed(dir, source, sdk, host)? != key {
-            return Err(io::Error::other("inputs changed"));
-        }
-        store.save(&key, &fs::read(output)?)?;
+        store.save(&key, &fs::read(dir.join("app"))?)?;
         store.collect(true)?;
         Ok(())
     };
@@ -132,43 +137,4 @@ pub(super) fn managed(
 pub(super) fn inspect(remove: bool) -> Result<()> {
     println!("{}", Store::open(false)?.collect(remove)?);
     Ok(())
-}
-
-#[cfg(all(test, unix))]
-#[test]
-fn project_keys_separate_builder_grants_provider_and_transitive_libraries() {
-    use super::project::Project;
-    use serde_json::{from_value, json};
-    let root = tempfile::tempdir().unwrap();
-    let sdk = root.path();
-    let host = sdk.join("libspore_batch.rlib");
-    let dep = sdk.join("deps/libtransitive.rlib");
-    fs::create_dir(sdk.join("deps")).unwrap();
-    fs::write(sdk.join("libspore_rt.rlib"), b"rt").unwrap();
-    fs::write(&host, b"provider1").unwrap();
-    fs::write(&dep, b"one").unwrap();
-    let action = |read: bool, terminal: bool, exec: Option<(usize, &str)>| {
-        let project: Project = from_value(json!({
-            "names": ["app::main", "basic-cli::bridge", "basic-cli::native"],
-            "sources": ["fn main() ~> Int { 42 }",
-                "pub type Exports { pub field run: () ~> Int; } pub fn connect(app: () ~> Int) -> Exports { Exports { run: app } }",
-                "pub fn argv() ~> List[Str];"],
-            "imports": [{}, {}, {}],
-            "entry": "app::main.main", "adapter": "basic-cli::bridge.connect", "host": "basic-cli::native"
-        })).unwrap();
-        let grants =
-            from_value(json!({"read_argv":read, "terminal":terminal, "exec_argv":exec})).unwrap();
-        let source = project.compile(grants).unwrap();
-        key::managed(sdk, &source, sdk, Some(&host)).unwrap()
-    };
-    let denied = action(false, false, None);
-    assert_eq!(denied, action(false, false, None));
-    assert_ne!(denied, action(true, false, None));
-    assert_ne!(denied, action(false, true, None));
-    assert_ne!(denied, action(false, false, Some((1, ":::"))));
-    fs::write(&host, b"provider2").unwrap();
-    let changed = action(false, false, None);
-    assert_ne!(denied, changed);
-    fs::write(&dep, b"two").unwrap();
-    assert_ne!(changed, action(false, false, None));
 }

@@ -100,6 +100,14 @@ hooks = [
     pass_filenames = false,
   },
   {
+    id = "spore-doc",
+    name = "Standard library documentation and translations",
+    entry = "cargo run --quiet --locked --bin spore -- doc --check --stdlib stdlib",
+    language = "system",
+    files = '^stdlib/.*\.(sp|toml|json)$',
+    pass_filenames = false,
+  },
+  {
     id = "spore-format",
     name = "Spore example formatting check",
     entry = "cargo run --quiet --locked --bin spore -- format --check",

@@ -144,6 +144,50 @@ impl<S> Bindings<S> {
     pub fn export(&mut self, name: &str, signature: Signature) -> Result<()> {
         insert_once(&mut self.exports, name, signature)
     }
+
+    pub fn signature(&self, name: &str) -> Option<&Signature> {
+        self.operations.get(name).map(|(sig, _)| sig)
+    }
+
+    pub fn validate(&self, checked: &CheckedImage) -> Result<()> {
+        check_table(
+            "host operation",
+            checked.operations(),
+            self.operations.iter().map(|(k, (s, _))| (k, s)),
+        )?;
+        check_table("export", checked.exports(), self.exports.iter())
+    }
+
+    /// Invoke one linked import from compiled code. A pending import keeps its
+    /// original wake until the provider has delivered the typed reply.
+    pub fn call(
+        &self,
+        state: &mut S,
+        name: &str,
+        inputs: Vec<DataValue>,
+        wait: impl FnOnce(&mut S, &Wake) -> Result<DataValue>,
+    ) -> Result<DataValue> {
+        let (signature, operation) = self
+            .operations
+            .get(name)
+            .ok_or_else(|| format!("unbound platform operation '{name}'"))?;
+        if !inputs
+            .iter()
+            .map(DataValue::abi)
+            .eq(signature.inputs.iter().cloned())
+        {
+            return Err(format!("wrong arguments for '{name}'"));
+        }
+        let wake = Wake(Arc::new(()));
+        let reply = match operation(state, inputs, wake.clone())? {
+            Poll::Ready(value) => value,
+            Poll::Pending => wait(state, &wake)?,
+        };
+        if reply.abi() != signature.result {
+            return Err(format!("invalid reply for '{name}'"));
+        }
+        Ok(reply)
+    }
 }
 
 impl<S> Default for Bindings<S> {
@@ -191,12 +235,7 @@ fn check_table<'a>(
 
 impl<S> Linked<S> {
     pub fn link(checked: CheckedImage, bindings: Bindings<S>) -> Result<Self> {
-        check_table(
-            "host operation",
-            checked.operations(),
-            bindings.operations.iter().map(|(k, (s, _))| (k, s)),
-        )?;
-        check_table("export", checked.exports(), bindings.exports.iter())?;
+        bindings.validate(&checked)?;
         let prefix = format!("{}.", checked.host());
         let image = checked.into_image();
         let layout = image.layout(CONNECTION, native::accelerated);

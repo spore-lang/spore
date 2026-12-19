@@ -1,0 +1,313 @@
+use serde_json::{Value, json};
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+use tempfile::tempdir;
+
+fn doc(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_spore"))
+        .arg("doc")
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+fn success(args: &[&str]) -> String {
+    let out = doc(args);
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn rejected(args: &[&str]) -> String {
+    let out = doc(args);
+    assert_eq!(out.status.code(), Some(2), "{args:?}");
+    String::from_utf8(out.stderr).unwrap()
+}
+
+fn data(args: &[&str]) -> Value {
+    serde_json::from_str(&success(args)).unwrap()
+}
+
+#[test]
+fn bundled_and_local_indexes_agree_on_public_sources_and_examples() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let index = data(&["-f", "json"]);
+    assert_eq!(index["version"], 1);
+    assert_eq!(
+        index,
+        data(&[
+            "--stdlib",
+            root.join("stdlib").to_str().unwrap(),
+            "-f",
+            "json"
+        ])
+    );
+    assert_eq!(index["entries"]["builtin.refl"]["kind"], "static");
+    assert_eq!(index["entries"]["builtin.Id.refl"]["kind"], "fn");
+    assert!(index["entries"].get("os.encode_utf8").is_none());
+    for entry in index["entries"].as_object().unwrap().values() {
+        let source = fs::read_to_string(root.join(entry["file"].as_str().unwrap())).unwrap();
+        let start = entry["start"].as_u64().unwrap() as usize;
+        let end = entry["end"].as_u64().unwrap() as usize;
+        assert!(source[start..end].contains(entry["signature"].as_str().unwrap()));
+        assert_eq!(entry["line"], 1 + source[..start].matches('\n').count());
+        assert!(entry.get("tokens").is_none());
+    }
+    let selected = data(&["Id.inductor", "-f", "json"]);
+    assert_eq!(selected["entries"].as_object().unwrap().len(), 1);
+    let e = &selected["examples"]["builtin-mltt-computation#from_id"];
+    assert_eq!(e["type"], "Int");
+    assert_eq!(e["value"], "9");
+    assert!(
+        e["source"]
+            .as_str()
+            .unwrap()
+            .contains(e["snippet"].as_str().unwrap())
+    );
+    assert!(
+        e["snippet"]
+            .as_str()
+            .unwrap()
+            .starts_with("static from_id:")
+    );
+    assert_eq!(e["verified_by"], json!([]));
+    assert_eq!(
+        selected["examples"]["id-fixed-endpoint-motive"]["stop"],
+        "static/reject"
+    );
+    assert_eq!(
+        rejected(&["Path"]).trim(),
+        "spore doc: ambiguous name Path: builtin.Path, os.Path"
+    );
+    assert!(rejected(&["os.join_byte"]).contains("unknown public name"));
+}
+
+#[test]
+fn requested_languages_preserve_original_entries_and_do_not_cross_scripts() {
+    let key = "builtin.symm";
+    let original = data(&[key, "-f", "json"]);
+    let translated = data(&[
+        key, "-f", "json", "-l", "zh-TW", "-l", "zh-Hans", "--ui", "en",
+    ]);
+    let e = &translated["entries"][key];
+    assert_eq!(translated["version"], 2);
+    assert_eq!(translated["ui"], "en");
+    assert_eq!(translated["examples"], original["examples"]);
+    assert_eq!(e["docstring"], original["entries"][key]["docstring"]);
+    assert_ne!(e["localized"]["text"], e["docstring"]);
+    assert_eq!(e["selection"], "next_preference");
+    let skipped: Vec<_> = e["skipped"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["language"].as_str().unwrap())
+        .collect();
+    assert_eq!(skipped, ["zh-TW", "zh-Hant-TW", "zh-Hant"]);
+    for tag in ["zh", "zh-CN", "ZH-hans"] {
+        let item = data(&[key, "-f", "json", "-l", tag]);
+        assert_eq!(item["entries"][key]["localized"], e["localized"]);
+    }
+    let fallback = data(&[key, "-f", "json", "-l", "zh-Hant-CN"]);
+    assert_eq!(fallback["entries"][key]["resolved_language"], "en");
+    assert!(rejected(&["-l", "../en"]).contains("language tag"));
+    let report = data(&["-f", "report", "-l", "en-GB"]);
+    assert!(report["en-GB"]["parents"].as_u64().unwrap() > 0);
+    assert_eq!(report["en-GB"]["complete"], false);
+}
+
+#[test]
+fn lookup_groups_and_namespaces_respect_visibility_and_split_declarations() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    let path = dir.path().join("m.sp");
+    let code = r#"@doc.module("Library")
+@doc("Declaration") pub fn f(x: Int) -> Int;
+pub fn f(x: Int) -> Int { x }
+@doc("Box") pub type T { @doc("Value") pub field n: Int; @doc("Call") pub fn n() -> Int; }
+@doc("Hidden") pub(pkg) type Hidden { @doc("Secret") pub field x: Int; }"#;
+    fs::write(&path, code).unwrap();
+    fs::write(dir.path().join("docs.toml"),"format=1\n[groups.z]\ntitle='Z'\nmembers=['m.T']\n[groups.a]\ntitle='A'\nmembers=['m.f']\n").unwrap();
+    let index = data(&["--stdlib", root, "-f", "json"]);
+    assert_eq!(index["order"], json!({"m.T":0,"m.f":1}));
+    assert_eq!(index["entries"]["field:m.T.n"]["group"], "Z");
+    assert_eq!(index["entries"]["m.f"]["docstring"], "Declaration");
+    assert_eq!(index["entries"].as_object().unwrap().len(), 5);
+    assert!(rejected(&["--stdlib", root, "n"]).contains("ambiguous"));
+    assert_eq!(
+        data(&["--stdlib", root, "fn:T.n", "-f", "json"])["entries"]["fn:m.T.n"]["docstring"],
+        "Call"
+    );
+    fs::write(&path, code.replace("\npub fn", "\n@doc(\"Again\") pub fn")).unwrap();
+    assert!(rejected(&["--stdlib", root]).contains("duplicate docstring"));
+}
+
+#[test]
+fn review_distinguishes_layout_changes_from_public_contract_changes() {
+    let dir = tempdir().unwrap();
+    let lib = dir.path().join("lib");
+    fs::create_dir(&lib).unwrap();
+    let root = lib.to_str().unwrap();
+    let path = lib.join("m.sp");
+    let code = "## Module\n\n## A\npub type A {\n## X\npub field x: Int = 1;\n}\n## Alias\npub static value = A;\n";
+    fs::write(&path, code).unwrap();
+    let old = dir.path().join("before.json");
+    let baseline = old.to_str().unwrap();
+    success(&["--stdlib", root, "-f", "review", "-o", baseline]);
+    let compare = || data(&["--stdlib", root, "-f", "review", "--baseline", baseline]);
+    fs::write(&path, code.replace("## X", "@doc(\"X\") @since(\"0.1\")")).unwrap();
+    assert_eq!(compare()["items"]["field:m.A.x"]["changes"], json!({}));
+    fs::write(
+        &path,
+        code.replace("= 1;", "= 2;")
+            .replace("value = A;", "value = Int;"),
+    )
+    .unwrap();
+    let review = compare();
+    for id in ["field:m.A.x", "static:m.value"] {
+        assert!(review["items"][id]["changes"]["interface"].is_object());
+    }
+    fs::write(&path, "## Module\n").unwrap();
+    assert_eq!(
+        compare()["removed"],
+        json!(["field:m.A.x", "static:m.value", "type:m.A"])
+    );
+    assert!(
+        rejected(&[
+            "--stdlib",
+            root,
+            "-f",
+            "review",
+            "--baseline",
+            baseline,
+            "-o",
+            baseline
+        ])
+        .contains("outside")
+    );
+    assert!(rejected(&["--stdlib", root, "-o", path.to_str().unwrap()]).contains("outside"));
+    assert_eq!(fs::read_to_string(path).unwrap(), "## Module\n");
+    fs::write(&old, "{}").unwrap();
+    assert!(
+        rejected(&["-f", "review", "--baseline", baseline]).contains("invalid review baseline")
+    );
+}
+
+#[test]
+fn strict_report_survives_failure_and_invalid_or_stale_prose_never_publishes() {
+    let dir = tempdir().unwrap();
+    let lib = dir.path().join("lib");
+    let root = lib.to_str().unwrap();
+    let locale = lib.join("locales/zh-Hans");
+    fs::create_dir_all(&locale).unwrap();
+    let path = lib.join("m.sp");
+    fs::write(
+        lib.join("docs.toml"),
+        "format=1\nsource_language='en'\ntranslations=['zh-Hans']",
+    )
+    .unwrap();
+    let code = "## M\n\n## `x` [ref](#x)\n##\n## ```spore\n## static x = 1;\n## ```\n@deprecated(\"Old\") pub type T;";
+    fs::write(&path, code).unwrap();
+    let review = data(&["--stdlib", root, "-f", "review"]);
+    let row = &review["items"]["type:m.T"];
+    assert_eq!(row["slots"]["{{code.1}}"], "```spore\nstatic x = 1;\n```");
+    let file = locale.join("m.toml");
+    let header = "format=1\nlanguage='zh-Hans'\nmodule='m'\n";
+    let item = format!(
+        "[[entry]]\nkind='type'\nname='m.T'\nbased_on={}\ntext=\"`x` [说明](#x)\\n\\n{{{{code.1}}}}\"\ndeprecated='旧'\n",
+        row["based_on"]
+    );
+    let valid = format!("{header}{item}");
+    fs::write(&file, &valid).unwrap();
+    let read = || data(&["--stdlib", root, "-f", "json", "-l", "zh-Hans", "m.T"]);
+    let selected = read();
+    assert_eq!(selected["entries"]["m.T"]["localized"]["deprecated"], "旧");
+    assert_eq!(
+        selected["entries"]["m.T"]["localized"]["text"],
+        "`x` [说明](#x)\n\n```spore\nstatic x = 1;\n```"
+    );
+    success(&["--stdlib", root, "--check"]);
+    let out = dir.path().join("out");
+    let output = out.to_str().unwrap();
+    fs::write(&out, "unchanged").unwrap();
+    rejected(&["--stdlib", root, "--strict", "-o", output]);
+    assert_eq!(fs::read_to_string(&out).unwrap(), "unchanged");
+    rejected(&["--stdlib", root, "--strict", "-f", "report", "-o", output]);
+    let report: Value = serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+    assert_eq!(
+        report["zh-Hans"]["counts"],
+        json!({"missing":1,"current":1,"invalid":0})
+    );
+    for bad in [
+        valid.replace("`x`", "`y`"),
+        valid.replace("#x", "#y"),
+        valid.replace("说明", "<script>"),
+        valid.replace("说明", "&#x202E;"),
+        valid.replace("{{code.1}}", ""),
+        valid.replace("deprecated='旧'", "verified_by=['me']"),
+        format!("{valid}{item}"),
+    ] {
+        fs::write(&file, bad).unwrap();
+        let result = read();
+        assert_eq!(result["entries"]["m.T"]["skipped"][0]["reason"], "invalid");
+        assert_eq!(result["entries"]["m.T"]["localized"]["deprecated"], "Old");
+        rejected(&["--stdlib", root, "--check"]);
+    }
+    fs::write(&file, &valid).unwrap();
+    fs::write(&path, code.replace("Old", "New")).unwrap();
+    assert_eq!(read()["entries"]["m.T"]["skipped"][0]["reason"], "outdated");
+    fs::write(&path, code.replace("type T", "type Renamed")).unwrap();
+    let report = data(&["--stdlib", root, "-f", "report"]);
+    assert_eq!(report["zh-Hans"]["entries"]["type:m.T"], "orphaned");
+    assert_eq!(report["zh-Hans"]["coverage"]["declaration"]["total"], 1);
+    #[cfg(unix)]
+    {
+        let external = dir.path().join("other");
+        fs::rename(&file, &external).unwrap();
+        std::os::unix::fs::symlink(external, file).unwrap();
+        assert!(rejected(&["--stdlib", root, "--check"]).contains("unsafe"));
+    }
+}
+
+#[test]
+fn invalid_examples_and_malformed_fences_are_diagnosed_at_source() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    let path = dir.path().join("m.sp");
+    let source = "@doc.module(\"\"\"\r\n  🌱\r\n  ```spore\r\n  static x = ;\r\n  ```\r\n  \"\"\")";
+    fs::write(&path, source).unwrap();
+    let message = rejected(&["--stdlib", root, "--check"]);
+    assert!(
+        message.contains(&format!("byte {}", source.find("static").unwrap())),
+        "{message}"
+    );
+    for key in [
+        "integer-signs#nonexistent",
+        "integer-signs",
+        "unknown",
+        "integer-signs#",
+    ] {
+        fs::write(
+            &path,
+            format!("## M\n\n## T\n@doc.example(\"{key}\") pub type T;"),
+        )
+        .unwrap();
+        assert!(rejected(&["--stdlib", root]).contains(key));
+    }
+}
+
+#[test]
+fn html_keeps_the_full_library_and_inert_markdown() {
+    let dir = tempdir().unwrap();
+    let source = "## M\n\n## <img src=x> <script>bad()</script> [x](javascript:alert(1))\npub type T;\n## `T`\npub type U;";
+    fs::write(dir.path().join("m.sp"), source).unwrap();
+    let page = success(&["--stdlib", dir.path().to_str().unwrap(), "-f", "html", "U"]);
+    assert!(page.contains("data-initial=\"m.U\""));
+    assert!(page.contains("<article id=\"m.T\""));
+    assert!(!page.contains("<script>bad()") && !page.contains("href=\"javascript:"));
+    assert!(page.contains("&lt;img"));
+    assert!(page.contains("<code><a href=\"#m.T\">T</a></code>"));
+}
