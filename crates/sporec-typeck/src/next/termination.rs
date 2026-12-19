@@ -1,0 +1,399 @@
+//! Size-change termination for mutually recursive calls. Rows are caller
+//! parameters and columns are callee parameters. Missing pairs mean unknown.
+use super::*;
+mod flow;
+mod measures;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    Same,
+    Smaller,
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Parameter {
+    Receiver,
+    Fold,
+    Input(usize),
+    Measure(usize),
+}
+
+type Changes = BTreeMap<(Parameter, Parameter), Change>;
+
+#[derive(Clone, Copy)]
+enum Origin {
+    Value(Parameter, Change),
+    Children(Parameter),
+    BoundMethod(Parameter, Change),
+}
+#[derive(Default, Clone)]
+struct Locals {
+    origins: BTreeMap<String, Option<Origin>>,
+    facts: measures::Facts,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Edge {
+    from: String,
+    to: String,
+    pairs: Changes,
+}
+impl Edge {
+    fn compose(&self, right: &Self) -> Self {
+        let mut pairs = BTreeMap::new();
+        for (&(i, j), &a) in &self.pairs {
+            for (&(k, l), &b) in &right.pairs {
+                if j == k {
+                    let change = a.max(b);
+                    let entry = pairs.entry((i, l)).or_insert(change);
+                    *entry = change.max(*entry);
+                }
+            }
+        }
+        Self {
+            from: self.from.clone(),
+            to: right.to.clone(),
+            pairs,
+        }
+    }
+    fn decreases(&self, source: usize, target: usize) -> bool {
+        if source != target {
+            return false;
+        }
+        for i in 0..source {
+            match self
+                .pairs
+                .get(&(Parameter::Measure(i), Parameter::Measure(i)))
+            {
+                Some(Change::Smaller) => return true,
+                None => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+}
+
+fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
+    let trace = |t: &T| origin(checker, t, locals);
+    match &**x {
+        Local(n) => *locals.origins.get(n)?,
+        Argument { value, .. } | AtLevels(value, _) | Block(value) => trace(value),
+        Call(f, _) if let Some(Origin::Children(i)) = trace(f) => {
+            Some(Origin::Value(i, Change::Smaller))
+        }
+        // Selecting a method binds its receiver. Carry that relation
+        // through aliases and implicit arguments until invocation.
+        Call(f, args)
+            if let [receiver] = args.as_slice()
+                && let Some(q) = checker.direct_name(f)
+                && checker
+                    .world
+                    .defs
+                    .get(q)
+                    .is_some_and(|d| d.item.kind == Kind::Method)
+                && let Some(Origin::Value(i, c)) = trace(receiver) =>
+        {
+            Some(Origin::BoundMethod(i, c))
+        }
+        Instantiate(f, _) if let Some(bound @ Origin::BoundMethod(..)) = trace(f) => Some(bound),
+        _ => None,
+    }
+}
+
+// Strict positivity makes the output of a pure recursive field a direct
+// subtree, e.g. a W child or the next cleanup after an answer. Do not
+// infer a decrease for a function supplied as an unrelated parameter.
+fn recursive_child(c: &Checker, tag: &str, name: &str) -> bool {
+    let Some(decl) = c.world.defs.get(tag) else {
+        return false;
+    };
+    let family = if decl.item.kind == Kind::Case {
+        decl.scope.as_str()
+    } else {
+        tag
+    };
+    let Some(ty) = c
+        .headers
+        .get(&world::join(tag, name))
+        .and_then(|h| h.result.as_ref())
+    else {
+        return false;
+    };
+    c.whnf(ty)
+        .function()
+        .is_some_and(|(_, p, result)| p.is_pure() && result.is(family))
+}
+
+fn pattern_origins(c: &Checker, p: &Pat, v: Option<Origin>, locals: &mut Locals) {
+    match p {
+        Pat::Bind(k) => {
+            locals.origins.insert(k.clone(), v);
+        }
+        Pat::Record(tag, fields) => {
+            for (name, p) in fields {
+                let sub = match v {
+                    _ if core::is_index(name) => None,
+                    Some(Origin::Value(i, _)) if recursive_child(c, tag, name) => {
+                        Some(Origin::Children(i))
+                    }
+                    Some(Origin::Value(i, _)) => Some(Origin::Value(i, Change::Smaller)),
+                    _ => None,
+                };
+                pattern_origins(c, p, sub, locals);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+struct Calls {
+    edges: BTreeSet<Edge>,
+    owners: BTreeMap<String, String>,
+    partial: BTreeSet<String>,
+    unsafe_owner: Option<String>,
+}
+
+impl Calls {
+    fn groups(&self, names: BTreeSet<String>) -> Vec<BTreeSet<String>> {
+        let mut deps: BTreeMap<_, _> = names
+            .iter()
+            .map(|n| (n.clone(), BTreeSet::from([n.clone()])))
+            .collect();
+        for e in &self.edges {
+            if names.contains(&e.to) {
+                deps.get_mut(&e.from).unwrap().insert(e.to.clone());
+            }
+        }
+        for n in &names {
+            let successors = deps[n].clone();
+            for other in deps.values_mut() {
+                if other.contains(n) {
+                    other.extend(successors.iter().cloned());
+                }
+            }
+        }
+        let mut rest = names;
+        let mut groups = vec![];
+        while let Some(n) = rest.iter().min_by_key(|n| deps[*n].len()) {
+            let group: BTreeSet<_> = deps[n]
+                .iter()
+                .filter(|m| deps[*m].contains(n))
+                .cloned()
+                .collect();
+            rest.retain(|n| !group.contains(n));
+            groups.push(group);
+        }
+        groups
+    }
+    fn terminates(&self, c: &Checker, group: &BTreeSet<String>) -> Result<bool> {
+        let measures = |q: &str| c.measures.get(q).map_or(0, Vec::len);
+        let mut closed: BTreeSet<_> = self
+            .edges
+            .iter()
+            .filter(|e| group.contains(&e.from) && group.contains(&e.to))
+            .cloned()
+            .collect();
+        if group.iter().any(|q| measures(q) > 0) {
+            for e in &closed {
+                if !e.decreases(measures(&e.from), measures(&e.to)) {
+                    return Err(c.world.defs[&self.owners[&e.from]].error(
+                        "invalid_decreases",
+                        format!("cannot prove a strict decrease from {} to {}", e.from, e.to),
+                    ));
+                }
+            }
+            return Ok(true);
+        }
+        let mut work: Vec<_> = closed.iter().cloned().collect();
+        while let Some(edge) = work.pop() {
+            if edge.from == edge.to
+                && edge.compose(&edge) == edge
+                && !edge
+                    .pairs
+                    .iter()
+                    .any(|(&(i, j), change)| i == j && *change == Change::Smaller)
+            {
+                return Ok(false);
+            }
+            if closed.len() > 4096 {
+                return Ok(false);
+            }
+            let mut more = vec![];
+            for other in &closed {
+                if edge.to == other.from {
+                    more.push(edge.compose(other));
+                }
+                if other.to == edge.from {
+                    more.push(other.compose(&edge));
+                }
+            }
+            for e in more {
+                if closed.insert(e.clone()) {
+                    work.push(e);
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+impl Checker {
+    pub(super) fn analyze(&mut self) -> Result<()> {
+        self.check_measures()?;
+        self.check_member_cycles()?;
+        let calls = flow::analyze(self);
+        if let Some(q) = &calls.unsafe_owner {
+            return Err(self.world.defs[q].error(
+                "unproved_precondition",
+                "an axiom cannot discharge an executable safety obligation",
+            ));
+        }
+        for group in calls.groups(calls.owners.keys().cloned().collect()) {
+            let terminates = calls.terminates(self, &group)?;
+            let recursive = group.len() > 1
+                || calls
+                    .edges
+                    .iter()
+                    .any(|e| e.from == e.to && group.contains(&e.from));
+            if recursive
+                && !terminates
+                && !group.iter().any(|q| self.world.defs.contains_key(q))
+                && let Some(q) = group.iter().find(|q| !calls.partial.contains(*q))
+            {
+                return Err(self.world.defs[&calls.owners[q]]
+                    .error("purity_mismatch", "a recursive closure requires Runtime"));
+            }
+            let group: BTreeSet<_> = group
+                .iter()
+                .filter(|n| self.world.defs.contains_key(*n))
+                .cloned()
+                .collect::<BTreeSet<_>>();
+            if recursive {
+                for q in &group {
+                    if !world::callable(self.world.defs[q].item.kind) {
+                        return Err(self.world.defs[q]
+                            .error("cyclic_definition", "recursive initialization has no value"));
+                    }
+                }
+            }
+            let group: BTreeSet<_> = group
+                .into_iter()
+                .filter(|n| world::callable(self.world.defs[n].item.kind))
+                .collect();
+            if group.is_empty() {
+                continue;
+            }
+            if recursive {
+                let base = if terminates {
+                    Purity::default()
+                } else {
+                    Purity::runtime()
+                };
+                for q in &group {
+                    self.necessary.insert(q.clone(), base.clone());
+                }
+                let mut rounds = 0;
+                loop {
+                    rounds += 1;
+                    let mut changed = false;
+                    for q in &group {
+                        let d = self.world.defs[q].clone();
+                        let h = self.headers[q].clone();
+                        let v = self.body(q, &d, &h).map_err(|e| e.at(d.file))?;
+                        if h.result.is_none()
+                            && rounds > group.len() * 2 + 1
+                            && !v.flow.is_subset(&self.necessary[q])
+                        {
+                            return Err(d.error("recursive_purity","cannot infer a stable recursive purity bound, add an explicit arrow"));
+                        }
+                        let required = self.necessary.get_mut(q).unwrap();
+                        let before = required.clone();
+                        required.merge(v.flow);
+                        changed |= *required != before;
+                    }
+                    if !changed {
+                        break;
+                    }
+                }
+            }
+            for q in &group {
+                let d = self.world.defs[q].clone();
+                let h = self.headers[q].clone();
+                let required = self
+                    .necessary
+                    .remove(q)
+                    .unwrap_or_else(|| self.summaries[q].clone());
+                if h.result.is_some() {
+                    self.check_purity(q, &required, &h.purity)?;
+                } else if self.summaries[q] != required {
+                    self.inferred
+                        .insert(q.clone(), (h.generics.clone(), required.clone()));
+                    self.recheck = true;
+                    let def = self.report.image.definitions.get_mut(q).unwrap();
+                    let (_, _, out) = def.ty.function().unwrap();
+                    def.ty = T::from(Pi(h.params.clone(), required.clone(), out.clone()))
+                        .abstract_over(&h.generics);
+                    if !self.local_scope(&d.scope) {
+                        self.report
+                            .signatures
+                            .insert(q.clone(), self.report.image.definitions[q].ty.clone());
+                    }
+                }
+                self.summaries.insert(q.clone(), required);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Checker {
+    /// A property may call an inherited method which, through its receiver,
+    /// reads the very field specialized by that property. Resolve each such
+    /// read at the complete receiver before accepting the definition.
+    fn check_member_cycles(&self) -> Result<()> {
+        for (q, d) in &self.world.defs {
+            if d.trusted || !matches!(d.item.kind, Kind::AsType | Kind::AsFn | Kind::Property) {
+                continue;
+            }
+            let view = T::named(&d.scope);
+            let mut seen = BTreeSet::new();
+            let mut pending = vec![q.clone()];
+            while let Some(name) = pending.pop() {
+                if !seen.insert(name.clone()) {
+                    continue;
+                }
+                let Some(body) = self.report.image.definitions.get(&name) else {
+                    continue;
+                };
+                let mut references = vec![];
+                self.member_dependencies(&view, &body.body, &mut references);
+                for n in references {
+                    if &n == q {
+                        return Err(d.error(
+                            "recursive_member",
+                            format!("'{q}' depends on itself through its receiver"),
+                        ));
+                    }
+                    pending.push(n);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn member_dependencies(&self, view: &T, t: &T, refs: &mut Vec<String>) {
+        match &**t {
+            Global(q, _) => refs.push(q.clone()),
+            Select(x, n) if matches!(&**x,Local(k) if k.ends_with("#self")) => {
+                if let Some((q, _)) = self.lookup_member(view, n) {
+                    refs.push(q);
+                }
+            }
+            _ => {
+                t.map(&mut |x| {
+                    self.member_dependencies(view, x, refs);
+                    x.clone()
+                });
+            }
+        }
+    }
+}

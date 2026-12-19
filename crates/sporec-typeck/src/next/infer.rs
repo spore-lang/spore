@@ -1,0 +1,647 @@
+use super::*;
+use num_bigint::BigInt;
+use world::{instance, join, outer};
+
+pub(super) fn integer(s: &str, span: Span) -> Result<BigInt> {
+    let (radix, digits) = if let Some(rest) = s.strip_prefix("0x") {
+        (16, rest)
+    } else if let Some(rest) = s.strip_prefix("0o") {
+        (8, rest)
+    } else if let Some(rest) = s.strip_prefix("0b") {
+        (2, rest)
+    } else {
+        (10, s)
+    };
+    BigInt::parse_bytes(digits.replace('_', "").as_bytes(), radix).ok_or_else(|| {
+        error(
+            span,
+            "unsupported_literal",
+            "expected an unsuffixed integer",
+        )
+    })
+}
+fn string(s: &str, span: Span) -> Result<String> {
+    if !s.starts_with('"') {
+        return Err(error(
+            span,
+            "unsupported_literal",
+            "no string prefix interpretation",
+        ));
+    }
+    let width = s.bytes().take_while(|x| *x == b'"').count();
+    if width >= 3 {
+        let body = s[width..s.len() - width]
+            .replace("\r\n", "\n")
+            .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
+        let mut lines = body.split('\n');
+        lines.next();
+        let indent = lines.next_back().unwrap_or("");
+        return Ok(lines
+            .map(|l| l.strip_prefix(indent).unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    let mut chars = s[1..s.len() - 1].chars();
+    let mut text = String::new();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            text.push(c);
+            continue;
+        }
+        text.push(match chars.next() {
+            Some('n') => '\n',
+            Some('t') => '\t',
+            Some('r') => '\r',
+            Some('0') => '\0',
+            Some(c @ ('"' | '\\')) => c,
+            _ => {
+                return Err(error(
+                    span,
+                    "unsupported_escape",
+                    "unresolved string escape",
+                ));
+            }
+        });
+    }
+    Ok(text)
+}
+impl Checker {
+    pub(super) fn infer(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
+        descend(|| {
+            if let Some(expected) = want
+                && let Forall(ps, r) = &*self.reduce(env, expected)
+                && !matches!(
+                    &x.node,
+                    Term::Lambda { implicit: true, .. }
+                        | Term::Block(..)
+                        | Term::If(..)
+                        | Term::Match(..)
+                )
+            {
+                // A polymorphic reference already provides the abstraction.
+                if !matches!(&x.node, Term::Lambda { .. })
+                    && let Ok(v) = self.synth(env, x, want)
+                    && matches!(&*self.whnf(&v.ty), Forall(..))
+                {
+                    return self.expect(env, v, expected, x);
+                }
+                let mut ctx = env.clone();
+                for p in ps {
+                    ctx.insert(core::name(&p.key), p);
+                }
+                let body = self.infer(&ctx, x, Some(r))?;
+                body.flow.pure(x.span)?;
+                return Ok(Value::new(body.term.implicit_lambda(ps), expected.clone()));
+            }
+            let mut v = self.synth(env, x, want)?;
+            v.ty = v.ty.solved(&self.input_kinds);
+            if let Some(t) = want {
+                if let Meta(k) = &*v.ty
+                    && k.starts_with(":input:")
+                    && !t.open()
+                {
+                    self.input_kinds.insert(k.clone(), t.clone());
+                    v.ty = t.clone();
+                }
+                self.expect(env, v, t, x)
+            } else {
+                Ok(v)
+            }
+        })
+    }
+    pub(super) fn synth(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
+        match &x.node {
+            Term::Number(n) => Ok(Value::new(Integer(integer(n, x.span)?), T::builtin("Int"))),
+            Term::Str(s) => Ok(Value::new(Text(string(s, x.span)?), T::builtin("Str"))),
+            Term::Hole(false) if want.is_some() => {
+                let ty = want.unwrap();
+                Ok(Value::new(self.evidence(env, ty, x.span)?, ty.clone()))
+            }
+            Term::Hole(_) => Err(error(
+                x.span,
+                "unsolved_hole",
+                "incomplete term has no executable interpretation",
+            )),
+            Term::Name(n, _)
+                if n == "Type"
+                    && !env.locals.contains_key(n)
+                    && self.world.resolve(&env.scope, n).is_none() =>
+            {
+                let ty = self.type_term(env, x)?;
+                Ok(Value::new(ty.clone(), Universe(self.height(env, &ty))))
+            }
+            Term::Name(..) | Term::Member(..) | Term::Specialize(..) => {
+                self.reference(env, x, want)
+            }
+            Term::Apply(f, args) => self.application(env, x, f, args, want),
+            Term::Operator(op, args) => self.operator(env, x, op, args, want),
+            Term::Record(t, fields) => {
+                if t.name() == Some("Self") && env.receiver.is_some() {
+                    return Err(error(
+                        t.span,
+                        "open_self",
+                        "Self does not supply a constructor",
+                    ));
+                }
+                let ty = if let Some(q) = self.path(env, t)
+                    && self
+                        .world
+                        .defs
+                        .get(&q)
+                        .is_some_and(|d| d.item.kind == Kind::Case)
+                {
+                    let target = want.map(|ty| self.reduce(env, ty));
+                    self.case_view(&mut env.clone(), t, &q, target.as_ref(), None)?
+                } else {
+                    self.type_term(env, t)?
+                };
+                self.construct(env, x, &ty, fields)
+            }
+            Term::List(xs) => self.list_literal(env, x, xs, want),
+            Term::Tuple(xs) => {
+                if xs.is_empty() {
+                    return Ok(Value::new(Unit, T::builtin("Unit")));
+                }
+                let expected = want.map(|t| self.whnf(t));
+                let ps = match expected.as_deref() {
+                    Some(Sigma(ps)) if ps.len() == xs.len() => ps.as_slice(),
+                    _ => &[],
+                };
+                let mut slots = vec![];
+                let mut values = vec![];
+                let mut subst = Subst::new();
+                let mut flow = Purity::default();
+                for (i, e) in xs.iter().enumerate() {
+                    let expected = ps.get(i).map(|p| p.ty.sub(&subst));
+                    let v = self.infer(env, e, expected.as_ref())?;
+                    if let Some(p) = ps.get(i) {
+                        subst.insert(p.key.clone(), v.term.clone());
+                    }
+                    values.push((i.to_string(), v.term.argument(!v.flow.is_pure(), false)));
+                    slots.push(Slot::unnamed(v.ty));
+                    flow.merge(v.flow);
+                }
+                let ty = if ps.is_empty() {
+                    Sigma(slots).into()
+                } else {
+                    expected.unwrap()
+                };
+                Ok(Value::new(Record(T::named("#tuple"), values), ty).with(flow))
+            }
+            Term::Arrow { .. }
+            | Term::TupleType(_)
+            | Term::Evidence(_)
+            | Term::Refine(..)
+            | Term::Dimension { lambda: false, .. } => {
+                let t = self.formation(env, x)?;
+                let h = self.height(env, &t);
+                Ok(Value::new(t, Universe(h)))
+            }
+            Term::Lambda {
+                implicit,
+                params,
+                body,
+            } => self.lambda(env, *implicit, params, body, want),
+            Term::Dimension { params, body, .. } => self.dimension_lambda(env, params, body, want),
+            Term::Project(p, coords) => self.project(env, p, coords),
+            Term::Block(items, result) => self.block(env, items, result.as_ref(), want),
+            Term::If(name, cs, yes, no) => {
+                self.conditional(env, name.as_deref(), cs, yes, no, want)
+            }
+            Term::Match(subject, branches) => {
+                let scope = if branches.is_empty() {
+                    env.logic()
+                } else {
+                    env.clone()
+                };
+                let s = self.infer(&scope, subject, None)?;
+                let (arms, ty, flow) = self.branches(env, &s, branches, want, subject.span)?;
+                Ok(Value::new(Match(s.term, arms), ty).with(s.flow).with(flow))
+            }
+            Term::Task(body) => self.task(env, body, want),
+            Term::Await(_) => Err(error(
+                x.span,
+                "await_outside_task",
+                "await needs an enclosing task body",
+            )),
+            Term::PurityJoin(_) => Err(error(x.span, "invalid_purity", "purity is a static sort")),
+        }
+    }
+    pub(super) fn path(&self, env: &Env, x: &Expr) -> Option<String> {
+        match &x.node {
+            Term::Name(n, _) if !env.locals.contains_key(n) && !env.pending.contains(n) => {
+                if let Some(r) = &env.receiver
+                    && self.lookup_member(env.upper(&r.ty), n).is_some()
+                {
+                    return None;
+                }
+                let q = self.world.resolve(&env.scope, n)?;
+                if env.receiver.is_some()
+                    && outer(&q) == env.scope
+                    && self
+                        .world
+                        .defs
+                        .get(&env.scope)
+                        .is_some_and(|d| matches!(d.item.kind, Kind::Type | Kind::Case))
+                    && self.world.defs.get(&q).is_some_and(|d| {
+                        matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload)
+                    })
+                {
+                    return None;
+                }
+                Some(q)
+            }
+            Term::Member(root, n, _) => {
+                let q = self.path(env, root)?;
+                if !(self.world.is_file(&q)
+                    || self.world.visible(&q, &env.scope)
+                        && self
+                            .world
+                            .defs
+                            .get(&q)
+                            .is_some_and(|d| world::container(d.item.kind)))
+                {
+                    return None;
+                }
+                let member = join(&q, n);
+                self.world
+                    .defs
+                    .get(&member)
+                    .filter(|d| !instance(d.item.kind))
+                    .map(|d| {
+                        if self.world.visible(&member, &env.scope) {
+                            self.world.binding(member, d)
+                        } else {
+                            member
+                        }
+                    })
+            }
+            Term::Specialize(t, _) => self.path(env, t),
+            _ => None,
+        }
+    }
+
+    fn reference(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
+        if let Term::Name(n, ls) = &x.node {
+            if env.pending.contains(n) {
+                return Err(error(
+                    x.span,
+                    "uninitialized_binding",
+                    format!("'{n}' needs an initializer before this use"),
+                ));
+            }
+            if let Some(v) = env.locals.get(n) {
+                if v.ty.is("Purity") {
+                    return Err(error(
+                        x.span,
+                        "unknown_type",
+                        "purity parameters have no term interpretation",
+                    ));
+                }
+
+                if !env.static_position && v.term.head().is_some_and(|k| env.erased.contains(k)) {
+                    return Err(error(
+                        x.span,
+                        "erased_read",
+                        format!("erased parameter '{n}' is required at runtime"),
+                    ));
+                }
+                let names = v
+                    .term
+                    .head()
+                    .and_then(|k| env.local_levels.get(k))
+                    .cloned()
+                    .unwrap_or_default();
+                let sub = self.instantiate_levels(env, names, ls, x.span)?;
+                let mut value = v.clone();
+                value.ty = value.ty.sub(&sub);
+                value.term = value.term.at_levels(sub);
+                return Ok(value);
+            }
+            if let Some(obj) = &env.receiver
+                && self.lookup_member(env.upper(&obj.ty), n).is_some()
+            {
+                return self.select(env, obj.clone(), n, x.span);
+            }
+        }
+        if let Some(q) = self.path(env, x) {
+            let d = self
+                .world
+                .defs
+                .get(&q)
+                .cloned()
+                .ok_or_else(|| error(x.span, "not_value", "a module is not a value"))?;
+            if !self.world.visible(&q, &env.scope) {
+                return Err(error(
+                    x.span,
+                    "private_member",
+                    format!("private declaration '{q}'"),
+                ));
+            }
+            let (head, explicit) = data::split_args(x);
+            let ls = match &head.node {
+                Term::Name(_, ls) | Term::Member(_, _, ls) => ls.as_slice(),
+                _ => &[],
+            };
+
+            let (outer_args, outer_levels) = if let Term::Member(parent, _, _) = &head.node {
+                let (container, es) = data::split_args(parent);
+                let ls = match &container.node {
+                    Term::Name(_, ls) | Term::Member(_, _, ls) => ls.as_slice(),
+                    _ => &[],
+                };
+                (es, ls)
+            } else {
+                (&[][..], &[][..])
+            };
+            match d.item.kind {
+                Kind::Type | Kind::Case => {
+                    let h = self.header(&q)?;
+                    let t = if d.item.kind == Kind::Case {
+                        self.case_view(&mut env.clone(), x, &q, None, None)?
+                    } else {
+                        let sub = self.level_instance(env, &q, ls, x.span)?;
+                        let args = self.static_args(
+                            env,
+                            &sub_slots(&h.generics, &sub),
+                            explicit,
+                            x.span,
+                            true,
+                        )?;
+                        self.nominal(&q, args, &sub)
+                    };
+                    let sub = self.member_subst(&q, &t);
+                    let ty = h
+                        .result
+                        .map(|r| self.resolve_levels(&r.sub(&sub)))
+                        .unwrap_or_else(|| Universe(self.height(env, &t)).into());
+                    return Ok(Value::new(t, ty));
+                }
+                Kind::Fn | Kind::Static => {
+                    let ty = self.definition(&q)?;
+                    let level_sub = self.level_instance(env, &q, ls, x.span)?;
+                    let mut ty = self.resolve_levels(&ty).sub(&level_sub);
+                    let levels = self
+                        .level_parameters(&q, &self.headers[&q])
+                        .into_iter()
+                        .map(|k| level_sub[&k].clone())
+                        .collect();
+                    let mut t = self.reference_term(&q, levels);
+                    let owner_name = outer(&q);
+                    if let Some(owner) = self.headers.get(owner_name).cloned() {
+                        let owner_levels = self.level_parameters(owner_name, &owner);
+                        if !outer_args.is_empty() || !outer_levels.is_empty() {
+                            let mut sub =
+                                self.instantiate_levels(env, owner_levels, outer_levels, x.span)?;
+                            let parameters: Vec<_> = owner
+                                .generics
+                                .iter()
+                                .map(|p| Slot {
+                                    ty: self.resolve_levels(&p.ty).sub(&sub),
+                                    ..p.clone()
+                                })
+                                .collect();
+                            let values =
+                                self.static_args(env, &parameters, outer_args, x.span, true)?;
+                            sub.extend(bind(&parameters, &values));
+                            sub.extend(self.coercion_arguments(
+                                env,
+                                &parameters,
+                                &values,
+                                x.span,
+                            )?);
+                            ty = self.resolve_levels(&ty.sub(&sub));
+                            if let Some(def) = self.report.image.definitions.get(&q) {
+                                t = self
+                                    .resolve_levels(self.open_body(&q, &def.body))
+                                    .sub(&level_sub)
+                                    .sub(&sub);
+                            }
+                        } else if (!owner.generics.is_empty() || !owner_levels.is_empty())
+                            && env.scope != owner_name
+                            && self.owner_dependency(
+                                &q,
+                                &owner.generics,
+                                &owner_levels,
+                                &mut BTreeSet::new(),
+                            )
+                        {
+                            return Err(error(
+                                x.span,
+                                "missing_arguments",
+                                format!("'{q}' requires an applied family"),
+                            ));
+                        }
+                    }
+                    let value = Value::new(t, ty);
+                    return if explicit.is_empty() {
+                        Ok(value)
+                    } else {
+                        self.specialize(env, value, explicit, want, x.span)
+                    };
+                }
+                Kind::Overload => {
+                    return Err(error(
+                        x.span,
+                        "overload_value",
+                        "an overload set is only valid as a call target",
+                    ));
+                }
+                _ => {
+                    return Err(error(
+                        x.span,
+                        "not_value",
+                        format!("'{q}' does not denote a value"),
+                    ));
+                }
+            }
+        }
+        match &x.node {
+            Term::Member(root, n, _) => {
+                let v = self.infer(env, root, None)?;
+                self.select(env, v, n, x.span)
+            }
+            Term::Specialize(root, args) => {
+                let v = self.infer(env, root, None)?;
+                self.specialize(env, v, args, want, x.span)
+            }
+            Term::Name(n, _) => Err(error(
+                x.span,
+                if env.static_position {
+                    "unknown_type"
+                } else {
+                    "unknown_value"
+                },
+                format!("unbound name '{n}'"),
+            )),
+            _ => Err(error(x.span, "unknown_value", "expected a reference")),
+        }
+    }
+
+    fn lambda(
+        &mut self,
+        env: &Env,
+        implicit: bool,
+        params: &[Param],
+        body: &Expr,
+        want: Option<&T>,
+    ) -> Result<Value> {
+        let expected = want.map(|t| self.reduce(env, t));
+        let (slots, output) = match expected.as_deref() {
+            Some(Pi(ps, _, b)) if !implicit => (ps.as_slice(), Some(b)),
+            Some(Forall(ps, b)) if implicit => (ps.as_slice(), Some(b)),
+            _ => (&[][..], None),
+        };
+        if output.is_some() && slots.len() != params.len() {
+            return Err(error(
+                body.span,
+                "arity",
+                "lambda parameter count does not match its expected type",
+            ));
+        }
+        let mut ctx = env.clone();
+        let mut ps = vec![];
+        let mut names = Subst::new();
+        let mut seen = BTreeSet::new();
+        for (i, p) in params.iter().enumerate() {
+            if p.name.node != "_" && !seen.insert(p.name.node.clone()) {
+                return Err(error(
+                    body.span,
+                    "duplicate_parameter",
+                    "repeated lambda parameter",
+                ));
+            }
+            let mut slot = if p.ty.is_some() || slots.is_empty() {
+                if !implicit && p.ty.is_none() {
+                    return Err(error(
+                        body.span,
+                        "unknown_parameter",
+                        "lambda needs parameter types or an expected arrow",
+                    ));
+                }
+                self.params(&mut ctx, std::slice::from_ref(p), implicit)?
+                    .remove(0)
+            } else {
+                Slot::new(self.key(&p.name.node), slots[i].ty.sub(&names))
+            };
+            if slot.key == "_" && slots.get(i).is_some_and(|p| p.key != "_") {
+                // A discarded parameter can still occur in the expected
+                // result of a dependent function. Give its index an identity.
+                slot.key = self.key("#discard");
+            }
+            if p.ty.is_none() && implicit && !slots.is_empty() {
+                slot.upper = slots[i].upper;
+            }
+            slot.erased = p.erased || slots.get(i).is_some_and(|p| p.erased);
+            ctx.insert(&p.name.node, &slot);
+            if let Some(formal) = slots.get(i)
+                && formal.key != "_"
+            {
+                names.insert(formal.key.clone(), slot.term());
+            }
+            ps.push(slot);
+        }
+        let expected = output.map(|t| t.sub(&names));
+        if let [p] = params
+            && p.name.node.starts_with("#await")
+            && let Some(task) = &expected
+            && task.is("task.Task")
+            && let [req, reply, ..] = task.args()
+            && !req.open()
+            && !reply.open()
+        {
+            ctx.task_protocol = Some([req.clone(), reply.clone()]);
+        }
+        let v = self.infer(
+            &ctx,
+            body,
+            expected
+                .as_ref()
+                .filter(|t| !t.any(&|e| matches!(e, Meta(_)))),
+        )?;
+        let ps = sub_slots(&ps, &self.input_kinds);
+        let ty = if implicit {
+            v.flow.pure(body.span)?;
+            if output.is_none() {
+                self.telescope(&ctx, params, &ps, &v.ty, Some(&v.term));
+            }
+            Forall(ps.clone(), v.ty)
+        } else {
+            let mut purity = v.flow;
+            if v.term.any(&|t|matches!(t,Call(f,_) if matches!(&**f,Call(make,_) if make.head().is_some_and(|n|self.processing.contains(n))))){
+                purity = Purity::runtime();
+            }
+            Pi(ps.clone(), purity, v.ty)
+        };
+        let term = if implicit {
+            v.term.implicit_lambda(&ps)
+        } else {
+            v.term.lambda(&ps)
+        };
+        if matches!(&ty,Pi(_,purity,_) if purity.is_runtime()) {
+            self.partial_lambdas.insert(term.clone());
+        }
+        Ok(Value::new(term, ty))
+    }
+
+    fn list_literal(
+        &mut self,
+        env: &Env,
+        x: &Expr,
+        xs: &[Expr],
+        want: Option<&T>,
+    ) -> Result<Value> {
+        let expected = want.map(|t| self.reduce(env, t));
+        let mut element = expected
+            .as_ref()
+            .filter(|a| a.is("builtin.List"))
+            .and_then(|a| a.args().first())
+            .cloned();
+        if element.as_ref().is_some_and(T::open) {
+            element = None
+        }
+        let mut found = None;
+        if element.is_none() {
+            for (i, item) in xs.iter().enumerate() {
+                if let Ok(v) = self.infer(env, item, None) {
+                    element = Some(v.ty.clone());
+                    found = Some((i, v));
+                    break;
+                }
+            }
+        }
+        let Some(a) = element else {
+            return Err(error(
+                x.span,
+                "ambiguous_list",
+                "no unique element type for this list",
+            ));
+        };
+        let mut flow = Purity::default();
+        let mut values = vec![];
+        for (i, item) in xs.iter().enumerate() {
+            let v = if let Some((_, v)) = found.take_if(|(j, _)| *j == i) {
+                v
+            } else {
+                self.infer(env, item, Some(&a))?
+            };
+            values.push((v.term, !v.flow.is_pure()));
+            flow.merge(v.flow);
+        }
+        let list = |n: &str| T::from(Nominal(format!("builtin.List{n}"), vec![a.clone()]));
+        let mut result = T::from(Record(list(".Empty"), vec![]));
+        let mut strict_tail = false;
+        for (v, strict) in values.into_iter().rev() {
+            result = Record(
+                list(".Item"),
+                vec![
+                    ("value".into(), v.argument(strict, false)),
+                    ("rest".into(), result.argument(strict_tail, false)),
+                ],
+            )
+            .into();
+            strict_tail |= strict;
+        }
+        Ok(Value::new(result, list("")).with(flow))
+    }
+}

@@ -1,0 +1,306 @@
+//! Bidirectional checking for the opt-in edition.
+mod bindings;
+pub mod core;
+mod coverage;
+mod lexical;
+mod library;
+pub use library::{StandardModule, check_standard};
+mod blocks;
+mod calls;
+mod coercion;
+mod completion;
+mod data;
+mod dimensions;
+mod erasure;
+mod identity;
+mod purity;
+pub use erasure::Layout;
+mod evidence;
+mod indices;
+mod infer;
+mod inferability;
+mod normalize;
+pub use core::T as Type;
+pub use normalize::{arithmetic, divide, nat_arithmetic};
+mod patterns;
+pub mod platform;
+mod positivity;
+mod projections;
+mod solve;
+mod task;
+mod termination;
+mod types;
+mod universe;
+mod variance;
+mod views;
+mod world;
+
+use core::{Form::*, Height, Image, Pat, Purity, Slot, Subst, T, bind, sub_slots};
+use sporec_parser::{
+    lexer::Span,
+    next::{self as ast, Expr, Item, Kind, Param, Pattern, Source, Statement, Term},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+use world::{Decl, World};
+
+#[derive(Debug)]
+pub struct Problem {
+    pub file: Option<usize>,
+    pub span: Span,
+    pub code: &'static str,
+    pub message: String,
+}
+type Result<A> = std::result::Result<A, Problem>;
+
+// Use segmented stacks at the recursive passes. A declaration may refer
+// to arbitrarily many other declarations while its own frame is active.
+fn descend<A>(visit: impl FnOnce() -> A) -> A {
+    stacker::maybe_grow(512 * 1024, 4 * 1024 * 1024, visit)
+}
+fn error(span: Span, code: &'static str, message: impl Into<String>) -> Problem {
+    Problem {
+        file: None,
+        span,
+        code,
+        message: message.into().replace("#root.", ""),
+    }
+}
+impl Problem {
+    // The innermost declaration owns the span. A caller may reside in
+    // another file and must not reassign a diagnostic from its callee.
+    fn at(mut self, file: usize) -> Self {
+        self.file.get_or_insert(file);
+        self
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct Report {
+    pub signatures: BTreeMap<String, T>,
+    pub warnings: Vec<Problem>,
+    pub image: Image,
+}
+
+#[derive(Clone, Debug)]
+struct Value {
+    term: T,
+    ty: T,
+    flow: Purity,
+}
+impl Value {
+    fn new(term: impl Into<T>, ty: impl Into<T>) -> Self {
+        Self {
+            term: term.into(),
+            ty: ty.into(),
+            flow: Purity::default(),
+        }
+    }
+    fn with(mut self, flow: Purity) -> Self {
+        self.flow.merge(flow);
+        self
+    }
+}
+
+#[derive(Clone)]
+struct Choice {
+    targets: Vec<Value>,
+    overloaded: bool,
+}
+
+#[derive(Clone, Default)]
+struct Env {
+    scope: String,
+    locals: BTreeMap<String, Value>,
+    shadowed: BTreeMap<String, Value>,
+    pending: BTreeSet<String>,
+    local_levels: BTreeMap<String, Vec<String>>,
+    levels: BTreeMap<String, Height>,
+    dimensions: BTreeMap<String, String>,
+    bounds: Subst,
+    erased: BTreeSet<String>,
+    facts: Vec<(T, T)>,
+    proofs: Vec<(T, T)>,
+    receiver: Option<Value>,
+    static_position: bool,
+    task_protocol: Option<[T; 2]>,
+    trusted: bool,
+    file: usize,
+}
+impl Env {
+    fn at(decl: &Decl) -> Self {
+        Self {
+            scope: decl.scope.clone(),
+            file: decl.file,
+            trusted: decl.trusted,
+            ..Self::default()
+        }
+    }
+    fn logic(&self) -> Self {
+        Self {
+            static_position: true,
+            ..self.clone()
+        }
+    }
+    fn upper<'a>(&'a self, t: &'a T) -> &'a T {
+        let mut ty = t;
+        for _ in 0..self.bounds.len() {
+            let Local(key) = &**ty else { break };
+            let Some(bound) = self.bounds.get(key) else {
+                break;
+            };
+            ty = bound;
+        }
+        ty
+    }
+    fn pattern_view<'a>(&'a self, t: &'a T) -> &'a T {
+        if self.receiver.as_ref().is_some_and(|r| r.ty == *t) {
+            self.upper(t)
+        } else {
+            t
+        }
+    }
+    fn insert(&mut self, n: &str, p: &Slot) {
+        if n == "_" {
+            return;
+        }
+        self.pending.remove(n);
+        if p.upper {
+            self.bounds.insert(p.key.clone(), p.ty.clone());
+        }
+        if p.erased {
+            self.erased.insert(p.key.clone());
+        }
+        let ty = if p.upper {
+            T::universe(0)
+        } else {
+            p.ty.clone()
+        };
+        if ty.is("builtin.Unit") {
+            self.facts.push((p.term(), Unit.into()));
+        }
+        if let Some(old) = self.locals.insert(n.into(), Value::new(p.term(), ty))
+            && let Local(k) = &*old.term
+        {
+            self.shadowed.insert(k.clone(), old);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Header {
+    env: Env,
+    generics: Vec<Slot>,
+    params: Vec<Slot>,
+    purity: Purity,
+    result: Option<T>,
+}
+impl Header {
+    fn ty(&self, callable: bool) -> Option<T> {
+        let result = self.result.clone()?;
+        let ty = if callable {
+            T::from(Pi(self.params.clone(), self.purity.clone(), result))
+        } else {
+            result
+        };
+        Some(ty.abstract_over(&self.generics))
+    }
+}
+
+#[derive(Default)]
+struct Checker {
+    world: World,
+    frames: BTreeMap<String, Env>,
+    captures: BTreeMap<String, Vec<Slot>>,
+    fixed_captures: BTreeSet<String>,
+    let_bindings: Subst,
+    report: Report,
+    headers: BTreeMap<String, Header>,
+    defaults: BTreeMap<String, Pat>,
+    bases: BTreeMap<String, Vec<T>>,
+    projections: BTreeMap<String, (String, T)>,
+    rebuilding: BTreeSet<String>,
+    constructing: Vec<T>,
+    processing: BTreeSet<String>,
+    declaring: BTreeSet<String>,
+    resolving: BTreeSet<String>,
+    measures: BTreeMap<String, Vec<T>>,
+    necessary: BTreeMap<String, Purity>,
+    summaries: BTreeMap<String, Purity>,
+    erased_reads: BTreeSet<T>,
+    erased_indices: BTreeMap<String, (usize, Span)>,
+    partial_lambdas: BTreeSet<T>,
+    inferred: BTreeMap<String, (Vec<Slot>, Purity)>,
+    recheck: bool,
+    sites: Vec<inferability::Site>,
+    input_kinds: Subst,
+    level_solutions: Subst,
+    fresh: usize,
+}
+impl Checker {
+    fn key(&mut self, n: &str) -> String {
+        if n == "_" {
+            return "_".into();
+        }
+        self.fresh += 1;
+        format!("{}#{n}", self.fresh)
+    }
+    fn problem(&self, x: &Expr, expected: &T, actual: &T) -> Problem {
+        error(
+            x.span,
+            "type_mismatch",
+            format!("expected {expected}, found {actual}"),
+        )
+    }
+}
+pub fn check(modules: &[ast::Module]) -> Result<Report> {
+    check_world(World::collect(modules)?)
+}
+pub fn check_package(names: &[String], modules: &[ast::Module]) -> Result<Report> {
+    if names.len() != modules.len() {
+        return Err(error(
+            Span::new(0, 0),
+            "module_names",
+            "each file needs a module identity",
+        ));
+    }
+    check_world(World::package(modules, names)?)
+}
+fn check_world(world: World) -> Result<Report> {
+    Ok(elaborate(world)?.report)
+}
+fn elaborate(world: World) -> Result<Checker> {
+    let mut checker = Checker {
+        world: world.clone(),
+        ..Checker::default()
+    };
+    // A newly inferred recursive contract invalidates earlier uses,
+    // including uses in types, callbacks, constants and implicit arguments.
+    for _ in 0..=checker.world.defs.len() {
+        let report = checker.finish()?;
+        if !checker.recheck {
+            let mut report = report;
+            if world.files.contains("#root") {
+                report.signatures = report
+                    .signatures
+                    .into_iter()
+                    .map(|(k, v)| (core::unqualify(&k).to_owned(), v))
+                    .collect();
+            }
+            checker.report = report;
+            return Ok(checker);
+        }
+        checker = Checker {
+            world: world.clone(),
+            inferred: checker.inferred,
+            ..Checker::default()
+        };
+    }
+    Err(error(
+        Span { start: 0, end: 0 },
+        "recursive_purity",
+        "could not stabilize inferred recursive arrows",
+    ))
+}
