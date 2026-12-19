@@ -72,11 +72,10 @@ hooks = [
   {
     id = "lychee",
     name = "Local documentation links",
-    entry = "python tools/check_links.py",
+    entry = "lychee --offline --scheme file --no-progress",
     language = "python",
     additional_dependencies = ["lychee-bin==0.24.2"],
     types = ["markdown"],
-    always_run = true,
   },
   {
     id = "local-files",

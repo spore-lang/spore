@@ -3,8 +3,23 @@
 `spore-spec` owns language rules, expected results and proofs. This repo owns
 the implementation, standard library and observers. Investigate disagreements;
 never weaken a claim to make the implementation pass. Only run a spec checkout
-you trust. Working notes are not a specification.
+you trust. Check CLI behavior against the implementation and tests.
 
-Preserve unrelated changes. Keep local evidence in `.artifacts/`, never commit
-credentials and report vulnerabilities privately. Use real dates in
-`EVOLUTION.md` when the project's direction changes, not for routine edits.
+Prefer an isolated worktree and preserve unrelated changes. Keep local evidence
+in `.artifacts/`. Never commit secrets. [Report vulnerabilities privately](SECURITY.md).
+Use the [mise tasks](mise.toml) for validation and report only what ran.
+
+List working notes in the [notes index](.agents/notes/README.md). They are not
+a specification; do not link to them from formal docs. Use real dates in
+[EVOLUTION.md](EVOLUTION.md) for changes in project direction, not routine edits.
+
+## Maintainer skills
+
+Read only the skills that match the task. For writing Spore programs, use
+[skills/spore](skills/spore/SKILL.md).
+
+- [Review a diff or PR](.agents/skills/spore-code-review/SKILL.md)
+- [Sync the compiler, stdlib or observers with `spore-spec`](.agents/skills/spore-spec-sync/SKILL.md)
+- [Change the parser, formatter, type checker, diagnostics or LSP](.agents/skills/spore-compiler-change/SKILL.md)
+- [Debug evaluation, Task execution or Platform hosts](.agents/skills/spore-runtime-debug/SKILL.md)
+- [Check a branch or PR stack before pushing](.agents/skills/spore-pre-push-checks/SKILL.md)

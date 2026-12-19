@@ -7,3 +7,5 @@ migration checklists, and acceptance evidence.
   or `spore-spec`.
 - Keep notes sparse: record conclusions, essential evidence, and open
   questions; omit full logs or task diaries.
+- Formal repository documents (`README.md`, `EVOLUTION.md`, `SECURITY.md`,
+  `docs/`) must not link to files under `.agents/notes/`.
