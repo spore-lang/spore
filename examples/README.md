@@ -2,6 +2,8 @@
 
 Start with the [applications and their guarantees](applications.md) to
 run a release check, validate raw input or try the verified stack compiler.
+Those applications need only the Spore toolchain and Git for development;
+the built executables require neither tool.
 
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications

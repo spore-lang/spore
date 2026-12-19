@@ -1,7 +1,7 @@
 use super::*;
 
 const EXPRC: &str = include_str!("../../../../examples/exprc.sp");
-const UTF8: &str = include_str!("../../../../examples/utf8check/src/main.sp");
+const UTF8: &str = include_str!("../../../../examples/utf8check/src/decoder.sp");
 const SEMVER: &str = include_str!("../../../../examples/semver/src/precedence.sp");
 
 #[test]

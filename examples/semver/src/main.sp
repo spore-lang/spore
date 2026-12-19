@@ -8,6 +8,13 @@ fn report(text: Str, status: cli.Exit) ~> cli.Exit {
     }
 }
 
+fn test_metadata_does_not_change_precedence() -> Bool {
+    match (precedence.parse("1.0.0-rc.1+001"), precedence.parse("1.0.0-rc.1+other")) {
+        (precedence.Parsed.Valid { version: let x }, precedence.Parsed.Valid { version: let y }) => precedence.compare(x, y) == 0,
+        _ => false,
+    }
+}
+
 fn usage() ~> cli.Exit {
     report("usage: semver validate VERSION | compare LEFT RIGHT\n", cli.Exit.Usage {})
 }

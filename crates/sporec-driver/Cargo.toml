@@ -15,10 +15,6 @@ path = "src/main.rs"
 name = "formats"
 test = true
 
-[[example]]
-name = "utf8check"
-test = true
-
 [dependencies]
 bpaf = { workspace = true }
 serde = { workspace = true }
