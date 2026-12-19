@@ -28,6 +28,14 @@ def resolve_spec_dir(path: Path) -> Path:
     raise FileNotFoundError(f"could not locate rules.toml under {resolved}")
 
 
+def resolve_output_path(path: Path, base: Path | None = None) -> Path:
+    root = (base or Path.cwd()).resolve()
+    target = (root / path).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"output path must stay within {root}: {path}")
+    return target
+
+
 def request(case: CaseSpec) -> dict[str, object]:
     sources = [path.read_bytes().decode() for path in case.sources]
     result: dict[str, object] = {
@@ -143,10 +151,19 @@ def main() -> int:
     )
     cli.add_argument("--observer", type=Path, required=True)
     cli.add_argument("--revision", required=True)
-    cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="output JSON path (must stay within the current working directory)",
+    )
     args = cli.parse_args()
     binary = args.observer.resolve(strict=True)
     root = resolve_spec_dir(args.spec)
+    try:
+        output_path = resolve_output_path(args.output)
+    except ValueError as error:
+        cli.error(str(error))
     impl = load_implementation("spore-next", Path(__file__).parent / "observers")
     grammar = grammar_digest(root / "grammar/spore.ohm")
     cases = load_cases(root / "conformance/cases", load_rules(root / "rules.toml"))
@@ -162,8 +179,8 @@ def main() -> int:
             totals[obs.layer, verdict.status] += 1
             if verdict.status != "pass":
                 print(case.id, obs.layer, verdict.status, verdict.detail or obs.detail)
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(
         json.dumps({"observations": records}, ensure_ascii=False, indent=2) + "\n"
     )
     print(len(cases), "cases,", len(records), "claims")
