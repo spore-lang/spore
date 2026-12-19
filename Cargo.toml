@@ -23,6 +23,9 @@ license = "MIT"
 # pest = "2"
 # logos = "0.14"
 
+# Grow on demand for deeply nested source and recursive definitions
+stacker = "0.1.25"
+
 # Incremental compilation
 # salsa = "0.18"
 

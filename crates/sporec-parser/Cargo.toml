@@ -7,6 +7,10 @@ description = "Spore language parser (source text → AST)"
 repository.workspace = true
 license.workspace = true
 
+[dependencies]
+stacker.workspace = true
+
 [dev-dependencies]
 insta = { workspace = true }
+sporec-stdlib = { path = "../sporec-stdlib" }
 sporec-typeck = { path = "../sporec-typeck" }
