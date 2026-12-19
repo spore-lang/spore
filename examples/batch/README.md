@@ -52,7 +52,8 @@ of untrusted manifests. The example uses its own checked-in provider.
 - `Host::default()` denies all tools and computation. Calling
   `with_computation()` enables the fixed byte-oriented CPU service.
 - `with_batch(commands, report)` supplies a queue of nonempty argument
-  vectors and a report callback, as in [Sprout](../applications.md#sprout).
+  vectors and a report callback for an embedded batch. The standalone
+  [Sprout](../applications.md#sprout) instead uses basic-cli argv and streams.
   Neither grants permission to execute the commands. Without it,
   `jobs.next_command()` returns the empty end marker and `jobs.report`
   fails rather than writing to a global console.

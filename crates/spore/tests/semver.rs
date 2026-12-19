@@ -1,22 +1,24 @@
-use std::process::Command;
+#![cfg(unix)]
 
-fn semver(args: &[&str], status: i32, text: &str) {
-    let output = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .current_dir(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/semver"
-        ))
-        .args(["run", "spore.toml", "--"])
-        .args(args)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
-    assert_eq!(output.stdout, format!("{text}\n").as_bytes(), "{args:?}");
-    assert!(output.stderr.is_empty(), "{output:?}");
+mod support;
+
+fn build() -> impl Fn(&[&str], i32, &str) {
+    let dir = tempfile::tempdir().unwrap();
+    support::build(dir.path(), "semver", &[]);
+    move |args, status, text| {
+        let output = support::app(dir.path(), "semver")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
+        assert_eq!(output.stdout, format!("{text}\n").as_bytes(), "{args:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+    }
 }
 
 #[test]
 fn strict_semver_rejects_empty_identifiers_and_noncanonical_numbers() {
+    let semver = build();
     for valid in ["0.0.0", "1.0.0-0.001a.-+001", "1.2.3--", "42.1.3+build.01"] {
         semver(&["validate", valid], 0, "valid");
     }
@@ -52,6 +54,7 @@ fn strict_semver_rejects_empty_identifiers_and_noncanonical_numbers() {
 
 #[test]
 fn every_pair_in_the_precedence_chain_has_the_expected_order() {
+    let semver = build();
     let chain = [
         "1.0.0-9",
         "1.0.0-A",

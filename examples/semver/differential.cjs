@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { resolve } = require('node:path');
 const semver = require('semver');
-const spore = resolve(__dirname, '../../target/release/spore');
+const binary = resolve(__dirname, '../../target/semver');
 
 const versions = [
   '0.0.0', '1.0.0-0', '1.0.0-1', '1.0.0-alpha', '1.0.0-alpha.1',
@@ -14,8 +14,7 @@ const versions = [
 ];
 let checks = 0;
 function check(args, expected, status = 0) {
-  const result = spawnSync(spore, ['run', 'spore.toml', '--', ...args],
-    { cwd: __dirname, encoding: 'utf8' });
+  const result = spawnSync(binary, args, { encoding: 'utf8' });
   if (result.error) throw result.error;
   assert.equal(result.status, status, `${args}: ${result.stderr}`);
   assert.equal(result.stdout, `${expected}\n`, args.join(' '));

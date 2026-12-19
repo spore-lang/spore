@@ -18,7 +18,7 @@ def inputs():
 
 
 def main() -> None:
-    binary = Path(__file__).resolve().parents[2] / "target/release/examples/utf8check"
+    binary = Path(__file__).resolve().parents[2] / "target/utf8check"
     with tempfile.TemporaryDirectory() as directory:
         paths = []
         errors = []

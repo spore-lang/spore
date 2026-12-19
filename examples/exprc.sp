@@ -88,4 +88,11 @@ static sample = Expr.Binary {
     right: Expr.Binary { op: Op.Mul {}, left: Expr.Literal { value: 6 }, right: Expr.Literal { value: 7 } },
 };
 
+fn test_subtraction_order() -> Bool {
+    match execute(compile(sample, Code.Halt {}), []) {
+        List[Int].Item { value: let result, rest: List[Int].Empty {} } => if result == -41 { result == eval(sample) } else { false },
+        _ => false,
+    }
+}
+
 fn main() -> (: Int, : Stack) { (eval(sample), execute(compile(sample, Code.Halt {}), [])) }

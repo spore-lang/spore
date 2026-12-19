@@ -4,7 +4,7 @@ version = "0.1.0"
 type = "application"
 
 [project]
-platform = "batch"
+platform = "basic-cli"
 default-entry = "app"
 
 [entries.app]
@@ -12,4 +12,4 @@ path = "main.sp"
 binding = "main"
 
 [dependencies]
-batch = { path = "../batch/platform" }
+basic-cli = { git = "https://github.com/spore-lang/basic-cli", rev = "b3339f6b8f1ae3e34bbdc586b3cb4b0be4b091f1" }
