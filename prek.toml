@@ -47,7 +47,7 @@ repo = "https://github.com/zendev-lab/zendev"
 rev = "66d020624b6d3e318c3e5c26acab29458998b74d"  # frozen: v0.6.0
 hooks = [
   { id = "zendev-message-check", args = ["--profile", "zendev"], stages = ["commit-msg"] },
-  { id = "zendev-evolution-check", files = '^EVOLUTION\.md$', always_run = false },
+  { id = "zendev-evolution-check" },
 ]
 
 [[repos]]
@@ -76,6 +76,7 @@ hooks = [
     language = "python",
     additional_dependencies = ["lychee-bin==0.24.2"],
     types = ["markdown"],
+    always_run = true,
   },
   {
     id = "gitleaks",

@@ -19,26 +19,28 @@ def destinations(files):
 
 
 def main():
-    files = list(map(Path, sys.argv[1:]))
-    status = subprocess.run([*LYCHEE, *files], check=False).returncode
+    # A deletion-only commit gives prek no filenames but can break the index.
+    files = {INDEX, *map(Path, sys.argv[1:])}
+    status = subprocess.run([*LYCHEE, *sorted(files)], check=False).returncode
     if status:
         sys.exit(status)
     public = [
         p
         for p in files
-        if p != INDEX and p.name != "AGENTS.md" and "skills" not in p.parts
+        if p != INDEX
+        and p.name != "AGENTS.md"
+        and not p.is_relative_to("skills")
+        and not p.is_relative_to(".agents/skills")
     ]
     if public:
         for target in destinations(public):
             if target.is_relative_to(NOTES):
                 sys.exit(f"Public documentation links to working notes: {target}")
-    if any(p.is_relative_to(INDEX.parent) for p in files):
-        tracked = subprocess.check_output(
-            ["git", "ls-files", "-z", ".agents/notes/*.md"], text=True
-        )
-        notes = {
-            Path(p).resolve() for p in tracked.split("\0") if p and Path(p) != INDEX
-        }
+    tracked = subprocess.check_output(
+        ["git", "ls-files", "-z", ".agents/notes/*.md"], text=True
+    )
+    notes = {Path(p).resolve() for p in tracked.split("\0") if p and Path(p) != INDEX}
+    if notes:
         for missing in notes - destinations([INDEX]):
             sys.exit(f"Working note missing from {INDEX}: {missing}")
 

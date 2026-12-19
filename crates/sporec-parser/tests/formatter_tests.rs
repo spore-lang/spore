@@ -1,4 +1,4 @@
-use sporec_parser::{format, parse};
+use sporec_parser::{format, parse, parse::documentation::extract};
 use std::path::{Path, PathBuf};
 
 fn collect_sp_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -76,22 +76,22 @@ static  bd = @i->Int@[i=0=>0,i=1=>1];
 }
 
 #[test]
-fn reindents_nested_block_strings_preserving_lexer_invariant() {
-    let raw = r#"
-pub type Demo {
-@doc("""
-First line.
-
-  Indented line.
-""")
-pub fn id(x: Int) -> Int { x }
-}
-"#;
+fn reindenting_nested_docs_preserves_text_and_updates_byte_offsets() {
+    let raw = concat!(
+        "pub type Demo {\r\n",
+        "@doc(\"\"\"\r\n",
+        "First 🌱.  \r\n",
+        "\r\n",
+        "  Indented line.\r\n",
+        "\"\"\")\r\n",
+        "pub fn id(x: Int) -> Int { x }\r\n",
+        "}\r\n",
+    );
     let formatted = format(raw).expect("format nested block string");
     let expected = concat!(
         "pub type Demo {\n",
         "    @doc(\"\"\"\n",
-        "    First line.\n",
+        "    First 🌱.  \n",
         "\n",
         "      Indented line.\n",
         "    \"\"\")\n",
@@ -99,6 +99,22 @@ pub fn id(x: Int) -> Int { x }
         "}\n",
     );
     assert_eq!(formatted, expected);
+    let docs = extract("m", &formatted).unwrap();
+    assert!(docs.errors.is_empty());
+    let entry = docs
+        .declarations
+        .iter()
+        .find(|d| d.name == "m.Demo.id")
+        .unwrap();
+    assert_eq!(entry.text, "First 🌱.  \n\n  Indented line.");
+    assert_eq!(
+        entry.offsets,
+        [
+            expected.find("First 🌱").unwrap(),
+            expected.find("\n\n").unwrap() + 1,
+            expected.find("  Indented line.").unwrap(),
+        ]
+    );
     assert_eq!(format(&formatted).expect("idempotent"), formatted);
     assert_eq!(
         parse(&formatted).expect("parses"),
