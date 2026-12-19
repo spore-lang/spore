@@ -47,6 +47,7 @@ repo = "https://github.com/zendev-lab/zendev"
 rev = "66d020624b6d3e318c3e5c26acab29458998b74d"  # frozen: v0.6.0
 hooks = [
   { id = "zendev-message-check", args = ["--profile", "zendev"], stages = ["commit-msg"] },
+  { id = "zendev-evolution-check" },
 ]
 
 [[repos]]
@@ -77,6 +78,13 @@ hooks = [
     types = ["markdown"],
   },
   {
+    id = "local-files",
+    name = "Keep local environment and build artifacts out of Git",
+    entry = "Do not commit .env files or local artifacts.",
+    language = "fail",
+    files = '(^|/)(\.env$|\.artifacts/)|^(target|dist)/',
+  },
+  {
     id = "gitleaks",
     name = "Detect hardcoded secrets",
     entry = "gitleaks dir --redact --no-banner .",
@@ -97,6 +105,14 @@ hooks = [
     entry = "cargo clippy --workspace --all-targets --locked -- -D warnings",
     language = "system",
     types = ["rust"],
+    pass_filenames = false,
+  },
+  {
+    id = "conformance-tests",
+    name = "Conformance runner unit tests",
+    entry = "python3 -m unittest discover -s tools/conformance",
+    language = "system",
+    files = '^(tools/conformance/.*|crates/spore/src/exec/doc/examples)\.py$',
     pass_filenames = false,
   },
   {
