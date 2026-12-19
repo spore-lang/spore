@@ -1,0 +1,16 @@
+[package]
+name = "report"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "batch"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+batch = { path = "platform" }
+streams = { path = "../streams" }

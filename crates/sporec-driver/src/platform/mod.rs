@@ -1,5 +1,7 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
 //! check the complete graph, then link it to an explicit Rust provider.
+pub mod console;
+mod git;
 mod manifest;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
@@ -32,9 +34,9 @@ struct Snapshot {
 pub struct Checked {
     name: String,
     origin: Origin,
-    sources: Vec<SourceFile>,
+    pub sources: Vec<SourceFile>,
     checked: CheckedImage,
-    warnings: Vec<Diagnostic>,
+    pub warnings: Vec<Diagnostic>,
 }
 
 pub struct Program<S> {
@@ -44,17 +46,36 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
+/// Fetch missing immutable dependencies. Checking itself never fetches.
+pub fn fetch(root: &Path) -> Result<(), String> {
+    manifest::resolve(root, true).map(|_| ())
+}
+
 impl Checked {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
+        Self::check(manifest::resolve(root, false).map_err(CheckFailure::Message)?)
+    }
+
+    #[cfg(feature = "native")]
+    pub fn native<S>(
+        &self,
+        bindings: &Bindings<S>,
+        entry: spore_rt::aot::Entry,
+    ) -> Result<sporec_codegen::aot::Program, String> {
+        bindings.validate(&self.checked)?;
+        sporec_codegen::aot::project(&self.checked, entry)
+    }
+
+    fn check(snapshot: Snapshot) -> Result<Self, CheckFailure> {
         let Snapshot {
             name,
             origin,
             names,
             sources,
             assembly,
-        } = manifest::resolve(root).map_err(CheckFailure::Message)?;
+        } = snapshot;
         let mut modules = vec![];
         let mut diagnostics = vec![];
         for source in &sources {
@@ -90,6 +111,14 @@ impl Checked {
             checked,
             warnings,
         })
+    }
+
+    pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
+        crate::check::tests(self.checked.image(), &format!("{}::", self.name))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn origin(&self) -> &Origin {

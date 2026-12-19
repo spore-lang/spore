@@ -13,6 +13,7 @@ cranelift-frontend = { version = "0.135.12", optional = true }
 cranelift-module = { version = "0.135.12", optional = true }
 cranelift-object = { version = "0.135.12", optional = true }
 num-bigint.workspace = true
+serde = { workspace = true, optional = true }
 spore-rt = { path = "../spore-rt" }
 sporec-typeck = { path = "../sporec-typeck" }
 target-lexicon = { version = "0.13", optional = true }
@@ -26,5 +27,6 @@ native = [
   "dep:cranelift-frontend",
   "dep:cranelift-module",
   "dep:cranelift-object",
+  "dep:serde",
   "dep:target-lexicon",
 ]

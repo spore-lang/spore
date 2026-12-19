@@ -1,6 +1,18 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+pub(crate) fn project(file: &str) -> Option<&Path> {
+    let path = Path::new(file);
+    if path.file_name().is_some_and(|name| name == "spore.toml") {
+        return Some(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        );
+    }
+    path.join("spore.toml").is_file().then_some(path)
+}
+
 const SKIPPED_DIRS: &[&str] = &[
     ".git",
     ".agents",

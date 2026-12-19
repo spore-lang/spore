@@ -30,12 +30,9 @@ uv run --project ../spore-spec python tools/conformance/rust_observer.py \
 
 ## Observe managed native programs
 
-On macOS or Linux, build the runtime and the native observer with the same
-Rust toolchain and Cargo profile. The debug profile avoids link-time
-optimization for each binding:
+Build the native observer with the compiler's embedded runtime:
 
 ```bash
-cargo build --locked -p spore-rt
 cargo build --locked -p sporec-driver --example observe_native
 uv run --project ../spore-spec python tools/conformance/rust_observer.py \
   --spec ../spore-spec/spec \
@@ -45,10 +42,9 @@ uv run --project ../spore-spec python tools/conformance/rust_observer.py \
 ```
 
 Both observers use the same parser, checker and request format. For each
-**dynamic** binding, `observe_native` generates the same Rust functions as
-`sporec build --managed`, links them with the profile's `libspore_rt.rlib`
-and runs the result in a fresh process with an empty environment. A missing
-runtime, build failure or runtime error is reported for that binding. The
+**dynamic** binding, `observe_native` uses the same Cranelift backend as
+`spore build` and runs the resulting executable in a fresh process with an
+empty environment. A build or runtime error is reported for that binding. The
 observer neither reads expected values nor falls back to the evaluator.
 
 Use `--observer target/debug/examples/observe_native` in the replay command

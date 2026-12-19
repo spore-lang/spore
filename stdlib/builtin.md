@@ -62,6 +62,27 @@
 
 `Refined[A, P]` 通过 `value` 和擦除字段 `erased field valid` 分别保存基础值与类型为 `P(value)` 的证据。`valid` 在运行时不保留载荷，只能用于类型、静态证明、擦除位置和空类型消去；需要携带运行时可读数据时，使用依赖元组或不含 `erased` 的普通记录。`refines value;` 按[普通记录规则](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#s-record-projection)提供基础投影和基础模式，并在期望该记录时允许[自动引入](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#s-refinement-intro)。不能合成 `valid: _` 时须显式提供 `P(value)` 的见证。
 
+## 列表与分块扫描
+
+`List.length[X](xs)` 以 `Int` 返回元素个数。`List.every[X](xs, test)` 从左向右检查，遇到第一个失败的元素就停止。空列表的长度为零，对任意谓词都返回 `true`；要求非空的输入须另外检查。
+
+`List.append[X](xs, ys)` 把 `ys` 接在 `xs` 后面。只关心折叠结果时，不必先拼接列表。元素类型 `X` 和状态类型 `S` 可以处在不同的宇宙层。两种折叠都接收纯函数，空列表都返回初态。
+
+| 调用 | 结果 |
+| --- | --- |
+| `List.fold_left[X, S](step, s, [x, y])` | `step(step(s, x), y)` |
+| `List.fold_right[X, S](step, s, [x, y])` | `step(x, step(y, s))` |
+
+例如按十进制从左到右读入数字，先读 `[1, 2]` 得到 12，再读 `[3]` 得到 123。`List.fold_left_append` 证明了对任意两段输入，传递中间状态和一次读完整段的结果相同。这个等式不允许交换两段的顺序，也不替调用方验证数字的范围。
+
+```spore
+fn digit(n: Int, x: Int) -> Int { 10 * n + x }
+fn read(n: Int, xs: List[Int]) -> Int { List.fold_left[Int, Int](digit, n, xs) }
+fn chunks(n: Int, xs: List[Int], ys: List[Int]) -> (
+    read(n, List.append[Int](xs, ys)) ~= read(read(n, xs), ys)
+) { List.fold_left_append[Int, Int](digit, n, xs, ys) }
+```
+
 ## 运行时可变单元
 
 `Ref[A]` 是 `Type@<u>`（其中 `A : Type@<u>`）上的原语可变单元类型。`Ref.new(initial)` 分配独立的新单元，`Ref.get(cell)` 读取当前值，`Ref.set(cell, value)` 原地更新单元内容并返回 `()`。三个原语均标为 `~>`，只能在运行时上下文中调用；复制 `Ref[A]` 值共享同一单元身份。详见 [D-ref](https://github.com/spore-lang/spore-spec/blob/main/spec/semantics.md#d-ref) 与[可变单元示例](https://github.com/spore-lang/spore-spec/blob/main/spec/conformance/cases/dynamic/ok/ref-basic.sp)。

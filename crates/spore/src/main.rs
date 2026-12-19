@@ -2,6 +2,7 @@
 
 mod cli;
 mod exec;
+mod native;
 mod target;
 mod util;
 
@@ -9,8 +10,9 @@ use cli::{Cmd, build_parser};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let cmd = build_parser().run();
-    match cmd {
+    match build_parser().run() {
+        Cmd::Cache(remove) => sporec_driver::build::inspect_cache(remove),
+        Cmd::Doc(options) => exec::doc::exec(options),
         Cmd::Check {
             files,
             verbose,
@@ -21,8 +23,25 @@ fn main() -> ExitCode {
             file,
             json,
             allow_file_read,
+            interpret,
+            permissions,
             args,
-        } => exec::run::exec_run(&file, json, allow_file_read, args),
+        } => exec::run::exec_run(&file, json, allow_file_read, interpret, permissions, args),
+        Cmd::Build {
+            file,
+            output,
+            permissions,
+        } => native::build(&file, output, permissions),
+        Cmd::Fetch { file } => {
+            let Some(root) = target::project(&file) else {
+                return util::fail_message("expected a project directory or spore.toml", false);
+            };
+            match sporec_driver::platform::fetch(root) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => util::fail_message(&err, false),
+            }
+        }
+        Cmd::Test { file } => exec::check::exec_test(&file),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {
             files,

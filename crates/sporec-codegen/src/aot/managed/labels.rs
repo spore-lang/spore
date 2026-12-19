@@ -1,11 +1,51 @@
-//! Compile a display rule per result type head, not per instantiation. A
-//! recursive field can change the arguments at every step (Nest[List[A]]).
-use super::{BTreeMap, BTreeSet, Image, Lower, Scope, T, constructor};
+//! Compile one display rule per type head, not per instantiation.
+use super::{Api, BTreeMap, BTreeSet, Function, Image, Lower, Scope, T, constructor};
+use spore_rt::display::{Rule, Template, View};
 use sporec_typeck::core::{
     Form::{Nominal, Sigma, Universe},
     Height,
 };
-use std::fmt::Write;
+
+impl Lower<'_> {
+    pub(super) fn level(&mut self, h: &Height, scope: &Scope, out: &mut Function) -> u32 {
+        let mut offsets = vec![];
+        for (key, n) in &h.1 {
+            offsets.push(self.string(&n.to_string()));
+            out.inputs(&[scope[key]]);
+        }
+        let reg = out.slot();
+        out.call(
+            Api::Level,
+            reg,
+            self.string(&h.0.to_string()),
+            self.keys(offsets),
+        );
+        reg
+    }
+
+    // A level slot is distinct from an erased type argument. Local level
+    // instantiation specializes already computed values, not their initializers.
+    pub(super) fn specialize(&mut self, t: &T, scope: &Scope, out: &mut Function) -> (T, Vec<u32>) {
+        fn slots(
+            lower: &mut Lower<'_>,
+            t: &T,
+            scope: &Scope,
+            out: &mut Function,
+            values: &mut Vec<u32>,
+        ) -> T {
+            if let Universe(h) = &**t
+                && !h.1.is_empty()
+            {
+                let key = format!("\0L{}\0", values.len());
+                values.push(lower.level(h, scope, out));
+                return Universe(Height::variable(&key)).into();
+            }
+            t.map(&mut |x| slots(lower, x, scope, out, values))
+        }
+        let mut values = vec![];
+        (slots(self, t, scope, out, &mut values), values)
+    }
+}
 
 #[derive(Default)]
 struct Rules {
@@ -13,71 +53,16 @@ struct Rules {
     pending: Vec<T>,
 }
 
-// Only these synthetic names contain NUL: identifiers cannot, and the core
-// printer escapes string literals. Quote every literal before emitting Rust.
-fn label(name: &str) -> String {
-    if !name.contains('\0') {
-        return format!("{name:?}.into()");
-    }
-    let mut parts = String::new();
-    for (i, part) in name.split('\0').enumerate() {
-        if i % 2 == 0 {
-            write!(parts, "{part:?},").unwrap();
-        } else if let Some(index) = part.strip_prefix('L') {
-            let slot: usize = index.parse().unwrap();
-            write!(parts, "&label.level({slot}),").unwrap();
-        } else {
-            let slot: usize = part.parse().unwrap();
-            write!(parts, "&*h.args[{slot}].text,").unwrap();
-        }
-    }
-    format!("[{parts}].concat().into()")
-}
-
-pub(super) fn level(h: &Height, scope: &Scope) -> String {
-    let mut offsets = String::new();
-    for (key, n) in &h.1 {
-        let reg = scope[key];
-        write!(offsets, "(&v{reg},\"{n}\"),").unwrap();
-    }
-    format!("V::level(\"{}\",&[{offsets}])", h.0)
-}
-
-// Mark level slots separately: a constructor can also contain erased type
-// parameters, which are filled by the result view rather than by the callee.
-pub(super) fn specialize(t: &T, scope: &Scope) -> (T, Vec<String>) {
-    fn slots(t: &T, scope: &Scope, values: &mut Vec<String>) -> T {
-        if let Universe(h) = &**t
-            && !h.1.is_empty()
-        {
-            let key = format!("\0L{}\0", values.len());
-            values.push(level(h, scope));
-            return Universe(Height::variable(&key)).into();
-        }
-        t.map(&mut |x| slots(x, scope, values))
-    }
-    let mut values = vec![];
-    (slots(t, scope, &mut values), values)
-}
-
-pub(super) fn name(text: &str, levels: &[String]) -> String {
-    if levels.is_empty() {
-        return format!("{text:?}");
-    }
-    let show = label(text);
-    format!(
-        "spore_rt::Label::new({text:?},vec![{}],|label| {show})",
-        levels.join(",")
-    )
-}
-
 impl Rules {
-    fn hint(&mut self, image: &Image, ty: &T) -> String {
+    fn hint(&mut self, image: &Image, ty: &T) -> Template {
         let mut args = vec![];
         let head = match &*image.whnf(ty) {
             Nominal(q, _) if q.starts_with('\0') => {
-                let slot: usize = q.trim_matches('\0').parse().unwrap();
-                return format!("h.args[{slot}].clone()");
+                let slot = q.trim_matches('\0').parse().unwrap();
+                return Template {
+                    slot: Some(slot),
+                    ..Template::default()
+                };
             }
             Nominal(q, xs) => {
                 let mut slots = vec![];
@@ -102,17 +87,22 @@ impl Rules {
                 next
             })
         });
-        let text = label(&ty.to_string());
-        let args = args.join(",");
-        format!("spore_rt::Hint{{id:{id},text:{text},args:[{args}].into()}}")
+        Template {
+            id,
+            args,
+            text: ty.to_string(),
+            slot: None,
+        }
     }
 }
 
-pub(super) fn compile(lower: &Lower<'_>, result: &T) -> String {
+pub(super) fn compile(lower: &Lower<'_>, result: &T) -> View {
     let image = lower.image;
     let mut rules = Rules::default();
-    let root = rules.hint(image, result);
-    let mut out = format!("{root}, |h,tag,label| match (h.id,tag,label.text.as_ref()) {{\n");
+    let mut view = View {
+        root: rules.hint(image, result),
+        ..View::default()
+    };
     while let Some(hint) = rules.pending.pop() {
         let id = rules.ids[&hint];
         let mut emitted = BTreeSet::new();
@@ -126,25 +116,21 @@ pub(super) fn compile(lower: &Lower<'_>, result: &T) -> String {
                 continue;
             }
             let (name, sub) = constructor(image, tag, Some(&hint));
-            let fields: String = image
+            let fields = image
                 .field_types
                 .get(q)
                 .into_iter()
                 .flatten()
                 .filter(|(key, _)| lower.layout.keeps(tag, key))
-                .map(|(key, ty)| {
-                    let child = rules.hint(image, &ty.sub(&sub));
-                    format!("({key:?},{child}),")
-                })
+                .map(|(key, ty)| (key.clone(), rules.hint(image, &ty.sub(&sub))))
                 .collect();
-            let name = label(&name);
-            writeln!(
-                out,
-                "({id},{q:?},{original:?}) => Some(({name},vec![{fields}])),"
-            )
-            .unwrap();
+            view.rules.entry(id).or_default().push(Rule {
+                tag: q.into(),
+                original,
+                name,
+                fields,
+            });
         }
     }
-    out.push_str("_ => None }");
-    out
+    view
 }

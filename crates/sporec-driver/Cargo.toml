@@ -15,24 +15,26 @@ path = "src/main.rs"
 name = "observe_native"
 required-features = ["native"]
 
+[[example]]
+name = "formats"
+test = true
+
 [dependencies]
-blake3 = { version = "1.8", optional = true }
+blake3 = "1.8"
 bpaf = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+spore-rt = { path = "../spore-rt" }
 sporec-codegen = { path = "../sporec-codegen" }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-typeck = { path = "../sporec-typeck" }
-tempfile = { version = "3", optional = true }
-toml = { workspace = true }
-
-[dev-dependencies]
 tempfile = "3"
+toml = { workspace = true }
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["process"], optional = true }
 
 [features]
 default = ["native"]
-native = ["dep:blake3", "dep:rustix", "dep:tempfile", "sporec-codegen/native"]
+native = ["dep:rustix", "sporec-codegen/native"]
