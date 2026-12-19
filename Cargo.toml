@@ -23,6 +23,8 @@ license = "MIT"
 # pest = "2"
 # logos = "0.14"
 
+# Mathematical integers in the evaluator and checker
+num-bigint = "0.4.8"
 # Grow on demand for deeply nested source and recursive definitions
 stacker = "0.1.25"
 

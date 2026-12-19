@@ -1,0 +1,807 @@
+//! Elaboration removes notation, overload sets and implicit arguments. The
+//! evaluator consumes this checked tree, never a reparse of the caller's file.
+use num_bigint::{BigInt, BigUint};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt,
+    ops::Deref,
+    rc::Rc,
+};
+
+pub use super::purity::Purity;
+pub type Alternatives = Vec<(Pat, T)>;
+pub type Subst = BTreeMap<String, T>;
+
+/// A universe level is the maximum of a constant and successor offsets on
+/// variables. Keep level variables separate from object-language locals.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Height(pub BigUint, pub BTreeMap<String, BigUint>);
+impl Height {
+    pub fn variable(n: &str) -> Self {
+        Self(
+            BigUint::ZERO,
+            BTreeMap::from([(n.to_owned(), BigUint::ZERO)]),
+        )
+    }
+    pub fn join(mut self, other: Self) -> Self {
+        self.0 = self.0.max(other.0);
+        for (key, x) in other.1 {
+            let n = self.1.entry(key).or_default();
+            if *n < x {
+                *n = x;
+            }
+        }
+        self
+    }
+    pub fn shift(mut self, n: &BigUint) -> Self {
+        self.0 += n;
+        for x in self.1.values_mut() {
+            *x += n;
+        }
+        self
+    }
+    pub fn small(&self) -> bool {
+        self.0 == BigUint::ZERO && self.1.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Slot {
+    pub key: String,
+    pub ty: T,
+    pub erased: bool,
+    pub upper: bool,
+}
+impl Slot {
+    pub fn new(key: impl Into<String>, ty: T) -> Self {
+        Self {
+            key: key.into(),
+            ty,
+            erased: false,
+            upper: false,
+        }
+    }
+    pub fn unnamed(ty: T) -> Self {
+        Self::new("_", ty)
+    }
+    pub fn term(&self) -> T {
+        T::local(&self.key)
+    }
+    pub(super) fn coercion_key(&self) -> String {
+        format!("{}#coerce", self.key)
+    }
+    pub(super) fn coercion_slot(&self) -> Self {
+        let ty = Pi(
+            vec![Slot::unnamed(self.term())],
+            Purity::default(),
+            self.ty.clone(),
+        );
+        Self::new(self.coercion_key(), ty.into())
+    }
+}
+
+/// Only a lexical binder introduces a local. Names are freshened before
+/// substitution so that reusing a source spelling cannot capture an index.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct T(pub Rc<Form>);
+impl Deref for T {
+    type Target = Form;
+    fn deref(&self) -> &Form {
+        &self.0
+    }
+}
+impl From<Form> for T {
+    fn from(x: Form) -> T {
+        T(Rc::new(x))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Form {
+    Universe(Height),
+    Nominal(String, Vec<T>),
+    Local(String),
+    /// Instantiation of the named declaration's universe parameters.
+    /// Term arguments and lexical captures use Instantiate separately.
+    Global(String, Vec<T>),
+    Integer(BigInt),
+    Text(String),
+    Bool(bool),
+    Unit,
+    /// A closed Nat spine. Never expand a binary integer to a unary tree.
+    Natural(BigInt),
+    Pi(Vec<Slot>, Purity, T),
+    Forall(Vec<Slot>, T),
+    Sigma(Vec<Slot>),
+    Predicate(Vec<(Pat, T)>),
+    /// A successful condition has no data beyond Unit, but proving it
+    /// may have used multiple assumptions. Keep those premises in core.
+    Witness(Vec<T>),
+    /// Residual pattern regions each carry a checked empty elimination.
+    Impossible(Vec<T>),
+    Lambda(Vec<Slot>, T),
+    /// Pure erased inputs need no evaluation. Effectful ones still run once.
+    Argument {
+        value: T,
+        execute: bool,
+        erased: bool,
+    },
+    Instantiate(T, Vec<T>),
+    Call(T, Vec<T>),
+    Record(T, Vec<(String, T)>),
+    Select(T, String),
+    Match(T, Alternatives),
+    /// Structural map generated for a sum. Only children obtained by
+    /// matching the supplied node may invoke the recursive variable.
+    Rebuild {
+        recur: String,
+        input: String,
+        body: T,
+        value: T,
+    },
+    Let(String, T, T),
+    Block(T),
+    /// A local level-polymorphic binding was evaluated at its let site.
+    /// Only its type indices and delayed code are specialized at each use.
+    AtLevels(T, Subst),
+    Cube(Vec<String>, T, Vec<(Face, T)>),
+    /// Full structural application retains its original type for boundary
+    /// computation, including after ordinary and dimension substitutions.
+    At(T, Vec<String>, T),
+    /// Unification variables cannot appear in executable entries.
+    Meta(String),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Face {
+    Zero,
+    One,
+    End(String, bool),
+    And(Box<Face>, Box<Face>),
+    Or(Box<Face>, Box<Face>),
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Pat {
+    Never,
+    Any,
+    Bind(String),
+    Integer(BigInt),
+    Bool(bool),
+    Record(String, Vec<(String, Pat)>),
+}
+#[derive(Clone, Debug)]
+pub struct Definition {
+    pub body: T,
+    pub ty: T,
+    pub levels: Vec<String>,
+}
+impl Definition {
+    pub fn at_levels(&self, values: &[T]) -> T {
+        if values.is_empty() {
+            return self.body.clone();
+        }
+        let sub = self
+            .levels
+            .iter()
+            .cloned()
+            .zip(values.iter().cloned())
+            .collect();
+        self.body.sub(&sub)
+    }
+}
+#[derive(Clone, Debug, Default)]
+pub struct Image {
+    pub definitions: BTreeMap<String, Definition>,
+    pub parents: BTreeMap<String, Vec<String>>,
+    pub methods: BTreeMap<(String, String), String>,
+    pub types: BTreeMap<String, Vec<Slot>>,
+    /// Static output information. An interpreter may recover the types of
+    /// nested values from the entry signature, even after erasing parameters.
+    pub field_types: BTreeMap<String, BTreeMap<String, T>>,
+    pub case_families: BTreeMap<String, String>,
+    /// Existential payloads of each concrete constructor, expressed in
+    /// its own telescope. They are never source-visible record fields.
+    pub case_indices: BTreeMap<String, Vec<(String, T)>>,
+    pub assumptions: BTreeSet<String>,
+    pub functions: BTreeSet<String>,
+}
+
+pub(super) fn index_name(owner: &str, i: usize) -> String {
+    format!("#index:{owner}:{i}")
+}
+pub fn is_index(name: &str) -> bool {
+    name.starts_with("#index:")
+}
+
+impl Image {
+    pub fn case_arguments(&self, tag: &T) -> Vec<(String, T)> {
+        let Some(q) = tag.head() else { return vec![] };
+        let Some(entries) = self.case_indices.get(q) else {
+            return vec![];
+        };
+        let sub = bind(&self.types[q], tag.args());
+        entries
+            .iter()
+            .map(|(k, x)| (k.clone(), x.sub(&sub)))
+            .collect()
+    }
+}
+
+use Form::*;
+impl Pat {
+    pub(super) fn binders(&self, keys: &mut Vec<String>) {
+        match self {
+            Pat::Bind(n) => keys.push(n.clone()),
+            Pat::Record(_, fields) => {
+                for (_, p) in fields {
+                    p.binders(keys)
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn shadow(&self, s: &mut Subst) {
+        match self {
+            Pat::Bind(n) => {
+                s.remove(n);
+            }
+            Pat::Record(_, fields) => {
+                for (_, p) in fields {
+                    p.shadow(s)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+impl T {
+    pub fn named(name: &str) -> Self {
+        Nominal(name.to_owned(), vec![]).into()
+    }
+    pub fn builtin(name: &str) -> Self {
+        Self::named(&format!("builtin.{name}"))
+    }
+    pub fn local(name: &str) -> Self {
+        Local(name.to_owned()).into()
+    }
+    pub fn global(name: &str) -> Self {
+        Global(name.to_owned(), vec![]).into()
+    }
+    pub fn universe(n: u64) -> Self {
+        Universe(Height(n.into(), BTreeMap::new())).into()
+    }
+    pub fn unknown(key: &str) -> Self {
+        Meta(key.to_owned()).into()
+    }
+    pub fn is(&self, s: &str) -> bool {
+        matches!(&**self,Nominal(n,_) if n==s)
+    }
+    pub fn head(&self) -> Option<&str> {
+        match &**self {
+            Nominal(n, _) | Local(n) | Global(n, _) => Some(n),
+            _ => None,
+        }
+    }
+    pub fn args(&self) -> &[T] {
+        match &**self {
+            Nominal(_, xs) => xs,
+            _ => &[],
+        }
+    }
+    pub fn function(&self) -> Option<(&[Slot], &Purity, &T)> {
+        match &**self {
+            Pi(xs, r, b) => Some((xs, r, b)),
+            Forall(_, f) => f.function(),
+            _ => None,
+        }
+    }
+    pub fn select(&self, field: &str) -> Self {
+        Select(self.clone(), field.into()).into()
+    }
+    pub fn call(&self, args: Vec<T>) -> Self {
+        Call(self.clone(), args).into()
+    }
+    pub fn abstract_over(&self, vars: &[Slot]) -> Self {
+        if vars.is_empty() {
+            self.clone()
+        } else {
+            Forall(vars.to_vec(), self.clone()).into()
+        }
+    }
+    pub fn lambda(&self, vars: &[Slot]) -> Self {
+        Lambda(vars.to_vec(), self.clone()).into()
+    }
+    pub(super) fn implicit_lambda(&self, vars: &[Slot]) -> Self {
+        let mut inputs = vars.to_vec();
+        inputs.extend(vars.iter().filter(|p| p.upper).map(Slot::coercion_slot));
+        self.lambda(&inputs)
+    }
+    pub fn argument(&self, execute: bool, erased: bool) -> Self {
+        if !execute && !erased {
+            return self.clone();
+        }
+        Argument {
+            value: self.clone(),
+            execute,
+            erased,
+        }
+        .into()
+    }
+    pub fn instantiate(&self, args: Vec<T>) -> Self {
+        if args.is_empty() {
+            self.clone()
+        } else {
+            Instantiate(self.clone(), args).into()
+        }
+    }
+    pub(super) fn at_levels(&self, levels: Subst) -> T {
+        if levels.is_empty() {
+            return self.clone();
+        }
+        if matches!(&**self, Local(..) | Meta(..)) {
+            AtLevels(self.clone(), levels).into()
+        } else {
+            self.sub(&levels)
+        }
+    }
+    pub fn sub(&self, subst: &Subst) -> Self {
+        if subst.is_empty() {
+            return self.clone();
+        }
+        match &**self {
+            Local(n) | Meta(n) => subst.get(n).cloned().unwrap_or_else(|| self.clone()),
+            Nominal(n, xs) if n == "#purity" => {
+                xs.iter().map(|v| v.sub(subst)).collect::<Purity>().term()
+            }
+            Universe(h) if !h.1.is_empty() => {
+                let mut result = Height(h.0.clone(), BTreeMap::new());
+                for (n, offset) in &h.1 {
+                    let atom = match subst.get(n).map(|t| &**t) {
+                        Some(Universe(v)) => v.clone(),
+                        _ => Height::variable(n),
+                    };
+                    result = result.join(atom.shift(offset));
+                }
+                Universe(result).into()
+            }
+            AtLevels(x, levels) => x.sub(subst).at_levels(
+                levels
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.sub(subst)))
+                    .collect(),
+            ),
+            Predicate(cs) => {
+                let mut inner = subst.clone();
+                let mut tests = vec![];
+                for (pat, x) in cs {
+                    tests.push((pat.clone(), x.sub(&inner)));
+                    pat.shadow(&mut inner);
+                }
+                Predicate(tests).into()
+            }
+            // β-reduction of an eliminator reinserts its step inside
+            // itself. The inner copy binds the same keys again.
+            Lambda(ps, body) | Forall(ps, body) => {
+                let mut inner = subst.clone();
+                let ps = telescope(ps, &mut inner);
+                let body = body.sub(&inner);
+                if matches!(&**self, Lambda(..)) {
+                    Lambda(ps, body)
+                } else {
+                    Forall(ps, body)
+                }
+                .into()
+            }
+            Sigma(ps) => Sigma(telescope(ps, &mut subst.clone())).into(),
+            Let(key, x, r) => {
+                let mut inner = subst.clone();
+                inner.remove(key);
+                Let(key.clone(), x.sub(subst), r.sub(&inner)).into()
+            }
+            Rebuild {
+                input,
+                recur,
+                value,
+                body,
+            } => {
+                let mut inner = subst.clone();
+                inner.remove(input);
+                inner.remove(recur);
+                Rebuild {
+                    input: input.clone(),
+                    recur: recur.clone(),
+                    value: value.sub(subst),
+                    body: body.sub(&inner),
+                }
+                .into()
+            }
+            Match(x, arms) => Match(x.sub(subst), sub_branches(arms, subst)).into(),
+            Cube(names, b, faces) => {
+                let mut inner = subst.clone();
+                for k in names {
+                    inner.remove(k);
+                }
+                Cube(
+                    names.clone(),
+                    b.sub(&inner),
+                    faces
+                        .iter()
+                        .map(|(p, x)| (p.clone(), x.sub(&inner)))
+                        .collect(),
+                )
+                .into()
+            }
+            At(t, is, extent) => At(
+                t.sub(subst),
+                is.iter()
+                    .map(|i| subst.get(i).and_then(T::head).unwrap_or(i).to_owned())
+                    .collect(),
+                extent.sub(subst),
+            )
+            .into(),
+            Pi(xs, e, r) => {
+                let mut inner = subst.clone();
+                let xs = telescope(xs, &mut inner);
+                Pi(xs, e.sub(&inner), r.sub(&inner)).into()
+            }
+            _ => self.map(&mut |t| t.sub(subst)),
+        }
+    }
+    pub fn map(&self, f: &mut impl FnMut(&T) -> T) -> T {
+        fn slots(xs: &[Slot], f: &mut impl FnMut(&T) -> T) -> Vec<Slot> {
+            xs.iter()
+                .map(|x| Slot {
+                    ty: f(&x.ty),
+                    ..x.clone()
+                })
+                .collect()
+        }
+        match &**self {
+            Nominal(n, ts) => Nominal(n.clone(), ts.iter().map(f).collect()),
+            Global(n, levels) => Global(n.clone(), levels.iter().map(f).collect()),
+            Pi(ps, e, b) => Pi(slots(ps, f), e.iter().map(&mut *f).collect(), f(b)),
+            Forall(ps, b) => Forall(slots(ps, f), f(b)),
+            Sigma(ps) => Sigma(slots(ps, f)),
+            Lambda(ps, b) => Lambda(slots(ps, f), f(b)),
+            Argument {
+                value,
+                execute,
+                erased,
+            } => Argument {
+                value: f(value),
+                execute: *execute,
+                erased: *erased,
+            },
+            Instantiate(t, xs) => Instantiate(f(t), xs.iter().map(f).collect()),
+            Call(t, xs) => Call(f(t), xs.iter().map(f).collect()),
+            Record(t, fs) => Record(f(t), fs.iter().map(|(n, x)| (n.clone(), f(x))).collect()),
+            Select(t, n) => Select(f(t), n.clone()),
+            Rebuild {
+                recur,
+                input,
+                body,
+                value,
+            } => Rebuild {
+                recur: recur.clone(),
+                input: input.clone(),
+                body: f(body),
+                value: f(value),
+            },
+            Match(t, arms) => Match(f(t), arms.iter().map(|(p, x)| (p.clone(), f(x))).collect()),
+            Let(n, x, y) => Let(n.clone(), f(x), f(y)),
+            Block(t) => Block(f(t)),
+            AtLevels(t, levels) => AtLevels(
+                f(t),
+                levels.iter().map(|(k, v)| (k.clone(), f(v))).collect(),
+            ),
+            Predicate(cs) => Predicate(cs.iter().map(|(p, x)| (p.clone(), f(x))).collect()),
+            Witness(ps) => Witness(ps.iter().map(f).collect()),
+            Impossible(ps) => Impossible(ps.iter().map(f).collect()),
+            Cube(ns, b, bs) => Cube(
+                ns.clone(),
+                f(b),
+                bs.iter().map(|(p, x)| (p.clone(), f(x))).collect(),
+            ),
+            At(t, is, extent) => At(f(t), is.clone(), f(extent)),
+            _ => return self.clone(),
+        }
+        .into()
+    }
+    pub fn any(&self, pred: &impl Fn(&Form) -> bool) -> bool {
+        if pred(self) {
+            return true;
+        }
+        let mut found = false;
+        self.map(&mut |x| {
+            found = found || x.any(pred);
+            x.clone()
+        });
+        found
+    }
+    pub(super) fn free(&self, key: &str) -> bool {
+        // Use the same binding scopes as substitution, in particular
+        // those introduced inside a multi-condition evidence type.
+        self.contains(key)
+            && self
+                .sub(&Subst::from([(key.into(), T::local("#free"))]))
+                .contains("#free")
+    }
+    pub fn contains(&self, key: &str) -> bool {
+        self.any(&|v| {
+            matches!(v,Local(n)|Meta(n) if n==key)
+                || matches!(v,At(_,coords,_) if coords.iter().any(|n|n==key))
+        })
+    }
+}
+fn telescope(xs: &[Slot], scope: &mut Subst) -> Vec<Slot> {
+    xs.iter()
+        .map(|x| {
+            let ty = x.ty.sub(scope);
+            scope.remove(&x.key);
+            Slot { ty, ..x.clone() }
+        })
+        .collect()
+}
+
+fn sub_branches(arms: &[(Pat, T)], subst: &Subst) -> Alternatives {
+    arms.iter()
+        .map(|(p, b)| {
+            let mut inner = subst.clone();
+            p.shadow(&mut inner);
+            (p.clone(), b.sub(&inner))
+        })
+        .collect()
+}
+pub fn sub_slots(xs: &[Slot], subst: &Subst) -> Vec<Slot> {
+    xs.iter()
+        .map(|x| Slot {
+            ty: x.ty.sub(subst),
+            ..x.clone()
+        })
+        .collect()
+}
+pub fn bind(xs: &[Slot], values: &[T]) -> Subst {
+    xs.iter()
+        .zip(values)
+        .filter(|(p, _)| p.key != "_")
+        .map(|(p, v)| (p.key.clone(), v.clone()))
+        .collect()
+}
+pub fn name(key: &str) -> &str {
+    key.rsplit_once('#').map_or(key, |(_, n)| n)
+}
+pub(super) fn unqualify(n: &str) -> &str {
+    n.strip_prefix("#root.").unwrap_or(n)
+}
+pub fn show(n: &str) -> &str {
+    n.strip_prefix("builtin.").unwrap_or_else(|| unqualify(n))
+}
+
+fn display_list<T: fmt::Display>(
+    f: &mut fmt::Formatter<'_>,
+    items: impl IntoIterator<Item = T>,
+) -> fmt::Result {
+    for (i, item) in items.into_iter().enumerate() {
+        if i > 0 {
+            f.write_str(", ")?
+        }
+        write!(f, "{item}")?;
+    }
+    Ok(())
+}
+impl fmt::Display for Face {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Face::Zero => f.write_str("0"),
+            Face::One => f.write_str("1"),
+            Face::End(n, b) => write!(f, "{} = {}", name(n), u8::from(*b)),
+            Face::And(p, q) => write!(f, "({p} & {q})"),
+            Face::Or(p, q) => write!(f, "({p} | {q})"),
+        }
+    }
+}
+impl fmt::Display for T {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &**self {
+            Universe(h) => {
+                f.write_str("Type@<")?;
+                if h.1.is_empty() || h.1.values().all(|n| *n < h.0) {
+                    write!(f, "{}", h.0)?;
+                    if !h.1.is_empty() {
+                        f.write_str(" \\/ ")?
+                    }
+                }
+                for (i, (x, n)) in h.1.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(" \\/ ")?
+                    }
+                    f.write_str(name(x))?;
+                    if *n != BigUint::ZERO {
+                        write!(f, " + {n}")?
+                    }
+                }
+                f.write_str(">")
+            }
+            Nominal(n, ts) if n == "#purity" => {
+                for (i, t) in ts.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(" \\/ ")?;
+                    }
+                    t.fmt(f)?;
+                }
+                Ok(())
+            }
+            Nominal(n, ts)
+                if matches!(n.as_str(), "builtin.Id" | "builtin.Path") && ts.len() == 3 =>
+            {
+                write!(
+                    f,
+                    "({} {} {})",
+                    ts[1],
+                    if n.ends_with(".Id") { "~=" } else { "~~" },
+                    ts[2]
+                )
+            }
+            Nominal(n, ts) => {
+                f.write_str(show(n))?;
+                let ts = if let Some((h, rest)) = ts.split_last()
+                    && h.is("#levels")
+                {
+                    if rest.is_empty() {
+                        f.write_str("@<")?;
+                        for (i, t) in h.args().iter().enumerate() {
+                            if i != 0 {
+                                f.write_str(", ")?;
+                            }
+                            let repr = t.to_string();
+                            f.write_str(
+                                repr.strip_prefix("Type@<")
+                                    .and_then(|s| s.strip_suffix('>'))
+                                    .unwrap_or(&repr),
+                            )?;
+                        }
+                        f.write_str(">")?;
+                    }
+                    rest
+                } else {
+                    ts.as_slice()
+                };
+                if !ts.is_empty() {
+                    f.write_str("[")?;
+                    display_list(f, ts)?;
+                    f.write_str("]")?;
+                }
+                Ok(())
+            }
+            Local(n) => f.write_str(name(n)),
+            Global(n, _) => f.write_str(show(n)),
+            Meta(n) => write!(f, "?{}", name(n)),
+            Integer(n) => write!(f, "{n}"),
+            Natural(n) => write!(f, "Nat({n})"),
+            Text(s) => write!(f, "{s:?}"),
+            Bool(b) => write!(f, "{b}"),
+            Unit => f.write_str("()"),
+            Pi(xs, e, r) => {
+                let parens = xs.len() != 1
+                    || matches!(&*xs[0].ty, Pi(..) | Forall(..) | Sigma(..))
+                    || xs[0].erased;
+                if parens {
+                    f.write_str("(")?
+                }
+                for (i, p) in xs.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?
+                    }
+                    if p.erased {
+                        f.write_str("erased ")?
+                    }
+                    write!(f, "{}", p.ty)?
+                }
+                if parens {
+                    f.write_str(")")?
+                }
+                if e.is_pure() {
+                    f.write_str(" -> ")?
+                } else if e.is_runtime() {
+                    f.write_str(" ~> ")?
+                } else {
+                    write!(f, " -[{}]-> ", e.term())?
+                }
+                if matches!(&**r, Pi(..) | Forall(..)) {
+                    write!(f, "({r})")
+                } else {
+                    write!(f, "{r}")
+                }
+            }
+            Forall(ps, b) => {
+                f.write_str("[")?;
+                display_list(
+                    f,
+                    ps.iter().map(|p| {
+                        if p.upper {
+                            format!("{} <: {}", name(&p.key), p.ty)
+                        } else {
+                            format!("{}: {}", name(&p.key), p.ty)
+                        }
+                    }),
+                )?;
+                write!(f, "] -> {b}")
+            }
+            Sigma(ps) => {
+                f.write_str("(")?;
+                display_list(f, ps.iter().map(|p| format!(": {}", p.ty)))?;
+                f.write_str(")")
+            }
+            Call(t, xs) => {
+                write!(f, "{t}(")?;
+                display_list(f, xs)?;
+                f.write_str(")")
+            }
+            Argument { value, .. } => write!(f, "{value}"),
+            Instantiate(t, xs) => {
+                write!(f, "{t}[")?;
+                display_list(f, xs)?;
+                f.write_str("]")
+            }
+            Record(t, _) => write!(f, "{t} {{ … }}"),
+            Select(t, n) => write!(f, "{t}.{n}"),
+            Witness(_) => f.write_str("()"),
+            Impossible(_) => f.write_str("match … {}"),
+            Predicate(cs) => {
+                f.write_str("when (")?;
+                display_list(f, cs.iter().map(|(_, x)| x))?;
+                f.write_str(")")
+            }
+            Lambda(ps, b) => {
+                if !ps.is_empty() && ps.iter().all(|p| p.ty.is("#dimension")) {
+                    f.write_str("@")?
+                }
+                f.write_str("(")?;
+                display_list(f, ps.iter().map(|p| name(&p.key)))?;
+                write!(f, ") => {b}")
+            }
+            At(t, is, _) => write!(
+                f,
+                "{t}@({})",
+                is.iter().map(|n| name(n)).collect::<Vec<_>>().join(", ")
+            ),
+            Cube(is, t, faces) => {
+                write!(
+                    f,
+                    "@({}) -> {t}",
+                    is.iter().map(|n| name(n)).collect::<Vec<_>>().join(", ")
+                )?;
+                if !faces.is_empty() {
+                    f.write_str(" @[")?;
+                    display_list(f, faces.iter().map(|(face, b)| format!("{face} => {b}")))?;
+                    f.write_str("]")?;
+                }
+                Ok(())
+            }
+            Rebuild { value, .. } => write!(f, "map({value})"),
+            Match(x, _) => write!(f, "match {x} {{ … }}"),
+            AtLevels(x, _) => write!(f, "{x}"),
+            Block(t) => write!(f, "{{ {t} }}"),
+            Let(k, x, y) => write!(f, "let {} = {x}; {y}", name(k)),
+        }
+    }
+}
+
+impl Image {
+    // A case inherits the family telescope and may introduce further
+    // existential indices. Only replace the prefix visible through the view.
+    pub fn constructor_arguments(&self, tag: &T, hint: Option<&T>) -> Vec<T> {
+        let mut args = tag.args().to_vec();
+        if let Some(q) = tag.head()
+            && let Some(expected) = hint
+            && (expected.is(q) || self.case_families.get(q).is_some_and(|p| expected.is(p)))
+        {
+            for (arg, actual) in args.iter_mut().zip(expected.args()) {
+                if !actual.is("#levels") && !arg.is("#levels") {
+                    *arg = actual.clone();
+                }
+            }
+        }
+        args
+    }
+}

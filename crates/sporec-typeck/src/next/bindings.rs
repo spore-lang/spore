@@ -1,0 +1,494 @@
+use super::*;
+use world::{callable, container, instance};
+
+impl Checker {
+    pub(super) fn finish(&mut self) -> Result<Report> {
+        let keys = self.world.defs.keys().cloned().collect::<Vec<_>>();
+        self.declarations(keys)?;
+        for (q, h) in &self.headers {
+            let d = &self.world.defs[q];
+            if !d.trusted
+                && h.generics
+                    .iter()
+                    .any(|p| p.ty.solved(&self.input_kinds).open())
+            {
+                return Err(d.error(
+                    "ambiguous_input",
+                    "cannot infer the constraint of an implicit parameter",
+                ));
+            }
+        }
+        self.check_variance()?;
+        self.check_positivity()?;
+        for d in std::mem::take(&mut self.world.assertions) {
+            self.assertion(&d).map_err(|e| e.at(d.file))?;
+        }
+        self.analyze()?;
+        self.quantities()?;
+        self.implicit_warnings();
+        self.report.warnings.sort_by_key(|p| (p.file, p.span.start));
+        let mut report = std::mem::take(&mut self.report);
+        self.close_levels(&mut report)?;
+        Ok(report)
+    }
+
+    pub(super) fn assertion(&mut self, d: &Decl) -> Result<()> {
+        let mut env = self.enclosing(d).logic();
+        if d.item.generics.iter().any(|p| p.erased) {
+            return Err(d.error("erased_judgment", "assertions cannot erase a binder"));
+        }
+        for n in &d.item.levels {
+            env.levels.insert(n.clone(), Height::variable(n));
+        }
+        self.params(&mut env, &d.item.generics, true)?;
+        let ty = self.type_term(&env, d.item.annotation.as_ref().unwrap())?;
+        let t = d.item.body.as_ref().unwrap();
+        let v = self.infer(&env, t, None)?;
+        self.unify_levels(&env, &v.ty, &ty, t.span)
+            .map_err(|e| e.at(d.file))?;
+        if !self.compatible(&env, &v.ty, &ty) {
+            return Err(self.problem(t, &ty, &v.ty).at(d.file));
+        }
+        Ok(())
+    }
+
+    pub(super) fn declarations(&mut self, mut keys: Vec<String>) -> Result<()> {
+        keys.sort_by_key(|n| {
+            let d = &self.world.defs[n];
+            (d.file, d.span().start)
+        });
+        // Check data before consumers. Forward references use the same table
+        // and trigger lazy header formation, never a placeholder definition.
+        for q in &keys {
+            let d = &self.world.defs[q];
+            if matches!(d.item.kind, Kind::Type | Kind::Case) {
+                self.header(q)?;
+            }
+        }
+        for q in &keys {
+            let d = &self.world.defs[q];
+            // The interpreter needs the standard constructors' layout too.
+            // Literal sugar can build them without a member lookup.
+            if matches!(d.item.kind, Kind::Type | Kind::Case) {
+                let file = d.file;
+                self.layout(q).map_err(|e| e.at(file))?;
+            }
+        }
+        for q in &keys {
+            let d = &self.world.defs[q];
+            if !d.trusted && matches!(d.item.kind, Kind::Type | Kind::Case) {
+                let file = d.file;
+                self.validate_layout(q).map_err(|e| e.at(file))?;
+            }
+        }
+        for q in &keys {
+            let d = self.world.defs[q].clone();
+            if d.trusted {
+                continue;
+            }
+            let r = match d.item.kind {
+                Kind::Fn
+                | Kind::Method
+                | Kind::Static
+                | Kind::Property
+                | Kind::Field
+                | Kind::AsType
+                | Kind::AsFn
+                | Kind::AsSuper => self.definition(q).map(|_| ()),
+                Kind::Operator | Kind::Overload => self.choices(q, &[]).map(|_| ()),
+                _ => Ok(()),
+            };
+            r.map_err(|e| e.at(d.file))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn header(&mut self, q: &str) -> Result<Header> {
+        if let Some(h) = self.headers.get_mut(q) {
+            if h.generics.iter().any(|p| p.ty.open()) {
+                h.generics = sub_slots(&h.generics, &self.input_kinds);
+            }
+            return Ok(h.clone());
+        }
+        let d = self.world.defs[q].clone();
+        if !self.declaring.insert(q.into()) {
+            return Err(d.error("recursive_signature", format!("cyclic signature of {q}")));
+        }
+        self.capture_frame(q, &d);
+        let result = self.complete_header(q, &d);
+        self.declaring.remove(q);
+        let header = result?;
+        if container(d.item.kind) {
+            self.report
+                .image
+                .types
+                .insert(q.into(), header.generics.clone());
+        }
+        self.headers.insert(q.into(), header.clone());
+        Ok(header)
+    }
+
+    /// A forward declaration and its implementation may use different
+    /// binder names or the equivalent fn/static spelling. Elaborate each
+    /// in its own scope, then compare both full telescopes. Reusing the
+    /// declaration's locals for the body would silently drop annotations.
+    fn complete_header(&mut self, q: &str, d: &Decl) -> Result<Header> {
+        let signature = self
+            .make_header(q, d)
+            .map_err(|e| e.at(d.contract_file()))?;
+        let Some((_, declared)) = &d.signature else {
+            return Ok(signature);
+        };
+        let mismatch = || {
+            d.error(
+                "incompatible_signature",
+                format!("definition of '{q}' disagrees with its signature"),
+            )
+        };
+        let levels = declared
+            .levels
+            .iter()
+            .zip(&d.item.levels)
+            .map(|(a, b)| (a.clone(), Universe(Height::variable(b)).into()))
+            .collect();
+        let expected = signature
+            .ty(callable(declared.kind))
+            .ok_or_else(mismatch)?
+            .sub(&levels);
+        let mut definition = d.clone();
+        definition.signature = None;
+        let mut h = self.make_header(q, &definition).map_err(|e| e.at(d.file))?;
+        let function = callable(d.item.kind);
+        if h.result.is_none() {
+            let mut result = self.whnf(&expected);
+            if !h.generics.is_empty() {
+                let Forall(ps, out) = &*result else {
+                    return Err(mismatch());
+                };
+                if ps.len() != h.generics.len() {
+                    return Err(mismatch());
+                }
+                result = out.sub(&bind(
+                    ps,
+                    &h.generics.iter().map(Slot::term).collect::<Vec<_>>(),
+                ));
+            }
+            if function {
+                let arrow = self.whnf(&result);
+                let Pi(ps, purity, out) = &*arrow else {
+                    return Err(mismatch());
+                };
+                if ps.len() != h.params.len() {
+                    return Err(mismatch());
+                }
+                let names = bind(ps, &h.params.iter().map(Slot::term).collect::<Vec<_>>());
+                h.purity = purity.iter().map(|t| t.sub(&names)).collect();
+                result = out.sub(&names);
+            }
+            h.result = Some(result);
+        }
+        let actual = h.ty(function).ok_or_else(mismatch)?;
+        self.unify_levels(&h.env, &actual, &expected, d.span())
+            .map_err(|_| mismatch())?;
+        if !self.directly_compatible(&h.env, &actual, &expected)
+            || !self.directly_compatible(&h.env, &expected, &actual)
+        {
+            return Err(mismatch());
+        }
+        Ok(h)
+    }
+
+    fn make_header(&mut self, q: &str, d: &Decl) -> Result<Header> {
+        let item = d.contract();
+        let mut env = self.enclosing(d);
+        let mut generics = vec![];
+        if instance(item.kind)
+            || item.kind == Kind::Case
+            || self
+                .world
+                .defs
+                .get(&d.scope)
+                .is_some_and(|p| matches!(p.item.kind, Kind::Type | Kind::Case))
+        {
+            let parent = self.header(&d.scope)?;
+            env = parent.env;
+            env.scope = d.scope.clone();
+            env.file = d.file;
+            if item.kind == Kind::Case {
+                generics = parent.generics;
+            } else if instance(item.kind) {
+                let owner = self.generic_view(&d.scope, &parent.generics);
+                // Open Self carries the declaring view as an upper bound.
+                // A constructor for the bound cannot manufacture a subtype.
+                let ty = if matches!(item.kind, Kind::Property | Kind::Method) {
+                    let key = format!("{}#Self", d.scope);
+                    let level = self.height(&env, &owner);
+                    env.bounds.insert(key.clone(), owner);
+                    let ty = T::local(&key);
+                    env.locals
+                        .insert("Self".into(), Value::new(ty.clone(), Universe(level)));
+                    ty
+                } else {
+                    owner
+                };
+                let receiver = Value::new(T::local(&format!("{}#self", d.scope)), ty);
+                if item.kind == Kind::Method {
+                    env.locals.insert("self".into(), receiver.clone());
+                }
+                env.receiver = Some(receiver);
+            }
+        }
+        env.file = d.contract_file();
+        for n in &item.levels {
+            if env.levels.insert(n.clone(), Height::variable(n)).is_some() {
+                return Err(d.error("duplicate_level", "repeated level binder"));
+            }
+        }
+        let mut inputs = item.generics.clone();
+        let mut declared = BTreeMap::new();
+        for (s, upper, t) in &item.constraints {
+            if !upper
+                && let Some(n) = s.name()
+                && let Some(prev) = declared.insert(n, t)
+                && prev != t
+            {
+                return Err(d.error(
+                    "incompatible_constraint",
+                    format!("conflicting declarations of {n}"),
+                ));
+            }
+        }
+        for (subject, upper, target) in &item.constraints {
+            if let Some(p) = inputs
+                .iter_mut()
+                .find(|p| subject.name() == Some(p.name.node.as_str()))
+                && (*upper || p.ty.is_none())
+            {
+                p.ty = Some(target.clone());
+                p.upper = *upper;
+            }
+        }
+        generics.extend(self.params(&mut env, &inputs, true)?);
+        let params = self.params(&mut env, &item.params, false)?;
+        let purity = self.purity(&env, &item.purity)?;
+        let mut result = item
+            .annotation
+            .as_ref()
+            .map(|t| self.type_term(&env, t))
+            .transpose()?;
+        if matches!(item.kind, Kind::Type | Kind::Case) {
+            if let Some(r) = &result
+                && !matches!(&**r, Universe(_))
+            {
+                return Err(d.error("E_TYPE_UNIVERSE", "a type header requires a universe"));
+            }
+            for (s, upper, t) in &item.constraints {
+                if !upper && data::split_args(s).0.name() == Some(item.name.node.as_str()) {
+                    let r = self.type_term(&env, t)?;
+                    if !matches!(&*r, Universe(_)) {
+                        return Err(d.error("E_TYPE_UNIVERSE", "a type requires a universe"));
+                    }
+                    if let Some(previous) = &result
+                        && !self.compatible(&env, previous, &r)
+                    {
+                        return Err(
+                            d.error("universe_mismatch", "incompatible universe constraints")
+                        );
+                    }
+                    result = Some(r);
+                }
+            }
+        }
+        let _ = q;
+        let generics = sub_slots(&generics, &self.input_kinds);
+        Ok(Header {
+            env,
+            generics,
+            params,
+            purity,
+            result,
+        })
+    }
+
+    pub(super) fn definition(&mut self, q: &str) -> Result<T> {
+        if let Some(def) = self.report.image.definitions.get(q) {
+            return Ok(def.ty.clone());
+        }
+        let d = self.world.defs[q].clone();
+        let mut h = self.header(q)?;
+        let callable = callable(d.item.kind);
+        if callable {
+            self.report.image.functions.insert(q.to_owned());
+        }
+        let declared = h.ty(callable);
+        if !self.resolving.is_empty()
+            && callable
+            && let Some(ty) = declared.clone()
+        {
+            return Ok(ty);
+        }
+        if self.processing.contains(q) {
+            if let Some(ty) = declared {
+                return Ok(ty);
+            }
+            if let Some(ty) = self.report.signatures.get(q) {
+                return Ok(ty.clone());
+            }
+            return Err(d.error(
+                "recursive_result",
+                format!("recursive definition '{q}' needs a result type"),
+            ));
+        }
+        if d.item.source == Source::Axiom {
+            self.report.image.assumptions.insert(q.to_owned());
+        }
+        if d.item.body.is_none() {
+            let ty = declared
+                .ok_or_else(|| d.error("missing_type", format!("missing type for '{q}'")))?;
+            if !d.trusted && !self.local_scope(&d.scope) {
+                self.report.signatures.insert(q.into(), ty.clone());
+            }
+            return Ok(ty);
+        }
+        let predicted = self
+            .inferred
+            .get(q)
+            .map(|(old, purity)| {
+                let sub = bind(old, &h.generics.iter().map(Slot::term).collect::<Vec<_>>());
+                purity.sub(&sub)
+            })
+            .unwrap_or_default();
+        if declared.is_none()
+            && callable
+            && let Some(ty) = result_constraint(d.item.body.as_ref().unwrap())
+        {
+            self.report.signatures.insert(
+                q.into(),
+                T::from(Pi(h.params.clone(), predicted.clone(), ty)).abstract_over(&h.generics),
+            );
+        }
+        self.processing.insert(q.to_owned());
+        let v = self.body(q, &d, &h);
+        self.processing.remove(q);
+        let mut v = v.map_err(|e| e.at(d.file))?;
+        v.flow.merge(predicted);
+        if h.generics.iter().any(|p| p.ty.open()) {
+            h.generics = sub_slots(&h.generics, &self.input_kinds);
+            self.headers.insert(q.into(), h.clone());
+        }
+        let mut ty = if callable {
+            let purity = if h.result.is_some() {
+                h.purity.clone()
+            } else {
+                v.flow.clone()
+            };
+            T::from(Pi(h.params.clone(), purity, v.ty.clone()))
+        } else {
+            v.ty.clone()
+        };
+        ty = ty.abstract_over(&h.generics);
+        let mut body = if callable {
+            v.term.lambda(&h.params)
+        } else {
+            v.term
+        };
+        if !h.generics.is_empty() {
+            body = body.implicit_lambda(&h.generics)
+        }
+        if instance(d.item.kind) {
+            let receiver = h.env.receiver.as_ref().unwrap();
+            body = body.lambda(&[Slot::new(
+                receiver.term.head().unwrap(),
+                receiver.ty.clone(),
+            )]);
+            if d.item.kind != Kind::Field {
+                self.report
+                    .image
+                    .methods
+                    .insert((d.scope.clone(), world::local_name(&d.item)), q.to_owned());
+            }
+        }
+        let body = self.close_body(q, body)?;
+        if !d.trusted && !self.local_scope(&d.scope) {
+            self.report.signatures.insert(q.into(), self.whnf(&ty));
+        }
+        self.summaries.insert(q.into(), v.flow);
+        self.report.image.definitions.insert(
+            q.into(),
+            core::Definition {
+                levels: self.level_parameters(q, &h),
+                ty: ty.clone(),
+                body,
+            },
+        );
+        Ok(ty)
+    }
+
+    pub(super) fn body(&mut self, q: &str, d: &Decl, h: &Header) -> Result<Value> {
+        let item = &d.item;
+        let x = item.body.as_ref().unwrap();
+        let mut ctx = h.env.clone();
+        ctx.file = d.file;
+        if item.erased || item.kind == Kind::AsType {
+            ctx.static_position = true;
+        }
+        if item.kind == Kind::Field {
+            ctx.receiver = None;
+        }
+        let val = self.result_body(&ctx, x, h.result.as_ref(), &h.purity)?;
+        if item.kind == Kind::AsType && !matches!(&*val.ty, Universe(_)) {
+            return Err(d.error("E_AS_BODY", "as type must select a type"));
+        }
+        if item.kind == Kind::AsFn && self.whnf(&val.ty).function().is_none() {
+            return Err(d.error("E_AS_BODY", "as fn must select a function"));
+        }
+        if val.ty.open() || val.term.open() {
+            return Err(d.error(
+                "unsolved_hole",
+                format!("cannot determine all implicit arguments of '{q}'"),
+            ));
+        }
+        if !callable(item.kind) || h.result.is_some() {
+            self.check_purity(q, &val.flow, &h.purity)?;
+        }
+        Ok(val)
+    }
+    pub(super) fn result_body(
+        &mut self,
+        env: &Env,
+        x: &Expr,
+        result: Option<&T>,
+        purity: &Purity,
+    ) -> Result<Value> {
+        if purity.is_pure() && result.is_some_and(|r| matches!(&*self.whnf(r), Predicate(_))) {
+            // A successful decision has the unique computational value ().
+            // Keep the full checked proof for termination and safety. No
+            // logical read of an erased premise is a runtime projection.
+            let mut v = self.infer(&env.logic(), x, result)?;
+            v.flow.pure(x.span)?;
+            v.term = Witness(vec![v.term]).into();
+            return Ok(v);
+        }
+        self.infer(env, x, result)
+    }
+
+    pub(super) fn check_purity(&self, q: &str, needed: &Purity, bound: &Purity) -> Result<()> {
+        if !needed.is_subset(bound) {
+            return Err(self.world.defs[q].error(
+                "purity_mismatch",
+                format!("{q} requires {}, declared {}", needed.term(), bound.term()),
+            ));
+        }
+        Ok(())
+    }
+}
+fn result_constraint(x: &Expr) -> Option<T> {
+    match &x.node {
+        Term::Block(_, Some(b)) => result_constraint(b),
+        Term::Number(_) => Some(T::builtin("Int")),
+        Term::Str(_) => Some(T::builtin("Str")),
+        Term::If(_, _, a, b) => result_constraint(a).or_else(|| result_constraint(b)),
+        Term::Match(_, arms) => arms.iter().find_map(|(_, body)| result_constraint(body)),
+        _ => None,
+    }
+}

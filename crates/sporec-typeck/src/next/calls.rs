@@ -1,0 +1,473 @@
+use super::*;
+
+/// Independent inference determines overload selection. Keep the checked
+/// term, flow and binding identities for the chosen ordinary application.
+struct CallSite<'a> {
+    node: &'a Expr,
+    args: &'a [Expr],
+    expected: Option<&'a T>,
+    explicit: &'a [Expr],
+    principal: Vec<Value>,
+}
+
+impl Checker {
+    pub(super) fn application(
+        &mut self,
+        env: &Env,
+        x: &Expr,
+        f: &Expr,
+        args: &[Expr],
+        want: Option<&T>,
+    ) -> Result<Value> {
+        let (base, explicit) = data::split_args(f);
+        if let Some(targets) = self.named_choice(env, f)? {
+            return self.dispatch(env, x, targets, args, want);
+        }
+        let mut target = self.infer(env, base, None)?;
+        if target.ty.function().is_none()
+            && !matches!(&*self.reduce(env, &target.ty), Forall(..) | Pi(..))
+            && let Some(v) = self.interpret(env, &target, Kind::AsFn, f.span)?
+        {
+            target = v;
+        }
+        self.apply(
+            env,
+            target,
+            CallSite {
+                node: x,
+                args,
+                expected: want,
+                explicit,
+                principal: vec![],
+            },
+        )
+    }
+
+    fn apply(&mut self, env: &Env, target: Value, site: CallSite<'_>) -> Result<Value> {
+        let CallSite {
+            node: x,
+            args,
+            expected: want,
+            explicit,
+            principal,
+        } = site;
+        let mut prepared: Vec<_> = principal.into_iter().map(Some).collect();
+        prepared.resize_with(args.len(), || None);
+        // Candidate collection may read only signatures to break cycles.
+        // Load the chosen body before conversion or emitting a call.
+        if let Some(q) = self.direct_name(&target.term)
+            && self.world.defs.contains_key(q)
+            && !self.report.image.definitions.contains_key(q)
+        {
+            self.definition(q)?;
+        }
+        let head = self.reduce(env, &target.ty);
+        let (implicit, arrow) = match &*head {
+            Forall(ps, r) => (ps.as_slice(), self.whnf(r)),
+            _ => (&[][..], head.clone()),
+        };
+        let mut inputs = self.static_args(env, implicit, explicit, x.span, false)?;
+        // Preserve a known protocol even when the continuation's result
+        // is still inferred. The final payload gets its own fresh meta.
+        if let Term::Apply(f, _) = &x.node
+            && f.name().is_some_and(|n| n.starts_with("#Task."))
+            && let Some(protocol) = &env.task_protocol
+        {
+            inputs[..2].clone_from_slice(protocol);
+        }
+        let instance = bind(implicit, &inputs);
+        let arrow = if let Some(n) = self.direct_name(&target.term)
+            && let Some(r) = self.necessary.get(n)
+            && let Pi(xs, _, b) = &*arrow
+        {
+            T::from(Pi(xs.clone(), r.clone(), b.clone()))
+        } else {
+            arrow
+        };
+        let arrow = arrow.sub(&instance);
+        let Pi(slots, purity, result) = &*arrow else {
+            return Err(error(
+                x.span,
+                "not_callable",
+                format!("{} is not callable", target.ty),
+            ));
+        };
+        if slots.len() != args.len() {
+            return Err(error(
+                x.span,
+                "arity",
+                format!("expected {} arguments, got {}", slots.len(), args.len()),
+            ));
+        }
+        let mut constraints = solve::Constraints::default();
+        let mut subst = Subst::new();
+        let mut values = vec![];
+        let mut flow = target.flow;
+        // Expected results may determine empty containers and higher-order
+        // inputs. They never participate in selecting an overload.
+        if let Some(expected) = want
+            && result.open()
+            && !expected.open()
+        {
+            self.collect_constraint(env, result, expected, &mut constraints, x.span)?;
+        }
+        // Empty literals and omitted lambda domains can be constrained by
+        // a later operand. Gather independent information without evaluating it.
+        if args.iter().any(|a| {
+            matches!(&a.node, Term::Lambda { .. } | Term::Dimension { .. })
+                || matches!(&a.node,Term::List(xs) if xs.is_empty())
+        }) {
+            for ((p, a), cache) in slots.iter().zip(args).zip(&mut prepared) {
+                if p.ty.open() && !matches!(&a.node, Term::List(..) | Term::Lambda { .. }) {
+                    if cache.is_none() {
+                        *cache = self.infer(env, a, None).ok();
+                    }
+                    if let Some(v) = cache {
+                        self.collect_constraint(env, &p.ty, &v.ty, &mut constraints, a.span)?;
+                    }
+                }
+            }
+        }
+        for (i, (p, a)) in slots.iter().zip(args).enumerate() {
+            let pattern = p.ty.sub(&subst);
+            let expected = pattern.solved(&constraints.terms);
+            let mut scope = env.clone();
+            scope.static_position |= p.erased;
+            let needs_hint = matches!(
+                &a.node,
+                Term::Lambda { .. } | Term::List(_) | Term::Hole(_) | Term::Dimension { .. }
+            );
+            let v = if let Some(v) = prepared[i].take() {
+                v
+            } else if pattern.open() && !needs_hint {
+                self.infer(&scope, a, None)?
+            } else if pattern.open() {
+                self.synth(&scope, a, Some(&expected))?
+            } else {
+                self.infer(&scope, a, Some(&expected))?
+            };
+            if pattern.open()
+                && (expected.open()
+                    || self
+                        .adapt_cube(env, &v, &v.ty, &expected, a.span)?
+                        .is_none())
+            {
+                self.collect_constraint(env, &pattern, &v.ty, &mut constraints, a.span)?;
+            }
+            if p.erased && !v.flow.is_pure() && !env.static_position {
+                self.infer(env, a, Some(&pattern.solved(&constraints.terms)))?;
+            }
+            if p.key != "_" {
+                let dependent = result.contains(&p.key)
+                    || purity.iter().any(|l| l.contains(&p.key))
+                    || slots[i + 1..].iter().any(|s| s.ty.contains(&p.key));
+                if dependent && !v.flow.is_pure() {
+                    return Err(error(
+                        a.span,
+                        "unstable_index",
+                        "bind the result before using it as an index",
+                    ));
+                }
+                subst.insert(p.key.clone(), v.term.clone());
+            }
+            flow.merge(v.flow.clone());
+            values.push(v);
+        }
+        constraints.solve_purity()?;
+        let solved = constraints.terms;
+        let inputs = inputs.iter().map(|v| v.solved(&solved)).collect::<Vec<_>>();
+        if inputs.iter().any(T::open) {
+            return Err(error(
+                x.span,
+                "ambiguous_argument",
+                format!("cannot infer all implicit arguments of {}", target.term),
+            ));
+        }
+        let resolved = bind(implicit, &inputs);
+        for ((p, v), arg) in implicit
+            .iter()
+            .zip(&inputs)
+            .zip(explicit.iter().map(Some).chain(std::iter::repeat(None)))
+        {
+            if arg.is_none_or(|a| matches!(a.node, Term::Hole(false))) && !p.upper {
+                self.inferred_input(env, v, &p.ty.sub(&resolved), x.span)?;
+            }
+        }
+        let mut completed = vec![];
+        let mut instantiated = Subst::new();
+        for ((p, a), v) in slots.iter().zip(args).zip(values) {
+            let ty = p.ty.sub(&instantiated).solved(&solved);
+            let v = self.expect(env, v, &ty, a)?;
+            if p.key != "_" {
+                instantiated.insert(p.key.clone(), v.term.clone());
+            }
+            completed.push(v.term.argument(!v.flow.is_pure(), p.erased));
+        }
+        let ty = self.resolve_levels(&self.whnf(&result.sub(&instantiated).solved(&solved)));
+        flow.merge(purity.sub(&instantiated).sub(&solved));
+        let term = self
+            .instantiate(env, &target.term, implicit, inputs, x.span)?
+            .call(completed);
+        Ok(Value::new(term, ty).with(flow))
+    }
+
+    pub(super) fn operator(
+        &mut self,
+        env: &Env,
+        x: &Expr,
+        op: &str,
+        args: &[Expr],
+        want: Option<&T>,
+    ) -> Result<Value> {
+        if matches!(op, "~=" | "~~") && args.len() == 2 {
+            let a = self.infer(&env.logic(), &args[0], None)?;
+            let b = self.infer(&env.logic(), &args[1], Some(&a.ty))?;
+            a.flow.pure(x.span)?;
+            b.flow.pure(x.span)?;
+            let h = self.height(env, &a.ty);
+            let name = if op == "~=" {
+                "builtin.Id"
+            } else {
+                "builtin.Path"
+            };
+            return Ok(Value::new(
+                Nominal(name.into(), vec![a.ty, a.term, b.term]),
+                Universe(h),
+            ));
+        }
+        let name = world::operator(op, args.len() == 1);
+        let choice = if let Some(q) = self.world.resolve(&env.scope, &name) {
+            self.choices(&q, &[])?
+        } else {
+            return Err(error(
+                x.span,
+                "unknown_operator",
+                format!("unregistered '{op}'"),
+            ));
+        };
+        self.dispatch(env, x, choice, args, want)
+    }
+
+    fn named_choice(&mut self, env: &Env, x: &Expr) -> Result<Option<Choice>> {
+        let Some(q) = self.path(env, x) else {
+            return Ok(None);
+        };
+        if !self
+            .world
+            .defs
+            .get(&q)
+            .is_some_and(|d| d.item.kind == Kind::Overload)
+        {
+            return Ok(None);
+        }
+        if !self.world.visible(&q, &env.scope) {
+            return Err(error(x.span, "private_member", format!("'{q}' is private")));
+        }
+        if matches!(&x.node, Term::Specialize(..)) {
+            return Err(error(
+                x.span,
+                "overload_value",
+                "sets do not take implicit arguments",
+            ));
+        }
+        let args = if let Term::Member(obj, _, _) = &x.node {
+            let (_, xs) = data::split_args(obj);
+            if xs.is_empty() {
+                vec![]
+            } else {
+                let h = self.header(world::outer(&q))?;
+                self.static_args(env, &h.generics, xs, x.span, true)?
+            }
+        } else {
+            vec![]
+        };
+        Ok(Some(self.choices(&q, &args)?))
+    }
+
+    pub(super) fn choices(&mut self, q: &str, args: &[T]) -> Result<Choice> {
+        let d = self.world.defs[q].clone();
+        if !self.resolving.insert(q.into()) {
+            return Err(d.error("cyclic_overload", "recursive notation"));
+        }
+        let mut env = self.enclosing(&d);
+        let mut subst = Subst::new();
+        if self
+            .world
+            .defs
+            .get(&d.scope)
+            .is_some_and(|p| matches!(p.item.kind, Kind::Type | Kind::Case))
+        {
+            let h = self.header(&d.scope)?;
+            env = h.env;
+            env.scope = d.scope.clone();
+            subst = bind(&h.generics, args);
+        }
+        let result = self.check_overload(&env, &d.item);
+        self.resolving.remove(q);
+        let mut set = result?;
+        if !subst.is_empty() {
+            for v in &mut set.targets {
+                v.ty = v.ty.sub(&subst);
+                v.term = v.term.sub(&subst);
+            }
+            self.distinct(&env, &set.targets, d.span())?;
+        }
+        Ok(set)
+    }
+
+    pub(super) fn check_overload(&mut self, env: &Env, d: &Item) -> Result<Choice> {
+        let set = if let Some(e) = &d.body {
+            if let Some(set) = self.named_choice(env, e)? {
+                set
+            } else {
+                Choice {
+                    targets: vec![self.infer(env, e, None)?],
+                    overloaded: false,
+                }
+            }
+        } else {
+            let mut targets = vec![];
+            for e in &d.candidates {
+                targets.push(self.infer(env, e, None)?);
+            }
+            Choice {
+                targets,
+                overloaded: true,
+            }
+        };
+        for v in &set.targets {
+            let Some((xs, _, _)) = v.ty.function() else {
+                return Err(error(
+                    d.name.span,
+                    "invalid_candidate",
+                    "a call target must be a function",
+                ));
+            };
+            if let Some((fixity, _)) = &d.fixity
+                && xs.len() != if *fixity == ast::Fixity::Prefix { 1 } else { 2 }
+            {
+                return Err(error(
+                    d.name.span,
+                    "operator_arity",
+                    "operator arity does not match candidate",
+                ));
+            }
+            if set.overloaded {
+                let generics = match &*v.ty {
+                    Forall(gs, _) => gs.as_slice(),
+                    _ => &[],
+                };
+                for (i, p) in xs.iter().enumerate() {
+                    if p.ty.open()
+                        || generics
+                            .iter()
+                            .chain(&xs[..i])
+                            .any(|s| s.key != "_" && p.ty.contains(&s.key))
+                    {
+                        return Err(error(
+                            d.name.span,
+                            "dependent_candidate",
+                            "overload inputs must be fixed at declaration",
+                        ));
+                    }
+                }
+            }
+        }
+        self.distinct(env, &set.targets, d.name.span)?;
+        Ok(set)
+    }
+
+    fn distinct(&self, env: &Env, targets: &[Value], span: Span) -> Result<()> {
+        for (i, v) in targets.iter().enumerate() {
+            let (a, _, _) = v.ty.function().unwrap();
+            for prev in &targets[..i] {
+                let (b, _, _) = prev.ty.function().unwrap();
+                if a.len() == b.len() && a.iter().zip(b).all(|(x, y)| self.equal(env, &x.ty, &y.ty))
+                {
+                    return Err(error(
+                        span,
+                        "duplicate_candidate",
+                        "indistinguishable overload inputs",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn dispatch(
+        &mut self,
+        env: &Env,
+        x: &Expr,
+        set: Choice,
+        args: &[Expr],
+        want: Option<&T>,
+    ) -> Result<Value> {
+        let mut site = CallSite {
+            node: x,
+            args,
+            expected: want,
+            explicit: &[],
+            principal: vec![],
+        };
+        if !set.overloaded {
+            return self.apply(env, set.targets.into_iter().next().unwrap(), site);
+        }
+        let mut needs_erasure = vec![];
+        for (i, a) in args.iter().enumerate() {
+            let v = match self.infer(env, a, None) {
+                Err(e) if e.code == "erased_read" => {
+                    needs_erasure.push((i, e));
+                    self.infer(&env.logic(), a, None)?
+                }
+                other => other?,
+            };
+            site.principal.push(v);
+        }
+        let mut matches = vec![];
+        for v in set.targets {
+            let (xs, _, _) = v.ty.function().unwrap();
+            if xs.len() != args.len() {
+                continue;
+            }
+            if xs
+                .iter()
+                .zip(&site.principal)
+                .all(|(x, y)| self.equal(env, &x.ty, &y.ty))
+            {
+                matches.clear();
+                matches.push(v);
+                break;
+            }
+            if xs
+                .iter()
+                .zip(&site.principal)
+                .all(|(x, y)| self.compatible(env, &y.ty, &x.ty))
+            {
+                matches.push(v);
+            }
+        }
+        if matches.len() != 1 {
+            return Err(error(
+                x.span,
+                "ambiguous_overload",
+                format!(
+                    "{} matching candidates for {:?}",
+                    matches.len(),
+                    site.principal
+                        .iter()
+                        .map(|v| v.ty.to_string())
+                        .collect::<Vec<_>>()
+                ),
+            ));
+        }
+        let chosen = matches.pop().unwrap();
+        let (params, _, _) = chosen.ty.function().unwrap();
+        for (i, e) in needs_erasure {
+            if !params[i].erased {
+                return Err(e);
+            }
+        }
+        self.apply(env, chosen, site)
+    }
+}
