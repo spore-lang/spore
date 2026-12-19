@@ -181,7 +181,8 @@ def main() -> int:
                 print(case.id, obs.layer, verdict.status, verdict.detail or obs.detail)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(
-        json.dumps({"observations": records}, ensure_ascii=False, indent=2) + "\n"
+        json.dumps({"observations": records}, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
     )
     print(len(cases), "cases,", len(records), "claims")
     for (layer, status), n in sorted(totals.items()):

@@ -378,6 +378,9 @@ def resolve_paths(
         resolved_proofs = (resolved_spec.parent / "proofs").resolve(strict=True)
     else:
         resolved_proofs = Path("../spore-spec/proofs").resolve(strict=True)
+        default_spec = resolved_proofs.parent / "spec"
+        if resolved_spec is None and default_spec.is_dir():
+            resolved_spec = default_spec.resolve(strict=True)
     return resolved_spec, resolved_proofs
 
 
@@ -418,6 +421,8 @@ def main() -> None:
     if spec_dir:
         claims.extend(race_results(binary, spec_dir))
         claims.extend(platform_jobs(binary, spec_dir))
+    else:
+        print("Skipping race_results and platform_jobs (no --spec or --spec-repo provided)")
     if args.platform_events:
         claims.append(instances(args.platform_events.resolve(strict=True)))
     for example, parse in ((args.platform_resources, services), (args.batch_report, report)):
