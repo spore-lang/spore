@@ -93,7 +93,7 @@ impl Value {
     }
 }
 
-fn constructor(image: &Image, tag: &T, hint: Option<&T>) -> (String, Subst) {
+pub(super) fn constructor(image: &Image, tag: &T, hint: Option<&T>) -> (String, Subst) {
     let Nominal(q, _) = &**tag else {
         return (tag.to_string(), Subst::new());
     };

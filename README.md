@@ -85,7 +85,7 @@ emits machine code with Cranelift and calls `cc` to link a small, fixed
 The executable needs neither the Spore interpreter nor the sources. Choose a
 new output path for each build; an existing file is never replaced.
 
-The native subset covers pure, first-order `Int`, `Bool` and `Unit` computations,
+The default scalar backend covers pure, first-order `Int`, `Bool` and `Unit` computations,
 including sibling imports, direct calls, local bindings, scalar matches and
 checked integer arithmetic. Executables require a zero-argument `main` or
 static entry (with the usual `answer` fallback). Closures, general data
@@ -105,10 +105,32 @@ status `1` means arithmetic failure and the slot must be ignored. See the
 [external caller test](crates/sporec-driver/tests/native.rs). This ABI is
 experimental and targets the build machine, not a portable object format.
 
+### Managed native programs
+
+`--managed` compiles records, tuples, nested patterns, recursive functions,
+lexical closures and mathematical integers. It emits Rust functions, not a
+checked tree or a bytecode stream. `rustc` links those functions with the
+small [`spore-rt`](crates/spore-rt) library; neither a compiler nor the
+interpreter is required on the destination machine. It is a second native
+backend, not an automatic fallback from the scalar ABI.
+
+```bash
+cargo build --release --locked -p sporec-driver -p spore-rt
+target/release/sporec build --managed examples/calendar.sp -o target/days
+./target/days
+```
+
+Use the same Rust toolchain for the release SDK and the application. Keep
+`libspore_rt.rlib` and its `deps/` beside `sporec` or supply a trusted release
+directory via `--runtime DIR`. Only the scalar backend exports `--object`.
+Managed standalone programs take no arguments. Unsupported primitives and
+unresolved runtime axioms fail the build.
+
 ## Workspace Architecture
 
 | Crate | Role |
 | --- | --- |
+| [`crates/spore-rt`](crates/spore-rt) | Managed native value representation, closures and tail calls |
 | [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds core standard library [`stdlib/`](stdlib/README.md) (`builtin`, `os`, `task`) |
 | [`crates/sporec-parser`](crates/sporec-parser) | Lexer, recursive-descent parser, operator precedence, AST |
 | [`crates/sporec-typeck`](crates/sporec-typeck) | Elaborator, normalizer, universe/purity/termination/erasure/platform checker |

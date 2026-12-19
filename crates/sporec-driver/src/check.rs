@@ -146,6 +146,11 @@ impl CheckedFiles {
         sporec_codegen::aot::compile(&self.image, &self.entry())
     }
 
+    #[cfg(feature = "native")]
+    pub fn native_source(&self) -> Result<String, String> {
+        sporec_codegen::aot::standalone(&self.image, &self.entry())
+    }
+
     fn entry(&self) -> String {
         let prefix = self
             .entry_module
