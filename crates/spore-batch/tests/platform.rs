@@ -130,6 +130,33 @@ fn delayed_immediate_and_raw_submissions_all_check_the_actual_arguments() {
 }
 
 #[test]
+fn a_queued_command_is_data_not_an_execution_grant() {
+    let program = program(
+        r#"
+        fn main() ~> Int {
+            match jobs.next_command() {
+                List[Str].Empty {} => 0,
+                List[Str].Item { value: let tool, rest: let args } =>
+                    value(process.run(process.command(tool, args, []))),
+            }
+        }
+    "#,
+    );
+    run(&program, Host::default(), 0);
+    let batch = vec![vec!["/bin/echo".into(), "hello".into()]];
+    run(
+        &program,
+        Host::default().with_batch(batch, |_, _, _| Ok(())).unwrap(),
+        91,
+    );
+    assert!(
+        Host::default()
+            .with_batch(vec![vec![]], |_, _, _| Ok(()))
+            .is_err()
+    );
+}
+
+#[test]
 fn launch_failure_overload_denial_and_truncation_are_distinct() {
     let program = program("fn main() ~> Int { value(process.run(cmd)) }");
     run(&program, Host::default(), 91);

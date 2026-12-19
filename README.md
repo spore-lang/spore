@@ -69,6 +69,8 @@ Review the diff. The compiler checks the property you wrote. It cannot tell if s
 
 On Unix, run `cargo run --locked -p spore-batch --example report` to combine a subprocess with two CPU jobs. The [batch host](examples/batch/README.md) grants one tool per instance. The program uses a [finite stream consumer](examples/streams/src/stream.sp) and returns `30`.
 
+[Run four applications](examples/applications.md): compare SemVer releases, locate invalid UTF-8, run checks in parallel with Sprout, or inspect a proof that compiling an expression to stack instructions preserves its value.
+
 ## How Spore works
 
 - **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.

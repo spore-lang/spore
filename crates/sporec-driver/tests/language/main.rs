@@ -4,6 +4,7 @@ mod arithmetic;
 mod dimensions;
 mod erasure;
 mod evidence;
+mod examples;
 mod implicit;
 mod indexed;
 mod lexical;

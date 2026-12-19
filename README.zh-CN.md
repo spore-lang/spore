@@ -69,6 +69,8 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 在 Unix 上，运行 `cargo run --locked -p spore-batch --example report`，把一个子进程和两项 CPU 计算组合起来。[批处理宿主](examples/batch/README.md)为每个实例授权一个工具。程序通过[有限流消费器](examples/streams/src/stream.sp)读取数据，返回 `30`。
 
+还可以[运行四个应用](examples/applications.md)：比较 SemVer 版本号，定位非法 UTF-8，用 Sprout 并行执行检查，或看看如何证明把表达式编译成栈指令不会改变求值结果。
+
 ## 语言设计
 
 - **类型可以依赖值。** 例如，精化类型 `Int.NonZero` 用 `when` 要求除法的调用方提供除数非零的证据。用 `~=` 表达相等，也可以用[立方路径](examples/paths.sp) `~~` 描述两个端点之间的联系。

@@ -30,6 +30,30 @@ pub(crate) fn operations() -> Result<Bindings<Host>, String> {
     let mut host = Bindings::<Host>::new();
     host.export("run", Signature::runtime([], Abi::Int))?;
     host.operation(
+        "next_command",
+        Signature::runtime([], Abi::Strings),
+        |host, _, _| {
+            Ok(Poll::Ready(Value::Strings(
+                host.commands.pop_front().unwrap_or_default(),
+            )))
+        },
+    )?;
+    host.operation(
+        "report",
+        Signature::runtime([Abi::Int, Abi::Bytes, Abi::Bytes], Abi::Unit),
+        |host, args, _| {
+            let mut args = args.into_iter();
+            let (Some(Value::Int(status)), Some(Value::Bytes(out)), Some(Value::Bytes(err))) =
+                (args.next(), args.next(), args.next())
+            else {
+                return Err("expected status and two output streams".into());
+            };
+            let report = host.report.as_mut().ok_or("no batch report sink")?;
+            report(status.try_into().map_err(|_| "invalid status")?, out, err)?;
+            Ok(Poll::Ready(Value::Unit))
+        },
+    )?;
+    host.operation(
         "capture",
         Signature::runtime([Abi::Str, Abi::Strings, Abi::Bytes], Abi::Int),
         |host, args, _| {

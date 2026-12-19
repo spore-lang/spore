@@ -86,6 +86,7 @@ enum Outcome {
 
 type Key = u64;
 type Policy = dyn Fn(&Request) -> Option<Grant>;
+type Report = dyn FnMut(i32, Vec<u8>, Vec<u8>) -> Result<(), String>;
 
 #[derive(Clone, Copy)]
 enum Selection {
@@ -95,6 +96,8 @@ enum Selection {
 
 pub struct Host {
     policy: Box<Policy>,
+    commands: VecDeque<Vec<String>>,
+    report: Option<Box<Report>>,
     compute: bool,
     limits: Limits,
     next: Key,
@@ -118,6 +121,8 @@ impl Host {
         let (notify, events) = mpsc::channel();
         Self {
             policy: Box::new(policy),
+            commands: VecDeque::new(),
+            report: None,
             compute: false,
             limits,
             next: 0,
@@ -128,6 +133,20 @@ impl Host {
             suspended: None,
             selected: None,
         }
+    }
+
+    /// Supply command data and a report sink. Neither grants permission to run anything.
+    pub fn with_batch(
+        mut self,
+        commands: Vec<Vec<String>>,
+        report: impl FnMut(i32, Vec<u8>, Vec<u8>) -> Result<(), String> + 'static,
+    ) -> Result<Self, String> {
+        if commands.iter().any(Vec::is_empty) {
+            return Err("empty argument vector is reserved for end of batch".into());
+        }
+        self.commands = commands.into();
+        self.report = Some(Box::new(report));
+        Ok(self)
     }
 
     /// Opt in to this platform's fixed, data-only CPU service.
