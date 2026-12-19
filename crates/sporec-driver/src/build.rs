@@ -1,3 +1,6 @@
+mod cache;
+mod project;
+
 use sporec_codegen::aot::{Object, Scalar};
 use sporec_driver::{CheckedFiles, cli};
 use std::{
@@ -31,7 +34,7 @@ pub(super) fn build(
             if runtime.is_some() {
                 return Err("--runtime requires --managed".into());
             }
-            scalar(dir, checked.native_object()?, object)
+            scalar(dir, cache::object(&checked)?, object)
         }
     });
     report(result)
@@ -98,7 +101,9 @@ pub(super) fn link(host: &Path, policy: Option<&str>, output: &Path) -> ExitCode
     }))
 }
 
-mod project;
+pub(super) fn inspect_cache(remove: bool) -> ExitCode {
+    report(cache::inspect(remove))
+}
 
 fn link_managed(
     dir: &Path,
@@ -107,11 +112,12 @@ fn link_managed(
     host: Option<&Path>,
 ) -> Result<()> {
     let exe = env::current_exe()?;
-    let sdk = runtime.unwrap_or_else(|| exe.parent().unwrap());
-    let mut rustc = sporec_driver::managed_rustc(sdk, true)?;
-    fs::write(dir.join("program.rs"), source)?;
-    if let Some(host) = host {
-        let host = host.canonicalize()?;
+    let sdk = runtime
+        .unwrap_or_else(|| exe.parent().unwrap())
+        .canonicalize()?;
+    let mut rustc = sporec_driver::managed_rustc(&sdk, true)?;
+    let host = host.map(Path::canonicalize).transpose()?;
+    if let Some(host) = &host {
         let deps = host.parent().ok_or("missing library parent")?.join("deps");
         rustc
             .arg("--extern")
@@ -119,13 +125,16 @@ fn link_managed(
             .arg("-L")
             .arg(format!("dependency={}", deps.display()));
     }
-    let status = rustc
-        .current_dir(dir)
-        .args(["program.rs", "-o", "app"])
-        .status()
-        .map_err(|e| format!("could not start rustc: {e}"))?;
-    if !status.success() {
-        return Err(format!("rustc failed: {status}").into());
-    }
-    Ok(())
+    cache::managed(dir, source, &sdk, host.as_deref(), || {
+        fs::write(dir.join("program.rs"), source)?;
+        let status = rustc
+            .current_dir(dir)
+            .args(["program.rs", "-o", "app"])
+            .status()
+            .map_err(|e| format!("could not start rustc: {e}"))?;
+        if !status.success() {
+            return Err(format!("rustc failed: {status}").into());
+        }
+        Ok(())
+    })
 }

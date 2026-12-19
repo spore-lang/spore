@@ -3,6 +3,7 @@
 mod emit;
 mod ir;
 mod managed;
+pub use cranelift_codegen::incremental_cache::CacheKvStore;
 pub use managed::{basic_cli, standalone};
 
 use super::Result;
@@ -24,9 +25,17 @@ pub struct Object {
 }
 
 pub fn compile(image: &Image, entry: &str) -> Result<Object> {
+    compile_with_cache(image, entry, None)
+}
+
+pub fn compile_with_cache(
+    image: &Image,
+    entry: &str,
+    cache: Option<&mut dyn CacheKvStore>,
+) -> Result<Object> {
     let functions = ir::lower(image, super::entry_name(image, entry))?;
     Ok(Object {
-        bytes: emit::object(&functions).map_err(|e| e.to_string())?,
+        bytes: emit::object(&functions, cache).map_err(|e| e.to_string())?,
         params: functions[0].params,
         result: functions[0].result,
     })
