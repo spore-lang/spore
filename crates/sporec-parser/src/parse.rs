@@ -30,7 +30,10 @@ enum Scope {
 }
 
 pub fn parse(source: &str) -> Result<Module> {
-    let tokens = lex::scan(source)?;
+    parse_tokens(source, lex::scan(source, |_| {})?)
+}
+
+pub(crate) fn parse_tokens(source: &str, tokens: Vec<Span>) -> Result<Module> {
     let mut mate = vec![0; tokens.len()];
     let mut pending = vec![];
     for (i, &span) in tokens.iter().enumerate() {

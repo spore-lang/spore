@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn formatting_preserves_operator_and_block_string_values() {
+    for source in [
+        "static\u{a0}main = - -1;",
+        "fn main() -> Str {\n\"\"\"\r\nabc  \r\n  \r\n\"\"\"\n}",
+    ] {
+        let formatted = sporec_parser::format(source).unwrap();
+        assert_eq!(run(&formatted), run(source));
+        assert_eq!(sporec_parser::format(&formatted).unwrap(), formatted);
+    }
+}
+
+#[test]
 fn local_declarations_share_header_formation_recursion_and_static_reduction() {
     let files = check(
         r#"

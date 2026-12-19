@@ -10,5 +10,6 @@ pub mod span;
 pub use ast::*;
 pub use error::ParseError;
 pub use formatter::format;
+pub use lex::is_identifier_part;
 pub use parse::parse;
 pub use span::Span;

@@ -38,7 +38,7 @@ pub(crate) fn ident(s: &str) -> bool {
         && !s.contains('"')
         && s.starts_with(|c: char| c == '_' || c.is_alphabetic())
 }
-fn part(c: char) -> bool {
+pub fn is_identifier_part(c: char) -> bool {
     c == '_' || c.is_alphanumeric()
 }
 fn symbolic(c: char) -> bool {
@@ -52,6 +52,40 @@ pub(crate) fn operator(token: &str) -> bool {
 }
 fn newline(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TokenKind {
+    Word,
+    Number,
+    Quoted,
+    BlockString,
+    Hole,
+    Operator,
+    LevelOpen,
+    LevelClose,
+    At,
+    Colon,
+    Comma,
+    Semi,
+    Dot,
+    Ellipsis,
+    Assign,
+    Arrow,
+    RuntimeArrow,
+    FatArrow,
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    LBrace,
+    RBrace,
+}
+
+pub(crate) enum Item<'a> {
+    Token { text: &'a str, kind: TokenKind },
+    Comment(&'a str),
+    Newline,
 }
 
 struct Scanner<'s> {
@@ -113,14 +147,14 @@ impl<'s> Scanner<'s> {
             }
         }
         if self.rest().starts_with(char::is_alphabetic) {
-            self.skip(part)
+            self.skip(is_identifier_part)
         }
-        if self.rest().starts_with(part) {
+        if self.rest().starts_with(is_identifier_part) {
             return Err("invalid digit or suffix");
         }
         Ok(())
     }
-    fn string(&mut self) -> Result<(), &'static str> {
+    fn string(&mut self) -> Result<TokenKind, &'static str> {
         if self.rest().starts_with("\"\"") {
             let start = self.pos - 1;
             self.skip(|c| c == '"');
@@ -151,7 +185,7 @@ impl<'s> Scanner<'s> {
                     {
                         return Err("block string line does not match closing indentation");
                     }
-                    return Ok(());
+                    return Ok(TokenKind::BlockString);
                 }
                 self.skip(|c| !newline(c));
                 lines.push(&self.s[line..self.pos]);
@@ -159,7 +193,7 @@ impl<'s> Scanner<'s> {
         } else {
             while let Some(c) = self.next() {
                 match c {
-                    '"' => return Ok(()),
+                    '"' => return Ok(TokenKind::Quoted),
                     '\\' => {
                         self.next();
                     }
@@ -169,62 +203,108 @@ impl<'s> Scanner<'s> {
         }
         Err("unterminated string")
     }
-    fn token(&mut self, start: usize, level: &mut bool) -> Result<(), &'static str> {
-        let c = self.next().unwrap();
-        match c {
-            '@' => {
-                if self.take("<") {
-                    *level = true;
+    fn token(&mut self, start: usize, level: &mut bool) -> Result<TokenKind, &'static str> {
+        use TokenKind::*;
+        Ok(match self.next().unwrap() {
+            '@' if self.take("<") => {
+                *level = true;
+                LevelOpen
+            }
+            '@' if self.take("{}") => Hole,
+            '@' => At,
+            '\\' if self.take("/") => Operator,
+            '>' if *level => {
+                *level = false;
+                LevelClose
+            }
+            '~' if (self.take("~") || self.take("=") || self.take(">"))
+                && !self.rest().starts_with(symbolic) =>
+            {
+                if self.s[..self.pos].ends_with('>') {
+                    RuntimeArrow
                 } else {
-                    self.take("{}");
+                    Operator
                 }
             }
-            '\\' if self.take("/") => {}
-            '>' if *level => *level = false,
-            '~' if (self.take("~") || self.take("=") || self.take(">"))
-                && !self.rest().starts_with(symbolic) => {}
-            '.' if self.take("..") => {}
-            c if symbolic(c) => self.skip(symbolic),
-            c if c.is_ascii_digit() && self.s[..start].trim_end().ends_with('.') => {
-                self.skip(|c| c.is_ascii_digit())
+            '.' if self.take("..") => Ellipsis,
+            c if symbolic(c) => {
+                self.skip(symbolic);
+                match &self.s[start..self.pos] {
+                    ":" => Colon,
+                    "=" => Assign,
+                    "->" => Arrow,
+                    "=>" => FatArrow,
+                    _ => Operator,
+                }
             }
-            c if c.is_ascii_digit() => self.number(start)?,
+            c if c.is_ascii_digit() => {
+                if self.s[..start].trim_end().ends_with('.') {
+                    self.skip(|c| c.is_ascii_digit());
+                } else {
+                    self.number(start)?;
+                }
+                Number
+            }
             '"' => self.string()?,
             c if c.is_alphabetic() || c == '_' => {
-                self.skip(part);
+                self.skip(is_identifier_part);
                 let word = &self.s[start..self.pos];
                 if !keyword(word) && word.chars().all(char::is_alphabetic) && self.take("\"") {
-                    self.string()?;
+                    self.string()?
+                } else {
+                    Word
                 }
             }
-            '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '.' => {}
+            '(' => LParen,
+            ')' => RParen,
+            '[' => LBracket,
+            ']' => RBracket,
+            '{' => LBrace,
+            '}' => RBrace,
+            ',' => Comma,
+            ';' => Semi,
+            '.' => Dot,
             _ => return Err("invalid token"),
-        }
-        Ok(())
+        })
     }
 }
 
-pub(crate) fn scan(s: &str) -> Result<Vec<Span>, ParseError> {
+pub(crate) fn scan<'s>(
+    s: &'s str,
+    mut emit: impl FnMut(Item<'s>),
+) -> Result<Vec<Span>, ParseError> {
     let mut scanner = Scanner { s, pos: 0 };
     let mut tokens = vec![];
     let mut level = false;
     loop {
-        scanner.skip(char::is_whitespace);
-        if scanner.take("#") {
-            scanner.skip(|c| !newline(c));
+        scanner.skip(|c| c.is_whitespace() && !newline(c));
+        let start = scanner.pos;
+        if scanner.rest().starts_with(newline) {
+            if !scanner.take("\r\n") {
+                scanner.next();
+            }
+            emit(Item::Newline);
             continue;
         }
-        let start = scanner.pos;
+        if scanner.take("#") {
+            scanner.skip(|c| !newline(c));
+            emit(Item::Comment(&s[start..scanner.pos]));
+            continue;
+        }
         if scanner.rest().is_empty() {
             tokens.push(Span::new(start, start));
             return Ok(tokens);
         }
-        if let Err(message) = scanner.token(start, &mut level) {
-            return Err(ParseError {
+        let kind = scanner
+            .token(start, &mut level)
+            .map_err(|message| ParseError {
                 message: message.to_owned(),
                 span: Span::new(start, scanner.pos),
-            });
-        }
+            })?;
+        emit(Item::Token {
+            text: &s[start..scanner.pos],
+            kind,
+        });
         tokens.push(Span::new(start, scanner.pos));
     }
 }

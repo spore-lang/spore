@@ -107,6 +107,19 @@ pub fn id(x: Int) -> Int { x }
 }
 
 #[test]
+fn keeps_prefix_tokens_and_literal_whitespace_distinct() {
+    for raw in [
+        "static\u{a0}main = - -1;",
+        "static main = \"\"\"\nabc  \n  \n\"\"\";",
+        "static x = 0x_FF;\r\n# note\u{2028}static y = - -x;",
+    ] {
+        let formatted = format(raw).unwrap();
+        assert_eq!(parse(&formatted).unwrap(), parse(raw).unwrap());
+        assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+}
+
+#[test]
 fn rejects_invalid_syntax() {
     assert!(format("fn broken(x: Int -> Int { x }").is_err());
 }
