@@ -20,7 +20,7 @@ pub fn chunks(state: Decoder, a: List[os.Byte], b: List[os.Byte]) -> (
 ) { List.fold_left_append[os.Byte, Decoder](step, state, a, b) }
 ```
 
-返回类型写的是要证明的等式。函数体借用[标准库里关于列表折叠的定理](stdlib/builtin.md#列表与分块扫描)完成证明。它排除了分块方式对结果的影响。不过，如果解码器每次都把同一种非法编码当成合法编码，这个等式依然可能成立。
+返回类型写的是要证明的等式。函数体借用[标准库里关于列表折叠的定理](stdlib/builtin.sp)完成证明。它排除了分块方式对结果的影响。不过，如果解码器每次都把同一种非法编码当成合法编码，这个等式依然可能成立。
 
 准备好 Rust 1.95 或更新版本，就可以从源码检查这条证明，运行[格式库测试](examples/formats/README.md)：
 
@@ -89,7 +89,7 @@ spore doc List.fold_left_append -l zh-Hans
 spore doc -l zh-Hans -f html -o stdlib.html
 ```
 
-[标准库手册](stdlib/README.md)可以离线查阅。`-l zh-Hans` 选择简体中文。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 早于当前语言版本。
+[标准库](stdlib/)手册可通过 `spore doc` 离线查阅。`-l zh-Hans` 选择简体中文。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 早于当前语言版本。
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
 
@@ -135,7 +135,7 @@ Spore 编译器检查程序里的证明。[符合性套件](https://github.com/s
 
 ## 参与开发
 
-本仓库包含[编译器](crates/sporec-driver)、[命令行工具](crates/spore)、[语言服务器](crates/spore-lsp)和[标准库](stdlib/README.md)。[语言规范](https://github.com/spore-lang/spore-spec)独立维护。最初的引导编译器保存在 `archive/bootstrap-v0` 标签下。
+本仓库包含[编译器](crates/sporec-driver)、[命令行工具](crates/spore)、[语言服务器](crates/spore-lsp)和[标准库](stdlib/)。[语言规范](https://github.com/spore-lang/spore-spec)独立维护。最初的引导编译器保存在 `archive/bootstrap-v0` 标签下。
 
 ```sh
 mise install
