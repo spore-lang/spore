@@ -6,6 +6,8 @@ Spore provides three built-in core standard library modules:
 - **`os`** — opt-in via `import os;`.
 - **`task`** — opt-in via `import task;`.
 
+Use `spore doc Id.inductor` to check a declaration and its examples, `spore doc -f json` for the installed public index, or `spore doc -l zh-Hans -f html -o stdlib.html` for a searchable offline manual. Expected results are not implementation observations.
+
 ## `builtin` (Preloaded)
 
 ### Numbers and Order

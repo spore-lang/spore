@@ -66,6 +66,19 @@ cargo run --locked -p spore -- check examples/directory.sp
 cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
 ```
 
+## Standard library reference
+
+`spore doc` lists the bundled modules. Look up a full name or a unique suffix, or build a searchable, self-contained HTML manual. No checkout, Python, Node.js or network is needed.
+
+```bash
+spore doc Id.inductor
+spore doc builtin.symm -l zh-Hans
+spore doc os.Path -f json
+spore doc -f html -o stdlib.html
+```
+
+Use `builtin.Path` or `os.Path` to disambiguate `Path`. In the manual, press `/` to search and Enter to open the first result. See the [reference guide](stdlib/README.md#查阅目录) for working-tree checks, [translation review](stdlib/translations.md) and opt-in verification against a trusted specification checkout.
+
 ## Workspace Architecture
 
 | Crate | Role |
@@ -76,7 +89,7 @@ cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
 | [`crates/sporec-codegen`](crates/sporec-codegen) | Core evaluator, resumable `Task` VM, `Ref` store, `Platform` runtime |
 | [`crates/sporec-diagnostics`](crates/sporec-diagnostics) | Shared Diagnostic IR, Ariadne terminal renderer, JSON/LSP projections |
 | [`crates/sporec-driver`](crates/sporec-driver) | Multi-file loader, package/platform driver, `sporec` binary, Rust embedding API |
-| [`crates/spore`](crates/spore) | User-facing CLI (`check`, `run`, `new`, `watch`, `format`) |
+| [`crates/spore`](crates/spore) | User-facing CLI (`check`, `run`, `doc`, `new`, `watch`, `format`) |
 | [`crates/spore-lsp`](crates/spore-lsp) | Language Server Protocol server |
 
 ## Examples

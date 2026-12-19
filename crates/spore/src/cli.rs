@@ -1,10 +1,12 @@
 use bpaf::*;
 use std::ffi::OsString;
 
+use crate::exec::doc;
 use crate::util::VERSION;
 
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
+    Doc(doc::Options),
     Check {
         files: Vec<String>,
         verbose: bool,
@@ -129,8 +131,11 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
         .descr("Format Spore source files (alias for format)")
         .command("fmt");
 
-    construct!([check_cmd, run_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd])
-        .to_options()
-        .descr("Spore language CLI")
-        .version(VERSION)
+    let doc_cmd = doc::parser().map(Cmd::Doc);
+    construct!([
+        check_cmd, run_cmd, doc_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd
+    ])
+    .to_options()
+    .descr("Spore language CLI")
+    .version(VERSION)
 }
