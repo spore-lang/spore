@@ -55,7 +55,7 @@ maintainer skills live in `.agents/skills/`.
 | Task | Skill |
 | --- | --- |
 | Review a PR, commit range, or working-tree change | [spore-code-review](.agents/skills/spore-code-review/SKILL.md) |
-| Sync compiler, stdlib, or observer against `spore-spec` | [spore-spec-sync](.agents/skills/spore-spec-sync/SKILL.md) |
+| Align compiler, stdlib, and conformance runner with `spore-spec` | [spore-spec-sync](.agents/skills/spore-spec-sync/SKILL.md) |
 | Change parser, formatter, typeck, diagnostics, or LSP | [spore-compiler-change](.agents/skills/spore-compiler-change/SKILL.md) |
 | Diagnose evaluator, Task VM, or Platform runtime bugs | [spore-runtime-debug](.agents/skills/spore-runtime-debug/SKILL.md) |
 | Run final diff, `mise`, packaging, and stack checks | [spore-pre-push-checks](.agents/skills/spore-pre-push-checks/SKILL.md) |
@@ -64,6 +64,7 @@ Link to project contracts from skills instead of duplicating them.
 
 ## Project contracts
 
+- [Core standard library](stdlib/README.md) and [conformance runners](tools/conformance/README.md)
 - [Product overview and packaging](README.md)
 - [Project evolution record](EVOLUTION.md)
 - [Tooling tasks](mise.toml) and [read-only hooks](prek.toml)

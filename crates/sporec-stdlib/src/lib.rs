@@ -1,5 +1,4 @@
-//! Bundled Spore core standard library modules synced verbatim from
-//! `spore-spec/spec/stdlib/` (pinned in `stdlib/UPSTREAM.toml`).
+//! Embedded Spore core standard library modules owned natively in `stdlib/`.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StdlibModule {

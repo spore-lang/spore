@@ -1,32 +1,36 @@
 ---
 name: spore-spec-sync
-description: Align the Spore compiler, bundled stdlib sources, conformance observer, or EVOLUTION.md with spore-spec changes and verify conformance and Agda replay results. Use when tracking spec updates, syncing builtin/os/task modules, or triaging conformance mismatches; not for unrelated Rust refactors or CI-only edits.
+description: Align the Spore compiler, core stdlib operator prelude, conformance runner, or EVOLUTION.md with spore-spec changes and verify conformance and Agda replay results. Use when tracking spec updates, aligning builtin/os/task contracts, or triaging conformance mismatches; not for unrelated Rust refactors or CI-only edits.
 ---
 
 # Spore Spec Sync
 
-Keep the Rust implementation aligned with normative rules owned by `spore-spec`
-without silently drifting language rules or stdlib sources.
+Keep the Rust compiler, core standard library, and conformance runner aligned
+with normative rules owned by `spore-spec`.
 
 ## Respect the authority boundary
 
-- `spore-spec` is the single authority for concrete syntax (`spec/grammar/spore.ohm`),
-  static/dynamic semantics (`spec/semantics.md`), conformance cases
-  (`spec/conformance/cases/`), Agda formal models (`proofs/`), and core stdlib
-  contracts (`spec/stdlib/{builtin,os,task}.sp`).
-- `spore` implements, checks, executes, and reports observations against those
-  rules. Never alter a conformance expectation or spec rule to match a compiler
+- `spore-spec` is the single authority for concrete syntax
+  (`spec/grammar/spore.ohm` and the normative operator/overload prelude
+  `spec/grammar/prelude.sp`), static/dynamic semantics (`spec/semantics.md`),
+  conformance cases (`spec/conformance/cases/`), and Agda formal models
+  (`proofs/`).
+- `spore` owns the core standard library (`stdlib/{builtin,os,task}.sp`, module
+  manuals, and translations) as well as the Rust conformance observer and Agda
+  replay runners (`tools/conformance/`).
+- Never alter a conformance expectation or spec rule to match a compiler
   shortcut; when compiler behavior and spec disagree, triage the root cause and
   record the discrepancy explicitly.
 
-## Sync bundled standard library modules
+## Maintain the core standard library
 
-- Treat `spore-spec/spec/stdlib/{builtin,os,task}.sp` as the upstream source of
-  truth for core language-coupled stdlib modules.
-- Do not maintain hand-stripped or renamed forks in `spore`. Keep bundled
-  `builtin.sp`, `os.sp`, and `task.sp` verbatim from a recorded `spore-spec`
-  commit (including `@doc`, `##`, and `"""` block strings) so parser and checker
-  coverage exercises the real normative text.
+- Keep the preloaded overload and operator fixity bindings in
+  `stdlib/builtin.sp` (`add`, `multiply`, `same`, and built-in prefix/infix
+  operators) aligned with `spore-spec/spec/grammar/prelude.sp`.
+- Keep `@doc`, `##`, and `"""` block strings intact in `stdlib/*.sp` so parser
+  and checker coverage exercises real documented modules, and update
+  `stdlib/{README,builtin,os,task}.md` and `stdlib/docs.toml` when public
+  interfaces change.
 - Whenever primitive signatures or trusted platform contracts (`os.encode_utf8`,
   `task.run`) change, update the compiler's primitive/platform contract checks
   and add negative tests rejecting unauthorized or mismatched declarations.
@@ -37,13 +41,16 @@ When a sibling `../spore-spec` checkout is available:
 
 1. Record the exact `spore-spec` revision (`git -C ../spore-spec rev-parse --short HEAD`)
    and `spore` revision being tested.
-2. Run the conformance observer script (`tests/rust_observer.py`) against the
-   built observer binary and check the verdict summary (passes, failures,
-   unknowns, crashes).
-3. Run the Agda replay script (`tests/replay_rust.py`) when arithmetic, UTF-8
-   encoding, state machines, tuple matching, cancellation/cleanup, racing, or
-   platform isolation changed.
-4. Never commit generated observation artifacts back into `spore-spec` unless
+2. Build the observer and platform examples:
+   `cargo build --locked -p sporec-driver --example observe --example platform_events --example platform_resources`.
+3. Run [`tools/conformance/rust_observer.py`](../../../tools/conformance/rust_observer.py)
+   against `--spec ../spore-spec/spec` using `spore-spec`'s Python environment
+   and check the verdict summary (passes, failures, unknowns, crashes).
+4. Run [`tools/conformance/replay_rust.py`](../../../tools/conformance/replay_rust.py)
+   with `--spec-repo ../spore-spec` when arithmetic, UTF-8 encoding, state
+   machines, tuple matching, cancellation/cleanup, racing, or platform
+   isolation changed.
+5. Never commit generated observation artifacts into either repository unless
    explicitly requested.
 
 If `../spore-spec` or Agda is unavailable in the current environment, state that

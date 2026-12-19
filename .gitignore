@@ -20,6 +20,10 @@
 .vscode/
 *.iml
 
+# Python
+__pycache__/
+*.py[cod]
+
 # Coverage
 lcov.info
 *.profraw

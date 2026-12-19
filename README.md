@@ -4,7 +4,7 @@
 
 Spore separates pure, total computation (`->`) from runtime effects (`~>`), verifies refinement conditions (`when`), dependent types, cubical paths (`~~`), identity proofs (`~=`), and termination before execution, and routes all host I/O through explicit Platform packages.
 
-The normative language specification and standard library source live in [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec). The embedded core standard library ([`stdlib/builtin.sp`](stdlib/builtin.sp), [`stdlib/os.sp`](stdlib/os.sp), [`stdlib/task.sp`](stdlib/task.sp)) is synced verbatim from `spore-spec` with provenance pinned in [`stdlib/UPSTREAM.toml`](stdlib/UPSTREAM.toml).
+The normative language specification, formal proofs, and conformance suite live in [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec). This repository owns the core standard library ([`stdlib/`](stdlib/README.md): [`builtin.sp`](stdlib/builtin.sp), [`os.sp`](stdlib/os.sp), [`task.sp`](stdlib/task.sp)) and the Rust conformance and Agda replay runners ([`tools/conformance/`](tools/conformance/README.md)).
 
 > The legacy May-2026 bootstrap compiler is preserved at git tag `archive/bootstrap-v0`.
 
@@ -70,7 +70,7 @@ cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
 
 | Crate | Role |
 | --- | --- |
-| [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds verbatim [`stdlib/`](stdlib/UPSTREAM.toml) (`builtin`, `os`, `task`) |
+| [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds core standard library [`stdlib/`](stdlib/README.md) (`builtin`, `os`, `task`) |
 | [`crates/sporec-parser`](crates/sporec-parser) | Lexer, recursive-descent parser, operator precedence, AST |
 | [`crates/sporec-typeck`](crates/sporec-typeck) | Elaborator, normalizer, universe/purity/termination/erasure/platform checker |
 | [`crates/sporec-codegen`](crates/sporec-codegen) | Core evaluator, resumable `Task` VM, `Ref` store, `Platform` runtime |

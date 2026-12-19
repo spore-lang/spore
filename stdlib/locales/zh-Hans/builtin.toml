@@ -1,0 +1,649 @@
+format = 1
+language = "zh-Hans"
+module = "builtin"
+
+[[entry]]
+kind = "module"
+name = "builtin"
+based_on = "v1:sha256:89b234938caaa0a082f963f7256f6d09ac7fe288f746496dcb1d511fa4481689"
+text = "Spore 预加载这些基础类型、依赖归纳器、同一证明和立方路径。`a ~= b` 表示 `Id`，`a ~~ b` 表示 `Path`。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Int"
+based_on = "v1:sha256:73ec26c4d49b27c616f196bcc9701e4d09deab688b30b277dae266dc4bf1561b"
+text = "数学整数，包括负数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.of_nat"
+based_on = "v1:sha256:94eada86dcbd246ddca0d474e174c9466f95b083789e9894067a06a0b2695be3"
+text = "将自然数嵌入为非负整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.neg_succ"
+based_on = "v1:sha256:98cae2f04ce09f33a6e8e54489a0092f54bcdab4f8c226ad26bf405781754667"
+text = "构造整数 `-(n + 1)`。输入零得到负一。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.inductor"
+based_on = "v1:sha256:55520dc8555a65ff7e57abc65b59168d00102b45f67d074cecdc4533845adb2f"
+text = "将整数消去到依赖类型族。每个分支接收一个自然数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.add"
+based_on = "v1:sha256:ae96adb96300d72c915bdfd83cbea1e3dc5bc12d5dc390e2394f2fe754d37415"
+text = "计算两个数学整数之和，不发生定宽溢出。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.negate"
+based_on = "v1:sha256:3aecc13daa4946370e719a5c9c600cea49a7712a03158e871ce7faca86c04dda"
+text = "取整数的相反数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.subtract"
+based_on = "v1:sha256:48b93e6a8a9d43a4e77da9347f7a78258ac30a7ff0a7e941947ba484ddd16d1b"
+text = "从第一个整数中减去第二个整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.multiply"
+based_on = "v1:sha256:02d9a9f1b0dc88124d9dff371ca7f25b2cb74576ca698d6453442897ddff47e2"
+text = "计算两个数学整数的积，不发生定宽溢出。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.le"
+based_on = "v1:sha256:6b050e88caf9c8255e40dfb563198f253735b1229da652f7ddfa6cb013b62323"
+text = "判断第一个整数是否小于或等于第二个整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.lt"
+based_on = "v1:sha256:b1b219177e5a9c40f93bd8a123b8ff3db40b636a53c636b844183318f1287f78"
+text = "判断第一个整数是否严格小于第二个整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.ge"
+based_on = "v1:sha256:6757e9a4aecc46f1ce0e39d5505ac04ef2caec0226dd2b0dabc2151ec0e366a6"
+text = "判断第一个整数是否大于或等于第二个整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.gt"
+based_on = "v1:sha256:687b442022fa9ce753509d132f2f5f31565aa63718df7070993e4b62e1bbe06c"
+text = "判断第一个整数是否严格大于第二个整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.same"
+based_on = "v1:sha256:452c621e723bcc335f7d613a469cc7c0b5d31022ca70b198c5b5b719d755795c"
+text = "判断两个整数是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.succ_nonneg"
+based_on = "v1:sha256:93c5b0be92e3dcf77d28debde5fa7cbe84c6a76cb811021ad86fe8929fdc3cd6"
+text = "证明非负整数加一后仍然非负。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.succ_lt_succ"
+based_on = "v1:sha256:94eedd71d3ffcf565e16866dc5099ec2eba95ee1ce4a218866c87d3234fc4b2e"
+text = "证明严格不等式两边同时加一仍然成立，包括跨过零的情形。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.add_one_le_of_lt"
+based_on = "v1:sha256:e3b30336df76f560fa0bada1deaa6b0918644243c8ee2d23c2198ef7a827e6d7"
+text = "把严格上界转换为后继的非严格上界。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.is_nonzero"
+based_on = "v1:sha256:a19394818903253363fb01fee9dcb7b865f16b919d6e235988404e259cff7967"
+text = "零返回 `false`，其他整数返回 `true`。"
+
+[[entry]]
+kind = "static"
+name = "builtin.Int.NonZero"
+based_on = "v1:sha256:02eef73a975a473b86938e592f8df8239968aa960b1d0f089092dc42f1f859dc"
+text = "带有 `Int.is_nonzero` 成立的证据的整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.divide"
+based_on = "v1:sha256:64d4e2430284c8acb13e30d5e6f29a7f920ed6b442a5ef55052407c421cf48de"
+text = "返回 `x` 除以 `y` 的欧几里得商，对应的余数非负。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.remainder"
+based_on = "v1:sha256:a8ef27b4b9cb94931522501c835248280fdce9786c6089a5a418d06a54201f09"
+text = "返回 `x` 除以 `y` 的欧几里得余数，取值从零开始，小于 `y` 的绝对值。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Str"
+based_on = "v1:sha256:e9984485560fa71d485e673897f5b73777564ae629243ca1fa1b6f4e100e85a1"
+text = "Unicode 字符串。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Str.same"
+based_on = "v1:sha256:57afa3adef521dffe73ad5f00d6cd574c1c1e55ae2f2c4829a0bc6d33d3d79c4"
+text = "逐个比较 Unicode 标量值，判断两个字符串是否相等。比较前不做规范化。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Str.scalars"
+based_on = "v1:sha256:4aa9afdc86c5b593593766b313c4fa5787f79bbe05ff680771fdceca7f7152b3"
+text = "按原顺序返回 Unicode 标量值，保留 NUL 和组合字符。"
+
+[[entry]]
+kind = "type"
+name = "builtin.HostHandle"
+based_on = "v1:sha256:79a735f3b40bb7048ad25b9f3aa68570c8bd82cb4712075248c017dd7e30dea5"
+text = "由宿主签发的不透明引用。每次操作都要核验归属、代次和存活状态。"
+
+[[entry]]
+kind = "type"
+name = "builtin.HandleResult"
+based_on = "v1:sha256:06d513d07e190b9736943c435f46d8691f3ef8598daea1a00ada868d3272f838"
+text = "报告宿主是否允许本次资源操作。"
+
+[[entry]]
+kind = "case"
+name = "builtin.HandleResult.Ok"
+based_on = "v1:sha256:b74fe69db0b22b059ac5218c16adac6696a28d74173766b3da3a4b00744af7ff"
+text = "操作已取得有效的使用权，并返回一个值。"
+
+[[entry]]
+kind = "field"
+name = "builtin.HandleResult.Ok.value"
+based_on = "v1:sha256:3377af84eb68a3b99aba49c92a9a7b8a2b9e75a4fcc7746273dadfaafc3641b2"
+text = "本次获准操作的结果。"
+
+[[entry]]
+kind = "case"
+name = "builtin.HandleResult.StaleHandle"
+based_on = "v1:sha256:59b13dc60d2f6024ab7e52c93ae36a62b57b96e7a3fe5298a4559db621146c70"
+text = "句柄属于其他资源表，或资源正在关闭、已关闭或已被替换。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Unit"
+based_on = "v1:sha256:8af5d9dac36ecd2f0ec16a4fdd0f7864532896c0025437a7d43929a49a6050c4"
+text = "零元组的类型，唯一的值写作 `()`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Unit.inductor"
+based_on = "v1:sha256:d26a3a83a543b56920dfcfcb4f8bcd4bb11bebdee5ce44b61fff6fda952ae329"
+text = "对单元值作依赖归纳，返回为 `()` 给定的基例。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Empty"
+based_on = "v1:sha256:fec6aef0f85db5b1c3706961968baf2b3b8b503c4afa43c5bf6c01ab9b1829a1"
+text = "没有构造子的类型。对其证据作空匹配可以得到任意目标类型的项。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Empty.inductor"
+based_on = "v1:sha256:2da0c77d168f9a1f8b191045f357ce6f10de4db63b2e0a0916835b48e5e12142"
+text = "从 `x: Empty` 消去到 `C(x)`，无需提供任何构造分支。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Refined"
+based_on = "v1:sha256:f498a654630226dccc0e029aef509e918dcd6d8a706dab3a56601089b5ef8d5a"
+text = "把基础值与该值满足类型族 `P` 的擦除证据保存在一起。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Refined.value"
+based_on = "v1:sha256:e33a4507c1cafa098550d04f8ad1e60e9fec99dac72294c3819244d953697e60"
+text = "取出精化记录的基础值，也是向基础类型投影时返回的值。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Refined.valid"
+based_on = "v1:sha256:06cc72090bf5d4763e10e3d31161512f1846bb2ceaf9c9175fc376c60f2ca894"
+text = "所存基础值的擦除证据，类型为 `P(value)`。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Either"
+based_on = "v1:sha256:892090a5aba52d973ee9c8a73f6d98f0ad00c2d8edd21e04638ea77d042aad26"
+text = "保存左、右两种值之一。分支决定所携带值的类型。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Either.Left"
+based_on = "v1:sha256:af51d62f078032c2dbea02f0caba6c6fbb223187568049b4607982bb2185f8f6"
+text = "选择左分支，携带一个 A 的值。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Either.Left.value"
+based_on = "v1:sha256:940467c7a13442125bb32bdee9e2bd750b8ba86d3ae36833024ae14ff92853b9"
+text = "取出左分支携带的 A 值。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Either.Right"
+based_on = "v1:sha256:b45a48f5bf13cefd47785cac9527e81174cc487cfa476143306751d1ad250904"
+text = "选择右分支，携带一个 B 的值。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Either.Right.value"
+based_on = "v1:sha256:f814ee0ae20ae02f363288f687f13759906f4307b4f76ce21ed3bf002a6fc304"
+text = "取出右分支携带的 B 值。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Either.inductor"
+based_on = "v1:sha256:6a831c2ee655ee2e959131c0d38e2f4d7c818859137b9b217668d11898d73c87"
+text = "根据和类型的分支调用 `at_left` 或 `at_right`，将该分支携带的值传给它。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Bool"
+based_on = "v1:sha256:55ef37e534fe97bf6e0db799165e89ab9cdcc8ce91da7626d3edabbaa9470468"
+text = "具有真、假两个分支的类型。用作条件时，默认匹配 `Bool.True {}`。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Bool.False"
+based_on = "v1:sha256:6d54292583bdadc9fb72fb72dd1e7c5488b6e3ee9d87356f8cbe188723b19b37"
+text = "构造假的布尔值，以该分支为条件时总是失败。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Bool.True"
+based_on = "v1:sha256:c9b0ed6b7add1f394c8d53dc94ec76621f6a6183911f517d29ecec4ca2081bf2"
+text = "构造真的布尔值，布尔条件在这一分支成功。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Bool.inductor"
+based_on = "v1:sha256:9d33d1e5034acc01768b5bf8237a719d8aa00a1c6d149070b6a9adcc251736fa"
+text = "对 `false` 返回 `at_false`，对 `true` 返回 `at_true`。结果类型可依赖输入的布尔值。"
+
+[[entry]]
+kind = "static"
+name = "builtin.false"
+based_on = "v1:sha256:77cef51a91d4b99a513c34647a544b8181c2a0ef3aad487b5744155a149a7938"
+text = "`Bool.False {}` 的预加载值。"
+
+[[entry]]
+kind = "static"
+name = "builtin.true"
+based_on = "v1:sha256:4bde1c0868facac02b10a104c211bdbf096efa018e057047fac93b9f36e8a556"
+text = "`Bool.True {}` 的预加载值。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Ref"
+based_on = "v1:sha256:b79d4cfce2230766e387b516209cde8e5bd5867e5f5b6f69b005b5058e1521ee"
+text = "保存单个类型 `A` 的值的运行时可变单元。对 `Ref` 的操作要求运行时箭头 `~>`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Ref.new"
+based_on = "v1:sha256:2c94580ed8f932d1d5f0027c59aac64ee8fd128c16896698b3105531a5095c54"
+text = "分配一个新的可变单元，并以 `initial` 初始化。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Ref.get"
+based_on = "v1:sha256:2962e931c43bdeecb9c26f5b25f86face64923f13ff584540a7aa33fb1886ee2"
+text = "读取 `cell` 中当前保存的值。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Ref.set"
+based_on = "v1:sha256:ff928b6a5178c84016ebce9d9074740239c65d2fd62496049c717c510f71e047"
+text = "将 `cell` 中保存的值替换为 `value`。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Nat"
+based_on = "v1:sha256:ba8413bf03d6db7ee72c9f8b26666e7b7541cd9911ac4b3409070ad67144cf05"
+text = "由零和后继生成的自然数。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Nat.Zero"
+based_on = "v1:sha256:d6e6c91d788d3563610d3d14d37070861fe0b0755b552221065fbd2af1b66103"
+text = "自然数零，是自然数归纳的起点。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Nat.Succ"
+based_on = "v1:sha256:27eeb810a4321364561b02e9da05dc419d03707ed138204cf111c287aad7ebbb"
+text = "从前驱构造下一个自然数。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Nat.Succ.previous"
+based_on = "v1:sha256:5dd7a5ecc5ba70231fb42fb3799a5b267fe5f51c1c9ec9b48b3f6652ded7bc83"
+text = "该后继的前驱，归纳步骤的假设建立在这个数上。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.inductor"
+based_on = "v1:sha256:6600b0cd1f6bbf1d9df39b32b969ba8b8ffdd19ccf7c4ceb556b5a1c2b67bce3"
+text = '''
+在零处返回 `zero`，在后继处把前驱及其归纳结果传给 `step`。
+
+在 `step(k, ih)` 中，`k` 是前驱，`ih` 的类型为 `C(k)`。
+例如从 2 起步，每遇到一个后继就加 3，输入两个后继会得到 8。'''
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.plus"
+based_on = "v1:sha256:854203a93b5f8ff75bfa32864735f7f8149a82ddf8ee22a8886556c68ccf9ea7"
+text = "对第二个参数做归纳，计算两个自然数之和。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.multiply"
+based_on = "v1:sha256:15359b11f5264fd4b4ca588a31e4b16cdd748190f2228ed62ae98768adbb0132"
+text = "通过重复加法计算两个自然数的积。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.le"
+based_on = "v1:sha256:5ce7f408ffdcc7759cf96b372e5e159f7d1d5cd54092c619f71b116fbb91bace"
+text = "判断第一个自然数是否小于或等于第二个自然数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.lt"
+based_on = "v1:sha256:ca1957568ce7bcc14bf9c5a089a43456442b2a8815fdaf00b8c61d63b008e293"
+text = "判断第一个自然数是否严格小于第二个自然数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.ge"
+based_on = "v1:sha256:02a56c9f3c18a486ce6fbf9c0d0468dd92bfb3545a7ea83b2263b32599a8defb"
+text = "判断第一个自然数是否大于或等于第二个自然数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.gt"
+based_on = "v1:sha256:e1c321f2986541f8876c8dbac0cba1f88cc250fb2fd39946e452838bbf569ef6"
+text = "判断第一个自然数是否大于第二个自然数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Nat.same"
+based_on = "v1:sha256:72cc51bdc9b39f03b13257aaf5ddb595e5ef4fa61409184d4fea742d460180ad"
+text = "判断两个自然数是否相等。"
+
+[[entry]]
+kind = "type"
+name = "builtin.List"
+based_on = "v1:sha256:846f9c4f17b53a1dcb13b88f114f14ceeda05f816b95a54a6e06a015c9538942"
+text = "同一元素类型的有限列表。列表字面量构造此类型。"
+
+[[entry]]
+kind = "case"
+name = "builtin.List.Empty"
+based_on = "v1:sha256:64863c9dc2c722d7d9e03d4e22a8539f60998120df0b015ce814d1ffacfa13bd"
+text = "构造没有元素的列表。"
+
+[[entry]]
+kind = "case"
+name = "builtin.List.Item"
+based_on = "v1:sha256:c28c8a116f06be22b62f5234156f5784f350d9dd9ec9b8670dc4b11e64d9047d"
+text = "在已有列表的开头添加一个元素。"
+
+[[entry]]
+kind = "field"
+name = "builtin.List.Item.value"
+based_on = "v1:sha256:0419df004c86e5e845693a314a7d3cc77e6b2043261700973632fcddd6b77ec9"
+text = "列表的首元素。"
+
+[[entry]]
+kind = "field"
+name = "builtin.List.Item.rest"
+based_on = "v1:sha256:86534cd2fe73f07e081148f5631da832e240ca277b5c510efd3f80c288eb78e9"
+text = "去掉首元素后的尾部列表。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.inductor"
+based_on = "v1:sha256:941bbafc62cab6b7a66101f237162d4a971d82cf7cf82db2e6d508856aab33bf"
+text = '''
+对空表返回 `empty`，对非空表将首元素、原尾部和尾部的归纳结果传给 `item`。
+
+`tail` 是剩余列表，`ih` 是对它递归得到的结果。只需要折叠时，可以忽略 `tail`。
+例如，计算长度时只要在每步给递归结果加一。
+
+{{code.1}}'''
+
+[[entry]]
+kind = "type"
+name = "builtin.W"
+based_on = "v1:sha256:3de0d101ac998c0e2286ae3dc64f909dcd799dbdc7b755a2a684bbc8d10dcc28"
+text = "良基树。每个节点带有标签 `a`，其直接子树由 `B(a)` 索引。"
+
+[[entry]]
+kind = "case"
+name = "builtin.W.Sup"
+based_on = "v1:sha256:0baaa0e9b2723c0a0b5381b65497f2001bfd8fd08519a38d08940d07bf389c2d"
+text = "由一个标签及其全部直接子树构造节点。"
+
+[[entry]]
+kind = "field"
+name = "builtin.W.Sup.label"
+based_on = "v1:sha256:993f8a1fc72a537f1089b79d5457096ed1fd686c35d2d03ed89dd6df16016cca"
+text = "节点的标签，决定可用的子树索引类型。"
+
+[[entry]]
+kind = "field"
+name = "builtin.W.Sup.children"
+based_on = "v1:sha256:a998ca11b734ee5c9b99615666be6442703ada8899cd66a4c037ffa0a5ab997f"
+text = "按索引取得该节点的一棵直接子树。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.W.inductor"
+based_on = "v1:sha256:3b2159a54d09d5f470ddf0194416c18072f5b0362b54c3abee9eeb49f6df65f4"
+text = "用 `step` 处理节点。除标签和子树函数外，步骤还能按索引取得对应子树的归纳结果。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Id"
+based_on = "v1:sha256:6fa81b2cb2729728bf575dcca3c2f66fbeb5889c85d0edf75a8b694be68adbf3"
+text = "载体 A 上从 a 到 b 的同一类型，写作 `a ~= b`。它的 Kan 结构允许沿路径运输，`Id.inductor` 在反身证明上按定义计算。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Id.refl"
+based_on = "v1:sha256:8c65c862ed30d964e65c774f146e2ed86c739d579e02f3b23b046d1e471d2fc1"
+text = '''
+给出从 a 到自身的同一证明，两端按定义相等时也可使用。
+
+{{code.1}}'''
+
+[[entry]]
+kind = "fn"
+name = "builtin.Id.inductor"
+based_on = "v1:sha256:a730f733af17ee5d4f7135321d27fc9c13d04473a3f86040a597537991970020"
+text = '''
+沿同一证明进行依赖归纳。证明为 `Id.refl(a)` 时按定义归约为 `base`。
+
+固定起点 `a`，让终点 `x` 和见证一起变化。仅依赖自环的动机不能直接传入。
+只关心终点时可用 `builtin.transport`。'''
+
+[[entry]]
+kind = "static"
+name = "builtin.refl"
+based_on = "v1:sha256:b086532b8c2685e23b9c379c60d30baef6b58b15f5856a3387bcb331bafb5dac"
+text = "以模块短名构造同一证明。此透明别名在所选层级展开为 `Id.refl`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.transport"
+based_on = "v1:sha256:e76e55b1b2282b69b06b2add693c1a77ceaa231a22bcc11f0cc44ccd9611cd19"
+text = "沿同一证明把 `F(a)` 的值运到 `F(b)`。沿 `Id.refl(a)` 运输按定义得到原值。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.symm"
+based_on = "v1:sha256:dfd805c5522fe3f98696535a32f2782c764007d810c809a98d64a4cbae4620a4"
+text = "反转同一证明的方向，从 `a ~= b` 得到 `b ~= a`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.compose"
+based_on = "v1:sha256:2c583f25fad0bfc7239568ac662f932af80b0fc906d349747a0ed326014637b4"
+text = "按先 p 后 q 的顺序连接两个同一证明，得到从 a 到 c 的证明。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.congr_arg"
+based_on = "v1:sha256:f9975321ba890930277d0329a6e4cfaf61b9afdcd01f7229d864c45f6167e5a5"
+text = "将函数 f 作用于同一证明的两端，得到 `f(a) ~= f(b)`。"
+
+[[entry]]
+kind = "static"
+name = "builtin.Subsingleton"
+based_on = "v1:sha256:443b6c435e3e183adf722b6a773890c007bf4a2afd511eaec17073d009713eea"
+text = "要求 A 中任意两个值都有同一证明。"
+
+[[entry]]
+kind = "static"
+name = "builtin.UniqueId"
+based_on = "v1:sha256:ec48f1fd1a694a090cc2aa506aa0cb602d69e1908aa071dfd16052aa7ff20d89"
+text = "要求 A 中同一对端点之间的任意两个同一证明自身也相等。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.squash"
+based_on = "v1:sha256:3cb75b27321281588192883fc38d6ffc1e7c429a10750f18fb9c4e1b28c8d3f4"
+text = "用 `UniqueId[A]` 的证据证明同端点的 p 和 q 相等。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Path"
+based_on = "v1:sha256:ee02c2e540628ee51cf912c9c54750888bd27402c7e048367791e05a3306d880"
+text = "从 a 到 b 的立方路径。写作 `a ~~ b`，沿维度的两个端点分别取 a 和 b。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Path.refl"
+based_on = "v1:sha256:5c6f25e2be9744b47833e28c315c40d556113a3fc48d57750960aff419b7064e"
+text = "构造停在 a 的常值路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Path.inductor"
+based_on = "v1:sha256:af70af4654736e22039ec1dd7deb8a675309f7450a7ec390e59730323d33e72b"
+text = "沿路径作依赖归纳，返回 `motive(path)`。反身情形的计算见 `Path.inductor_refl`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Path.inductor_refl"
+based_on = "v1:sha256:c37aeeea9ad34a76d08f64ecee0971b9f5c8acc762634d61c36392fe4c4c97d7"
+text = '''
+给出 `Path.inductor(motive, base, Path.refl(a)) ~~ base` 的见证。
+对任意动机都能使用这条路径。两端按定义相等时也可以写常值路径。
+
+与 `builtin.Id.inductor` 的计算规则不同，这里一般需要显式提供路径见证。
+反例展示了直接写 `Path.refl(d)` 缺少的定义相等。'''
+
+[[entry]]
+kind = "static"
+name = "builtin.UniquePath"
+based_on = "v1:sha256:1b78ebece2d0786e3fc2a82734e1dcb7e1866c36eef0f7e13e0ae93060aa8776"
+text = "要求 A 中任意两条同端点路径之间也存在路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.path_squash"
+based_on = "v1:sha256:4610f7a2a378815f34ee3ddae0fa0343599f27e3c331c6d21b4b2beaa7ba31e6"
+text = "用 `UniquePath[A]` 的证据构造从路径 p 到路径 q 的路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.path_symm"
+based_on = "v1:sha256:0805d52009787fd0fb34c68d4641c67436bf860f1e6042bab9494391ae81fbce"
+text = "反转路径的方向，得到从 b 到 a 的路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.path_congr_arg"
+based_on = "v1:sha256:d599291218487170cc26c45bab1d5d1fb9b0ce1cab59afb0ca52b449c739b400"
+text = "逐点将 f 作用于 p，得到连接 `f(a)` 和 `f(b)` 的路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.function_path_from_pointwise"
+based_on = "v1:sha256:35407266ccf17023710b97d9ab91b432eacc7f5d760f67a728a90ab04ae28eec"
+text = "把每个输入处的路径组成依赖函数之间的一条路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.path_transport"
+based_on = "v1:sha256:4fcacdb55323d14870d77b0076318453b71042f5003c85a4515f00325f456c24"
+text = "沿路径 p 把 `F(a)` 的值运到 `F(b)`，由立方 Kan 运算提供。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.path_transport_refl"
+based_on = "v1:sha256:43864c8929f993d387f42f7c8a474e5952226be3c4108851d572f32bc3573a3a"
+text = "给出从沿常值路径的运输结果到原值的路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.path_compose"
+based_on = "v1:sha256:bbe24ca37422cea3956c5b5d50ae124e6ba5bfe14455206d4089c80ea8a77d78"
+text = "先经过 p 再经过 q，构造从 a 到 c 的路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.id_to_path"
+based_on = "v1:sha256:bb6de88d8343e24d582094944cfd892f20c36d9378737db971cce75ef96f97cc"
+text = "把 `Id` 证明转为同端点的立方路径。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.path_to_id"
+based_on = "v1:sha256:a621c7df3748d2b75658f9faaad1e5f4b75479eab402c4841653fd1b5b6b9faf"
+text = "沿路径运输反身证明，得到同端点的 `Id` 证明。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.funext"
+based_on = "v1:sha256:ba2bee30c043e3c922deeedb37394b8c8e37d72bbd274f50045f9917226eb1c7"
+text = "从逐点同一证明得到依赖函数之间的同一证明。`id_to_path` 将各点的证明转为路径，`function_path_from_pointwise` 把它们组合成函数之间的路径，`path_to_id` 再将其转为同一证明。"
+
+[[entry]]
+kind = "overload"
+name = "builtin.add"
+based_on = "v1:sha256:9e4c8382657dd4169b3091f9c462848c53ec57bca4bb67d19579084b3be1e19d"
+text = "计算两个整数或两个自然数之和。两个输入须属于同一种数值类型。"
+
+[[entry]]
+kind = "overload"
+name = "builtin.multiply"
+based_on = "v1:sha256:6d6cf280af01a337632ce0ac6ccea160108172d20d5f7b54d15898db1fd6d80d"
+text = "计算两个整数或两个自然数的积。"
+
+[[entry]]
+kind = "overload"
+name = "builtin.same"
+based_on = "v1:sha256:3a7bd753b3cc37883992b0d3760b1aea4796149a38953fe6a77d98f250472307"
+text = "判断两个整数、两个自然数或两个字符串是否相等。"
