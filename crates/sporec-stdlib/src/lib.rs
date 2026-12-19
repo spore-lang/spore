@@ -5,6 +5,26 @@ pub struct StdlibModule {
     pub source: &'static str,
 }
 
+/// Core language-coupled standard library modules synced verbatim from
+/// `spore-spec/spec/stdlib/` (pinned in `next/UPSTREAM.toml`).
+pub const NEXT: [StdlibModule; 3] = [
+    StdlibModule {
+        logical_name: "builtin",
+        file_name: "next/builtin.sp",
+        source: include_str!("../next/builtin.sp"),
+    },
+    StdlibModule {
+        logical_name: "os",
+        file_name: "next/os.sp",
+        source: include_str!("../next/os.sp"),
+    },
+    StdlibModule {
+        logical_name: "task",
+        file_name: "next/task.sp",
+        source: include_str!("../next/task.sp"),
+    },
+];
+
 static MODULES: [StdlibModule; 11] = [
     StdlibModule {
         logical_name: "prelude",
@@ -137,6 +157,23 @@ mod tests {
             .map(|module| module.file_name.to_string())
             .collect();
 
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn next_registry_matches_embedded_snapshot_directory() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("next");
+        let expected = collect_stdlib_files(dir);
+        let actual: BTreeSet<_> = super::NEXT
+            .iter()
+            .map(|module| {
+                module
+                    .file_name
+                    .strip_prefix("next/")
+                    .expect("next module path must start with next/")
+                    .to_string()
+            })
+            .collect();
         assert_eq!(actual, expected);
     }
 
