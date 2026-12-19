@@ -11,6 +11,7 @@ use std::process::ExitCode;
 fn main() -> ExitCode {
     let cmd = build_parser().run();
     match cmd {
+        Cmd::Doc(options) => exec::doc::exec(options),
         Cmd::Check {
             files,
             verbose,

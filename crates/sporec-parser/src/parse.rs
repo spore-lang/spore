@@ -5,6 +5,7 @@ use crate::span::Span;
 use std::collections::BTreeMap;
 
 mod declarations;
+pub mod documentation;
 mod expressions;
 mod patterns;
 
@@ -34,6 +35,10 @@ pub fn parse(source: &str) -> Result<Module> {
 }
 
 pub(crate) fn parse_tokens(source: &str, tokens: Vec<Span>) -> Result<Module> {
+    parser(source, tokens)?.module()
+}
+
+fn parser(source: &str, tokens: Vec<Span>) -> Result<Parser<'_>> {
     let mut mate = vec![0; tokens.len()];
     let mut pending = vec![];
     for (i, &span) in tokens.iter().enumerate() {
@@ -68,33 +73,36 @@ pub(crate) fn parse_tokens(source: &str, tokens: Vec<Span>) -> Result<Module> {
             message: format!("missing '{expected}'"),
         });
     }
-    let mut p = Parser {
+    Ok(Parser {
         source,
+        docs: None,
         tokens,
         mate,
         pos: 0,
         fixities: BTreeMap::new(),
         conflict: None,
-    };
-    if p.doc("module") {
-        p.attribute(true)?;
-    }
-    let items = p.items(Scope::Module, "")?;
-    Ok(Module {
-        items,
-        conflict: p.conflict,
     })
 }
 
 struct Parser<'s> {
     source: &'s str,
     tokens: Vec<Span>,
+    docs: Option<documentation::Locations>,
     mate: Vec<usize>,
     pos: usize,
     fixities: BTreeMap<(String, bool), (Fixity, Priority)>,
     conflict: Option<Located<String>>,
 }
 impl<'s> Parser<'s> {
+    fn module(&mut self) -> Result<Module> {
+        if self.doc("module") {
+            self.attribute(true)?;
+        }
+        Ok(Module {
+            items: self.items(Scope::Module, "")?,
+            conflict: self.conflict.take(),
+        })
+    }
     fn at(&self, i: usize) -> &'s str {
         let Some(s) = self.tokens.get(i) else {
             return "";

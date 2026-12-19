@@ -46,7 +46,8 @@ impl Parser<'_> {
             self.need(".")?;
             self.need(if module { "module" } else { "example" })?;
         }
-        if self.source[start..self.since(start).end]
+        let head = self.since(start);
+        if self.source[start..head.end]
             .chars()
             .any(char::is_whitespace)
         {
@@ -63,8 +64,13 @@ impl Parser<'_> {
         {
             return Err(self.error("expected literal documentation text"));
         }
+        let literal = self.span();
         self.bump();
-        self.need(")")
+        self.need(")")?;
+        if let Some(docs) = &mut self.docs {
+            docs.attributes.insert(start, (head, literal, self.pos));
+        }
+        Ok(())
     }
     fn attributes(&mut self) -> Result<()> {
         while self.text() == "@" {
@@ -237,7 +243,9 @@ impl Parser<'_> {
             self.need(";")?;
             return Ok(d);
         }
+        let start = self.pos;
         self.attributes()?;
+        let signature = self.pos;
         if self.eat("pub") {
             d.public = Some(if self.eat("(") {
                 let path = self.path_name()?;
@@ -247,6 +255,7 @@ impl Parser<'_> {
                 String::new()
             });
         }
+        let contract = self.pos;
         if member && self.text() == "erased" && self.ahead(1) == "field" {
             self.bump();
             d.erased = true;
@@ -285,10 +294,13 @@ impl Parser<'_> {
                 d.kind = Kind::Cases;
                 self.need("{")?;
                 while !self.eat("}") {
+                    let start = self.pos;
                     self.attributes()?;
+                    let case = self.pos;
                     self.need("case")?;
                     let mut branch = Item::new(Kind::Case, self.span());
                     self.type_decl(&mut branch)?;
+                    self.record(&branch, start, case, case);
                     d.members.push(branch);
                 }
             }
@@ -352,6 +364,7 @@ impl Parser<'_> {
                 self.need(";")?;
             }
         }
+        self.record(&d, start, signature, contract);
         Ok(d)
     }
 }
