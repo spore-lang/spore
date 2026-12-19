@@ -1,145 +1,114 @@
 # Spore (孢子)
 
-**Spore is an experimental dependently typed language for specifying what a program should do before writing its implementation.**
+**English** · [简体中文](README.zh-CN.md) · [Website](https://spore-lang.dev/) · [Examples](examples/README.md) · [Specification](https://github.com/spore-lang/spore-spec)
 
-When you hand a function to a teammate or a coding agent, what should they be free to change? In Spore you can leave the implementation open and give the compiler a property to check.
+**Spore is a dependently typed programming language for writing code and proofs side by side.**
 
-## Try the research preview
+What should stay true when a teammate or a coding agent rewrites a function? Spore lets you put that requirement in a signature, leave a hole for the implementation, and have the compiler check the proof when you fill it in.
 
-Both `n + 1` and `n + 2` fit the signature of `grow`. In [grow.sp](examples/grow.sp), the second function states and proves which result we want:
+> **Research preview.** The language and tools are experimental. Use the compiler from this checkout. [What is verified?](docs/verification.md)
+
+## A character split across two reads
+
+The first character in Spore’s Chinese name, 孢子, takes three UTF-8 bytes: `E5 AD A2`. Suppose a read ends after `E5 AD` and the next starts with `A2`. Does the decoder reach the same state as if it had read all three bytes at once?
+
+Our [streaming decoder](examples/formats/text/src/utf8.sp) answers that question for **every starting state and every pair of byte sequences**:
+
+```spore
+pub fn chunks(state: Decoder, a: List[os.Byte], b: List[os.Byte]) -> (
+    feed(state, List.append[os.Byte](a, b)) ~= feed(feed(state, a), b)
+) { List.fold_left_append[os.Byte, Decoder](step, state, a, b) }
+```
+
+The return type states the equality. The body proves it using a [standard library theorem](stdlib/builtin.md#列表与分块扫描) about folding over lists. This rules out a change in behavior caused by the split. A decoder that consistently accepts the wrong bytes could still satisfy this law.
+
+With Rust 1.95 or later, check the proof and run the [format library tests](examples/formats/README.md) from source:
+
+```sh
+git clone https://github.com/spore-lang/spore.git
+cd spore
+cargo run --locked -p spore -- check examples/formats/text/src/utf8.sp
+cargo test --locked -p sporec-driver --example formats
+```
+
+## Try breaking a proof
+
+In [grow.sp](examples/grow.sp), the first signature says that `grow` returns an integer. The second says **which** integer.
 
 ```spore
 fn grow(n: Int) -> Int { n + 1 }
 
 fn grows_by_one(n: Int) -> (grow(n) ~= n + 1) { refl(n + 1) }
+
+fn main() -> Int { grow(41) }
 ```
 
-With Rust 1.95 or later, run the compiler and examples from the same checkout. No global install is needed.
-
 ```sh
-git clone https://github.com/spore-lang/spore.git
-cd spore
 cargo run --locked -p spore -- run examples/grow.sp
 ```
 
-The program prints `42` for `grow(41)`. The proof covers **every** integer: unfolding `grow(n)` leaves `n + 1` on both sides, so reflexivity (`refl`) suffices.
+The program prints `42`. The proof works for any `n`: unfolding `grow(n)` leaves `n + 1` on both sides, so reflexivity (`refl`) suffices. Change **only the body of `grow`** and rerun the command:
 
-Now change **only the body of `grow`** and rerun the command:
-
-| Body | Result |
+| Body | What happens |
 | --- | --- |
-| `@{}` | `unsolved_hole` — an explicit hole marks unfinished work. |
-| `n + 2` | `type_mismatch` — the function still returns an integer, but the proof no longer checks. |
-| `n + 1` | `42` — the proof checks and the program runs. |
+| `@{}` | `unsolved_hole`: the implementation is unfinished. |
+| `n + 2` | `type_mismatch`: the result is still an integer, but the proof fails. |
+| `n + 1` | The proof checks and the program prints `42`. |
 
-To try this with a coding agent, leave `@{}` in `grow` and give it the [Spore skill](skills/spore/SKILL.md#fill-a-hole-under-a-fixed-specification) and this task:
+To try this with a coding agent, leave `@{}` in `grow`, give the agent the [Spore skill](skills/spore/SKILL.md#fill-a-hole-under-a-fixed-specification) and ask:
 
 > Fill only the hole in `examples/grow.sp`. Keep the signatures and proof unchanged. Run `cargo run --locked -p spore -- check examples/grow.sp` and show me the diff.
 
-Review the property as well as the code. A successful check can [answer the wrong question](docs/verification.md#what-if-the-specification-is-wrong).
+Review the diff. The compiler checks the property you wrote. It cannot tell if someone [weakened the property](docs/verification.md#what-if-the-specification-is-wrong) to make a change pass.
 
-## Two more experiments
+## More experiments
 
-- **Can a function discard a value and still have the right type?** [Change one branch](examples/README.md#check-the-laws-of-a-family) of `Option`'s `chain` to always return `None`. The return type still fits, but the compiler rejects the identity law before erasing the proof.
-- **Who closes a resource if a timeout wins?** [Run the same race twice](examples/README.md#cancel-an-acquisition). The host reports whether the open request took effect. Only one run needs cleanup.
+- **Cancel an operation that just finished.** In [a race against a timeout](examples/README.md#cancel-an-acquisition), the timeout wins twice. One run needs no cleanup; in the other the host has already opened a resource. Run `cargo run --locked -p spore -- run examples/cancellation.sp` to see both traces.
+- **Erase a proof without losing the check.** [Change one branch of `Option`'s `chain`](examples/README.md#check-the-laws-of-a-family) to discard a value. The result type still fits, but the left identity law fails. Spore checks `erased` proof fields before dropping them at runtime.
+- **Try to reuse a closed handle.** A [buffer and clock service](examples/platform/README.md#combine-a-buffer-service-and-a-clock) reuses a slot. The host rejects the old handle even though its slot number is valid again.
 
-[What is verified?](docs/verification.md) separates what the compiler checks, what the conformance suite observes and what the Agda models prove.
+## How Spore works
 
-## Key Features
+- **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
+- **Purity is visible in signatures.** `->` marks pure, total functions that can compute inside types. `~>` permits mutation, host calls and general recursion. A [higher-order function](examples/tick.sp) can inherit a callback's purity with `-[p]->`.
+- **Tasks describe work before it runs.** `task { ... }` and `await` build a pure task tree. At runtime, `task.run` coordinates requests, cancellation and cleanup with a [driver](examples/platform/README.md#implement-a-driver). A [Platform](examples/platform/README.md) supplies the application's I/O operations.
 
-- **Pure and runtime functions.** `A -> B` is pure and total. `A ~> B` permits mutation, host operations and general recursion. [A callback](examples/tick.sp) can determine the purity of `A -[p]-> B`.
-- **Dependent types.** Refine a type with `when`, state an equality with `~=`, or construct a [path](examples/paths.sp) with `~~`. [Erased fields](examples/algebra.sp) carry checked proofs without occupying runtime slots.
-- **Structured tasks.** `task { ... }` and `await` build pure task trees. A [driver](examples/platform/README.md#implement-a-driver) handles requests at runtime. A [staged plan](examples/plan.sp) returns a new task after cleanup.
-- **Explicit I/O.** Projects select a Platform in `spore.toml`. Standalone scripts need `--allow-file-read` to receive the read-only `os.FileRead` capability.
+## Install and explore
 
-## Install
-
-To put the CLI on your `PATH` from the checkout above:
+The commands above need no global installation. To install the CLI from the same checkout:
 
 ```sh
 cargo install --path crates/spore --locked
-```
-
-The [PyPI package](https://pypi.org/project/spore-lang/0.0.3/) at `0.0.3` predates this language revision. The legacy bootstrap compiler is archived at `archive/bootstrap-v0`.
-
-## Quick Start
-
-Inspect the inferred signatures and run a [standalone program](examples/README.md):
-
-```bash
-cargo run --locked -p spore -- check --verbose examples/algebra.sp
-cargo run --locked -p spore -- run examples/algebra.sp
-```
-
-Run a multi-file Platform console project ([`examples/platform/`](examples/platform/README.md)):
-
-```bash
-cargo run --locked -p spore -- check examples/platform/spore.toml
-cargo run --locked -p spore -- run examples/platform/spore.toml -- "hello"
-```
-
-Scaffold a new project:
-
-```bash
-cargo run --locked -p spore -- new hello-app
-cargo run --locked -p spore -- check hello-app/src/main.sp
-cargo run --locked -p spore -- run hello-app/src/main.sp
-```
-
-For read-only directory inspection via `os.FileRead`:
-
-```bash
-cargo run --locked -p spore -- check examples/directory.sp
-cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
-```
-
-## Standard library reference
-
-`spore doc` lists the bundled modules. Look up a full name or a unique suffix, or build a searchable, self-contained HTML manual. No checkout, Python, Node.js or network is needed.
-
-```bash
-spore doc Id.inductor
-spore doc builtin.symm -l zh-Hans
-spore doc os.Path -f json
+spore new hello-app
+spore run hello-app/src/main.sp
+spore check --verbose examples/algebra.sp
+spore run examples/platform/spore.toml -- hello
+spore doc List.fold_left_append
 spore doc -f html -o stdlib.html
 ```
 
-Use `builtin.Path` or `os.Path` to disambiguate `Path`. In the manual, press `/` to search and Enter to open the first result. See the [reference guide](stdlib/README.md#查阅目录) for working-tree checks, [translation review](stdlib/translations.md) and opt-in verification against a trusted specification checkout.
+The [standard library reference](stdlib/README.md) works offline. Use `-l zh-Hans` for Simplified Chinese. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
 
-## Workspace Architecture
+## Verification and open questions
 
-[`spore-spec`](https://github.com/spore-lang/spore-spec) owns the language specification, proofs and conformance cases. This repository contains the compiler, [standard library](stdlib/README.md) and [conformance runners](tools/conformance/README.md).
+Spore checks proofs in your program. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) establish properties of formal models. There is no end-to-end proof of the Rust compiler or runtime.
 
-| Crate | Role |
-| --- | --- |
-| [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds core standard library [`stdlib/`](stdlib/README.md) (`builtin`, `os`, `task`) |
-| [`crates/sporec-parser`](crates/sporec-parser) | Lexer, recursive-descent parser, operator precedence, AST |
-| [`crates/sporec-typeck`](crates/sporec-typeck) | Elaborator, normalizer, universe/purity/termination/erasure/platform checker |
-| [`crates/sporec-codegen`](crates/sporec-codegen) | Core evaluator, resumable `Task` VM, `Ref` store, `Platform` runtime |
-| [`crates/sporec-diagnostics`](crates/sporec-diagnostics) | Shared Diagnostic IR, Ariadne terminal renderer, JSON/LSP projections |
-| [`crates/sporec-driver`](crates/sporec-driver) | Multi-file loader, package/platform driver, `sporec` binary, Rust embedding API |
-| [`crates/spore`](crates/spore) | User-facing CLI (`check`, `run`, `doc`, `new`, `watch`, `format`) |
-| [`crates/spore-lsp`](crates/spore-lsp) | Language Server Protocol server |
+Two questions we are exploring:
 
-## Examples
+- What context should a hole expose so that a person or an agent can fill it without changing the specification?
+- How can we show that the executor follows the cancellation model for arbitrary nested races, including replies that arrive during cleanup?
 
-See [standalone examples](examples/README.md) and [Platform projects](examples/platform/README.md) for more programs and their expected results.
-
-The [memory and clock example](examples/services/src/main.sp) shares one request protocol across two services. Its [Rust host](crates/sporec-driver/examples/platform_resources.rs) rejects a saved handle after close and slot reuse, while transferring binary data through `List[os.Byte]`. Text conversion stays in the Spore library, which encodes UTF-8 over `Str.scalars`.
+See [verification results and assumptions](docs/verification.md). If a check surprises you, [share a small reproducer](https://github.com/spore-lang/spore/issues) with the command, revision and expected result. Report security issues [privately](SECURITY.md).
 
 ## Development
 
-Tooling and quality gates are managed with [`mise.toml`](mise.toml) and [`prek.toml`](prek.toml):
+This repository contains the [compiler](crates/sporec-driver), [CLI](crates/spore), [language server](crates/spore-lsp) and [standard library](stdlib/README.md). The [language specification](https://github.com/spore-lang/spore-spec) lives separately. The original bootstrap compiler is archived at `archive/bootstrap-v0`.
 
-```bash
+```sh
 mise install
 mise run setup
 mise run check
 mise run test
 ```
 
-See [`AGENTS.md`](AGENTS.md) for contributor guidelines and [`EVOLUTION.md`](EVOLUTION.md) for design evolution history.
-
-## License
-
-[MIT](LICENSE)
+[Contributor guide](AGENTS.md) · [Design history](EVOLUTION.md) · [MIT license](LICENSE)
