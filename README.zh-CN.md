@@ -83,8 +83,6 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ```sh
 cargo install --path crates/spore --locked
-spore new hello-app
-spore run hello-app/src/main.sp
 spore check --verbose examples/algebra.sp
 spore run examples/platform/spore.toml -- hello
 spore doc List.fold_left_append -l zh-Hans
@@ -94,6 +92,20 @@ spore doc -l zh-Hans -f html -o stdlib.html
 [标准库手册](stdlib/README.md)可以离线查阅。`-l zh-Hans` 选择简体中文。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 早于当前语言版本。
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
+
+### 创建 Unix 项目
+
+项目模板把 [basic-cli](https://github.com/spore-lang/basic-cli) 固定到一个具体提交。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 只读取[本地 Git 缓存](examples/platform/README.md#package-sources)，不会自动下载依赖。
+
+```sh
+spore new hello-app
+spore fetch hello-app
+spore check hello-app
+spore test hello-app
+spore run hello-app
+spore build hello-app
+./target/hello-app
+```
 
 ### 为当前机器构建程序
 

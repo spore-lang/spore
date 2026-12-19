@@ -46,6 +46,9 @@ pub(crate) enum Cmd {
         permissions: Permissions,
         args: Vec<OsString>,
     },
+    Fetch {
+        file: String,
+    },
     Test {
         file: String,
     },
@@ -108,6 +111,13 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
             .non_strict()
             .help("Spore source file, project directory or spore.toml (default: current project)")
             .fallback(".".to_owned())
+    };
+    let fetch_cmd = {
+        let file = input();
+        construct!(Cmd::Fetch { file })
+            .to_options()
+            .descr("Fetch missing pinned Git dependencies")
+            .command("fetch")
     };
     let test_cmd = {
         let file = input();
@@ -199,7 +209,8 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
 
     let doc_cmd = doc::parser().map(Cmd::Doc);
     construct!([
-        check_cmd, run_cmd, test_cmd, build_cmd, doc_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd
+        check_cmd, run_cmd, test_cmd, build_cmd, fetch_cmd, doc_cmd, new_cmd, watch_cmd,
+        format_cmd, fmt_cmd
     ])
     .to_options()
     .descr("Spore language CLI")

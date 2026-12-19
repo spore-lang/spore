@@ -24,6 +24,7 @@ functions named `test_*` in the application's modules; `test` runs them without
 calling the entry point or granting any host operations.
 
 ```bash
+spore fetch path/to/spore.toml  # once for a new Git pin, after reviewing its URL
 spore check path/to/spore.toml
 spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2

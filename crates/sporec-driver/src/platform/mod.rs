@@ -1,5 +1,6 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
 //! check the complete graph, then link it to an explicit Rust provider.
+mod git;
 mod manifest;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
@@ -49,6 +50,11 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
+/// Fetch missing immutable dependencies. Checking itself never fetches.
+pub fn fetch(root: &Path) -> Result<(), String> {
+    manifest::resolve(root, true).map(|_| ())
+}
+
 impl Checked {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
@@ -59,7 +65,7 @@ impl Checked {
             names,
             sources,
             assembly,
-        } = manifest::resolve(root).map_err(CheckFailure::Message)?;
+        } = manifest::resolve(root, false).map_err(CheckFailure::Message)?;
         let mut modules = vec![];
         let mut diagnostics = vec![];
         for source in &sources {

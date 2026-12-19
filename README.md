@@ -83,8 +83,6 @@ The commands above need no global installation. To install the CLI from the same
 
 ```sh
 cargo install --path crates/spore --locked
-spore new hello-app
-spore run hello-app/src/main.sp
 spore check --verbose examples/algebra.sp
 spore run examples/platform/spore.toml -- hello
 spore doc List.fold_left_append
@@ -94,6 +92,20 @@ spore doc -f html -o stdlib.html
 The [standard library reference](stdlib/README.md) works offline. Use `-l zh-Hans` for Simplified Chinese. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
+
+### Create a Unix project
+
+The template pins [basic-cli](https://github.com/spore-lang/basic-cli) to a specific commit. The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` use the [local Git cache](examples/platform/README.md#package-sources) without downloading packages.
+
+```sh
+spore new hello-app
+spore fetch hello-app
+spore check hello-app
+spore test hello-app
+spore run hello-app
+spore build hello-app
+./target/hello-app
+```
 
 ### Build for the current machine
 
