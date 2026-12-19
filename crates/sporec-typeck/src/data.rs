@@ -167,7 +167,7 @@ impl Checker {
                 }
                 self.projections.insert(q.into(), (field.into(), ty));
             }
-            if let Some(from) = self.world.defs.get(&join(q, "from")) {
+            if let Some(from) = self.world.inputs.get(q) {
                 let name = &from.item.name.node;
                 if self.world.branches.contains_key(q)
                     || self

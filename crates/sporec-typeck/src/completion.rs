@@ -2,7 +2,7 @@
 //! Only the distinguished input may be recursively constructed. Other
 //! components are fixed defaults, determined indices or local evidence.
 use super::*;
-use world::{join, outer};
+use world::outer;
 
 pub(super) fn project_fields(t: &T, object: &T) -> T {
     if let Select(base, k) = &**t
@@ -45,7 +45,7 @@ impl Checker {
         x: &Expr,
     ) -> Result<Option<Value>> {
         let Some(q) = to.head() else { return Ok(None) };
-        if !self.world.defs.contains_key(&join(q, "from")) {
+        if !self.world.inputs.contains_key(q) {
             return Ok(None);
         }
         self.layout(q)?;
@@ -66,7 +66,7 @@ impl Checker {
 
     fn construct_from(&mut self, env: &Env, v: &Value, to: &T, x: &Expr) -> Result<Value> {
         let n = to.head().unwrap();
-        let name = self.world.defs[&join(n, "from")].item.name.node.clone();
+        let name = self.world.inputs[n].item.name.node.clone();
         let fields = self.fields(to);
         let mut pending = vec![];
         let mut holes = vec![];
@@ -172,5 +172,20 @@ impl Checker {
             result,
         );
         Ok(Value::new(term, to.clone()).with(value.flow))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_members_do_not_declare_record_conversions() {
+        let source = "type Box { pub field from: Int; }
+            type Other { pub fn from(n: Int) -> Int { n } }
+            static ok: Box = Box { from: Other.from(1) };";
+        check(&[ast::parse(source).unwrap()]).unwrap();
+        let invalid = ast::parse(&format!("{source} static bad: Box = 1;")).unwrap();
+        assert_eq!(check(&[invalid]).unwrap_err().code, "type_mismatch");
     }
 }

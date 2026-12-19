@@ -6,8 +6,15 @@ use num_bigint::BigInt;
 
 enum State {
     Running,
-    Waiting { ticket: Value, node: Value },
-    Group { children: Vec<usize>, node: Value },
+    Waiting {
+        ticket: Value,
+        node: Value,
+    },
+    Group {
+        children: Vec<usize>,
+        remaining: usize,
+        node: Value,
+    },
     Done(Value),
     Cancelled,
 }
@@ -243,9 +250,13 @@ impl Executor {
                     .map(|t| self.start(Some(id), t))
                     .collect();
                 children.reverse();
-                let empty = children.is_empty();
-                self.fibers[id].state = State::Group { children, node };
-                if empty {
+                let remaining = children.len();
+                self.fibers[id].state = State::Group {
+                    children,
+                    remaining,
+                    node,
+                };
+                if remaining == 0 {
                     self.settle(id, Value::unit())?;
                 }
             }
@@ -255,25 +266,25 @@ impl Executor {
     }
 
     fn settle(&mut self, id: usize, winner: Value) -> Result<()> {
-        let State::Group { children, node } = &self.fibers[id].state else {
+        let State::Group {
+            remaining, node, ..
+        } = &mut self.fibers[id].state
+        else {
             return Err("task has no active group".into());
         };
         let all = node.tag() == Some("task.Task.All");
-        if all
-            && children
-                .iter()
-                .any(|i| !matches!(self.fibers[*i].state, State::Done(_)))
-        {
+        if all && *remaining > 1 {
+            *remaining -= 1;
             return Ok(());
         }
-        let State::Group { children, node } =
+        let State::Group { children, node, .. } =
             std::mem::replace(&mut self.fibers[id].state, State::Running)
         else {
             unreachable!()
         };
         let next = node.required("next")?;
         if all {
-            let mut values = vec![];
+            let mut values = Vec::with_capacity(children.len());
             for i in children {
                 let State::Done(v) = std::mem::replace(&mut self.fibers[i].state, State::Cancelled)
                 else {
