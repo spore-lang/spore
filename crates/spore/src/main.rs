@@ -24,6 +24,7 @@ fn main() -> ExitCode {
             allow_file_read,
             args,
         } => exec::run::exec_run(&file, json, allow_file_read, args),
+        Cmd::Test { file } => exec::check::exec_test(&file),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {
             files,

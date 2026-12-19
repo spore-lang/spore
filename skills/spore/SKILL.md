@@ -18,10 +18,14 @@ spore format --check path/to/file.sp # verify canonical formatting (or drop --ch
 spore run path/to/file.sp            # execute standalone `main`
 ```
 
-For multi-file Platform projects, pass `spore.toml`:
+For Platform projects, pass a directory or `spore.toml`, or run inside the project.
+`check` validates the project without linking a host. Put pure nullary Boolean
+functions named `test_*` in the application's modules; `test` runs them without
+calling the entry point or granting any host operations.
 
 ```bash
 spore check path/to/spore.toml
+spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2
 ```
 

@@ -19,6 +19,9 @@ pub(crate) enum Cmd {
         allow_file_read: bool,
         args: Vec<OsString>,
     },
+    Test {
+        file: String,
+    },
     New {
         name: String,
     },
@@ -68,13 +71,25 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
         .command("check")
     };
 
+    let input = || {
+        positional::<String>("PATH")
+            .non_strict()
+            .help("Spore source file, project directory or spore.toml (default: current project)")
+            .fallback(".".to_owned())
+    };
+    let test_cmd = {
+        let file = input();
+        construct!(Cmd::Test { file })
+            .to_options()
+            .descr("Run pure test_ functions in a project or file")
+            .command("test")
+    };
     let run_cmd = {
         let json = json_flag();
         let allow_file_read = long("allow-file-read")
             .help("Allow read-only Unix directory access via os.FileRead")
             .switch();
-        let file = positional::<String>("FILE")
-            .help("Spore source file or platform spore.toml to execute");
+        let file = input();
         let args = positional::<OsString>("ARG")
             .help("Arguments forwarded to a console platform project after `--`")
             .strict()
@@ -133,7 +148,7 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
 
     let doc_cmd = doc::parser().map(Cmd::Doc);
     construct!([
-        check_cmd, run_cmd, doc_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd
+        check_cmd, run_cmd, test_cmd, doc_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd
     ])
     .to_options()
     .descr("Spore language CLI")
