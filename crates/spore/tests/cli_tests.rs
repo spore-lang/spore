@@ -84,3 +84,51 @@ fn directory_example_requires_explicit_allow_file_read() {
     assert!(allowed.status.success(), "{allowed:?}");
     assert_eq!(String::from_utf8_lossy(&allowed.stdout).trim(), "true");
 }
+
+#[test]
+fn format_check_diff_write_and_invalid_syntax() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("sample.sp");
+    let unformatted = "fn   add(a:Int,b:Int)->Int{a+b}\n";
+    std::fs::write(&file, unformatted).unwrap();
+
+    let check_fail = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .args(["format", "--check", file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!check_fail.status.success());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), unformatted);
+
+    let diff_out = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .args(["format", "--diff", file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!diff_out.status.success());
+    let diff_stdout = String::from_utf8_lossy(&diff_out.stdout);
+    assert!(diff_stdout.contains("+fn add(a: Int, b: Int) -> Int { a + b }"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), unformatted);
+
+    let write_ok = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .args(["format", file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(write_ok.status.success(), "{write_ok:?}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "fn add(a: Int, b: Int) -> Int { a + b }\n"
+    );
+
+    let check_ok = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .args(["format", "--check", file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(check_ok.status.success(), "{check_ok:?}");
+
+    let broken = dir.path().join("broken.sp");
+    std::fs::write(&broken, "fn bad(x: Int -> Int { x }\n").unwrap();
+    let broken_out = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .args(["format", broken.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!broken_out.status.success());
+}
