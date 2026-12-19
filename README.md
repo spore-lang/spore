@@ -298,7 +298,7 @@ targeted first slice, not a full rename of every shipped module yet.
 
 ## Architecture
 
-```
+```text
 sporec (stateless compiler CLI / product)
 └── sporec-driver    Host-side compiler driver crate
     ├── sporec-parser     Source text -> AST
@@ -337,12 +337,12 @@ The `spore` CLI is packaged from `crates/spore` via `maturin` so it can be
 built and published as a PyPI binary package.
 
 ```bash
-just package-cli        # build a wheel into dist/
-just package-cli-sdist  # build a source distribution into dist/
+mise run package:wheel  # build a wheel into dist/
+mise run package:sdist  # build a source distribution into dist/
 ```
 
 GitHub Actions builds wheels for Linux x86_64, macOS arm64 (Apple Silicon), and
-Windows x86_64 on pushes to `main` and pull requests targeting `main`. Intel
+Windows x86_64 on pushes to `main` and pull requests. Intel
 Mac wheels are not built or published. Pushing a `v*` tag is
 wired to run `.github/workflows/cd-publish.yml`, which builds the same wheel
 matrix plus an sdist, smoke-tests the packaged artifacts, uploads those
@@ -352,15 +352,16 @@ release is still blocked until that GitHub `pypi` environment and the matching
 PyPI trusted publisher configuration are in place.
 
 The current MSRV is Rust 1.95, matching `Cargo.toml`, `rust-toolchain.toml`,
-CI, and `just msrv`.
+CI, and `mise run msrv`.
 
 ## Development
 
 ### Local hooks
 
 ```bash
-just pre-commit-install  # install pre-commit + commit-msg hooks via prek
-just pre-commit          # run the configured hooks on all files
+mise install            # install locked tools and configure Git hooks
+mise run check          # run read-only static checks and hooks on all files
+mise run format         # apply Rust and TOML formatting fixes
 ```
 
 In this repository, the local Spore hooks intentionally focus on the canonical example surface under `examples/`. The reusable published hooks below are for arbitrary `.sp` files in downstream repos.
@@ -387,10 +388,10 @@ Rust 1.95+ toolchain.
 
 ### Canonical design docs
 
-| Document                                             | Description                                           |
-| ---------------------------------------------------- | ----------------------------------------------------- |
-| [EVOLUTION.md](EVOLUTION.md)                         | Project vision, design direction, and core principles |
-| [docs/decisions/syntax.md](docs/decisions/syntax.md) | Finalized syntax decisions                            |
+| Document | Description |
+| --- | --- |
+| [EVOLUTION.md](EVOLUTION.md) | Project vision, design direction, and core principles |
+| [docs/decisions/syntax.md](docs/decisions/syntax.md) | Finalized syntax decisions |
 
 ### SEP mapping
 

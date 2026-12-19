@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated build and local artifact directories"
+paths = ['(^|/)(target|dist|\.venv|\.artifacts|\.agents/worktrees)/']
