@@ -12,6 +12,7 @@ pub mod hole;
 pub mod incremental;
 pub mod lower;
 pub mod module;
+pub mod next;
 pub mod platform;
 pub mod refinement;
 pub mod sig_hash;

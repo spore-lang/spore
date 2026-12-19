@@ -1,0 +1,450 @@
+//! Backward demands on checked values. A projection carries a reference to
+//! its consumer, so a recursive list traversal generates a finite cycle of
+//! constraints rather than longer and longer field paths.
+use super::*;
+use std::collections::VecDeque;
+
+/// Quantities for one closed program. Logical definitions, safety proofs
+/// and the public calling convention do not change when the root changes.
+#[derive(Default)]
+pub struct Layout {
+    pub variables: BTreeSet<String>,
+    pub indices: BTreeSet<String>,
+    pub assumptions: BTreeSet<String>,
+    fields: BTreeSet<(String, String)>,
+}
+
+impl Layout {
+    pub fn keeps(&self, tag: &T, field: &str) -> bool {
+        if core::is_index(field) {
+            return self.indices.contains(field);
+        }
+        tag.head()
+            .is_none_or(|n| self.fields.contains(&(n.into(), field.into())))
+    }
+}
+
+impl Image {
+    /// The evaluator and analysis must agree on where the caller can
+    /// know the implementation. Native and indirect calls keep the ABI
+    /// specified by the source arrow.
+    pub fn direct_parameters(&self, f: &T, native: fn(&str) -> bool) -> Option<&[Slot]> {
+        let (base, implicit) = match &**f {
+            Instantiate(g, _) => (g, true),
+            _ => (f, false),
+        };
+        let Global(n, _) = &**base else { return None };
+        if native(n) {
+            return None;
+        }
+        let mut body = &self.definitions.get(n)?.body;
+        if implicit && let Lambda(_, b) = &**body {
+            body = b;
+        }
+        if let Lambda(ps, _) = &**body {
+            Some(ps)
+        } else {
+            None
+        }
+    }
+
+    pub fn layout(&self, entry: &str, native: fn(&str) -> bool) -> Layout {
+        let mut graph = Graph::new(self, native);
+        let root = graph.global(entry);
+        graph.solve([root])
+    }
+}
+
+pub(super) fn exports(image: &Image) -> Layout {
+    let graph = Graph::new(image, |_| false);
+    let roots = graph.globals.values().copied().collect::<Vec<_>>();
+    graph.solve(roots)
+}
+
+type Point = usize;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Need {
+    Execute,
+    Tag,
+    Whole,
+    Read(String, Point),
+    Apply(Point),
+}
+
+enum OnUse {
+    Require(Point, Need),
+    Connect(Point, Point),
+}
+
+#[derive(Default)]
+enum Producer {
+    #[default]
+    Other,
+    Closure(Point),
+    Record(String, BTreeMap<String, Point>),
+}
+
+#[derive(Default)]
+struct Node {
+    uses: BTreeSet<Need>,
+    edges: BTreeSet<Point>,
+    activate: Vec<OnUse>,
+    producer: Producer,
+}
+
+struct Graph<'a> {
+    image: &'a Image,
+    native: fn(&str) -> bool,
+    nodes: Vec<Node>,
+    locals: BTreeMap<String, Point>,
+    globals: BTreeMap<String, Point>,
+    // Compiler-generated structural maps have a known input and body
+    // even on a recursive back edge.
+    mappers: BTreeMap<String, Point>,
+    fields: BTreeMap<(String, String), Point>,
+    indices: BTreeMap<String, Point>,
+    queue: VecDeque<(Point, Need)>,
+}
+
+impl<'a> Graph<'a> {
+    fn new(image: &'a Image, native: fn(&str) -> bool) -> Self {
+        let mut g = Self {
+            image,
+            native,
+            nodes: vec![],
+            locals: BTreeMap::new(),
+            globals: BTreeMap::new(),
+            mappers: BTreeMap::new(),
+            fields: BTreeMap::new(),
+            indices: BTreeMap::new(),
+            queue: VecDeque::new(),
+        };
+        for (name, d) in &image.definitions {
+            if !native(name) {
+                let root = g.global(name);
+                let body = g.term(&d.body);
+                g.forward(root, body);
+            }
+        }
+        g
+    }
+
+    fn point(&mut self) -> Point {
+        let i = self.nodes.len();
+        self.nodes.push(Node::default());
+        i
+    }
+
+    fn global(&mut self, k: &str) -> Point {
+        if let Some(&i) = self.globals.get(k) {
+            return i;
+        }
+        let i = self.point();
+        self.globals.insert(k.to_owned(), i);
+        i
+    }
+
+    fn local(&mut self, k: &str) -> Point {
+        if let Some(&i) = self.locals.get(k) {
+            return i;
+        }
+        let i = self.point();
+        self.locals.insert(k.to_owned(), i);
+        i
+    }
+
+    fn slot(&mut self, owner: &str, k: &str) -> Point {
+        if core::is_index(k) {
+            if let Some(&i) = self.indices.get(k) {
+                return i;
+            }
+            let i = self.point();
+            self.indices.insert(k.to_owned(), i);
+            return i;
+        }
+        let key = (owner.into(), k.into());
+        if let Some(&i) = self.fields.get(&key) {
+            return i;
+        }
+        let i = self.point();
+        self.fields.insert(key, i);
+        i
+    }
+
+    fn require(&mut self, when: Point, at: Point, need: Need) {
+        self.nodes[when].activate.push(OnUse::Require(at, need));
+    }
+    fn connect(&mut self, when: Point, from: Point, to: Point) {
+        self.nodes[when].activate.push(OnUse::Connect(from, to));
+    }
+    fn forward(&mut self, from: Point, to: Point) {
+        self.nodes[from].edges.insert(to);
+    }
+
+    // Adding a connection after its source became active must deliver
+    // the old facts as well as the ones discovered later.
+    fn link(&mut self, from: Point, to: Point) {
+        if self.nodes[from].edges.insert(to) {
+            self.queue
+                .extend(self.nodes[from].uses.iter().cloned().map(|u| (to, u)));
+        }
+    }
+
+    fn solve(mut self, roots: impl IntoIterator<Item = Point>) -> Layout {
+        self.queue
+            .extend(roots.into_iter().map(|i| (i, Need::Whole)));
+        while let Some((at, need)) = self.queue.pop_front() {
+            let node = &mut self.nodes[at];
+            if !node.uses.insert(need.clone()) {
+                continue;
+            }
+            self.queue
+                .extend(node.edges.iter().map(|i| (*i, need.clone())));
+            let rules = std::mem::take(&mut node.activate);
+            match (&self.nodes[at].producer, need) {
+                (Producer::Closure(body), Need::Apply(result)) => self.link(result, *body),
+                (Producer::Closure(body), Need::Whole) => {
+                    self.queue.push_back((*body, Need::Whole))
+                }
+                (Producer::Record(_, fields), Need::Whole) => self
+                    .queue
+                    .extend(fields.values().map(|i| (*i, Need::Whole))),
+                (Producer::Record(tag, fields), Need::Read(k, result)) => {
+                    if let Some(&field) = fields.get(&k) {
+                        self.link(result, field);
+                    } else if let Some(name) = self.image.method(tag, &k) {
+                        let method = self.global(name);
+                        self.queue
+                            .extend([(method, Need::Whole), (at, Need::Whole)]);
+                    }
+                }
+                _ => {}
+            }
+            for rule in rules {
+                match rule {
+                    OnUse::Require(i, u) => self.queue.push_back((i, u)),
+                    OnUse::Connect(i, j) => self.link(i, j),
+                }
+            }
+        }
+        let needed = |i: &Point| !self.nodes[*i].uses.is_empty();
+        Layout {
+            variables: self
+                .locals
+                .into_iter()
+                .filter(|(_, i)| needed(i))
+                .map(|(k, _)| k)
+                .collect(),
+            fields: self
+                .fields
+                .into_iter()
+                .filter(|(_, i)| needed(i))
+                .map(|(k, _)| k)
+                .collect(),
+            indices: self
+                .indices
+                .into_iter()
+                .filter(|(_, i)| needed(i))
+                .map(|(k, _)| k)
+                .collect(),
+            assumptions: self
+                .globals
+                .into_iter()
+                .filter(|(k, i)| needed(i) && self.image.assumptions.contains(k))
+                .map(|(k, _)| k)
+                .collect(),
+        }
+    }
+}
+
+fn strict(t: &T) -> bool {
+    matches!(&**t, Argument { execute: true, .. })
+}
+
+impl Graph<'_> {
+    fn pattern(&mut self, at: Point, source: Point, pat: &Pat) {
+        match pat {
+            Pat::Bind(n) => {
+                let binder = self.local(n);
+                self.connect(at, binder, source);
+            }
+            Pat::Record(_, fs) => {
+                self.require(at, source, Need::Tag);
+                for (k, p) in fs {
+                    let field = self.point();
+                    self.pattern(at, field, p);
+                    if core::is_index(k) {
+                        let slot = self.slot("", k);
+                        self.connect(at, field, slot);
+                    } else {
+                        self.require(field, source, Need::Read(k.clone(), field));
+                    }
+                }
+            }
+            Pat::Integer(_) | Pat::Bool(_) => self.require(at, source, Need::Whole),
+            Pat::Any | Pat::Never => {}
+        }
+    }
+
+    fn branches(&mut self, at: Point, v: &T, arms: &core::Alternatives) {
+        let source = self.term(v);
+        self.require(at, source, Need::Execute);
+        for (p, b) in arms {
+            self.pattern(at, source, p);
+            let body = self.term(b);
+            self.forward(at, body);
+        }
+    }
+
+    fn call(&mut self, at: Point, f: &T, args: &[T]) {
+        let target = self.term(f);
+        if let Local(k) = &**f
+            && let Some(&formal) = self.mappers.get(k)
+            && let [arg] = args
+        {
+            self.map_call(at, target, formal, arg);
+            return;
+        }
+        let slots = self.image.direct_parameters(f, self.native);
+        self.require(
+            at,
+            target,
+            if slots.is_some() {
+                Need::Apply(at)
+            } else {
+                Need::Whole
+            },
+        );
+        for (i, arg) in args.iter().enumerate() {
+            let actual = self.term(arg);
+            match slots.and_then(|ps| ps.get(i)) {
+                Some(p) => {
+                    if p.key != "_" {
+                        let formal = self.local(&p.key);
+                        self.connect(at, formal, actual);
+                    }
+                    if strict(arg) {
+                        self.require(at, actual, Need::Execute);
+                    }
+                }
+                _ => self.require(at, actual, Need::Whole),
+            }
+        }
+    }
+
+    fn map_call(&mut self, at: Point, target: Point, formal: Point, value: &T) {
+        let actual = self.term(value);
+        self.require(at, actual, Need::Execute);
+        self.connect(at, formal, actual);
+        self.require(at, target, Need::Apply(at));
+    }
+
+    fn record(&mut self, at: Point, tag: &T, fields: &[(String, T)]) {
+        let mut slots = BTreeMap::new();
+        for (k, x) in fields {
+            let value = self.term(x);
+            if strict(x) {
+                self.require(at, value, Need::Execute);
+            }
+            if matches!(&**x, Argument { erased: true, .. }) {
+                continue;
+            }
+            if let Some(q) = tag.head() {
+                let slot = self.slot(q, k);
+                // A shared representation fixes which slots exist. It
+                // does not make their contents interchangeable: a read
+                // of Seq[Base].head need not expose Seq[Child].head.
+                let content = self.point();
+                slots.insert(k.clone(), content);
+                self.forward(content, value);
+                self.require(content, slot, Need::Execute);
+                self.connect(at, slot, value);
+            } else {
+                self.require(at, value, Need::Whole);
+            }
+        }
+        for (k, x) in self.image.case_arguments(tag) {
+            let slot = self.slot("", &k);
+            let actual = self.term(&x);
+            self.connect(at, slot, actual);
+        }
+        if let Some(q) = tag.head() {
+            self.nodes[at].producer = Producer::Record(q.into(), slots);
+        }
+    }
+
+    fn term(&mut self, t: &T) -> Point {
+        descend(|| {
+            let at = self.point();
+            match &**t {
+                Local(k) => {
+                    let source = self.local(k);
+                    self.forward(at, source);
+                }
+                Global(n, _) => {
+                    let source = self.global(n);
+                    self.forward(at, source);
+                }
+                Argument {
+                    value,
+                    erased: true,
+                    execute: true,
+                } => {
+                    let x = self.term(value);
+                    self.require(at, x, Need::Execute);
+                }
+                Argument { erased: true, .. } => {}
+                AtLevels(x, _) | Block(x) | Argument { value: x, .. } => {
+                    let value = self.term(x);
+                    self.forward(at, value);
+                }
+                Let(k, v, b) => {
+                    let body = self.term(b);
+                    self.forward(at, body);
+                    let actual = self.term(v);
+                    if k != "_" {
+                        let binder = self.local(k);
+                        self.connect(at, binder, actual);
+                    }
+                    if strict(v) {
+                        self.require(at, actual, Need::Execute);
+                    }
+                }
+                Lambda(_, b) => {
+                    self.nodes[at].producer = Producer::Closure(self.term(b));
+                }
+                Call(f, args) | Instantiate(f, args) => self.call(at, f, args),
+                Select(x, k) => {
+                    let source = self.term(x);
+                    self.require(at, source, Need::Read(k.clone(), at));
+                }
+                Rebuild {
+                    recur,
+                    input,
+                    value,
+                    body,
+                } => {
+                    let target = self.local(recur);
+                    let formal = self.local(input);
+                    self.mappers.insert(recur.clone(), formal);
+                    let result = self.term(body);
+                    self.nodes[target].producer = Producer::Closure(result);
+                    self.map_call(at, target, formal, value);
+                }
+                Match(x, arms) if !arms.is_empty() => self.branches(at, x, arms),
+                Record(tag, fields) => self.record(at, tag, fields),
+                At(p, coords, _) => {
+                    let f = self.term(p);
+                    self.require(at, f, Need::Whole);
+                    for n in coords.iter().filter(|i| !matches!(i.as_str(), "0" | "1")) {
+                        let input = self.local(n);
+                        self.require(at, input, Need::Whole);
+                    }
+                }
+                _ => {}
+            }
+            at
+        })
+    }
+}

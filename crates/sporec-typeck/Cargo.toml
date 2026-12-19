@@ -9,8 +9,10 @@ license.workspace = true
 
 [dependencies]
 blake3.workspace = true
+num-bigint.workspace = true
 sporec-parser = { path = "../sporec-parser" }
 sporec-stdlib = { path = "../sporec-stdlib" }
+stacker.workspace = true
 
 [dev-dependencies]
 insta = { workspace = true }
