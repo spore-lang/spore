@@ -1,55 +1,71 @@
-# AGENTS.md
+# Working on Spore
 
-Repository-wide standing orders for coding agents working on Spore.
+Human-oriented product overview and installation steps live in
+[README.md](README.md). Do not invent language syntax, semantics, or CLI
+behavior beyond what the compiler, tests, and sibling `spore-spec` establish.
 
-Human-oriented product overview and install paths live in [`README.md`](./README.md).
-Do not invent language syntax, effects, or CLI behavior beyond what README, the
-compiler, and tests show.
+## Precedence and layout
 
-## Precedence
-
-- This file applies to the entire repository.
-- A more specific `AGENTS.md` in a subtree, when present, augments or overrides
-  this file for that subtree.
-- Follow the user's explicit task and preserve unrelated work.
-
-## Working rules
-
-- Prefer a dedicated git worktree for edits; do not disturb unrelated
-  uncommitted work in the main worktree.
-- Do not commit secrets, `.env` files, or credentials.
-- Keep facts in one authoritative place and link instead of copying.
-- Working notes (research, plans, acceptance records) live in `.agents/notes/`;
-  read them on demand and never treat them as current truth. Formal docs
-  (`docs/`, README, SECURITY, site pages) must not reference notes; only
-  AGENTS.md, skills, and a notes index may point to them.
-- When user-facing install steps or surface syntax change, update `README.md`
-  in the same change.
+- This file applies to the entire repository; a more specific `AGENTS.md` in a
+  subtree augments or overrides it for that subtree.
+- Preserve unrelated working-tree changes and prefer an isolated git worktree
+  for edits. Never commit secrets, `.env` files, credentials, or temporary
+  build/test artifacts (keep local evidence under the ignored `.artifacts/`).
+- Working notes (research, plans, acceptance records) live in `.agents/notes/`,
+  indexed by [`.agents/notes/README.md`](.agents/notes/README.md). Read them on
+  demand and never treat them as current truth. Formal docs (`docs/`,
+  `README.md`, `EVOLUTION.md`, `SECURITY.md`) must not reference notes; only
+  `AGENTS.md`, skills, and the notes index may point to them.
 
 ## Validation
 
-Use the repository `mise.toml` entry points and report what actually ran:
+Use the repository [`mise.toml`](mise.toml) entry points and report only what
+actually ran:
 
-- `mise run format` — apply Rust and TOML formatting fixes
-- `mise run check` — run task validation and read-only `prek` hooks (including `cargo fmt --check` and Clippy `-D warnings`)
-- `mise run test` — run full workspace Rust tests
+- `mise run check` — task validation and all read-only `prek` hooks (formatting,
+  Clippy `-D warnings`, TOML, workflows, Markdown, links, secrets)
+- `mise run format` — apply explicit Rust and TOML formatting fixes
 - `mise run msrv` — check workspace compilation against MSRV (Rust 1.95)
+- `mise run test` — run full workspace Rust tests
+- `mise run audit:dependencies` — OSV scan of `Cargo.lock` and `uv.lock`
+- `mise run coverage` / `mise run package:wheel` — optional coverage or wheel
+  build when relevant
 
-Coverage (`mise run coverage`) and dependency audit (`mise run audit:dependencies`)
-are optional when relevant; do not claim they ran unless they did.
+## Delivery and pull requests
 
-## Security
+- Keep each PR focused on one independently verifiable purpose with matching
+  tests and docs. Independent changes target `main`; use a linear PR stack only
+  for real code dependencies.
+- Follow [`.github/pull_request_template.md`](.github/pull_request_template.md)
+  (`动机`, `解决方案`, optional `说明` / `后续工作`) and ZenDev title/commit
+  conventions configured in [`zendev.toml`](zendev.toml).
+- Wait for checks on the current head commit before reporting CI as passing;
+  when fixing a stacked PR, repair the owning lower layer first and replay
+  upward.
+- Record durable direction changes in [EVOLUTION.md](EVOLUTION.md) with real
+  dates (`### 触发`, `### 变化`, `### 理由`) and run `zendev evolution check`.
+- Report security vulnerabilities privately via [SECURITY.md](SECURITY.md).
 
-Report vulnerabilities **privately** via [`SECURITY.md`](./SECURITY.md)
-(GitHub Security Advisories). Do not open public issues for security findings.
+## Repository skills
 
-## Pull requests
+Load the skill matching the task. Combine skills only when work crosses their
+boundaries. User-facing language skills live in `skills/`; repository
+maintainer skills live in `.agents/skills/`.
 
-- Keep the change focused.
-- Use [`.github/pull_request_template.md`](./.github/pull_request_template.md)
-  (`Summary`, `Validation`, `Notes`).
-- In the PR, state what changed, what was validated, and what was not verified.
+| Task | Skill |
+| --- | --- |
+| Review a PR, commit range, or working-tree change | [spore-code-review](.agents/skills/spore-code-review/SKILL.md) |
+| Sync compiler, stdlib, or observer against `spore-spec` | [spore-spec-sync](.agents/skills/spore-spec-sync/SKILL.md) |
+| Change parser, formatter, typeck, diagnostics, or LSP | [spore-compiler-change](.agents/skills/spore-compiler-change/SKILL.md) |
+| Diagnose evaluator, Task VM, or Platform runtime bugs | [spore-runtime-debug](.agents/skills/spore-runtime-debug/SKILL.md) |
+| Run final diff, `mise`, packaging, and stack checks | [spore-pre-push-checks](.agents/skills/spore-pre-push-checks/SKILL.md) |
 
-## Project evolution
+Link to project contracts from skills instead of duplicating them.
 
-[EVOLUTION.md](EVOLUTION.md) preserves the project origin and changes in direction. Append real dates with `### 触发`, `### 变化`, and `### 理由`, consolidate same-day entries, and run `zendev evolution check` after editing. Historical status does not replace current implementation or acceptance evidence.
+## Project contracts
+
+- [Product overview and packaging](README.md)
+- [Project evolution record](EVOLUTION.md)
+- [Tooling tasks](mise.toml) and [read-only hooks](prek.toml)
+- [Rust toolchain pin](rust-toolchain.toml) and [dependency policy](deny.toml)
+- [PR template](.github/pull_request_template.md) and [commit policy](zendev.toml)
