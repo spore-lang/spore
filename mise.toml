@@ -1,0 +1,83 @@
+min_version = "2026.11.0"
+
+[tools]
+uv = "0.13.15"
+prek = "0.6.1"
+gitleaks = "8.30.1"
+osv-scanner = "2.7.1"
+
+[hooks]
+postinstall = 'if [ "${CI:-}" != "true" ]; then prek install --scope repo --prepare-hooks; fi'
+
+[task_templates.no-args]
+usage = 'flag "-h --help" help="Show help"'
+
+[tasks.setup]
+alias = "install"
+description = "Install locked tools and configure Git hooks"
+extends = "no-args"
+shell = "bash -c"
+run = 'if [ "${CI:-}" != "true" ]; then prek install --scope repo --prepare-hooks; fi'
+
+[tasks.check]
+description = "Run read-only formatting, static analysis, and hook validation gates"
+extends = "no-args"
+run = [
+  "mise tasks validate",
+  "prek validate-config prek.toml",
+  "prek validate-manifest .pre-commit-hooks.yaml",
+  "prek run --all-files",
+]
+
+[tasks.format]
+description = "Apply explicit Rust, TOML, and Spore example formatting fixes"
+extends = "no-args"
+shell = "bash -c"
+run = [
+  "cargo fmt --all",
+  "git ls-files --cached --others --exclude-standard -z '*.toml' | xargs -0 uvx --no-build --from tombi==1.9.0 tombi format --offline",
+]
+
+[tasks.msrv]
+description = "Check workspace compilation against the MSRV toolchain"
+extends = "no-args"
+run = "cargo check --workspace --all-targets --locked"
+
+[tasks.test]
+description = "Run workspace Rust tests"
+extends = "no-args"
+run = "cargo test --workspace --locked"
+
+[tasks.coverage]
+description = "Collect workspace Rust test coverage into .artifacts/quality/lcov.info"
+extends = "no-args"
+run = [
+  "mkdir -p .artifacts/quality",
+  "cargo llvm-cov test --workspace --locked --lcov --output-path .artifacts/quality/lcov.info -- --no-capture",
+]
+
+[tasks."package:wheel"]
+description = "Build a platform wheel for the packaged CLI into dist/"
+extends = "no-args"
+run = "uvx --no-build --from maturin==1.12.6 maturin build --release --locked --out dist"
+
+[tasks."package:sdist"]
+description = "Build a source distribution for the packaged CLI into dist/"
+extends = "no-args"
+run = "uvx --no-build --from maturin==1.12.6 maturin sdist --out dist"
+
+[tasks."audit:dependencies"]
+description = "Audit locked Cargo and Python dependencies against OSV"
+extends = "no-args"
+run = [
+  "mkdir -p .artifacts/quality",
+  "osv-scanner scan source --format=json --output-file=.artifacts/quality/dependency-osv.json --lockfile=Cargo.lock --lockfile=uv.lock",
+]
+
+[tasks.clean]
+description = "Remove Cargo build and local coverage artifacts"
+extends = "no-args"
+run = [
+  "cargo clean",
+  "rm -rf dist .artifacts/quality",
+]

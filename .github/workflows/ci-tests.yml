@@ -1,16 +1,18 @@
-name: "CI - Tests"
+name: CI - Tests
 
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
   merge_group:
     branches: [main]
     types: [checks_requested]
 
+permissions:
+  contents: read
+
 concurrency:
-  group: ci-tests-${{ github.ref }}
+  group: ci-tests-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -21,37 +23,66 @@ jobs:
   msrv:
     name: MSRV (Rust 1.95)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: "1.95"
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo check --all-targets
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Check workspace MSRV compilation
+        run: cargo check --workspace --all-targets --locked
 
   test:
     name: Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      id-token: write
     env:
       RUST_BACKTRACE: 1
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: "1.95"
           components: llvm-tools
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@cargo-llvm-cov
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-llvm-cov
 
       - name: Run tests with coverage
-        run: cargo llvm-cov test --lcov --output-path lcov.info -- --no-capture
+        run: |
+          mkdir -p .artifacts/quality
+          cargo llvm-cov test --workspace --locked --lcov --output-path .artifacts/quality/lcov.info -- --no-capture
 
       - name: Run doc tests
-        run: cargo test --doc --all-features
+        run: cargo test --doc --workspace --locked --all-features
+
+      - name: Upload coverage artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-coverage
+          path: .artifacts/quality/lcov.info
+          if-no-files-found: error
 
       - name: Upload coverage
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: lcov.info
-          fail_ci_if_error: false
+          files: .artifacts/quality/lcov.info
+          disable_search: true
+          use_oidc: true
+          fail_ci_if_error: true

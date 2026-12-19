@@ -28,16 +28,15 @@ compiler, and tests show.
 
 ## Validation
 
-Use the repository `justfile` entry points and report what actually ran:
+Use the repository `mise.toml` entry points and report what actually ran:
 
-- `just format` — format Justfile and Rust sources
-- `just check` — `cargo fmt --check` and Clippy (`-D warnings`)
-- `just pre-commit` — run prek hooks on all files
-- `cargo test --all` — full compiler/test suite when behavior changes
+- `mise run format` — apply Rust and TOML formatting fixes
+- `mise run check` — run task validation and read-only `prek` hooks (including `cargo fmt --check` and Clippy `-D warnings`)
+- `mise run test` — run full workspace Rust tests
+- `mise run msrv` — check workspace compilation against MSRV (Rust 1.95)
 
-Coverage recipes (`just cov`, `just cov-open`) and MSRV (`just msrv`) are
-optional when relevant; do not claim they ran unless they did.
-
+Coverage (`mise run coverage`) and dependency audit (`mise run audit:dependencies`)
+are optional when relevant; do not claim they ran unless they did.
 
 ## Security
 
