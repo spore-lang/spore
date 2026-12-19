@@ -51,6 +51,11 @@ jobs:
       - name: Run repository static checks
         run: mise run check
 
+      - name: Lint GitHub Actions workflows
+        uses: jdx/arbitre@e96132ce6c8d7f0053b56b652f86d8b5ae3e8ef5 # v3.1.0
+        with:
+          online: "false"
+
   codeql:
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest

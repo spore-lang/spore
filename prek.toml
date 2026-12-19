@@ -53,15 +53,6 @@ hooks = [
 repo = "local"
 hooks = [
   {
-    id = "jactionlint",
-    name = "GitHub Actions correctness and security",
-    entry = "jactionlint --no-online --shellcheck=shellcheck --ruff=ruff",
-    language = "python",
-    additional_dependencies = ["jactionlint==2.4.0", "shellcheck-py==0.11.0.1", "ruff==0.17.1"],
-    pass_filenames = false,
-    files = '^(\.github/|(.*/)?action\.ya?ml$|prek\.toml$)',
-  },
-  {
     id = "renovate-schema",
     name = "Renovate configuration schema",
     entry = "check-jsonschema --builtin-schema vendor.renovate",
