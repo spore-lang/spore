@@ -28,3 +28,6 @@ sporec-parser = { path = "../sporec-parser" }
 sporec-stdlib = { path = "../sporec-stdlib" }
 tempfile = "3"
 toml = { workspace = true, features = ["preserve_order"] }
+
+[target."cfg(unix)".dependencies]
+spore-batch = { path = "../spore-batch" }

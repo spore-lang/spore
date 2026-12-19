@@ -55,6 +55,31 @@ also has to list that library in `[project].platform-packages`.
 A library can always be given a narrower callback explicitly. A visible
 operation can still be denied by the instance or fail at the device.
 
+## Run a Unix basic-cli application
+
+The launcher binds a fixed native interface to the selected Spore sources.
+Review those sources and the application before opting in: the permissions
+apply to the entire instance. There is no dynamic plugin loading. Console
+output, argv and cancellable monotonic delays are available by default.
+File input, terminal prompts and process execution are not.
+
+- `spore run --allow-argv-read APP -- file1 file2` permits stdin (`-`) and
+  the literal path arguments. This is not a directory sandbox: ordinary OS
+  path resolution, including symlinks, still applies.
+- `--allow-terminal` permits reading a submitted line from `/dev/tty`, not a
+  redirected stdin. EOF before a newline is not confirmation.
+- `--allow-argv-exec '1,:::'` skips one argument after the program name and
+  splits the rest at exact `:::` tokens. Each resulting absolute command and
+  argument vector is allowed once with empty input and environment, in the
+  current directory. Only use trusted arguments. The invoked programs are
+  **not** sandboxed. A manifest cannot grant these permissions.
+
+The [provider](../../crates/spore-batch/src/cli.rs) uses instance-local
+handles, reads at most 4096 bytes at a time and flushes each write. It shares
+nine worker slots between timers and captured processes. Losing a race wakes
+a parked timer without spawning a subprocess. The [batch limits](../batch/README.md)
+on capture and direct-child cancellation apply here too.
+
 ## Supply an event-driven host
 
 ```sh
@@ -75,7 +100,8 @@ Both instances can suspend before the host starts draining the queue.
   callbacks and exports in `Bindings`, then call `link`. A manifest
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
-  `native`. Other targets use the Rust embedding API.
+  `native`. On Unix it also implements `spore-basic-cli-v1` for
+  `basic-cli` 0.2.0. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
