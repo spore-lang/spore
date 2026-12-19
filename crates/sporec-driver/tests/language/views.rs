@@ -78,7 +78,7 @@ fn widening_runs_the_source_once_even_when_its_fields_disappear() {
 }
 
 #[test]
-fn nested_completion_decreases_and_preserves_existing_defaults() {
+fn nested_refinements_require_independent_retained_inputs() {
     let source =
         "static Positive = Int when self > 0; static Narrow = Positive when (self.value < 7);";
     assert_eq!(
@@ -92,16 +92,41 @@ fn nested_completion_decreases_and_preserves_existing_defaults() {
         "missing_evidence",
     );
     reject(
-        "type Loop {pub field v:Loop; from v;} static wrong: Loop=7;",
-        "construction_cycle",
+        "type Loop {pub field v:Loop; refines v;}",
+        "invalid_projection",
     );
     reject(
-        "type Packed {pub field carrier: Type@<0> = Int; pub field x: carrier; from x;} static wrong: Packed=true;",
-        "type_mismatch",
+        "type Extra {pub field n:Int=0;} type R <: Extra {pub field x:Int; refines x;}",
+        "invalid_projection",
     );
     reject(
-        "type Packed {pub field carrier: Type@<0>; pub field x: carrier; from x;} static wrong: Packed=Int;",
-        "universe_mismatch",
+        "type Packed {pub erased field carrier: Type@<0>; pub field x: carrier; refines x;}",
+        "invalid_projection",
+    );
+}
+
+#[test]
+fn refinement_checks_contextual_inputs_but_never_uses_witness_defaults() {
+    let tagged = "type Tagged { pub field n: Int; pub erased field tag: Int = 99; refines n; }";
+    assert_eq!(
+        run(&format!("{tagged} static main: Int = Tagged {{ n: 47 }};")),
+        "47"
+    );
+    reject(
+        &format!("{tagged} static bad: Tagged = 47;"),
+        "unsolved_hole",
+    );
+    reject(
+        "type Bad { pub field n: Int; as super = n; refines n; }",
+        "invalid_projection",
+    );
+    assert_eq!(
+        run("type F { pub field call: Int -> Int; refines call; }
+        type Args { pub field xs: List[Int]; refines xs; }
+        static f: F = x => x + 1;
+        static a: Args = [];
+        static main = f.call(41);"),
+        "42"
     );
 }
 

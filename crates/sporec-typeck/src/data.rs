@@ -128,11 +128,11 @@ impl Checker {
                     self.header(name)?;
                 }
             }
-            if let Some(a) = self.world.defs.get(&join(q, "as super")).cloned() {
-                if self.world.branches.contains_key(q) {
-                    return Err(a.error("invalid_projection", "as super requires a leaf record"));
+            if let Some(a) = self.world.field_rules.get(q).cloned() {
+                if self.world.branches.contains_key(q) || d.item.source != Source::Ordinary {
+                    return Err(a.error("invalid_projection", "field rules require a leaf record"));
                 }
-                let Some(field) = a.item.body.as_ref().and_then(|x| x.name()) else {
+                let Some(Term::Name(field, levels)) = a.item.body.as_ref().map(|x| &x.node) else {
                     return Err(a.error(
                         "invalid_projection",
                         "a super projection names one independent field",
@@ -142,9 +142,10 @@ impl Checker {
                     return Err(a.error("invalid_projection", "unknown field"));
                 };
                 let slot = &self.world.defs[&key];
-                if slot.item.kind != Kind::Field
+                if !levels.is_empty()
+                    || slot.item.kind != Kind::Field
                     || slot.item.erased
-                    || slot.item.public.is_none()
+                    || slot.item.public.as_deref() != Some("")
                     || !slot.item.levels.is_empty()
                 {
                     return Err(a.error(
@@ -165,28 +166,18 @@ impl Checker {
                         ));
                     }
                 }
-                self.projections.insert(q.into(), (field.into(), ty));
-            }
-            if let Some(from) = self.world.inputs.get(q) {
-                let name = &from.item.name.node;
-                if self.world.branches.contains_key(q)
-                    || self
-                        .projections
-                        .get(q)
-                        .is_some_and(|(field, _)| field != name)
+                if a.item.kind == Kind::Refines
+                    && self
+                        .fields(&target)
+                        .iter()
+                        .any(|(n, k, _)| n != field && !self.world.defs[k].item.erased)
                 {
-                    return Err(from.error(
-                        "invalid_from",
-                        "from requires a leaf record and must agree with as super",
+                    return Err(a.error(
+                        "invalid_projection",
+                        "refines requires a single retained field",
                     ));
                 }
-                let Some((key, _)) = self.lookup_member(&target, name) else {
-                    return Err(from.error("invalid_from", "missing input field"));
-                };
-                let input = &self.world.defs[&key].item;
-                if input.kind != Kind::Field || input.erased || input.public.is_none() {
-                    return Err(from.error("invalid_from", "from requires a public retained field"));
-                }
+                self.projections.insert(q.into(), (field.clone(), ty));
             }
             if let Some(rule) = self.world.defs.get(&join(q, "match")).cloned() {
                 let p = rule.item.pattern.as_ref().unwrap();

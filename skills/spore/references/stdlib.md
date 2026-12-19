@@ -31,7 +31,7 @@ Spore bundles three core modules synced verbatim from `spore-spec`:
 
 ### Refinements, Identity, and Cubical Paths
 
-- `Refined[A, P]` — underlying record for `A when cond`; access the underlying value with `.value` when needed (or coerce via `as super`).
+- `Refined[A, P]` — underlying record for `A when cond`. Its `refines value;` rule projects to `A` and permits construction from `A` when the checker can supply the erased evidence. For projection alone use `as super = value;`. A witness default only applies to explicit construction.
 - `Id[A, x, y]` (infix `x ~= y`) — `Id.refl(x)` (alias `refl`), `Id.inductor`, `symm`, `trans`, `cong`.
 - `Path[A, x, y]` (infix `x ~~ y`) — `@i => expr`, endpoint projection `p@0` / `p@1` / `p@i`, `Path.refl`, `Path.inductor`, `path_transport`, `id_to_path`, `path_to_id`, `function_path_from_pointwise`, `funext`.
 

@@ -98,8 +98,6 @@ impl Checker {
             record = Some(tag);
         }
         if let Some((name, base)) = self.projection(&ty)
-            && (ty.is("builtin.Refined")
-                || ty.head().is_some_and(|q| self.projections.contains_key(q)))
             && record
                 .as_ref()
                 .is_none_or(|other| other.head() != ty.head())

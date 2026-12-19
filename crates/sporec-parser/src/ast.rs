@@ -37,7 +37,7 @@ pub enum Kind {
     AsType,
     AsFn,
     AsSuper,
-    From,
+    Refines,
     DefaultMatch,
     Import,
     Assertion,

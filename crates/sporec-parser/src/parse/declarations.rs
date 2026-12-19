@@ -229,10 +229,11 @@ impl Parser<'_> {
             self.value_decl(&mut d)?;
             return Ok(d);
         }
-        if member && self.text() == "from" && lex::ident(self.ahead(1)) {
+        if member && self.text() == "refines" && lex::ident(self.ahead(1)) {
             self.bump();
-            d.kind = Kind::From;
-            d.name.node = self.name()?;
+            d.kind = Kind::Refines;
+            let span = self.span();
+            d.body = Some(expr(Term::Name(self.name()?, vec![]), span));
             self.need(";")?;
             return Ok(d);
         }

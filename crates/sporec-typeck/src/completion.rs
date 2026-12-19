@@ -1,6 +1,6 @@
 //! Checking-mode construction. Follow checked upward projections first.
-//! Only the distinguished input may be recursively constructed. Other
-//! components are fixed defaults, determined indices or local evidence.
+//! Only the retained input can be recursively constructed. Every erased
+//! witness needs evidence, even if explicit construction has a default.
 use super::*;
 use world::outer;
 
@@ -40,12 +40,17 @@ impl Checker {
     pub(super) fn convert_record(
         &mut self,
         env: &Env,
-        v: &Value,
+        v: Option<&Value>,
         to: &T,
         x: &Expr,
     ) -> Result<Option<Value>> {
         let Some(q) = to.head() else { return Ok(None) };
-        if !self.world.inputs.contains_key(q) {
+        if self
+            .world
+            .field_rules
+            .get(q)
+            .is_none_or(|d| d.item.kind != Kind::Refines)
+        {
             return Ok(None);
         }
         self.layout(q)?;
@@ -64,19 +69,29 @@ impl Checker {
         result.map(Some)
     }
 
-    fn construct_from(&mut self, env: &Env, v: &Value, to: &T, x: &Expr) -> Result<Value> {
-        let n = to.head().unwrap();
-        let name = self.world.inputs[n].item.name.node.clone();
+    fn construct_from(&mut self, env: &Env, v: Option<&Value>, to: &T, x: &Expr) -> Result<Value> {
+        let (name, want) = self
+            .projection(to)
+            .ok_or_else(|| error(x.span, "construction_cycle", "recursive refinement input"))?;
+        if want.open() {
+            return Err(error(
+                x.span,
+                "ambiguous_argument",
+                format!("cannot determine the type of '{name}'"),
+            ));
+        }
+        let value = match v {
+            Some(value) => self.expect(env, value.clone(), &want, x)?,
+            None => self.infer(env, x, Some(&want))?,
+        };
         let fields = self.fields(to);
         let mut pending = vec![];
         let mut holes = vec![];
         let key = self.key("input");
         let input = T::local(&key);
-        for (i, (k, q, view)) in fields.iter().enumerate() {
+        for (i, (k, q, _)) in fields.iter().enumerate() {
             let part = if *k == name {
                 input.clone()
-            } else if self.world.defs[q].item.body.is_some() {
-                self.default_value(q, view)?
             } else {
                 if !self.world.visible(q, &env.scope) {
                     return Err(error(
@@ -93,23 +108,7 @@ impl Checker {
         }
         let term = T::from(Record(to.clone(), pending.clone()));
         let mut solved = Subst::new();
-        let (_, field, view) = fields
-            .iter()
-            .find(|(k, _, _)| k == &name)
-            .ok_or_else(|| error(x.span, "invalid_from", "missing input"))?;
-        let input_type = self.member_type_at(field, view, &term, to)?;
-        let want = self.whnf(&project_fields(&input_type, &term));
-        self.constrain(env, &want, &v.ty, &mut solved, x.span)?;
-        let want = want.solved(&solved);
-        if want.open() {
-            return Err(error(
-                x.span,
-                "ambiguous_argument",
-                format!("cannot determine the type of '{name}'"),
-            ));
-        }
-        let value = self.expect(env, v.clone(), &want, x)?;
-        let mut ctx = env.clone();
+        let mut ctx = env.logic();
         ctx.insert(&key, &Slot::new(key.clone(), value.ty.clone()));
         if value.flow.is_pure() {
             ctx.facts.push((input.clone(), value.term.clone()));
@@ -127,26 +126,11 @@ impl Checker {
                     later.push((i, var));
                     continue;
                 }
-                let erased = self.world.defs[q].item.erased;
-                let mut scope = ctx.clone();
-                scope.static_position |= erased;
-                if let Some(answer) = solved.get(&var) {
-                    // Even a determined carrier has to respect its level.
-                    let answer = answer.solved(&solved);
-                    if let Universe(h) = &*expected {
-                        self.equate_levels(&self.height(&scope, &answer), h, x.span)?;
-                    } else if let Some(actual) = self.neutral_type(&scope, &answer)
-                        && !self.compatible(&scope, &actual, &expected)
-                    {
-                        return Err(self.problem(x, &expected, &actual));
-                    }
-                } else {
-                    let answer = self.evidence(&scope, &expected, x.span).map_err(|mut p| {
-                        p.message = format!("cannot complete '{k}' in {to}. {}", p.message);
-                        p
-                    })?;
-                    solved.insert(var, answer);
-                }
+                let answer = self.evidence(&ctx, &expected, x.span).map_err(|mut p| {
+                    p.message = format!("cannot complete '{k}' in {to}. {}", p.message);
+                    p
+                })?;
+                solved.insert(var, answer);
             }
             if later.len() == count {
                 return Err(error(

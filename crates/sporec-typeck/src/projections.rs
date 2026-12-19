@@ -12,9 +12,6 @@ pub(super) struct Projection {
 impl Checker {
     pub(super) fn projection(&self, ty: &T) -> Option<(String, T)> {
         let q = ty.head()?;
-        if q == "builtin.Refined" {
-            return Some(("value".into(), ty.args().first()?.clone()));
-        }
         let (field, target) = self.projections.get(q)?;
         Some((field.clone(), target.sub(&self.member_subst(q, ty))))
     }

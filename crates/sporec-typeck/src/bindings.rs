@@ -93,8 +93,7 @@ impl Checker {
                 | Kind::Property
                 | Kind::Field
                 | Kind::AsType
-                | Kind::AsFn
-                | Kind::AsSuper => self.definition(q).map(|_| ()),
+                | Kind::AsFn => self.definition(q).map(|_| ()),
                 Kind::Operator | Kind::Overload => self.choices(q, &[]).map(|_| ()),
                 _ => Ok(()),
             };

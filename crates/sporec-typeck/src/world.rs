@@ -19,7 +19,6 @@ pub(super) fn special(k: Kind) -> &'static str {
     match k {
         Kind::AsType => "as type",
         Kind::AsFn => "as fn",
-        Kind::AsSuper => "as super",
         Kind::DefaultMatch => "match",
         _ => unreachable!(),
     }
@@ -27,7 +26,7 @@ pub(super) fn special(k: Kind) -> &'static str {
 pub(super) fn instance(k: Kind) -> bool {
     matches!(
         k,
-        Kind::Field | Kind::Property | Kind::Method | Kind::AsType | Kind::AsFn | Kind::AsSuper
+        Kind::Field | Kind::Property | Kind::Method | Kind::AsType | Kind::AsFn
     )
 }
 pub(super) fn callable(k: Kind) -> bool {
@@ -42,7 +41,7 @@ pub(super) fn local_name(d: &Item) -> String {
             &d.name.node,
             d.fixity.as_ref().unwrap().0 == ast::Fixity::Prefix,
         ),
-        Kind::AsType | Kind::AsFn | Kind::AsSuper | Kind::DefaultMatch => special(d.kind).into(),
+        Kind::AsType | Kind::AsFn | Kind::DefaultMatch => special(d.kind).into(),
         _ => d.name.node.clone(),
     }
 }
@@ -73,7 +72,7 @@ impl Decl {
 pub(super) struct World {
     pub defs: BTreeMap<String, Decl>,
     pub assertions: Vec<Decl>,
-    pub inputs: BTreeMap<String, Decl>,
+    pub field_rules: BTreeMap<String, Decl>,
     pub children: BTreeMap<String, Vec<String>>,
     pub branches: BTreeMap<String, Vec<String>>,
     pub files: BTreeSet<String>,
@@ -194,11 +193,11 @@ impl World {
                 self.collect_scope(scope, &item.members, file, trusted)?;
                 continue;
             }
-            if k == Kind::From {
-                if self.inputs.contains_key(scope) {
-                    return Err(d.error("duplicate_name", "duplicate input field rule"));
+            if matches!(k, Kind::AsSuper | Kind::Refines) {
+                if self.field_rules.contains_key(scope) {
+                    return Err(d.error("invalid_projection", "only one field rule is allowed"));
                 }
-                self.inputs.insert(scope.into(), d);
+                self.field_rules.insert(scope.into(), d);
                 continue;
             }
             if k == Kind::Assertion {

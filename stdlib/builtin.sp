@@ -301,8 +301,7 @@ pub type@<u, v> Refined[A: Type@<u>, P: A -> Type@<v>] {
     ## Erased evidence for the stored value, of type `P(value)`.
     pub erased field valid: P(value);
 
-    as super = value;
-    from value;
+    refines value;
 }
 
 ## Holds a value from one of two types. The branch determines the type of the payload.

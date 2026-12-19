@@ -24,6 +24,20 @@ fn parses_verbatim_spore_spec_stdlib_modules() {
 }
 
 #[test]
+fn refinement_is_a_contextual_rule_not_a_member_name() {
+    let module =
+        sporec_parser::parse("type R { pub field from: Int; refines from; fn refines() { 1 } }")
+            .unwrap();
+    let members = &module.items[0].members;
+    assert_eq!(members[1].kind, Kind::Refines);
+    assert_eq!(members[1].body.as_ref().unwrap().name(), Some("from"));
+    assert_eq!(members[2].name.node, "refines");
+    for rule in ["from n;", "refines n + 1;", "pub refines n;"] {
+        assert!(sporec_parser::parse(&format!("type R {{ {rule} }}")).is_err());
+    }
+}
+
+#[test]
 fn parses_doc_attributes_block_strings_purity_and_tasks() {
     let source = r####"
 @doc.module("""

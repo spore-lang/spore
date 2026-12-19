@@ -903,7 +903,7 @@ fn kind_label(kind: Kind) -> &'static str {
         Kind::AsType => "as type",
         Kind::AsFn => "as fn",
         Kind::AsSuper => "as super",
-        Kind::From => "from",
+        Kind::Refines => "refines",
         Kind::DefaultMatch => "match",
         Kind::Import => "import",
         Kind::Assertion => "assertion",

@@ -286,7 +286,7 @@ impl Checker {
                 ..value
             });
         }
-        if let Some(v) = self.convert_record(env, &value, &expected, x)? {
+        if let Some(v) = self.convert_record(env, Some(&value), &expected, x)? {
             return Ok(v);
         }
         Err(self.problem(x, want, &value.ty))

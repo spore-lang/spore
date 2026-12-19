@@ -93,6 +93,13 @@ impl Checker {
                 body.flow.pure(x.span)?;
                 return Ok(Value::new(body.term.implicit_lambda(ps), expected.clone()));
             }
+            // These literals need the input type before they can synthesize a value.
+            if matches!(&x.node, Term::List(_) | Term::Lambda { .. })
+                && let Some(target) = want.filter(|t| !t.open())
+                && let Some(value) = self.convert_record(env, None, &self.reduce(env, target), x)?
+            {
+                return Ok(value);
+            }
             let mut v = self.synth(env, x, want)?;
             v.ty = v.ty.solved(&self.input_kinds);
             if let Some(t) = want {

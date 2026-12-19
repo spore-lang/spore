@@ -16,7 +16,7 @@ fn erased_fields_are_absent_across_defaults_projection_and_inheritance() {
     );
     assert_eq!(
         run(
-            "type R{pub field raw:Int; pub erased field ok:when(raw>0); from raw; as super = raw;} static main:R=5;"
+            "type R{pub field raw:Int; pub erased field ok:when(raw>0); refines raw;} static main:R=5;"
         ),
         "R { raw: 5 }"
     );
