@@ -110,6 +110,27 @@ impl DiagnosticRepair {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HoleBinding {
+    pub name: String,
+    pub ty: String,
+    pub erased: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct HoleReport {
+    pub schema_version: u8,
+    pub id: String,
+    pub byte_start: usize,
+    pub byte_end: usize,
+    pub definition: Option<String>,
+    pub expected_type: Option<String>,
+    pub static_position: bool,
+    pub bindings: Vec<HoleBinding>,
+    pub evidence: Vec<String>,
+    pub related_signatures: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Diagnostic {
     pub code: String,
     pub severity: Severity,
@@ -125,6 +146,8 @@ pub struct Diagnostic {
     pub repair: Option<DiagnosticRepair>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub explanation_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hole: Option<Box<HoleReport>>,
 }
 
 impl Diagnostic {
@@ -141,6 +164,7 @@ impl Diagnostic {
             concept_refs: Vec::new(),
             repair: None,
             explanation_key: None,
+            hole: None,
         }
     }
 
@@ -318,6 +342,8 @@ pub struct LspDiagnostic {
     pub code: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related_information: Vec<LspDiagnosticRelatedInformation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<Box<HoleReport>>,
 }
 
 #[derive(Debug, Clone)]
@@ -832,6 +858,7 @@ pub fn lsp_diagnostic_for_source(
         message: diagnostic.message.clone(),
         code: Some(diagnostic.code.clone()),
         related_information,
+        data: diagnostic.hole.clone(),
     }
 }
 

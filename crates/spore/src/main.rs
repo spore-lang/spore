@@ -67,6 +67,7 @@ fn main() -> ExitCode {
     match cli::parse() {
         Cmd::Cache(remove) => sporec_driver::build::inspect_cache(remove),
         Cmd::Doc(options) => exec::doc::exec(options),
+        Cmd::CheckFill { file, hole, expr } => exec::check::exec_check_fill(&file, &hole, &expr),
         Cmd::Check {
             files,
             verbose,

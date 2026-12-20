@@ -114,11 +114,31 @@ impl Checker {
                 let ty = want.unwrap();
                 Ok(Value::new(self.evidence(env, ty, x.span)?, ty.clone()))
             }
-            Term::Hole(_) => Err(error(
-                x.span,
-                "unsolved_hole",
-                "incomplete term has no executable interpretation",
-            )),
+            Term::Hole(explicit) => {
+                let mut problem = error(
+                    x.span,
+                    "unsolved_hole",
+                    "incomplete term has no executable interpretation",
+                );
+                if *explicit {
+                    problem = problem.at(env.file);
+                    let bindings = env
+                        .locals
+                        .iter()
+                        .map(|(name, v)| {
+                            let erased = v.term.head().is_some_and(|key| env.erased.contains(key));
+                            (name.clone(), v.ty.solved(&self.input_kinds), erased)
+                        })
+                        .collect();
+                    problem.hole = Some(Box::new(HoleContext {
+                        expected: want.map(|t| t.solved(&self.input_kinds)),
+                        bindings,
+                        evidence: env.proofs.iter().map(|(ty, _)| ty.clone()).collect(),
+                        static_position: env.static_position,
+                    }));
+                }
+                Err(problem)
+            }
             Term::Name(n, _)
                 if n == "Type"
                     && !env.locals.contains_key(n)

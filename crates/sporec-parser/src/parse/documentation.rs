@@ -67,6 +67,60 @@ pub fn bindings(source: &str) -> Result<Vec<Located<String>>> {
         .collect())
 }
 
+/// Return a module or type member's body name and signature hints from its
+/// scope. Token matches are not resolved dependencies.
+pub fn definition_context(source: &str, offset: usize) -> Result<(Option<String>, Vec<&str>)> {
+    let (p, tree) = located(source)?;
+    let ranges = &p.docs.as_ref().unwrap().declarations;
+    // A block-local declaration (including its signature) is not a hole in
+    // the surrounding function's implementation.
+    let Some((&key, _)) = ranges
+        .range(..=offset)
+        .rev()
+        .find(|(_, range)| offset < p.tokens[range.end - 1].end)
+    else {
+        return Ok((None, vec![]));
+    };
+    let mut scopes = vec![tree.items.as_slice()];
+    let (items, owner) = loop {
+        let Some(items) = scopes.pop() else {
+            return Ok((None, vec![]));
+        };
+        if let Some(owner) = items.iter().find(|item| item.name.span.start == key) {
+            break (items, owner);
+        }
+        scopes.extend(
+            items
+                .iter()
+                .filter(|d| !d.members.is_empty())
+                .map(|d| d.members.as_slice()),
+        );
+    };
+    let supported = |item: &Item| {
+        matches!(
+            item.kind,
+            Kind::Fn | Kind::Static | Kind::Method | Kind::Property
+        )
+    };
+    if !supported(owner)
+        || !owner
+            .body
+            .as_ref()
+            .is_some_and(|body| (body.span.start..body.span.end).contains(&offset))
+    {
+        return Ok((None, vec![]));
+    }
+    let mut signatures = vec![];
+    for item in items.iter().filter(|item| supported(item)) {
+        let range = &ranges[&item.name.span.start];
+        let end = p.signature_end(item, range.contract, range.end);
+        if (range.contract..end).any(|i| p.at(i) == owner.name.node) {
+            signatures.push(&source[p.tokens[range.signature].start..p.tokens[end - 1].end]);
+        }
+    }
+    Ok((Some(owner.name.node.clone()), signatures))
+}
+
 pub fn extract<'s>(module: &str, source: &'s str) -> Result<Documentation<'s>> {
     let (parser, tree) = located(source)?;
     let mut output = Documentation::default();

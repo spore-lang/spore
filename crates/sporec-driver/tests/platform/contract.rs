@@ -1,6 +1,31 @@
 use super::*;
 
 #[test]
+fn a_fill_checks_the_project_snapshot_without_editing_its_dependencies() {
+    let project = Project::new();
+    let root = project.0.path();
+    let report = || {
+        let Err(CheckFailure::Diagnostics { diagnostics, .. }) = Checked::load(root) else {
+            panic!("expected a project diagnostic");
+        };
+        diagnostics[0].hole.as_ref().unwrap().id.clone()
+    };
+    let draft = "import api; fn main(text: Str) ~> Int { @{} }";
+    project.write("src/main.sp", draft);
+    let id = report();
+    let edit = Checked::check_fill(root, &id, "api.print(text)").unwrap();
+    assert_eq!(fs::read_to_string(edit.file).unwrap(), draft);
+    project.write("spore.toml", &format!("{APP}\n# changed"));
+    assert!(Checked::check_fill(root, &id, "api.print(text)").is_err());
+    project.write("src/main.sp", MAIN);
+    project.write(
+        "third-party/src/api.sp",
+        &API.replace("native.write(s)", "@{}"),
+    );
+    assert!(Checked::check_fill(root, &report(), "native.write(s)").is_err());
+}
+
+#[test]
 fn one_image_binds_two_outputs_and_keeps_permissions_per_instance() {
     let p = Project::new();
     let program = p.link(bindings()).unwrap();

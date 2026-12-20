@@ -52,7 +52,17 @@ pub struct Problem {
     pub span: Span,
     pub code: &'static str,
     pub message: String,
+    pub hole: Option<Box<HoleContext>>,
 }
+
+#[derive(Debug)]
+pub struct HoleContext {
+    pub expected: Option<Type>,
+    pub bindings: Vec<(String, Type, bool)>,
+    pub evidence: Vec<Type>,
+    pub static_position: bool,
+}
+
 type Result<A> = std::result::Result<A, Problem>;
 
 // Use segmented stacks at the recursive passes. A declaration may refer
@@ -66,6 +76,7 @@ fn error(span: Span, code: &'static str, message: impl Into<String>) -> Problem 
         span,
         code,
         message: message.into().replace("#root.", ""),
+        hole: None,
     }
 }
 impl Problem {

@@ -38,6 +38,21 @@ pub(crate) fn exec_check(files: &[String], verbose: bool, json: bool, deny: bool
     cli::check(&path_refs, verbose, json, deny)
 }
 
+pub(crate) fn exec_check_fill(file: &str, id: &str, expression: &str) -> ExitCode {
+    let result = if let Some(root) = project(file) {
+        Checked::check_fill(root, id, expression)
+    } else {
+        CheckedFiles::check_fill(file, id, expression)
+    };
+    match result {
+        Ok(edit) => {
+            sporec_diagnostics::print_json(&edit);
+            ExitCode::SUCCESS
+        }
+        Err(err) => cli::report_failure(err, true),
+    }
+}
+
 pub(crate) fn exec_test(file: &str) -> ExitCode {
     let result = if let Some(root) = project(file) {
         Checked::load(root).map(|checked| checked.tests())
