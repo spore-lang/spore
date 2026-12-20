@@ -149,6 +149,36 @@ fn guards_contribute_evidence_but_never_coverage_or_pattern_refutations() {
 }
 
 #[test]
+fn guarded_conditions_do_not_turn_into_unconditional_arithmetic_rules() {
+    assert_eq!(
+        run(r#"
+        fn ratio(n: Int, d: Int) -> Int {
+            match d {
+                let x when x > 0 => {
+                    let nz = Int.nonzero_of_pos(x, _);
+                    n / x
+                },
+                _ => 0
+            }
+        }
+        static main = (ratio(6, 2), ratio(6, 0));
+    "#),
+        "(3, 0)"
+    );
+    reject(
+        r#"
+        fn skip(x: Int) -> Bool { match x { 0 when false => false, _ => true } }
+        fn bad(x: Int) -> Int { if skip(x) { 1 / x } else { 0 } }
+    "#,
+        "missing_evidence",
+    );
+    reject(
+        "fn loop() -> Bool { match 0 { _ when loop() => true, _ => false } }",
+        "purity_mismatch",
+    );
+}
+
+#[test]
 fn products_supply_evidence_only_on_success() {
     assert_eq!(
         run(r#"

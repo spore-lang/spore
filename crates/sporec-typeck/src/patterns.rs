@@ -521,6 +521,23 @@ impl Checker {
         Err(error())
     }
 
+    fn successful_test(
+        &mut self,
+        scope: &mut Env,
+        pattern: &Pattern,
+        value: &Value,
+        seen: &mut BTreeSet<String>,
+        span: Span,
+    ) -> Result<Pat> {
+        let pat = self.pattern(scope, pattern, value, false, seen, span)?;
+        assume(scope, &value.term, &pat, true);
+        scope.proofs.push((
+            Predicate(vec![(pat.clone(), value.term.clone())]).into(),
+            Unit.into(),
+        ));
+        Ok(pat)
+    }
+
     pub(super) fn predicate(&mut self, env: &Env, test: &ast::Test) -> Result<T> {
         let mut ctx = env.logic();
         let mut seen = BTreeSet::new();
@@ -528,12 +545,7 @@ impl Checker {
         for (pat, subject) in test.components() {
             let v = self.infer(&ctx, subject, None)?;
             v.flow.pure(subject.span)?;
-            let p = self.pattern(&mut ctx, pat, &v, false, &mut seen, subject.span)?;
-            assume(&mut ctx, &v.term, &p, true);
-            ctx.proofs.push((
-                Predicate(vec![(p.clone(), v.term.clone())]).into(),
-                Unit.into(),
-            ));
+            let p = self.successful_test(&mut ctx, pat, &v, &mut seen, subject.span)?;
             tests.push((p, v.term));
         }
         Ok(Predicate(tests).into())
@@ -556,12 +568,7 @@ impl Checker {
                 scope.insert(&slot.key, &slot);
                 value.term = slot.term();
             }
-            let pat = self.pattern(scope, p, &value, false, seen, subject.span)?;
-            assume(scope, &value.term, &pat, true);
-            scope.proofs.push((
-                Predicate(vec![(pat.clone(), value.term)]).into(),
-                Unit.into(),
-            ));
+            let pat = self.successful_test(scope, p, &value, seen, subject.span)?;
             tests.push((pat, action));
             flow.merge(value.flow);
         }
@@ -612,20 +619,11 @@ impl Checker {
                 let action = std::mem::replace(&mut value.term, slot.term());
                 Some((slot.key, action.argument(true, false)))
             };
-            let pat = self.pattern(
-                &mut success,
-                pattern,
-                &value,
-                false,
-                &mut seen,
-                subject.span,
-            )?;
-            assume(&mut success, &value.term, &pat, true);
+            let pat =
+                self.successful_test(&mut success, pattern, &value, &mut seen, subject.span)?;
             if single {
                 assume(&mut failure, &value.term, &pat, false);
             }
-            let test = T::from(Predicate(vec![(pat.clone(), value.term.clone())]));
-            success.proofs.push((test, Unit.into()));
             tests.push((pat, value.term));
             saved.push(binding);
             flow.merge(value.flow);

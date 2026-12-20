@@ -159,14 +159,18 @@ impl Checker {
         let mut node = &tree;
         let mut group = vec![];
         while let Match(subject, arms) = &**node {
-            let [(pat, yes), (Pat::Any, no)] = arms.as_slice() else {
+            let [yes, no] = arms.as_slice() else {
                 return None;
             };
-            if !matches!(&*self.whnf(no), Bool(true)) {
+            if !yes.guards.is_empty()
+                || !no.guards.is_empty()
+                || no.pattern != Pat::Any
+                || !matches!(&*self.whnf(&no.body), Bool(true))
+            {
                 return None;
             }
-            group.push((pat.clone(), subject.clone()));
-            node = yes;
+            group.push((yes.pattern.clone(), subject.clone()));
+            node = &yes.body;
         }
         (!group.is_empty() && matches!(&*self.whnf(node), Bool(false))).then_some(group)
     }
