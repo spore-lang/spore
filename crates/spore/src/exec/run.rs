@@ -1,29 +1,73 @@
-use crate::{cli::Permissions, exec::console, util::fail_message};
-use sporec_driver::{cli, platform::Checked};
+use crate::{cli::Permissions, exec::console, native, util::fail_message};
+use sporec_driver::{
+    Host, cli,
+    platform::{Checked, Tool},
+};
 use std::ffi::OsString;
 use std::process::ExitCode;
+
+pub(crate) fn tool(
+    target: &str,
+    fetch: bool,
+    permissions: Permissions,
+    args: Vec<OsString>,
+) -> ExitCode {
+    if matches!(target, "." | ".." | "spore.toml")
+        || target.contains(std::path::is_separator)
+        || (!target.contains('@') && target.ends_with(".sp"))
+    {
+        if fetch {
+            return fail_message(
+                "--fetch requires a registry tool name; use `spore fetch` for a local project",
+                false,
+            );
+        }
+        return exec_run(target, false, false, false, permissions, args);
+    }
+    match Checked::tool(target, fetch) {
+        Ok((checked, tool)) => project(checked, Some(tool), permissions, args),
+        Err(err) => cli::report_failure(err, false),
+    }
+}
+
+fn project(
+    checked: Checked,
+    tool: Option<Tool>,
+    permissions: Permissions,
+    args: Vec<OsString>,
+) -> ExitCode {
+    cli::report_warnings(&checked.sources, &checked.warnings, false);
+    match console::compile(&checked, &permissions) {
+        Ok(program) => native::run(program, checked.name(), args, false, tool),
+        Err(message) => fail_message(&message, false),
+    }
+}
 
 pub(crate) fn exec_run(
     file: &str,
     json: bool,
     allow_file_read: bool,
+    interpret: bool,
     permissions: Permissions,
     args: Vec<OsString>,
 ) -> ExitCode {
-    if let Some(project) = crate::target::project(file) {
+    if let Some(root) = crate::target::project(file) {
         if allow_file_read || json {
             return fail_message(
                 "platform projects do not accept --json or --allow-file-read",
                 json,
             );
         }
-        let checked = match Checked::load(project) {
+        let checked = match Checked::load(root) {
             Ok(checked) => checked,
             Err(err) => return cli::report_failure(err, false),
         };
+        if !interpret {
+            return project(checked, None, permissions, args);
+        }
         cli::report_warnings(&checked.sources, &checked.warnings, false);
         return match console::link(checked, &permissions) {
-            Ok(program) => program.run(None, args, &permissions),
+            Ok(program) => program.run(args, &permissions),
             Err(message) => fail_message(&message, false),
         };
     }
@@ -36,5 +80,16 @@ pub(crate) fn exec_run(
             json,
         );
     }
-    cli::run(file, allow_file_read, json)
+    if interpret {
+        return cli::run(file, allow_file_read, json);
+    }
+    let host = if allow_file_read {
+        Host::FileRead
+    } else {
+        Host::Pure
+    };
+    match native::script(file, host, json) {
+        Ok(program) => native::run(program, file, args, json, None),
+        Err(code) => code,
+    }
 }

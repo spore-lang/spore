@@ -1,0 +1,15 @@
+[package]
+name = "spore-rt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Runtime values and calls for ahead-of-time compiled Spore programs"
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+blake3 = "1.8"
+num-bigint.workspace = true
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+serde.workspace = true
+stacker.workspace = true

@@ -1,7 +1,6 @@
 //! Link a checked application to one platform. Package resolution supplies
 //! unambiguous module identities, never source text or injected definitions.
 use super::*;
-use serde::{Deserialize, Serialize};
 
 pub struct Assembly {
     /// Per file, map a source import to its package-qualified module.
@@ -13,7 +12,7 @@ pub struct Assembly {
 
 /// The prototype exchanges closed data across the native boundary. The
 /// App argument itself stays in Spore and can contain arbitrary closures.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Abi {
     Unit,
     Bool,
@@ -26,7 +25,7 @@ pub enum Abi {
     HandleResult(Box<Abi>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signature {
     pub inputs: Vec<Abi>,
     pub result: Abi,
@@ -45,7 +44,6 @@ impl Signature {
 
 /// Code, module identity and both directions of the ABI come from the
 /// same elaboration. A linker cannot swap in another program's interface.
-#[derive(Serialize, Deserialize)]
 pub struct CheckedImage {
     image: Image,
     host: String,

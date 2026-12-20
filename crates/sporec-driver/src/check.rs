@@ -39,18 +39,6 @@ pub struct CheckedFiles {
     pub signatures: BTreeMap<String, Type>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct Standalone {
-    image: Image,
-    entry: String,
-}
-
-impl Standalone {
-    pub fn run(&self) -> Result<String, String> {
-        sporec_codegen::run(&self.image, &self.entry)
-    }
-}
-
 impl CheckedFiles {
     pub fn check(paths: &[&str]) -> Result<Self, CheckFailure> {
         Self::load(read_sources(paths)?, &mut Vec::new(), sibling)
@@ -153,13 +141,22 @@ impl CheckedFiles {
         sporec_codegen::run_with(&self.image, &self.entry(), host)
     }
 
-    pub fn into_standalone(self) -> Result<Standalone, String> {
-        let entry = self.entry();
-        sporec_codegen::validate_entry(&self.image, &entry, Host::Pure)?;
-        Ok(Standalone {
-            image: self.image,
-            entry,
-        })
+    #[cfg(feature = "native")]
+    pub fn native_object(&self) -> Result<sporec_codegen::aot::Object, String> {
+        sporec_codegen::aot::compile(&self.image, &self.entry())
+    }
+
+    #[cfg(feature = "native")]
+    pub fn native_object_with_cache(
+        &self,
+        cache: &mut dyn sporec_codegen::aot::CacheKvStore,
+    ) -> Result<sporec_codegen::aot::Object, String> {
+        sporec_codegen::aot::compile_with_cache(&self.image, &self.entry(), Some(cache))
+    }
+
+    #[cfg(feature = "native")]
+    pub fn native(&self, host: Host) -> Result<sporec_codegen::aot::Program, String> {
+        sporec_codegen::aot::standalone(&self.image, &self.entry(), host)
     }
 
     fn entry(&self) -> String {

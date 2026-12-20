@@ -24,19 +24,30 @@ functions named `test_*` in the application's modules; `test` runs them without
 calling the entry point or granting any host operations.
 
 ```bash
-spore fetch path/to/spore.toml  # once for a new Git pin, after reviewing its URL
+spore fetch path/to/spore.toml  # restore sources; resolve registry versions if unlocked
 spore check path/to/spore.toml
 spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2
-spore build path/to/spore.toml -o target/app  # checked core + host runtime
+spore build path/to/spore.toml -o target/app  # standalone native executable
 ./target/app arg1 arg2
 ```
 
-For a native binary instead of a bundle, use `spore build --native SDK`
-with an explicitly trusted `sporec` and Rust runtime directory. Unix
-basic-cli projects also need the `spore-batch` release library beside
-`spore`. Use fresh output paths and the same explicit grants in either
-mode. See [native setup](../../examples/applications.md#build-machine-code).
+Review and commit the application's `spore.lock`. Use `spore fetch --locked`
+to reproduce it, `spore add NAME[@REQUIREMENT]` for a new direct dependency,
+and `spore update` only to re-resolve versions deliberately. Inspect a pin
+with `spore why NAME --json` or preview changes with `spore update --dry-run --json`.
+The preview reads the index but does not install sources. See [package sources](../../examples/platform/README.md#package-sources).
+
+`sp` is `spore`; `spc` is the compiler `sporec`. `spore x` (`spx` or `sporex`)
+runs an explicit local path or a prepared [registry tool](../../examples/platform/README.md#registry-tools).
+Never add `--fetch` implicitly: it authorizes fetching **and running** a tool
+with its own lock. Put grants before the target, never in application arguments.
+
+`spore build` and `spore run` compile to machine code using the installed
+CLI. For a differential check, run the same input
+with `spore run --interpret` and the same explicit grants. Report native
+build errors rather than switching modes to make a test pass. See
+[native limits](../../examples/applications.md#build-machine-code).
 
 For standalone scripts that take `os.FileRead`, opt in explicitly:
 

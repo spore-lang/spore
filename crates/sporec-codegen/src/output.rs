@@ -23,23 +23,7 @@ impl Value {
             };
             match &**value {
                 Data::Atom(t) => out.push_str(&t.to_string()),
-                Data::Natural(n) => {
-                    let count = usize::try_from(n)
-                        .map_err(|_| "natural number too large to print in unary")?;
-                    out.try_reserve(
-                        count
-                            .checked_mul(25)
-                            .ok_or("natural number too large to print in unary")?,
-                    )
-                    .map_err(|_| "insufficient space for unary natural")?;
-                    for _ in 0..count {
-                        out.push_str("Nat.Succ { previous: ");
-                    }
-                    out.push_str("Nat.Zero {}");
-                    for _ in 0..count {
-                        out.push_str(" }");
-                    }
-                }
+                Data::Natural(n) => spore_rt::render_nat(&mut out, n)?,
                 Data::Record(ty, fields) => {
                     let hint = hint.map(|t| image.whnf(&t));
                     if ty.is("#tuple") {
@@ -93,7 +77,7 @@ impl Value {
     }
 }
 
-fn constructor(image: &Image, tag: &T, hint: Option<&T>) -> (String, Subst) {
+pub(super) fn constructor(image: &Image, tag: &T, hint: Option<&T>) -> (String, Subst) {
     let Nominal(q, _) = &**tag else {
         return (tag.to_string(), Subst::new());
     };
