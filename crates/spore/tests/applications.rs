@@ -62,6 +62,50 @@ fn release_check_runs_all_three_products_with_no_tools_on_path() {
 }
 
 #[test]
+fn native_run_and_build_share_code_without_sharing_grants_or_results() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/utf8check");
+    let invoke = |verb: &str, read: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.current_dir(root)
+            .env("PATH", "")
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .arg(verb)
+            .arg(&source);
+        if read {
+            cmd.arg("--allow-argv-read");
+        }
+        if verb == "run" {
+            cmd.args(["--", "sample"]);
+        } else {
+            cmd.args(["-o", "checker"]);
+        }
+        cmd.output().unwrap()
+    };
+    fs::write(root.join("sample"), b"ok").unwrap();
+    let build = invoke("build", true);
+    assert!(build.status.success(), "{build:?}");
+    assert_eq!(invoke("run", false).status.code(), Some(2));
+    assert_eq!(invoke("run", true).status.code(), Some(0));
+    fs::write(root.join("sample"), [255]).unwrap();
+    assert_eq!(invoke("run", true).status.code(), Some(1));
+    let denied = invoke("build", false);
+    assert!(denied.status.success(), "{denied:?}");
+    assert_eq!(
+        app(root, "checker")
+            .arg("sample")
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
 fn no_grant_is_inferred_from_the_application_or_its_arguments() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

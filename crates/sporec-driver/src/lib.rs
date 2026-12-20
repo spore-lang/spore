@@ -1,5 +1,7 @@
 //! Host-side compiler driver for Spore.
 
+#[cfg(feature = "native")]
+pub mod build;
 pub mod check;
 pub mod cli;
 pub mod diagnostics;

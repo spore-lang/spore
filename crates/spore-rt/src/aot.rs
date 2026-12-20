@@ -1,0 +1,243 @@
+//! Private, same-build calling convention. Generated functions own control
+//! flow; only the runtime knows the representation or lifetime of a Value.
+mod primitives;
+use super::{Hint, Label, Next, Node, Result, Runtime, Value};
+pub use primitives::primitive;
+use serde::{Deserialize, Serialize};
+use std::rc::Rc;
+
+pub mod text;
+
+#[derive(Serialize, Deserialize)]
+pub enum Script {
+    Value,
+    Function,
+    #[cfg(unix)]
+    FileRead,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Entry {
+    Script(Script),
+    Console,
+    Basic {
+        read: bool,
+        terminal: bool,
+        exec: Option<(usize, String)>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Data {
+    pub entry: Entry,
+    pub strings: Vec<String>,
+    pub keys: Vec<Vec<u32>>,
+    pub view: super::display::View,
+    pub functions: Vec<Function>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Function {
+    pub offset: usize,
+    pub slots: usize,
+}
+
+pub fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
+    postcard::to_allocvec(value).map_err(|e| e.to_string())
+}
+
+impl Data {
+    fn text(&self, i: u32) -> &str {
+        &self.strings[i as usize]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Program {
+    pub data: &'static Data,
+    pub invoke: fn(usize, &mut Frame<'_>),
+    pub request: fn(&mut Runtime, &str, Vec<Value>) -> Result<Value>,
+}
+
+impl Program {
+    pub fn start(self, vm: &mut Runtime) -> Result<Value> {
+        vm.program = Some(self);
+        let root = vm.call(compiled(0, vec![]), vec![])?;
+        match self.data.entry {
+            Entry::Script(Script::Value) => Ok(root),
+            Entry::Script(Script::Function) => vm.call(root, vec![]),
+            #[cfg(unix)]
+            Entry::Script(Script::FileRead) => vm.call(root, vec![super::file::capability()]),
+            Entry::Console | Entry::Basic { .. } => vm.call(root.required("run")?, vec![]),
+        }
+    }
+
+    pub fn render(self, value: &Value) -> Result<String> {
+        let view = &self.data.view;
+        value.render_with(
+            view.root.instantiate(&Hint::default(), &Label::from("")),
+            view,
+        )
+    }
+}
+
+fn compiled(id: u32, env: Vec<Value>) -> Value {
+    Value(Rc::new(Node::Compiled(id, env)))
+}
+
+pub struct Frame<'a> {
+    vm: &'a mut Runtime,
+    data: &'static Data,
+    env: &'a [Value],
+    args: Vec<Value>,
+    slots: Vec<Option<Value>>,
+    inputs: Vec<Value>,
+    result: Option<Result<Next>>,
+}
+
+pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -> Result<Next> {
+    let program = vm.program.ok_or("no compiled program")?;
+    let f = &program.data.functions[id as usize];
+    let mut frame = Frame {
+        vm,
+        data: program.data,
+        env,
+        args,
+        slots: vec![None; f.slots],
+        inputs: vec![],
+        result: None,
+    };
+    (program.invoke)(f.offset, &mut frame);
+    frame.result.ok_or("missing native result")?
+}
+
+impl Frame<'_> {
+    fn get(&self, i: u32) -> &Value {
+        self.slots[i as usize]
+            .as_ref()
+            .expect("initialized native local")
+    }
+    fn put(&mut self, i: u32, value: Value) -> Result<bool> {
+        self.slots[i as usize] = Some(value);
+        Ok(true)
+    }
+    fn text(&self, i: u32) -> &'static str {
+        self.data.text(i)
+    }
+    fn take(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.inputs)
+    }
+    fn pairs(&mut self, keys: u32) -> Vec<(&'static str, Value)> {
+        let values = self.take();
+        self.data.keys[keys as usize]
+            .iter()
+            .map(|&k| self.text(k))
+            .zip(values)
+            .collect()
+    }
+}
+
+pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
+
+// Keep the ABI index and function pointer in one declaration. No instruction
+// stream or opcode dispatcher is linked into the application.
+macro_rules! services {
+    ($($name:ident($s:ident, $x:ident, $y:ident, $z:ident) $body:block)*) => {
+        #[derive(Clone, Copy, Serialize)]
+        #[repr(u32)]
+        pub enum Api { $($name),* }
+        pub static SERVICES: &[Service] = &[$({
+            extern "C" fn service($s: &mut Frame<'_>, $x:u32, $y:u32, $z:u32) -> i32 {
+                fn apply($s: &mut Frame<'_>, $x:u32, $y:u32, $z:u32) -> Result<bool> $body
+                match apply($s, $x, $y, $z) {
+                    Ok(ok) => i32::from(ok),
+                    Err(error) => {
+                        $s.result = Some(Err(error));
+                        -1
+                    }
+                }
+            }
+            service
+        }),*];
+    };
+}
+
+services! {
+    Unit(s,d,_y,_z) { s.put(d, Value::unit()) }
+    Bool(s,d,b,_z) { s.put(d, Value::boolean(b != 0)) }
+    Int(s,d,n,_z) { s.put(d, Value::decimal(s.text(n))?) }
+    Nat(s,d,n,_z) { s.put(d, Value::natural(s.text(n).parse().map_err(|_| "invalid natural")?)) }
+    Text(s,d,n,_z) { s.put(d, Value::text(s.text(n))) }
+    Type(s,d,n,_z) {
+        let label = Label::new(s.text(n), s.take());
+        s.put(d, Value::ty(label))
+    }
+    Level(s,d,n,keys) {
+        let parts = s.pairs(keys);
+        let offsets = parts.iter().map(|(n,v)| (v,*n)).collect::<Vec<_>>();
+        s.put(d, Value::level(s.text(n), &offsets))
+    }
+    Parameter(s,d,n,i) {
+        s.put(d, s.args.get(i as usize).cloned().unwrap_or_else(|| Value::parameter(s.text(n))))
+    }
+    Specialize(s,d,i,keys) {
+        let subst = s.pairs(keys);
+        s.put(d, s.get(i).at_levels(&subst))
+    }
+    Arg(s,d,i,_z) { s.put(d, s.args[i as usize].clone()) }
+    Capture(s,d,i,_z) { s.put(d, s.env[i as usize].clone()) }
+    Copy(s,d,i,_z) { s.put(d, s.get(i).clone()) }
+    Push(s,i,_y,_z) {
+        s.inputs.push(s.get(i).clone());
+        Ok(true)
+    }
+    Closure(s,d,id,_z) {
+        let captures = s.take();
+        s.put(d, compiled(id, captures))
+    }
+    Recur(s,d,id,_z) { s.put(d, compiled(id, s.env.to_vec())) }
+    Primitive(s,d,key,_z) { s.put(d, Value::primitive(primitive(s.text(key)).ok_or("unknown primitive")?)) }
+    Import(s,d,key,_z) {
+        s.put(d, Value::closure(|vm,env,args| {
+            let request = vm.program.ok_or("no compiled program")?.request;
+            request(vm, env[0].as_str()?, args).map(Next::Done)
+        },vec![Value::text(s.text(key))]))
+    }
+    Global(s,d,id,_z) {
+        let args = s.take();
+        let result = s.vm.call(compiled(id,vec![]),args)?;
+        s.put(d,result)
+    }
+    Call(s,d,i,implicit) {
+        let f = s.get(i).clone();
+        let args = s.take();
+        let value = if implicit != 0 { s.vm.instantiate(f,args)? } else { s.vm.call(f,args)? };
+        s.put(d,value)
+    }
+    Tail(s,i,_y,_z) {
+        s.result = Some(Ok(Next::Tail(s.get(i).clone(),s.take())));
+        Ok(true)
+    }
+    Return(s,i,_y,_z) {
+        s.result = Some(Ok(Next::Done(s.get(i).clone())));
+        Ok(true)
+    }
+    Record(s,d,keys,levels) {
+        let names = &s.data.keys[keys as usize];
+        let mut values = s.take().into_iter();
+        let label = Label::new(s.text(names[1]),values.by_ref().take(levels as usize).collect());
+        let fields = names[2..].iter().map(|&k| s.text(k)).zip(values).collect();
+        s.put(d, Value::record(s.text(names[0]), label, fields))
+    }
+    Field(s,d,i,key) {
+        match s.get(i).field(s.text(key)) {
+            Some(v) => s.put(d,v),
+            None => Ok(false),
+        }
+    }
+    Ready(s,i,_y,_z) { Ok(s.slots[i as usize].is_some()) }
+    Tag(s,i,keys,_z) { Ok(s.data.keys[keys as usize].iter().any(|&k| s.get(i).tag() == Some(s.text(k)))) }
+    IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
+    IsInt(s,i,n,_z) { Ok(s.get(i).integer()? == Value::decimal(s.text(n))?.integer()?) }
+    Fail(s,msg,_y,_z) { Err(s.text(msg).into()) }
+}
