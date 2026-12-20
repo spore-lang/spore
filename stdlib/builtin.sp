@@ -1,5 +1,5 @@
 @doc.module("""
-Spore preloads these basic types, dependent inductors, identity proofs and cubical paths.
+Experimental. Spore preloads these basic types, dependent inductors, identity proofs and cubical paths.
 Write `a ~= b` for `Id` and `a ~~ b` for `Path`.
 """)
 
