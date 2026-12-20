@@ -46,7 +46,7 @@ fn run(inputs: &[String]) -> Result<[Vec<String>; 2], String> {
             .canonicalize()
             .map_err(|e| e.to_string())?,
         package: "mailbox".into(),
-        version: "0.1.0".into(),
+        version: "0.0.1-alpha.1".into(),
         module: "queue".into(),
         target: "event-loop-v1".into(),
     };

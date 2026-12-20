@@ -163,12 +163,13 @@ impl Project {
     }
 
     fn tool(&self, version: &str, platform: &toml::Table, main: &str) -> PathBuf {
+        let pin = platform["version"].as_str().unwrap();
         let lock = format!(
-            "format=1\n[root]\nconsole='0.1'\n[packages.console]\n{}",
+            "format=1\n[root]\nconsole='={pin}'\n[packages.console]\n{}",
             toml::to_string(platform).unwrap()
         );
         let manifest = format!(
-            "[package]\nname='talk'\nversion='{version}'\ntype='application'\n[project]\nplatform='console'\ndefault-entry='app'\n[entries.app]\npath='main.sp'\nbinding='main'\n[dependencies]\nconsole='0.1'\n"
+            "[package]\nname='talk'\nversion='{version}'\ntype='application'\n[project]\nplatform='console'\ndefault-entry='app'\n[entries.app]\npath='main.sp'\nbinding='main'\n[dependencies]\nconsole='={pin}'\n"
         );
         self.record(
             Some("apps/talk"),
