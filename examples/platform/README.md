@@ -64,6 +64,13 @@ Run these commands inside an application or pass its directory or manifest last:
   Yanked versions remain usable by locked applications, but not new resolutions.
   A changed or missing published pin is an error, not a replacement release.
 
+If you used the pre-launch template, `spore update` may report `registry
+changed immutable release 'basic-cli@0.2.0'`. Compare `[packages.basic-cli]`
+with the [template lock](../../crates/spore/src/exec/template/spore.lock).
+Only if the old `rev` is `a458cd61eda934c94a3af021f3bfac7503d5f141` and
+all other fields match, replace just `rev` with the template's merged commit.
+Run `spore fetch --locked` and review the one-line diff. Do not discard other pins.
+
 Spore chooses one version per name across the graph. It tries package names in
 lexical order and compatible versions newest first, backtracking on conflicts
 and cycles. Resolution stops after 10,000 decisions. No solution, a source
