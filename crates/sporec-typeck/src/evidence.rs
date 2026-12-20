@@ -94,6 +94,107 @@ impl Checker {
         (domain.is("builtin.Empty") || self.decisions(env, &domain).is_some()).then_some(domain)
     }
 
+    // Compare decisions for proof conversion only. In particular, keep the
+    // source test even in a branch where its domain reduces to Empty.
+    fn decision_key(&self, ty: &T) -> Option<(T, bool)> {
+        let ty = self.whnf(ty);
+        let (domain, mut negative) = match &*ty {
+            Pi(xs, purity, result) => {
+                let [p] = xs.as_slice() else { return None };
+                if p.erased || !purity.is_pure() || !self.whnf(result).is("builtin.Empty") {
+                    return None;
+                }
+                (self.whnf(&p.ty), true)
+            }
+            _ => (ty, false),
+        };
+        let Predicate(tests) = &*domain else {
+            return None;
+        };
+        let mut tests = tests.clone();
+        while let [(Pat::Bool(true), test)] = tests.as_slice()
+            && let Some(group) = self.negated_tests(test)
+        {
+            // A definition may still be awaiting its termination check.
+            // Only peel further negations already present in this test.
+            let nested = matches!(group.as_slice(), [(Pat::Bool(true), inner)]
+                if inner != test && test.any(&|t| t == &**inner));
+            tests = group;
+            negative = !negative;
+            if !nested {
+                break;
+            }
+        }
+        for (pat, test) in &mut tests {
+            if *pat == Pat::Bool(true)
+                && let Call(f, args) = &**test
+                && self.direct_name(f) == Some("builtin.Int.same")
+                && self.world.defs["builtin.Int.same"].trusted
+                && let [n, literal] = args.as_slice()
+                && let Integer(k) = &*self.whnf(literal)
+            {
+                *pat = Pat::Integer(k.clone());
+                *test = n.clone();
+            }
+        }
+        Some((Predicate(tests).into(), negative))
+    }
+
+    fn negated_tests(&self, test: &T) -> Option<Vec<(Pat, T)>> {
+        let tree = self.whnf(test);
+        if let Call(f, args) = &*tree
+            && self.direct_name(f) == Some("builtin.Int.is_nonzero")
+            && self.world.defs["builtin.Int.is_nonzero"].trusted
+            && let [n] = args.as_slice()
+        {
+            return Some(vec![(Pat::Integer(0.into()), n.clone())]);
+        }
+        let mut node = &tree;
+        let mut group = vec![];
+        while let Match(subject, arms) = &**node {
+            let [(pat, yes), (Pat::Any, no)] = arms.as_slice() else {
+                return None;
+            };
+            if !matches!(&*self.whnf(no), Bool(true)) {
+                return None;
+            }
+            group.push((pat.clone(), subject.clone()));
+            node = yes;
+        }
+        (!group.is_empty() && matches!(&*self.whnf(node), Bool(false))).then_some(group)
+    }
+
+    fn converted_proof(
+        &self,
+        env: &Env,
+        goal: &T,
+        source: &Proofs,
+        span: Span,
+    ) -> Result<Option<T>> {
+        let Some((key, negative)) = self.decision_key(goal) else {
+            return Ok(None);
+        };
+        let mut matches = vec![];
+        for (ty, term) in source {
+            if let Some((other, sign)) = self.decision_key(ty)
+                && sign == negative
+            {
+                matches.push((other, term.clone()));
+            }
+        }
+        let Some(term) = self.unique_proof(env, &key, &matches, span)? else {
+            return Ok(None);
+        };
+        // A refutation consumes its argument. Both premises must remain
+        // visible to the safety check even if the result is erased.
+        Ok(Some(if let Pi(xs, _, _) = &**goal {
+            let input = Slot::new("#contradiction", xs[0].ty.clone());
+            T::from(Impossible(vec![term, input.term()])).lambda(&[input])
+        } else {
+            Witness(vec![term]).into()
+        }))
+    }
+
     fn unique_proof(
         &self,
         env: &Env,
@@ -195,10 +296,15 @@ impl Checker {
     }
 
     fn components(&self, env: &Env, source: &[(T, T)]) -> Proofs {
-        let mut out = vec![];
+        let mut out = source.to_vec();
         for (ty, term) in source {
             if let Some(atoms) = self.decisions(env, ty) {
-                out.extend(atoms.into_iter().map(|atom| (atom, term.clone())));
+                out.extend(
+                    atoms
+                        .into_iter()
+                        .filter(|atom| atom != ty)
+                        .map(|atom| (atom, term.clone())),
+                );
             }
         }
         out
@@ -217,6 +323,10 @@ impl Checker {
             if let Some(p) = self.unique_proof(env, atom, locals, span)? {
                 premises.push(p)
             } else if let Some(p) = self.unique_proof(env, atom, fields, span)? {
+                premises.push(p)
+            } else if let Some(p) = self.converted_proof(env, atom, locals, span)? {
+                premises.push(p)
+            } else if let Some(p) = self.converted_proof(env, atom, fields, span)? {
                 premises.push(p)
             } else {
                 return Ok(None);
@@ -258,30 +368,53 @@ impl Checker {
         }
         let facts = self.components(env, &locals);
         let projected = self.components(env, &fields);
-        if let Some(needed) = atoms
-            && let Some(p) = self.combine(env, &needed, &facts, &projected, span)?
-        {
+        let derive = |target: &T, atoms: Option<Vec<T>>| -> Result<Option<T>> {
+            if let Some(needed) = atoms
+                && let Some(p) = self.combine(env, &needed, &facts, &projected, span)?
+            {
+                return Ok(Some(p));
+            }
+            for source in [&facts, &projected] {
+                if let Some(t) = self.converted_proof(env, target, source, span)? {
+                    return Ok(Some(t));
+                }
+            }
+            Ok(None)
+        };
+        if let Some(p) = derive(&goal, atoms)? {
             return Ok(p);
         }
         if empty {
-            let mut contradictions = vec![];
+            // Using an explicit refutation in both directions would count
+            // the same contradiction twice.
+            let mut direct = vec![];
+            let mut converted = vec![];
             for (ty, f) in locals.iter().chain(&fields) {
-                let Some(domain) = self.refuted(env, ty) else {
+                let explicit = self.refuted(env, ty);
+                let domain = if let Some(domain) = &explicit {
+                    domain.clone()
+                } else if let Some((domain, true)) = self.decision_key(ty) {
+                    domain
+                } else {
                     continue;
                 };
                 let argument = if let Some(p) = self.unique_proof(env, &domain, &locals, span)? {
                     Some(p)
-                } else if let Some(needed) = self.decisions(env, &domain) {
-                    self.combine(env, &needed, &facts, &projected, span)?
                 } else {
-                    None
+                    derive(&domain, self.decisions(env, &domain))?
                 };
                 if let Some(p) = argument {
-                    contradictions.push((goal.clone(), f.call(vec![p])))
+                    if explicit.is_some() {
+                        direct.push((goal.clone(), f.call(vec![p])));
+                    } else {
+                        converted.push((goal.clone(), Impossible(vec![f.clone(), p]).into()));
+                    }
                 }
             }
-            if let Some(t) = self.unique_proof(env, &goal, &contradictions, span)? {
-                return Ok(t);
+            for proofs in [direct, converted] {
+                if let Some(t) = self.unique_proof(env, &goal, &proofs, span)? {
+                    return Ok(t);
+                }
             }
         }
         Err(error(
