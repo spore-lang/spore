@@ -22,36 +22,72 @@ Unix `os.FileRead` capability.
 
 ## Package sources
 
-Use a local `path` dependency while editing two packages together. For a
-public GitHub package, replace `path` with `git` and a full lowercase `rev`
-([new project manifest](../../crates/spore/src/exec/template/spore.toml)).
-Use the repository URL, not a branch, PR URL or tag. Keep the commit reachable
-upstream; after a squash merge, repin to a published commit before deleting
-the source branch. A pin identifies code; it does not grant access to files
-or processes.
+The [project template](../../crates/spore/src/exec/template/spore.toml)
+selects `basic-cli` as its platform and declares a registry dependency:
 
-`spore fetch [PROJECT]` retrieves missing Git commits over HTTPS. Review the
-package graph before fetching. Git packages cannot request local path
-dependencies. Spore reads `spore.toml` and flat `src/*.sp` blobs from each
-commit, not a mutable checkout, and rejects symlinks in those inputs. No
-submodules or build scripts are run. Only `fetch` invokes Git. It saves a
-source snapshot for each pin in the trusted local cache (`~/.spore/git` by
-default; set `SPORE_HOME` to an absolute directory to isolate it).
+```toml
+[dependencies]
+basic-cli = "=0.2.0"
+```
 
-`check`, `test`, `run` and `build` read and check those sources offline.
-If a snapshot is missing, damaged or predates this format, run `spore fetch`
-again. It can rebuild the snapshot from existing Git objects. Checksums
-detect accidental corruption, not hostile writers. A missing commit never
-falls back to a branch. For the compiler's own tests `mise run test` prepares the cache
-under `.artifacts/`; before invoking `cargo test` directly, run
-`cargo run --locked -p spore -- fetch crates/spore/src/exec/template` once.
+The equals sign matters: this Unix provider supports exactly 0.2.0. For
+ordinary libraries `"0.2.0"` and `"0.2"` accept compatible releases below
+0.3.0. Requirements use Cargo's SemVer rules, including explicit opt-in for
+prereleases. The [Git index](https://github.com/spore-lang/spore-registry)
+contains version records, not executable installation instructions. To review
+a different index, set `SPORE_REGISTRY` to the absolute path of a trusted
+Git checkout; only its committed `HEAD` is read, not working-tree edits.
+
+Run these commands inside an application or pass its directory or manifest last:
+
+- `spore add NAME[@REQUIREMENT]` adds a new direct dependency. Without a
+  requirement it writes the chosen stable version as a compatible range.
+  It prefers existing pins, preserves manifest comments and does not choose
+  a platform for you. Edit existing requirements in `spore.toml` instead.
+- `spore fetch` resolves the graph if the application needs a registry
+  package and has no lock. Review and commit [spore.lock](../../crates/spore/src/exec/template/spore.lock).
+  A lock records the direct requirements, dependency edges of local and Git
+  inputs, and each registry version, source commit, SHA-256 and dependencies.
+- `spore fetch --locked` requires that lock for registry dependencies. With
+  an existing lock, both forms restore the same graph without reading the
+  index. A stale lock fails rather than upgrading implicitly.
+- `spore update` re-resolves after manifest changes or to adopt new releases.
+  Yanked versions remain usable by locked applications, but not new resolutions.
+  A changed or missing published pin is an error, not a replacement release.
+
+Spore chooses one version per name across the graph. It tries package names in
+lexical order and compatible versions newest first, backtracking on conflicts
+and cycles. Resolution stops after 10,000 decisions. No solution, a source
+mismatch or a failed download leaves the previous lock intact. Review the
+manifest and lock as trusted inputs. They cannot grant access to files or
+processes, load a native library or change the installed provider.
+
+Use `{ path = "../library" }` for joint development or `{ git = "https://github.com/OWNER/REPO", rev = "FULL_COMMIT_ID" }`
+for an unpublished pin (40 lowercase hex digits). A local path stays live;
+commit its contents separately. A Git dependency cannot request local paths.
+Registry packages can only depend on registry versions. Git and path projects
+without registry dependencies need no lock. Keep pinned commits reachable;
+there is no fallback to a branch, tag or different source.
+
+Only `add`, `fetch` and `update` may use Git. Spore reads regular Git blobs
+for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
+or build scripts. It verifies the registry digest and the source manifest's
+name, version and dependencies before accepting a release. `check`, `test`,
+`build` and `run` recheck local sources offline. Set `SPORE_HOME` to an absolute
+directory to isolate the default `~/.spore` cache: `git/` holds Git objects and
+pin snapshots; `registry/sha256/` holds source snapshots addressed by content.
+A checksum is not a signature. Run `spore fetch` to restore damaged snapshots.
+
+For compiler tests `mise run test` prepares the cache under `.artifacts/`;
+before invoking `cargo test` directly, run
+`cargo run --locked -p spore -- fetch --locked crates/spore/src/exec/template` once.
 
 ## Select and connect a platform
 
 1. The [application manifest](spore.toml) names one direct platform
    dependency and selects an entry file and binding. An entry may also
    be a record of callbacks. Every package supplies its name, version
-   and type. The resolver reads local or commit-pinned dependencies and flat
+   and type. The resolver reads local, Git or locked registry sources and flat
    `src/*.sp` modules. Local module names are ASCII identifiers.
 2. The [platform manifest](console/spore.toml) selects a target, the
    contract module and adapter, the private host module and the public

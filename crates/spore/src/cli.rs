@@ -50,6 +50,14 @@ pub(crate) enum Cmd {
     },
     Fetch {
         file: String,
+        locked: bool,
+    },
+    Update {
+        file: String,
+    },
+    Add {
+        package: String,
+        file: String,
     },
     Test {
         file: String,
@@ -116,10 +124,28 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
     };
     let fetch_cmd = {
         let file = input();
-        construct!(Cmd::Fetch { file })
+        let locked = long("locked")
+            .help("Require an existing registry lock")
+            .switch();
+        construct!(Cmd::Fetch { locked, file })
             .to_options()
-            .descr("Fetch missing pinned Git dependencies")
+            .descr("Fetch pinned sources, resolving registry dependencies on first use")
             .command("fetch")
+    };
+    let update_cmd = {
+        let file = input();
+        construct!(Cmd::Update { file })
+            .to_options()
+            .descr("Resolve registry versions again and write spore.lock")
+            .command("update")
+    };
+    let add_cmd = {
+        let package = positional::<String>("NAME[@REQUIREMENT]");
+        let file = input();
+        construct!(Cmd::Add { package, file })
+            .to_options()
+            .descr("Add a registry dependency to spore.toml and lock its sources")
+            .command("add")
     };
     let test_cmd = {
         let file = input();
@@ -216,8 +242,8 @@ pub(crate) fn build_parser() -> OptionParser<Cmd> {
     let doc_cmd = doc::parser().map(Cmd::Doc);
     let cache_cmd = sporec_driver::cli::cache_command().map(Cmd::Cache);
     construct!([
-        check_cmd, run_cmd, test_cmd, build_cmd, cache_cmd, fetch_cmd, doc_cmd, new_cmd, watch_cmd,
-        format_cmd, fmt_cmd
+        check_cmd, run_cmd, test_cmd, build_cmd, cache_cmd, fetch_cmd, add_cmd, update_cmd,
+        doc_cmd, new_cmd, watch_cmd, format_cmd, fmt_cmd
     ])
     .to_options()
     .descr("Spore language CLI")

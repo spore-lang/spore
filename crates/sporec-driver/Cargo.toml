@@ -22,15 +22,18 @@ test = true
 [dependencies]
 blake3 = "1.8"
 bpaf = { workspace = true }
+semver = { version = "1", features = ["serde"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2.workspace = true
 spore-rt = { path = "../spore-rt" }
 sporec-codegen = { path = "../sporec-codegen" }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-typeck = { path = "../sporec-typeck" }
 tempfile = "3"
-toml = { workspace = true }
+toml = { workspace = true, features = ["display"] }
+toml_edit = "0.25"
 
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["process"], optional = true }

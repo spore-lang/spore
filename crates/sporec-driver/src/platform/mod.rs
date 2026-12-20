@@ -3,6 +3,7 @@
 pub mod console;
 mod git;
 mod manifest;
+mod registry;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
 use sporec_codegen::platform::Linked;
@@ -46,16 +47,22 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
-/// Fetch missing immutable dependencies. Checking itself never fetches.
-pub fn fetch(root: &Path) -> Result<(), String> {
-    manifest::resolve(root, true).map(|_| ())
+pub enum Packages<'a> {
+    Fetch { locked: bool },
+    Update,
+    Add(&'a str),
+}
+
+/// Only explicit package commands may consult the index or write project state.
+pub fn packages(root: &Path, command: Packages<'_>) -> Result<(), String> {
+    manifest::resolve(root, Some(command)).map(|_| ())
 }
 
 impl Checked {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
-        Self::check(manifest::resolve(root, false).map_err(CheckFailure::Message)?)
+        Self::check(manifest::resolve(root, None).map_err(CheckFailure::Message)?)
     }
 
     #[cfg(feature = "native")]

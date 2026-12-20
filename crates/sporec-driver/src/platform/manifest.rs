@@ -1,7 +1,8 @@
-//! Resolve a closed set of local and pinned packages. The legacy effect-based
-//! manifest is deliberately not a source of native bindings.
+//! Assemble a closed source graph. Package metadata never supplies native bindings.
+mod lock;
+
 use super::*;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -53,11 +54,12 @@ struct Entry {
     binding: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 enum Dependency {
     Local { path: PathBuf },
     Git { git: String, rev: String },
+    Registry(String),
 }
 
 #[derive(Deserialize)]
@@ -124,6 +126,22 @@ fn sources(root: &Path) -> Result<BTreeMap<String, SourceFile>, String> {
     Ok(modules)
 }
 
+fn modules(
+    git: &str,
+    rev: &str,
+    sources: Vec<(String, String)>,
+) -> Result<BTreeMap<String, SourceFile>, String> {
+    let mut modules = BTreeMap::new();
+    for (name, text) in sources {
+        if !module_name(&name) {
+            return Err(format!("invalid Git module name: {name}"));
+        }
+        let file = crate::source_file(format!("{git}@{rev}/src/{name}.sp"), text);
+        modules.insert(name, file);
+    }
+    Ok(modules)
+}
+
 fn visit(
     graph: &mut Graph,
     ancestry: &mut Vec<String>,
@@ -140,33 +158,16 @@ fn visit(
         }
         Dependency::Git { git, rev } => {
             let package = git::load(git, rev, fetch)?;
-            let mut modules = BTreeMap::new();
-            for (name, text) in package.sources {
-                if !module_name(&name) {
-                    return Err(format!("invalid Git module name: {name}"));
-                }
-                let file = crate::source_file(format!("{git}@{rev}/src/{name}.sp"), text);
-                modules.insert(name, file);
-            }
-            (package.root, package.manifest, Some(modules))
+            (
+                package.root,
+                package.manifest,
+                Some(modules(git, rev, package.sources)?),
+            )
         }
+        Dependency::Registry(_) => unreachable!("registry requirements are solved together"),
     };
-    let path = root.join("spore.toml");
-    let manifest: Manifest = toml::from_str(&contents)
-        .map_err(|e| format!("invalid manifest '{}': {e}", path.display()))?;
+    let manifest = parse(&root, &contents, expected)?;
     let name = manifest.package.name.clone();
-    if expected.is_some_and(|e| e != name)
-        || name.is_empty()
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-        || manifest.package.version.is_empty()
-    {
-        return Err(format!(
-            "invalid package identity '{name}' at '{}', expected {expected:?}",
-            root.display()
-        ));
-    }
     if ancestry.contains(&name) {
         return Err(format!(
             "cyclic dependency {} -> {name}",
@@ -183,14 +184,11 @@ fn visit(
         }
         return Ok(name);
     }
-    if (manifest.package.kind == Kind::Application) != ancestry.is_empty()
-        || (manifest.package.kind == Kind::Platform) != manifest.platform.is_some()
-        || (manifest.platform.is_some() && manifest.project.is_some())
-    {
-        return Err(format!("invalid package role at '{}'", path.display()));
-    }
     ancestry.push(name.clone());
     for (dep, spec) in &manifest.dependencies {
+        if matches!(spec, Dependency::Registry(_)) {
+            continue;
+        }
         if pinned.is_some() && matches!(spec, Dependency::Local { .. }) {
             return Err(format!(
                 "Git package '{name}' cannot access local dependency '{dep}'"
@@ -212,6 +210,32 @@ fn visit(
         },
     );
     Ok(name)
+}
+
+fn parse(root: &Path, contents: &str, expected: Option<&str>) -> Result<Manifest, String> {
+    let path = root.join("spore.toml");
+    let manifest: Manifest = toml::from_str(contents)
+        .map_err(|e| format!("invalid manifest '{}': {e}", path.display()))?;
+    let name = &manifest.package.name;
+    if expected.is_some_and(|e| e != name)
+        || name.is_empty()
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        || manifest.package.version.is_empty()
+    {
+        return Err(format!(
+            "invalid package identity '{name}' at '{}', expected {expected:?}",
+            root.display()
+        ));
+    }
+    if (manifest.package.kind == Kind::Application) != expected.is_none()
+        || (manifest.package.kind == Kind::Platform) != manifest.platform.is_some()
+        || (manifest.platform.is_some() && manifest.project.is_some())
+    {
+        return Err(format!("invalid package role at '{}'", path.display()));
+    }
+    Ok(manifest)
 }
 
 fn qualified(package: &str, module: &str) -> String {
@@ -276,7 +300,7 @@ fn imports(
     Ok(visible)
 }
 
-pub(super) fn resolve(root: &Path, fetch: bool) -> Result<Snapshot, String> {
+pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
     let mut graph = Graph::new();
     let name = visit(
         &mut graph,
@@ -284,8 +308,17 @@ pub(super) fn resolve(root: &Path, fetch: bool) -> Result<Snapshot, String> {
         root,
         &Dependency::Local { path: ".".into() },
         None,
-        fetch,
+        command.is_some(),
     )?;
+    let pending = lock::complete(&mut graph, &name, command)?;
+    let snapshot = assemble(graph, name)?;
+    if let Some(edit) = pending {
+        edit.publish()?;
+    }
+    Ok(snapshot)
+}
+
+fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
     let app = &graph[&name];
     let project = app
         .manifest

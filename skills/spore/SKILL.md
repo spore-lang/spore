@@ -24,7 +24,7 @@ functions named `test_*` in the application's modules; `test` runs them without
 calling the entry point or granting any host operations.
 
 ```bash
-spore fetch path/to/spore.toml  # once for a new Git pin, after reviewing its URL
+spore fetch path/to/spore.toml  # restore sources; resolve registry versions if unlocked
 spore check path/to/spore.toml
 spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2
@@ -32,8 +32,13 @@ spore build path/to/spore.toml -o target/app  # standalone native executable
 ./target/app arg1 arg2
 ```
 
+Review and commit the application's `spore.lock`. Use `spore fetch --locked`
+to reproduce it, `spore add NAME[@REQUIREMENT]` for a new direct dependency,
+and `spore update` only to re-resolve versions deliberately. These are the
+only commands that may download packages. See [package sources](../../examples/platform/README.md#package-sources).
+
 `spore build` and `spore run` compile to machine code using the installed
-CLI. Only `fetch` needs Git. For a differential check, run the same input
+CLI. For a differential check, run the same input
 with `spore run --interpret` and the same explicit grants. Report native
 build errors rather than switching modes to make a test pass. See
 [native limits](../../examples/applications.md#build-machine-code).

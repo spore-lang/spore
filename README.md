@@ -95,7 +95,7 @@ The [standard library reference](stdlib/README.md) works offline. Use `-l zh-Han
 
 ### Create a Unix project
 
-The template pins [basic-cli](https://github.com/spore-lang/basic-cli) to a specific commit. The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` read a [local source snapshot](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.2.0` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app
@@ -106,6 +106,8 @@ spore run hello-app
 spore build hello-app
 ./target/hello-app
 ```
+
+Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
 
 ### Build for the current machine
 

@@ -15,7 +15,7 @@ pub(super) struct Package {
     pub sources: Vec<(String, String)>,
 }
 
-fn cache(url: &str, rev: &str) -> Result<PathBuf, String> {
+pub(super) fn validate<'a>(url: &'a str, rev: &str) -> Result<&'a str, String> {
     let repo = url
         .strip_prefix("https://github.com/")
         .ok_or("expected a public https://github.com/owner/repo URL")?;
@@ -38,15 +38,23 @@ fn cache(url: &str, rev: &str) -> Result<PathBuf, String> {
     {
         return Err("rev must be a full lowercase commit ID".into());
     }
-    let home = env::var_os("SPORE_HOME")
+    Ok(repo)
+}
+
+pub(super) fn home() -> Result<PathBuf, String> {
+    env::var_os("SPORE_HOME")
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|p| p.join(".spore")))
         .filter(|p| p.is_absolute())
-        .ok_or("set SPORE_HOME to an absolute directory")?;
-    Ok(home.join("git/github.com").join(repo).join(rev))
+        .ok_or_else(|| "set SPORE_HOME to an absolute directory".into())
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+fn cache(url: &str, rev: &str) -> Result<PathBuf, String> {
+    let repo = validate(url, rev)?;
+    Ok(home()?.join("git/github.com").join(repo).join(rev))
+}
+
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let result = Command::new("git")
         .current_dir(root)
         .env_remove("GIT_DIR")
@@ -103,9 +111,33 @@ impl Package {
     }
 }
 
-pub(super) fn load(url: &str, rev: &str, fetch: bool) -> Result<Package, String> {
+pub(super) fn fetch(root: &Path, url: &str, revision: &str) -> Result<(), String> {
+    git(root, &["init", "--bare", "--template=", "."])?;
+    git(
+        root,
+        &[
+            "fetch",
+            "--no-tags",
+            "--depth=1",
+            "--no-recurse-submodules",
+            url,
+            revision,
+        ],
+    )?;
+    Ok(())
+}
+
+pub(super) fn blob(root: &Path, object: &str, path: &str) -> Result<String, String> {
+    let (mode, id) = object.rsplit_once(' ').ok_or("missing blob ID")?;
+    if !matches!(mode, "100644 blob" | "100755 blob") {
+        return Err(format!("expected regular file at {path}"));
+    }
+    String::from_utf8(git(root, &["cat-file", "blob", id])?).map_err(|e| e.to_string())
+}
+
+pub(super) fn load(url: &str, rev: &str, download: bool) -> Result<Package, String> {
     let root = cache(url, rev)?;
-    if !fetch {
+    if !download {
         return Package::read(root, url, rev).map_err(|e| {
             format!("cannot read {url}@{rev}: {e}; run `spore fetch` for this project")
         });
@@ -115,18 +147,7 @@ pub(super) fn load(url: &str, rev: &str, fetch: bool) -> Result<Package, String>
         object
     } else {
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        git(&root, &["init", "--bare", "--template=", "."])?;
-        git(
-            &root,
-            &[
-                "fetch",
-                "--no-tags",
-                "--depth=1",
-                "--no-recurse-submodules",
-                url,
-                &format!("{rev}:refs/spore/package"),
-            ],
-        )?;
+        fetch(&root, url, &format!("{rev}:refs/spore/package"))?;
         kind()?
     };
     if object != b"commit\n" {
@@ -145,12 +166,7 @@ pub(super) fn load(url: &str, rev: &str, fetch: bool) -> Result<Package, String>
         if path != "spore.toml" && module.is_none() {
             continue;
         }
-        let (mode, id) = object.rsplit_once(' ').ok_or("missing blob ID")?;
-        if !matches!(mode, "100644 blob" | "100755 blob") {
-            return Err(format!("expected regular file at {url}@{rev}:{path}"));
-        }
-        let contents =
-            String::from_utf8(git(&root, &["cat-file", "blob", id])?).map_err(|e| e.to_string())?;
+        let contents = blob(&root, object, &format!("{url}@{rev}:{path}"))?;
         if let Some(name) = module {
             sources.push((name.to_owned(), contents));
         } else {

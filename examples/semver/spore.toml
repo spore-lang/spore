@@ -12,4 +12,4 @@ path = "main.sp"
 binding = "main"
 
 [dependencies]
-basic-cli = { git = "https://github.com/spore-lang/basic-cli", rev = "b3339f6b8f1ae3e34bbdc586b3cb4b0be4b091f1" }
+basic-cli = "=0.2.0"
