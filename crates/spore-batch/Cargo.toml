@@ -1,0 +1,17 @@
+[package]
+name = "spore-batch"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Reference Unix platform for structured process and CPU jobs"
+repository.workspace = true
+license.workspace = true
+publish = false
+
+[target."cfg(unix)".dependencies]
+rustix = { version = "1", features = ["event", "fs"] }
+sporec-driver = { path = "../sporec-driver", default-features = false }
+
+[target."cfg(unix)".dev-dependencies]
+rustix = { version = "1", features = ["process"] }
+tempfile = "3"

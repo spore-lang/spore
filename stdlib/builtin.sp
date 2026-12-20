@@ -1,5 +1,5 @@
 @doc.module("""
-Spore preloads these basic types, dependent inductors, identity proofs and cubical paths.
+Experimental. Spore preloads these basic types, dependent inductors, identity proofs and cubical paths.
 Write `a ~= b` for `Id` and `a ~~ b` for `Path`.
 """)
 
@@ -490,6 +490,67 @@ pub type@<u> List[A: Type@<u>] {
             List[X].Empty {} => empty,
             List[X].Item { value: let x, rest: let tail } =>
                 item(x, tail, List.inductor[X](C, empty, item, tail))
+        }
+    }
+
+    @doc("""
+    Threads `initial` through the list from left to right. Each `step` takes the current state first.
+    An empty list returns the initial state unchanged.
+
+    ```spore
+    fn digit(n: Int, x: Int) -> Int { 10 * n + x }
+    static number: List.fold_left[Int, Int](digit, 0, [1, 2, 3]) ~= 123 = refl(123);
+    ```
+    """)
+    pub fn@<i, v> fold_left[X: Type@<i>, S: Type@<v>](
+        step: (S, X) -> S, initial: S, xs: List[X]
+    ) -> S {
+        # Reduce the incoming state even when the next chunk is still unknown.
+        let state = initial;
+        match xs {
+            List[X].Empty {} => state,
+            List[X].Item { value: let x, rest: let tail } =>
+                List.fold_left[X, S](step, step(state, x), tail)
+        }
+    }
+
+    ## Combines each element with the result for its tail. For `[x, y]` this gives `step(x, step(y, initial))`.
+    pub fn@<i, v> fold_right[X: Type@<i>, S: Type@<v>](
+        step: (X, S) -> S, initial: S, xs: List[X]
+    ) -> S {
+        List.inductor[X](_ => S, initial, (x, _, rest) => step(x, rest), xs)
+    }
+
+    ## Returns the elements of `xs` followed by those of `ys`, preserving the order of both lists.
+    pub fn@<i> append[X: Type@<i>](xs: List[X], ys: List[X]) -> List[X] {
+        List.fold_right[X, List[X]]((x, rest) => List[X].Item { value: x, rest: rest }, ys, xs)
+    }
+
+    ## Proves that folding over `List.append(xs, ys)` is the same as passing the final state for `xs` into the fold over `ys`.
+    pub fn@<i, v> fold_left_append[X: Type@<i>, S: Type@<v>](
+        step: (S, X) -> S, initial: S, xs: List[X], ys: List[X]
+    ) -> (
+        List.fold_left[X, S](step, initial, List.append[X](xs, ys)) ~=
+        List.fold_left[X, S](step, List.fold_left[X, S](step, initial, xs), ys)
+    ) {
+        match xs {
+            List[X].Empty {} => refl(List.fold_left[X, S](step, initial, ys)),
+            List[X].Item { value: let x, rest: let tail } =>
+                List.fold_left_append[X, S](step, step(initial, x), tail, ys)
+        }
+    }
+
+    ## Counts the elements in `xs`. The empty list has length zero.
+    pub fn@<i> length[X: Type@<i>](xs: List[X]) -> Int {
+        List.fold_left[X, Int]((n, _) => n + 1, 0, xs)
+    }
+
+    ## Tests elements from left to right, stopping at the first failure. Returns `true` for an empty list.
+    pub fn@<i> every[X: Type@<i>](xs: List[X], test: X -> Bool) -> Bool {
+        match xs {
+            List[X].Empty {} => true,
+            List[X].Item { value: let x, rest: let tail } =>
+                if test(x) { List.every[X](tail, test) } else { false }
         }
     }
 }

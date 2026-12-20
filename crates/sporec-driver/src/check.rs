@@ -39,6 +39,18 @@ pub struct CheckedFiles {
     pub signatures: BTreeMap<String, Type>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Standalone {
+    image: Image,
+    entry: String,
+}
+
+impl Standalone {
+    pub fn run(&self) -> Result<String, String> {
+        sporec_codegen::run(&self.image, &self.entry)
+    }
+}
+
 impl CheckedFiles {
     pub fn check(paths: &[&str]) -> Result<Self, CheckFailure> {
         Self::load(read_sources(paths)?, &mut Vec::new(), sibling)
@@ -159,6 +171,15 @@ impl CheckedFiles {
         sporec_codegen::aot::standalone(&self.image, &self.entry())
     }
 
+    pub fn into_standalone(self) -> Result<Standalone, String> {
+        let entry = self.entry();
+        sporec_codegen::validate_entry(&self.image, &entry, Host::Pure)?;
+        Ok(Standalone {
+            image: self.image,
+            entry,
+        })
+    }
+
     fn entry(&self) -> String {
         let prefix = self
             .entry_module
@@ -172,9 +193,28 @@ impl CheckedFiles {
         entry
     }
 
+    pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
+        let module = self.entry_module.as_deref().unwrap_or("#root");
+        tests(&self.image, &format!("{module}."))
+    }
+
     pub fn run_binding(&self, entry: &str) -> Result<String, String> {
         sporec_codegen::run(&self.image, entry)
     }
+}
+
+pub(crate) fn tests(image: &Image, prefix: &str) -> Vec<(String, Result<bool, String>)> {
+    image
+        .functions
+        .iter()
+        .filter_map(|entry| {
+            let name = entry.strip_prefix(prefix)?;
+            let function = name.rsplit('.').next()?;
+            function
+                .starts_with("test_")
+                .then(|| (name.to_string(), sporec_codegen::run_test(image, entry)))
+        })
+        .collect()
 }
 
 fn sibling(path: &Path) -> Result<Option<SourceFile>, CheckFailure> {

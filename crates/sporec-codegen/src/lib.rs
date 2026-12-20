@@ -122,6 +122,33 @@ fn entry_name<'a>(image: &'a Image, entry: &'a str) -> &'a str {
 }
 
 pub fn run_with(image: &Image, entry: &str, host: Host) -> Result<String> {
+    let (value, result) = evaluate(image, entry, host)?;
+    value.display(image, Some(result))
+}
+
+pub fn run_test(image: &Image, entry: &str) -> Result<bool> {
+    let definition = image
+        .definitions
+        .get(entry)
+        .ok_or_else(|| format!("missing test '{entry}'"))?;
+    if !matches!(&*definition.ty, Pi(params, purity, ty) if params.is_empty() && purity.is_pure() && ty.is("builtin.Bool"))
+    {
+        return Err("a test must have type () -> Bool".into());
+    }
+    let (value, _) = evaluate(image, entry, Host::Pure)?;
+    if let Data::Atom(t) = &*value
+        && let Bool(result) = &**t
+    {
+        return Ok(*result);
+    }
+    Err("test did not return a boolean".into())
+}
+
+pub fn validate_entry(image: &Image, entry: &str, host: Host) -> Result<()> {
+    prepare(image, entry, host).map(|_| ())
+}
+
+fn prepare<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Layout, Control, &'a T)> {
     let entry = entry_name(image, entry);
     let mut initial = Context::default();
     let def = image
@@ -160,9 +187,14 @@ pub fn run_with(image: &Image, entry: &str, host: Host) -> Result<String> {
         term = term.call(args);
         result = ty;
     }
+    Ok((layout, Eval(term, initial), result))
+}
+
+fn evaluate<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Value, &'a T)> {
+    let (layout, control, result) = prepare(image, entry, host)?;
     let mut machine = Machine::new(image, &layout);
-    match machine.drive(Eval(term, initial))? {
-        Boundary::Returned(value) => value.display(image, Some(result)),
+    match machine.drive(control)? {
+        Boundary::Returned(value) => Ok((value, result)),
         Boundary::Request(name, _) => Err(format!("unavailable runtime primitive '{name}'")),
     }
 }

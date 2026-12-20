@@ -1,6 +1,7 @@
 //! Elaboration removes notation, overload sets and implicit arguments. The
 //! evaluator consumes this checked tree, never a reparse of the caller's file.
 use num_bigint::{BigInt, BigUint};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -14,7 +15,7 @@ pub type Subst = BTreeMap<String, T>;
 
 /// A universe level is the maximum of a constant and successor offsets on
 /// variables. Keep level variables separate from object-language locals.
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Height(pub BigUint, pub BTreeMap<String, BigUint>);
 impl Height {
     pub fn variable(n: &str) -> Self {
@@ -45,7 +46,7 @@ impl Height {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Slot {
     pub key: String,
     pub ty: T,
@@ -82,7 +83,7 @@ impl Slot {
 
 /// Only a lexical binder introduces a local. Names are freshened before
 /// substitution so that reusing a source spelling cannot capture an index.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct T(pub Rc<Form>);
 impl Deref for T {
     type Target = Form;
@@ -96,7 +97,7 @@ impl From<Form> for T {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Form {
     Universe(Height),
     Nominal(String, Vec<T>),
@@ -151,7 +152,7 @@ pub enum Form {
     /// Unification variables cannot appear in executable entries.
     Meta(String),
 }
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Face {
     Zero,
     One,
@@ -159,7 +160,7 @@ pub enum Face {
     And(Box<Face>, Box<Face>),
     Or(Box<Face>, Box<Face>),
 }
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Pat {
     Never,
     Any,
@@ -168,7 +169,7 @@ pub enum Pat {
     Bool(bool),
     Record(String, Vec<(String, Pat)>),
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Definition {
     pub body: T,
     pub ty: T,
@@ -188,7 +189,7 @@ impl Definition {
         self.body.sub(&sub)
     }
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Image {
     pub definitions: BTreeMap<String, Definition>,
     pub parents: BTreeMap<String, Vec<String>>,
