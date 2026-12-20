@@ -1,0 +1,165 @@
+#![cfg(unix)]
+
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    time::SystemTime,
+};
+
+fn compiler(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sporec"));
+    cmd.current_dir(root)
+        .env("SPORE_NATIVE_CACHE", root.join("cache"))
+        .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+        .env("SPORE_NATIVE_CACHE_REPORT", "1")
+        .env_remove("SPORE_NATIVE_CACHE_BYTES");
+    cmd
+}
+
+fn run(cmd: &mut Command) -> Output {
+    let out = cmd.output().unwrap();
+    assert!(out.status.success(), "{cmd:?}: {out:?}");
+    out
+}
+
+#[test]
+fn unchanged_callers_are_relocated_in_the_new_module() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    for (tree, n, expr, expected, hits) in [
+        ("a", 23, "f(10)", "43\n", 0),
+        ("b", 23, "f(10)", "43\n", 3),
+        ("c", 25, "f(10)", "45\n", 2),
+        ("d", 25, "sq(4) + f(10)", "61\n", 2),
+    ] {
+        let work = root.join(tree);
+        fs::create_dir(&work).unwrap();
+        fs::write(
+            work.join("math.sp"),
+            format!("pub fn add(n: Int) -> Int {{ n + {n} }}"),
+        )
+        .unwrap();
+        fs::write(
+            work.join("main.sp"),
+            format!(
+                "import math;
+            fn f(n: Int) -> Int {{ math.add(n * 2) }}
+            fn sq(n: Int) -> Int {{ n * n }}
+            static main = {expr};"
+            ),
+        )
+        .unwrap();
+        let out = run(compiler(root)
+            .current_dir(&work)
+            .args(["build", "main.sp", "-o", "app"]));
+        assert_eq!(
+            run(Command::new(work.join("app")).env_clear()).stdout,
+            expected.as_bytes()
+        );
+        let report = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(report.matches("hit function").count(), hits, "{report}");
+    }
+    fs::write(
+        root.join("d/math.sp"),
+        "pub fn add(n: Int) -> Int { n / 0 }",
+    )
+    .unwrap();
+    let failed = compiler(root)
+        .args(["build", "d/main.sp", "-o", "bad"])
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert!(String::from_utf8_lossy(&failed.stderr).contains("missing_evidence"));
+    assert!(!root.join("bad").exists());
+}
+
+fn entries(root: &Path) -> Vec<PathBuf> {
+    fs::read_dir(root.join("cache/spore-native-v1"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|s| s == "entry"))
+        .collect()
+}
+
+#[test]
+fn corrupt_stencils_are_rebuilt_and_an_untrusted_store_is_bypassed() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("main.sp"), "static main = 42;").unwrap();
+    let build = |file| run(compiler(root).args(["build", "--object", "main.sp", "-o", file]));
+    build("one.o");
+    let entry = entries(root).pop().unwrap();
+    let original = fs::read(&entry).unwrap();
+    fs::write(&entry, vec![0; original.len()]).unwrap();
+    build("two.o");
+    assert_eq!(fs::read(&entry).unwrap(), original);
+    assert_eq!(
+        fs::read(root.join("one.o")).unwrap(),
+        fs::read(root.join("two.o")).unwrap()
+    );
+    fs::set_permissions(entry.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&entry, b"untrusted").unwrap();
+    build("three.o");
+    assert_eq!(fs::read(entry).unwrap(), b"untrusted");
+    assert_eq!(
+        fs::read(root.join("one.o")).unwrap(),
+        fs::read(root.join("three.o")).unwrap()
+    );
+}
+
+#[test]
+fn only_writable_hits_refresh_age_and_collection_respects_the_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let build = |cmd: &mut Command, n, file| {
+        fs::write(root.join("main.sp"), format!("static main = {n};")).unwrap();
+        run(cmd.args(["build", "--object", "main.sp", "-o", file]));
+    };
+    build(&mut compiler(root), 1, "a.o");
+    let first = entries(root).pop().unwrap();
+    let budget = first.metadata().unwrap().len().to_string();
+    build(&mut compiler(root), 2, "b.o");
+    let second = entries(root).into_iter().find(|p| p != &first).unwrap();
+    let age = |path: &Path, seconds| {
+        let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        fs::File::open(path).unwrap().set_modified(time).unwrap();
+        time
+    };
+    age(&first, 0);
+    let old = age(&second, 10);
+    build(&mut compiler(root), 1, "fresh.o");
+    build(
+        compiler(root).env("SPORE_NATIVE_CACHE_MODE", "read-only"),
+        2,
+        "old.o",
+    );
+    assert_eq!(second.metadata().unwrap().modified().unwrap(), old);
+    let inspect = |args: &[&str]| -> serde_json::Value {
+        let out = run(compiler(root)
+            .env("SPORE_NATIVE_CACHE_BYTES", &budget)
+            .arg("cache")
+            .args(args));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let preview = inspect(&["gc", "--dry-run"]);
+    assert_eq!(preview["removed"], 0);
+    assert_eq!(preview["reclaimable"], second.metadata().unwrap().len());
+    assert_eq!(inspect(&["gc"])["removed"], preview["reclaimable"]);
+    assert!(first.exists() && !second.exists());
+    build(
+        compiler(root).env("SPORE_NATIVE_CACHE_MODE", "read-only"),
+        2,
+        "miss.o",
+    );
+    assert!(!second.exists());
+    age(&first, 0);
+    build(
+        compiler(root).env("SPORE_NATIVE_CACHE_BYTES", &budget),
+        2,
+        "replace.o",
+    );
+    assert_eq!(inspect(&["stats"])["entries"], 1);
+    assert!(second.exists() && !first.exists());
+}

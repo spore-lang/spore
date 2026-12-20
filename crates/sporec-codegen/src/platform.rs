@@ -145,6 +145,19 @@ impl<S> Bindings<S> {
         insert_once(&mut self.exports, name, signature)
     }
 
+    pub fn signature(&self, name: &str) -> Option<&Signature> {
+        self.operations.get(name).map(|(sig, _)| sig)
+    }
+
+    pub fn validate(&self, checked: &CheckedImage) -> Result<()> {
+        check_table(
+            "host operation",
+            checked.operations(),
+            self.operations.iter().map(|(k, (s, _))| (k, s)),
+        )?;
+        check_table("export", checked.exports(), self.exports.iter())
+    }
+
     /// Invoke one linked import from compiled code. A pending import keeps its
     /// original wake until the provider has delivered the typed reply.
     pub fn call(
@@ -222,12 +235,7 @@ fn check_table<'a>(
 
 impl<S> Linked<S> {
     pub fn link(checked: CheckedImage, bindings: Bindings<S>) -> Result<Self> {
-        check_table(
-            "host operation",
-            checked.operations(),
-            bindings.operations.iter().map(|(k, (s, _))| (k, s)),
-        )?;
-        check_table("export", checked.exports(), bindings.exports.iter())?;
+        bindings.validate(&checked)?;
         let prefix = format!("{}.", checked.host());
         let image = checked.into_image();
         let layout = image.layout(CONNECTION, native::accelerated);

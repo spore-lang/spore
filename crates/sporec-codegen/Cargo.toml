@@ -3,13 +3,30 @@ name = "sporec-codegen"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore core evaluator, resumable Task VM, and Platform runtime"
+description = "Spore core evaluator, native compiler, resumable Task VM, and Platform runtime"
 repository.workspace = true
 license.workspace = true
 
 [dependencies]
+cranelift-codegen = { version = "0.135.12", features = ["incremental-cache"], optional = true }
+cranelift-frontend = { version = "0.135.12", optional = true }
+cranelift-module = { version = "0.135.12", optional = true }
+cranelift-object = { version = "0.135.12", optional = true }
 num-bigint.workspace = true
+serde = { workspace = true, optional = true }
+spore-rt = { path = "../spore-rt" }
 sporec-typeck = { path = "../sporec-typeck" }
+target-lexicon = { version = "0.13", optional = true }
 
 [dev-dependencies]
 sporec-parser = { path = "../sporec-parser" }
+
+[features]
+native = [
+  "dep:cranelift-codegen",
+  "dep:cranelift-frontend",
+  "dep:cranelift-module",
+  "dep:cranelift-object",
+  "dep:serde",
+  "dep:target-lexicon",
+]

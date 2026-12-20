@@ -323,20 +323,12 @@ fn a_dead_field_can_still_have_a_live_initializer() {
 
 #[test]
 fn structural_maps_propagate_field_demand_through_branch_and_recursion() {
-    let program = r#"
-        type Root {pub field n:Int; cases {case A;case B;}}
-        type Child <: Root {cases {case X <: Root.A {pub field extra:Int;} case Y <: Root.B;}}
-        type Seq[+A] {cases {case Done; case Add {pub field head:A;pub field tail:Seq[A];}}}
-        fn lift(seq: Seq[Child]) -> Seq[Root] {seq}
-        axiom static logical: Int;
-        static item=Child.X{ n:1,extra:logical};
-        static main=lift(Seq[Child].Add{head:item,tail:Seq[Child].Add{head:item,tail:Seq[Child].Done{}}});
-    "#;
+    let program = include_str!("structural-map.sp");
     assert_eq!(
         run(program),
         "Seq[Root].Add { head: Root.A { n: 1 }, tail: Seq[Root].Add { head: Root.A { n: 1 }, tail: Seq[Root].Done {} } }"
     );
-    let bad = program.replace("n:1,extra:logical", "n:logical,extra:1");
+    let bad = program.replace("n: 1, extra: logical", "n: logical, extra: 1");
     assert!(check(&bad).run().unwrap_err().contains("runtime axiom"));
 }
 
