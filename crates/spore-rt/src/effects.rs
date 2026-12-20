@@ -17,8 +17,8 @@ impl TaskValue for Value {
     fn results(&self, values: Vec<Self>) -> Result<Self> {
         let item = self.required("Item")?;
         let label = match &*item.0 {
-            Node::Type(label) => *label,
-            _ => "_",
+            Node::Type(label) => label.render(),
+            _ => "_".into(),
         };
         Ok(Self::list(
             format!("List[{label}].Empty"),

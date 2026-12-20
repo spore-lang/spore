@@ -192,6 +192,13 @@ induction computes a subtree only when its hypothesis is called. Paths
 compile to functions on coordinates. None of these execution rules change
 definitional equality or permit a runtime axiom.
 
+For a standalone result, the compiler derives constructor names and field
+types from the checked entry signature. For example, [monad.sp](examples/monad.sp)
+prints `Option[Int].Some` even when a generic function no longer carries
+its type argument. Rendering does not re-run initializers or expose hidden
+case indices as record fields. For recursive types, display rules follow
+only the fields of the actual result, even if their type arguments change.
+
 The [native observer](tools/conformance/README.md#observe-managed-native-programs)
 compiles and runs each requested binding independently. The scalar ABI is
 not used in this comparison. Unsupported programs are errors, not requests
