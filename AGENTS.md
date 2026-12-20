@@ -64,7 +64,7 @@ Link to project contracts from skills instead of duplicating them.
 
 ## Project contracts
 
-- [Core standard library](stdlib/README.md) and [conformance runners](tools/conformance/README.md)
+- [Core standard library](stdlib/) and [conformance runners](tools/conformance/README.md)
 - [Product overview and packaging](README.md)
 - [Project evolution record](EVOLUTION.md)
 - [Tooling tasks](mise.toml) and [read-only hooks](prek.toml)

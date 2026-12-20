@@ -7,16 +7,21 @@ pub(crate) fn exec_new(name: &str) -> ExitCode {
     if root.exists() {
         return fail_message(&format!("directory `{name}` already exists"), false);
     }
+    let Some(pkg_name) = root.file_name().and_then(|n| n.to_str()).filter(|s| {
+        s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }) else {
+        return fail_message("use letters, digits, '-' or '_' in the project name", false);
+    };
+    if pkg_name == "basic-cli" {
+        return fail_message("the project name must differ from its platform", false);
+    }
     let src_dir = root.join("src");
     if let Err(e) = std::fs::create_dir_all(&src_dir) {
         return fail_message(&format!("failed to create `{name}`: {e}"), false);
     }
-    let pkg_name = root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("spore-app");
-    let manifest = format!("[package]\nname = \"{pkg_name}\"\nversion = \"0.1.0\"\n");
-    let main_sp = "pub fn add(a: Int, b: Int) -> Int {\n    a + b\n}\n\npub fn main() -> Int {\n    add(20, 21)\n}\n";
+    let manifest = include_str!("template/spore.toml").replace("app-name", pkg_name);
+    let main_sp = include_str!("template/src/main.sp");
     let gitignore = "/target\n.artifacts/\n";
     if let Err(e) = std::fs::write(root.join("spore.toml"), manifest)
         .and_then(|()| std::fs::write(src_dir.join("main.sp"), main_sp))
@@ -24,6 +29,8 @@ pub(crate) fn exec_new(name: &str) -> ExitCode {
     {
         return fail_message(&format!("failed to write scaffold files: {e}"), false);
     }
-    println!("Created Spore project `{name}`");
+    println!(
+        "Created Spore project `{name}`. Run `spore fetch`, `spore test` and `spore run` inside it."
+    );
     ExitCode::SUCCESS
 }

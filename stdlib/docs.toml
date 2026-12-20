@@ -32,7 +32,7 @@ members = ["builtin.id_to_path", "builtin.path_to_id"]
 
 [groups.byte_paths]
 title = "Byte paths"
-members = ["os.Byte", "os.Path"]
+members = ["os.Byte", "os.Path", "os.encode_scalars"]
 
 [groups.results]
 title = "Results and errors"

@@ -1,0 +1,19 @@
+[package]
+name = "formats"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "filter"
+default-entry = "convert"
+
+[entries.convert]
+path = "main.sp"
+binding = "convert"
+
+[dependencies]
+data = { path = "data" }
+filter = { path = "filter" }
+json = { path = "json" }
+text = { path = "text" }
+toml = { path = "toml" }

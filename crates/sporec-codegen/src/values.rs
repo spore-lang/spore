@@ -50,21 +50,16 @@ pub(super) enum Data {
 
 impl Drop for Data {
     fn drop(&mut self) {
-        // The VM folds lists without native recursion. Drop the unshared
-        // suffix the same way, including scalar and encoded byte streams.
-        fn detach(data: &mut Data) -> Option<Value> {
-            let Data::Record(tag, fields) = data else {
-                return None;
-            };
-            if !tag.is("builtin.List.Item") {
-                return None;
+        // User-defined trees can be as deep as lists. Drain only uniquely owned
+        // records, visiting heads before tails so long lists need constant space.
+        let Data::Record(_, pending) = self else {
+            return;
+        };
+        pending.reverse();
+        while let Some((_, mut child)) = pending.pop() {
+            if let Some(Data::Record(_, fields)) = Rc::get_mut(&mut child.0) {
+                pending.extend(fields.drain(..).rev());
             }
-            let tail = fields.iter().position(|(name, _)| name == "rest")?;
-            Some(fields.swap_remove(tail).1)
-        }
-        let mut rest = detach(self);
-        while let Some(mut next) = rest {
-            rest = Rc::get_mut(&mut next.0).and_then(detach);
         }
     }
 }

@@ -273,6 +273,55 @@ fn nested_release_precedes_outer_continuation_and_all_preserves_input_order() {
 }
 
 #[test]
+fn cancelling_a_nested_all_drains_buffered_and_racing_acquisitions_before_the_parent() {
+    let job = r#"task {
+        let acquire = task.Task.with_resource[Int,Reply,Int](
+            4, _ => ask(5), handle => task.Cleanup.request[Int,Reply](handle + 4)
+        );
+        let batch = task {
+            let _ = await task.Task.all[Int,Reply,Int]([ask(3),acquire]);
+            await ask(6)
+        };
+        let winner = await race(scoped(1,done(1),7),scoped(2,batch,9));
+        winner + await ask(10)
+    }"#;
+    // While release 7 is pending, request 3 finishes. Acquisition 4 can
+    // still be stopped, commit during cancellation, or already be buffered.
+    let prefix = "send1 send2 poll0 wait2 send3 send4 poll0 wait1 release7 wait3";
+    for (replies, middle) in [
+        (&[2, 1, 3, 7, 0, 9, 10][..], "wait7 stop4:true"),
+        (
+            &[2, 1, 3, 7, 1, 8, 9, 10][..],
+            "wait7 stop4:false release8 wait8",
+        ),
+        (&[2, 1, 3, 4, 7, 8, 9, 10][..], "wait4 wait7 release8 wait8"),
+    ] {
+        trace(
+            job,
+            replies,
+            &format!("{prefix} {middle} release9 wait9 send10 poll0 wait10"),
+            11,
+        );
+    }
+}
+
+#[test]
+fn a_nested_race_uses_arrival_order_after_sibling_cleanup() {
+    let job = r#"task {
+        let xs = await task.Task.all[Int,Reply,Int]([scoped(1,done(1),7),race(ask(2),ask(3))]);
+        List.inductor[Int](_ => Int, 0, (n,_,k) => n + 10*k, xs)
+    }"#;
+    for (first, second) in [(2, 3), (3, 2)] {
+        trace(
+            job,
+            &[1, first, second, 7],
+            &format!("send1 send2 send3 poll0 wait1 release7 wait{first} wait{second} wait7"),
+            1 + 10 * first,
+        );
+    }
+}
+
+#[test]
 fn a_foreign_or_mistyped_wake_does_not_consume_the_real_continuation() {
     let program = program("ask(1)");
     let mut a = program

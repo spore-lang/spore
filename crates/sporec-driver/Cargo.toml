@@ -11,6 +11,10 @@ license.workspace = true
 name = "sporec"
 path = "src/main.rs"
 
+[[example]]
+name = "formats"
+test = true
+
 [dependencies]
 bpaf = { workspace = true }
 serde = { workspace = true }
