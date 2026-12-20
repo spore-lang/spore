@@ -5,8 +5,8 @@ module = "os"
 [[entry]]
 kind = "module"
 name = "os"
-based_on = "v1:sha256:10516a4e3a1a9626eeeef28d20a9ae20fba42c5b83503d539c34a0280f9cae7f"
-text = "Unix 字节路径和只读目录访问。显式 `import os;` 后可使用路径、操作结果和目录接口。"
+based_on = "v1:sha256:ea7bf1c9d907700b7e462d7940a6144b9c5db828fd661e0181f3bc9f6aec8473"
+text = "实验阶段。Unix 字节路径和只读目录访问。显式 `import os;` 后可使用路径、操作结果和目录接口。"
 
 [[entry]]
 kind = "static"

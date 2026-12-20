@@ -1,4 +1,6 @@
 use serde_json::{Value, json};
+use sporec_parser::{Item, Kind};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -84,6 +86,46 @@ fn bundled_and_local_indexes_agree_on_public_sources_and_examples() {
         "spore doc: ambiguous name Path: builtin.Path, os.Path"
     );
     assert!(rejected(&["os.join_byte"]).contains("unknown public name"));
+}
+
+#[test]
+fn the_index_covers_the_public_names_of_every_shipped_module() {
+    // Local and bundled rendering share an extractor. Compare the final JSON
+    // with the compiler's input tree, not another rendering of the same index.
+    fn exports(items: &[Item], parent: &str, names: &mut BTreeSet<(String, bool)>) {
+        for item in items {
+            if item.kind == Kind::Cases {
+                exports(&item.members, parent, names);
+            } else if item.kind == Kind::Case || item.public.as_deref() == Some("") {
+                let name = format!("{parent}.{}", item.name.node);
+                let instance = matches!(item.kind, Kind::Field | Kind::Method | Kind::Property);
+                exports(&item.members, &name, names);
+                names.insert((name, instance));
+            }
+        }
+    }
+    let mut expected = BTreeSet::new();
+    for module in sporec_stdlib::all() {
+        expected.insert((module.logical_name.to_owned(), false));
+        let tree = sporec_parser::parse(module.source).unwrap();
+        exports(&tree.items, module.logical_name, &mut expected);
+    }
+    let index = data(&["-f", "json"]);
+    for entry in index["entries"].as_object().unwrap().values() {
+        let name = entry["name"].as_str().unwrap();
+        let instance = matches!(
+            entry["kind"].as_str().unwrap(),
+            "field" | "method" | "property"
+        );
+        assert!(
+            expected.remove(&(name.to_owned(), instance)),
+            "unexpected or duplicate: {name}"
+        );
+        if name.contains('.') {
+            assert!(entry["group_id"].is_string(), "ungrouped: {name}");
+        }
+    }
+    assert!(expected.is_empty(), "missing public names: {expected:?}");
 }
 
 #[test]
