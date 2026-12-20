@@ -205,10 +205,9 @@ impl Checker {
         }
         let ty = self.resolve_levels(&self.whnf(&result.sub(&instantiated).solved(&solved)));
         flow.merge(purity.sub(&instantiated).sub(&solved));
-        let term = self
-            .instantiate(env, &target.term, implicit, inputs, x.span)?
-            .call(completed);
-        Ok(Value::new(term, ty).with(flow))
+        let callee = self.instantiate(env, &target.term, implicit, inputs, x.span)?;
+        self.kan_call(env, &callee, false, slots, &completed, x.span);
+        Ok(Value::new(callee.call(completed), ty).with(flow))
     }
 
     pub(super) fn operator(
@@ -228,6 +227,7 @@ impl Checker {
             let name = if op == "~=" {
                 "builtin.Id"
             } else {
+                self.require_kan(env, &a.ty, x.span);
                 "builtin.Path"
             };
             return Ok(Value::new(

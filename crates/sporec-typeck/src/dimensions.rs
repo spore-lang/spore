@@ -173,6 +173,7 @@ impl Checker {
             .filter(|(n, _)| n != "_")
             .collect();
         let output = self.type_term(&scope, body)?;
+        self.require_kan(&scope, &output, body.span);
         let mut walls: Vec<(Subst, T)> = vec![];
         for (f, b) in boundary {
             let clauses = Face::from_source(f, &block, span)?.cover();
@@ -259,6 +260,7 @@ impl Checker {
         };
         let v = self.infer(&scope, b, out.as_ref())?;
         v.flow.pure(b.span)?;
+        self.require_kan(&scope, &v.ty, b.span);
         let ty = if let Some(Cube(vars, result, faces)) = expected.as_deref() {
             let candidate = v.term.sub(&dim_sub(&names, vars));
             for (f, boundary) in faces {

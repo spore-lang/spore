@@ -83,6 +83,11 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
 
 ## Dimensions and Platforms
 
+### `non_kan_carrier`
+
+- **Cause:** The checker cannot establish Kan structure for a path or dimension carrier or for a path eliminator's target. Check stored fields and nested arrows for `Ref`, `HostHandle`, `~>` or unresolved purity. An opaque type or a recursive family with changing indices can also prevent a structural check.
+- **Fix:** Use ordinary identity (`~=`, `refl`, `Id.inductor`) for these types. If you need a path, take it between pure results instead.
+
 ### `not_cube` / `dimension_arity` / `duplicate_dimension`
 
 - **Cause:** Applying `@i` projection to a non-path value, mismatching dimension binder count, or repeating a dimension variable name.
