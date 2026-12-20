@@ -55,6 +55,7 @@ pub(crate) fn type_failure(
             byte_end: range.end,
             definition,
             expected_type,
+            equality_candidate: ctx.equality_candidate,
             static_position: ctx.static_position,
             bindings: ctx
                 .bindings
@@ -81,7 +82,7 @@ pub(crate) fn type_failure(
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(PartialEq, Eq, serde::Serialize)]
 pub struct Fill {
     pub file: String,
     pub byte_start: usize,

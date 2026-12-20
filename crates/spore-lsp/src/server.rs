@@ -383,19 +383,20 @@ impl Server {
             .bindings
             .iter()
             .filter(|b| !b.erased && b.ty == *expected);
-        let candidate = candidates.next()?;
-        if candidates.next().is_some() {
-            return None;
-        }
+        let candidate = match (candidates.next(), candidates.next()) {
+            (Some(binding), None) => &binding.name,
+            (None, _) => hole.equality_candidate.as_ref()?,
+            _ => return None,
+        };
         let edit = CheckedFiles::check_document_fill(
             doc.source.clone(),
             |path| self.overlay(path),
             &hole.id,
-            &candidate.name,
+            candidate,
         )
         .ok()?;
         Some(json!({
-            "title": format!("Fill @{{}} with {}", candidate.name), "kind": "quickfix",
+            "title": format!("Fill @{{}} with {candidate}"), "kind": "quickfix",
             "data": hole,
             "edit": {"documentChanges": [{
                 "textDocument": {"uri":doc.uri, "version":version},

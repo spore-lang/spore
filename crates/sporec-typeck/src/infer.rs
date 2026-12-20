@@ -132,6 +132,7 @@ impl Checker {
                         .collect();
                     problem.hole = Some(Box::new(HoleContext {
                         expected: want.map(|t| t.solved(&self.input_kinds)),
+                        equality_candidate: want.and_then(|ty| self.equality_candidate(env, ty)),
                         bindings,
                         evidence: env.proofs.iter().map(|(ty, _)| ty.clone()).collect(),
                         static_position: env.static_position,
@@ -244,6 +245,35 @@ impl Checker {
             Term::PurityJoin(_) => Err(error(x.span, "invalid_purity", "purity is a static sort")),
         }
     }
+    fn equality_candidate(&self, env: &Env, goal: &T) -> Option<String> {
+        let [ty, p, q] = goal.args() else { return None };
+        let (evidence, function) = match (goal.head()?, ty.head()?) {
+            ("builtin.Id", "builtin.Id") => ("builtin.UniqueId", "squash"),
+            ("builtin.Path", "builtin.Path") => ("builtin.UniquePath", "path_squash"),
+            _ => return None,
+        };
+        if env.locals.contains_key(function)
+            || self.world.resolve(&env.scope, function)? != format!("builtin.{function}")
+        {
+            return None;
+        }
+        let carrier = ty.args().first()?;
+        let local = |term: &T| {
+            env.locals
+                .iter()
+                .find(|(_, v)| v.term == *term)
+                .map(|(name, _)| name)
+        };
+        let mut proofs = env.locals.iter().filter(|(_, v)| {
+            matches!(&*v.ty, Instantiate(head, args) if head.head() == Some(evidence) && args.first() == Some(carrier))
+        });
+        let (name, _) = proofs.next()?;
+        if proofs.next().is_some() {
+            return None;
+        }
+        Some(format!("{function}({name}, {}, {})", local(p)?, local(q)?))
+    }
+
     pub(super) fn path(&self, env: &Env, x: &Expr) -> Option<String> {
         match &x.node {
             Term::Name(n, _) if !env.locals.contains_key(n) && !env.pending.contains(n) => {

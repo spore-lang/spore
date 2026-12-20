@@ -124,6 +124,9 @@ pub struct HoleReport {
     pub byte_end: usize,
     pub definition: Option<String>,
     pub expected_type: Option<String>,
+    // Never publish an unchecked suggestion in the diagnostic payload.
+    #[serde(skip)]
+    pub equality_candidate: Option<String>,
     pub static_position: bool,
     pub bindings: Vec<HoleBinding>,
     pub evidence: Vec<String>,

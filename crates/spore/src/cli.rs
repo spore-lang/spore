@@ -38,6 +38,7 @@ pub(crate) enum Cmd {
         file: String,
         hole: String,
         expr: String,
+        apply: bool,
     },
     Check {
         files: Vec<String>,
@@ -176,10 +177,18 @@ fn build_parser() -> OptionParser<Cmd> {
         let expr = long("expr")
             .help("One replacement expression")
             .argument("EXPR");
-        construct!(Cmd::CheckFill { hole, expr, file })
-            .to_options()
-            .descr("Recheck a hole replacement in memory and print the verified edit as JSON")
-            .command("check-fill")
+        let apply = long("apply")
+            .help("Authorize this exact expression once, after a fresh snapshot check")
+            .switch();
+        construct!(Cmd::CheckFill {
+            hole,
+            expr,
+            file,
+            apply
+        })
+        .to_options()
+        .descr("Verify one hole replacement and print the JSON edit (read-only unless --apply)")
+        .command("check-fill")
     };
     let fetch_cmd = {
         let file = input();

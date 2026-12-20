@@ -58,6 +58,7 @@ pub struct Problem {
 #[derive(Debug)]
 pub struct HoleContext {
     pub expected: Option<Type>,
+    pub equality_candidate: Option<String>,
     pub bindings: Vec<(String, Type, bool)>,
     pub evidence: Vec<Type>,
     pub static_position: bool,

@@ -89,6 +89,76 @@ fn only_the_original_hole_can_change_and_the_original_law_must_hold() {
 }
 
 #[test]
+fn apply_authorizes_only_one_rechecked_fill_and_never_overwrites_a_stale_import() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("main.sp");
+    let sibling = root.join("api.sp");
+    let source = "# 孢 @{}\nimport api; fn f(n:Int) -> Int { @{} } fn law() -> (f(1) ~= api.two) { refl(2) }";
+    fs::write(&file, source).unwrap();
+    fs::write(&sibling, "pub static two = 2;").unwrap();
+    let report = invoke(root, &["check", "--json", "main.sp"], false);
+    let id = report["diagnostics"][0]["hole"]["id"].as_str().unwrap();
+    let apply = |expr: &str, ok| {
+        invoke(
+            root,
+            &[
+                "check-fill",
+                "main.sp",
+                "--hole",
+                id,
+                "--expr",
+                expr,
+                "--apply",
+            ],
+            ok,
+        )
+    };
+    apply("n + 2", false);
+    fs::write(&sibling, "pub static two = 2; # changed").unwrap();
+    apply("n + 1", false);
+    assert_eq!(fs::read_to_string(&file).unwrap(), source);
+    fs::write(&sibling, "pub static two = 2;").unwrap();
+    let edit = apply("n + 1", true);
+    assert_eq!(edit["replacement"], "(n + 1)");
+    apply("n + 1", false);
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        source.replace("{ @{} }", "{ (n + 1) }")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn apply_does_not_follow_symlinks_or_reinterpret_a_filename_as_a_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = "fn value() -> Int { @{} }";
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(root.join("src/main.sp"), source).unwrap();
+    fs::write(root.join(r"src\main.sp"), source).unwrap();
+    std::os::unix::fs::symlink("src/main.sp", root.join("alias.sp")).unwrap();
+    for (target, ok) in [("alias.sp", false), (r"src\main.sp", true)] {
+        let report = invoke(root, &["check", "--json", target], false);
+        let id = report["diagnostics"][0]["hole"]["id"].as_str().unwrap();
+        invoke(
+            root,
+            &["check-fill", target, "--hole", id, "--expr", "1", "--apply"],
+            ok,
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("src/main.sp")).unwrap(),
+            source
+        );
+    }
+    assert!(root.join("alias.sp").is_symlink());
+    assert_eq!(
+        fs::read_to_string(root.join(r"src\main.sp")).unwrap(),
+        "fn value() -> Int { (1) }"
+    );
+}
+
+#[test]
 fn holes_in_requirements_and_tests_are_report_only() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
