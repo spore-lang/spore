@@ -24,6 +24,7 @@ pub(crate) fn exec_new(name: &str) -> ExitCode {
     let main_sp = include_str!("template/src/main.sp");
     let gitignore = "/target\n.artifacts/\n";
     if let Err(e) = std::fs::write(root.join("spore.toml"), manifest)
+        .and_then(|()| std::fs::write(root.join("spore.lock"), include_str!("template/spore.lock")))
         .and_then(|()| std::fs::write(src_dir.join("main.sp"), main_sp))
         .and_then(|()| std::fs::write(root.join(".gitignore"), gitignore))
     {

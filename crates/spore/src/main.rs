@@ -7,7 +7,18 @@ mod target;
 mod util;
 
 use cli::{Cmd, build_parser};
+use sporec_driver::platform::{self, Packages};
 use std::process::ExitCode;
+
+fn packages(file: &str, command: Packages<'_>) -> ExitCode {
+    let Some(root) = target::project(file) else {
+        return util::fail_message("expected a project directory or spore.toml", false);
+    };
+    match platform::packages(root, command) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => util::fail_message(&err, false),
+    }
+}
 
 fn main() -> ExitCode {
     match build_parser().run() {
@@ -32,15 +43,9 @@ fn main() -> ExitCode {
             output,
             permissions,
         } => native::build(&file, output, permissions),
-        Cmd::Fetch { file } => {
-            let Some(root) = target::project(&file) else {
-                return util::fail_message("expected a project directory or spore.toml", false);
-            };
-            match sporec_driver::platform::fetch(root) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => util::fail_message(&err, false),
-            }
-        }
+        Cmd::Fetch { file, locked } => packages(&file, Packages::Fetch { locked }),
+        Cmd::Update { file } => packages(&file, Packages::Update),
+        Cmd::Add { package, file } => packages(&file, Packages::Add(&package)),
         Cmd::Test { file } => exec::check::exec_test(&file),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {

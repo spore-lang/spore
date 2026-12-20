@@ -1,7 +1,7 @@
 # Run a release check in Spore
 
-Start with `spore` on Unix. Only `spore fetch` needs Git. No application
-requires Rust source or a custom launcher. To build the toolchain itself
+Start with `spore` on Unix. The three CLI projects include registry locks.
+Only the fetch step below needs Git. No application requires Rust source or a custom launcher. To build the toolchain itself
 from this checkout, use `cargo build --release --locked -p spore` and
 `export PATH="$PWD/target/release:$PATH"`.
 
@@ -9,7 +9,7 @@ From the repository root:
 
 ```sh
 for app in examples/semver examples/utf8check examples/sprout; do
-  spore fetch "$app"
+  spore fetch --locked "$app"
   spore check "$app"
   spore test "$app"
 done
@@ -34,7 +34,7 @@ on a compatible machine, set `bin` to that directory and substitute local
 input paths. The executables need neither the checkout, the Git cache nor a
 `spore` installation.
 
-The three command-line applications pin the same [basic-cli commit](https://github.com/spore-lang/basic-cli/tree/b3339f6b8f1ae3e34bbdc586b3cb4b0be4b091f1).
+The three command-line applications lock the same [basic-cli release](semver/spore.lock).
 Only the first fetch needs the network. Application logic is in Spore.
 The [Unix provider](../crates/spore-batch/src/cli.rs) implements stream I/O,
 handles, timers and process grants. [Permissions](platform/README.md#run-a-unix-basic-cli-application)

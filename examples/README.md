@@ -130,9 +130,9 @@ through the embedded library's private UTF-8 encoder.
 - Each import binds one private module name. For example, `import service;`
   looks up `service.sp` next to the caller. Write `service.read()` to call its
   public function. Member paths, aliases and visibility modifiers in imports
-  are syntax errors. The prototype checks the assembled source snapshot. The
-  in-memory driver requires callers to supply all files. It has no external
-  package registry or separately compiled interface format for this edition.
+  are syntax errors. Projects assemble a snapshot from [locked registry,
+  Git and local packages](platform/README.md#package-sources). The in-memory
+  driver requires all source files, not separately compiled interfaces.
 - Non-cumulative universes use arbitrary-precision offsets and finite maxima.
   `Task.bind` currently keeps input and result in the same universe.
   Higher-order inference and conversion are

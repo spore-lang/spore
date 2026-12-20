@@ -99,7 +99,7 @@ spore doc -l zh-Hans -f html -o stdlib.html
 
 ### 创建 Unix 项目
 
-项目模板把 [basic-cli](https://github.com/spore-lang/basic-cli) 固定到一个具体提交。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 只读取[本地源码快照](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
+项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.2.0`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 
 ```sh
 spore new hello-app
@@ -110,6 +110,8 @@ spore run hello-app
 spore build hello-app
 ./target/hello-app
 ```
+
+把 `spore.lock` 和应用一起提交。用 `spore add 包名[@版本要求]` 添加索引中的包，`spore fetch --locked` 恢复已审核的依赖图，`spore update` 重新选择兼容版本。也可以继续使用[本地路径和固定 Git 提交](examples/platform/README.md#package-sources)。
 
 ### 为当前机器构建程序
 

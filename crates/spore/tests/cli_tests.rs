@@ -63,14 +63,16 @@ fn scaffold_check_and_run_round_trip() {
         assert_eq!(run.stdout, b"Hello, Spore!\n");
     }
     let manifest = app.join("spore.toml");
-    let original = std::fs::read_to_string(&manifest).unwrap();
+    let mut project: toml::Table = std::fs::read_to_string(&manifest).unwrap().parse().unwrap();
+    std::fs::remove_file(app.join("spore.lock")).unwrap();
     for fields in [
         "rev = 'main'",
         "path = '.', rev = 'main'",
         "branch = 'main'",
     ] {
-        let (prefix, _) = original.split_once("rev = ").unwrap();
-        std::fs::write(&manifest, format!("{prefix}{fields} }}")).unwrap();
+        let dep = format!("{{ git = 'https://github.com/spore-lang/basic-cli', {fields} }}");
+        project["dependencies"]["basic-cli"] = dep.parse::<toml::Value>().unwrap();
+        std::fs::write(&manifest, toml::to_string(&project).unwrap()).unwrap();
         let out = invoke()
             .env("SPORE_HOME", &empty)
             .arg("fetch")
