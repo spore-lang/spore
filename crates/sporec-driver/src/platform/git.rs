@@ -12,6 +12,8 @@ pub(super) struct Package {
     #[serde(skip)]
     pub root: PathBuf,
     pub manifest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<String>,
     pub sources: Vec<(String, String)>,
 }
 
@@ -136,12 +138,18 @@ pub(super) fn blob(root: &Path, object: &str, path: &str) -> Result<String, Stri
 }
 
 pub(super) fn load(url: &str, rev: &str, download: bool) -> Result<Package, String> {
-    let root = cache(url, rev)?;
     if !download {
-        return Package::read(root, url, rev).map_err(|e| {
+        return Package::read(cache(url, rev)?, url, rev).map_err(|e| {
             format!("cannot read {url}@{rev}: {e}; run `spore fetch` for this project")
         });
     }
+    let package = read_tree(url, rev, None)?;
+    package.save(url, rev).map_err(|e| e.to_string())?;
+    Ok(package)
+}
+
+pub(super) fn read_tree(url: &str, rev: &str, directory: Option<&str>) -> Result<Package, String> {
+    let root = cache(url, rev)?;
     let kind = || git(&root, &["cat-file", "-t", rev]);
     let object = if let Ok(object) = kind() {
         object
@@ -153,8 +161,24 @@ pub(super) fn load(url: &str, rev: &str, download: bool) -> Result<Package, Stri
     if object != b"commit\n" {
         return Err(format!("{url}@{rev} is not a commit"));
     }
-    let tree = git(&root, &["ls-tree", "-rz", rev, "--", "spore.toml", "src/"])?;
+    let treeish = match directory {
+        Some(dir) if !dir.is_empty() => format!("{rev}:{dir}"),
+        _ => rev.to_owned(),
+    };
+    let tree = git(
+        &root,
+        &[
+            "ls-tree",
+            "-rz",
+            &treeish,
+            "--",
+            "spore.toml",
+            "spore.lock",
+            "src/",
+        ],
+    )?;
     let mut manifest = None;
+    let mut lock = None;
     let mut sources = vec![];
     for entry in tree.split(|&b| b == 0).filter(|e| !e.is_empty()) {
         let text = std::str::from_utf8(entry).map_err(|e| e.to_string())?;
@@ -163,6 +187,10 @@ pub(super) fn load(url: &str, rev: &str, download: bool) -> Result<Package, Stri
             .strip_prefix("src/")
             .and_then(|p| p.strip_suffix(".sp"))
             .filter(|p| !p.contains('/'));
+        if path == "spore.lock" && directory.is_some() {
+            lock = Some(blob(&root, object, path)?);
+            continue;
+        }
         if path != "spore.toml" && module.is_none() {
             continue;
         }
@@ -173,13 +201,12 @@ pub(super) fn load(url: &str, rev: &str, download: bool) -> Result<Package, Stri
             manifest = Some(contents);
         }
     }
-    let package = Package {
+    Ok(Package {
         root,
-        manifest: manifest.ok_or_else(|| format!("missing spore.toml at {url}@{rev}"))?,
+        manifest: manifest.ok_or_else(|| format!("missing spore.toml at {url}@{treeish}"))?,
+        lock,
         sources,
-    };
-    package.save(url, rev).map_err(|e| e.to_string())?;
-    Ok(package)
+    })
 }
 
 #[cfg(test)]
@@ -192,6 +219,7 @@ mod tests {
         let package = Package {
             root: dir.path().into(),
             manifest: "[package]".into(),
+            lock: None,
             sources: vec![("main".into(), "static main = 42;".into())],
         };
         let read = |url, rev| Package::read(dir.path().into(), url, rev);

@@ -176,7 +176,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 5. 按[记录规则](https://github.com/spore-lang/spore-spec/pull/62)，`as super = raw;` 只提供向上投影，`refines raw;` 还允许从唯一保留的字段自动构造记录。其余字段必须擦除，证据不能取自默认值。`from` 恢复为普通名字。
 6. [批处理平台](examples/batch/README.md)用同一协议组合进程捕获和计算工作。宿主逐次检查实例授权，独立排空两路输出，在交付前等待所负责的工作停止并完成清理。普通 Spore 包用状态、拉取任务和自然数归纳实现有限消费。
 7. `check` 和 `test` 不链接宿主。`fetch` 按固定提交保存依赖源码，其他命令离线读取并重新检查。`spore build` 与 `spore run` 直接用 Cranelift 编译已检查的程序。CLI 自带预链接的运行时和宿主，构建者选择授权规则，宿主每次启动按实参签发权限。`run --interpret` 保留为显式对照。见[四个应用](examples/applications.md)。
-8. [原生运行时](crates/spore-rt)管理闭包、尾调用和任意精度整数，与解释器共用[任务调度器](crates/spore-rt/src/task.rs)的提交、应答、取消和清理规则。`sporec build --object` 另行导出标量 C 接口，供[独立调用者](crates/sporec-driver/tests/native.rs)在编译完成后提供输入。
+8. [原生运行时](crates/spore-rt)管理闭包、尾调用和任意精度整数，与解释器共用[任务调度器](crates/spore-rt/src/task.rs)的提交、应答、取消和清理规则。`sporec build --object` 另行导出标量 C 接口，供[独立调用者](crates/spore/tests/native.rs)在编译完成后提供输入。
 9. 构建者可显式启用[本机共享缓存](README.md#sharing-native-builds-across-checkouts)。标量后端按函数复用机器码，在新模块中重新定位；应用按编译器、运行时、编译后的程序表示及授权规则复用可执行文件。
 
 ### 理由
@@ -191,12 +191,14 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 触发
 
-模板和三个命令行应用都得在清单里重复同一条 Git 地址和完整提交号。两个包依赖同一个模块时，项目还需要知道它们能否共用一个版本。
+模板和三个命令行应用都得在清单里重复同一条 Git 地址和完整提交号。两个包依赖同一个模块时，项目还需要知道它们能否共用一个版本。临时运行 SemVer 检查器时，调用方又不应该为了使用工具而把它加入项目依赖。
 
 ### 变化
 
-[包索引](https://github.com/spore-lang/spore-registry) 通过 Git 和 PR 维护版本、固定提交、依赖和源码摘要。`spore add` 添加依赖，`spore fetch` 首次解析并按内容保存源码，`spore update` 显式重选版本。应用提交 [spore.lock](examples/semver/spore.lock)，普通检查和构建仍然离线。固定 Git 提交和本地路径继续可用。
+[包索引](https://github.com/spore-lang/spore-registry) 通过 Git 和 PR 维护版本、固定提交、依赖和源码摘要。`spore add` 添加依赖，`spore fetch` 首次解析并按内容保存源码，`spore update` 显式重选版本。应用提交 [spore.lock](examples/semver/spore.lock)，普通检查和构建仍然离线。固定 Git 提交和本地路径继续可用。`spore why` 展示约束来源，`spore update --dry-run` 预览版本变化。
+
+`spore x` 单独运行[工具](examples/platform/README.md#registry-tools)，按上游应用提交的锁恢复依赖。只有在工具名前写 `--fetch` 才查询索引并获取源码。`sp`、`spx`、`spc` 和全名一起安装。
 
 ### 理由
 
-模块按包名限定，同名包需要一个满足所有要求的版本。把版本选择和内容校验分开，撤回有问题的版本就不会改动既有应用。索引只提供源码身份，不能替应用选择本机库或授权。
+模块按包名限定，同名包需要一个满足所有要求的版本。把版本选择和内容校验分开，撤回有问题的版本就不会改动既有应用。索引只提供源码身份，不能替应用选择本机库或授权。项目依赖由项目锁定，临时工具由上游锁定；简写只缩短输入，不改变下载、执行和授权规则。

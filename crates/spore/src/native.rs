@@ -5,7 +5,7 @@ use sporec_driver::{
     CheckedFiles, Host,
     build::{self, Program},
     cli,
-    platform::Checked,
+    platform::{Checked, Tool},
 };
 use std::{
     env::consts::EXE_SUFFIX,
@@ -56,8 +56,14 @@ pub(crate) fn script(file: &str, host: Host, json: bool) -> Result<Program, Exit
     checked.native(host).map_err(|msg| fail_message(&msg, json))
 }
 
-pub(crate) fn run(program: Program, name: &str, args: Vec<OsString>, json: bool) -> ExitCode {
-    execute(program, name, args, json).unwrap_or_else(|e| fail_message(&e.to_string(), json))
+pub(crate) fn run(
+    program: Program,
+    name: &str,
+    args: Vec<OsString>,
+    json: bool,
+    tool: Option<Tool>,
+) -> ExitCode {
+    execute(program, name, args, json, tool).unwrap_or_else(|e| fail_message(&e.to_string(), json))
 }
 
 fn execute(
@@ -65,10 +71,17 @@ fn execute(
     name: &str,
     args: Vec<OsString>,
     json: bool,
+    tool: Option<Tool>,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join(format!("app{EXE_SUFFIX}"));
     build::executable(program, &path)?;
+    if let Some(tool) = tool {
+        let source = tool
+            .ready()
+            .map_err(|e| format!("cannot save tool receipt: {e}"))?;
+        eprintln!("running {source}");
+    }
     let mut cmd = Command::new(path);
     #[cfg(unix)]
     std::os::unix::process::CommandExt::arg0(&mut cmd, name);

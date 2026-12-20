@@ -1,17 +1,14 @@
 //! `sporec` — Spore compiler CLI.
 
-#[cfg(feature = "native")]
-use sporec_driver::build;
-
 use bpaf::*;
-use sporec_driver::cli;
+use sporec_driver::{build, cli};
 use std::process::ExitCode;
 
 #[derive(Debug, Clone)]
 enum Cmd {
-    #[cfg(feature = "native")]
-    Cache { remove: bool },
-    #[cfg(feature = "native")]
+    Cache {
+        remove: bool,
+    },
     Build {
         file: String,
         output: std::path::PathBuf,
@@ -66,9 +63,7 @@ fn parser() -> OptionParser<Cmd> {
         .command("run")
     };
 
-    let commands = construct!([check_cmd, run_cmd]);
-    #[cfg(feature = "native")]
-    let commands = {
+    let build_cmd = {
         let file = positional::<String>("FILE").help("Spore entry source file");
         let output = || {
             short('o')
@@ -82,7 +77,7 @@ fn parser() -> OptionParser<Cmd> {
         let managed = long("managed")
             .help("Use the same arbitrary-precision native backend as spore build")
             .switch();
-        let build_cmd = construct!(Cmd::Build {
+        construct!(Cmd::Build {
             output(),
             object,
             managed,
@@ -90,21 +85,19 @@ fn parser() -> OptionParser<Cmd> {
         })
         .to_options()
         .descr("Compile to host machine code (default: checked signed 64-bit scalars)")
-        .command("build");
-        let cache_cmd = cli::cache_command().map(|remove| Cmd::Cache { remove });
-        construct!([commands, build_cmd, cache_cmd])
+        .command("build")
     };
-    commands
+    let cache_cmd = cli::cache_command().map(|remove| Cmd::Cache { remove });
+    construct!([check_cmd, run_cmd, build_cmd, cache_cmd])
         .to_options()
-        .descr("Spore compiler")
+        .descr("Spore compiler (sporec or spc) · use spore for projects and tools")
+        .fallback_to_usage()
         .version(env!("CARGO_PKG_VERSION"))
 }
 
 fn main() -> ExitCode {
     match parser().run() {
-        #[cfg(feature = "native")]
         Cmd::Cache { remove } => build::inspect_cache(remove),
-        #[cfg(feature = "native")]
         Cmd::Build {
             file,
             output,

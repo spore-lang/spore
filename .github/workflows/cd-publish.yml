@@ -69,6 +69,13 @@ jobs:
           wheel_path="$repo_root/dist/$(basename dist/*.whl)"
           tmp_dir="$(mktemp -d)"
           uv tool run --no-build --from "$wheel_path" spore new "$tmp_dir/package-smoke"
+          uv tool run --no-build --from "$wheel_path" sp c "$repo_root/examples/algebra.sp"
+          for compiler in sporec spc; do
+            test "$(uv tool run --no-build --from "$wheel_path" "$compiler" run "$repo_root/examples/algebra.sp")" = "41"
+          done
+          for runner in sporex spx; do
+            test "$(uv tool run --no-build --from "$wheel_path" "$runner" "$repo_root/examples/platform" --help)" = "--help"
+          done
           uv tool run --no-build --from "$wheel_path" spore fetch "$tmp_dir/package-smoke"
           uv tool run --no-build --from "$wheel_path" spore check "$tmp_dir/package-smoke"
           uv tool run --no-build --from "$wheel_path" spore test "$tmp_dir/package-smoke"
@@ -125,6 +132,9 @@ jobs:
           uv tool run --from "$sdist_path" spore check "$repo_root/examples/algebra.sp"
           test "$(uv tool run --from "$sdist_path" spore run "$repo_root/examples/algebra.sp")" = "41"
           uv tool run --from "$sdist_path" spore check "$repo_root/examples/platform/spore.toml"
+          uv tool run --from "$sdist_path" sp c "$repo_root/examples/algebra.sp"
+          test "$(uv tool run --from "$sdist_path" spc run "$repo_root/examples/algebra.sp")" = "41"
+          test "$(uv tool run --from "$sdist_path" spx "$repo_root/examples/platform" --help)" = "--help"
 
       - name: Upload sdist artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

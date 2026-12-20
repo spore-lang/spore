@@ -3,9 +3,10 @@ name = "spore"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore language CLI (check, test, run, build, doc, watch, scaffold, format)"
+description = "Spore project, tool runner and compiler commands"
 repository.workspace = true
 license.workspace = true
+default-run = "spore"
 
 [[bin]]
 name = "spore"

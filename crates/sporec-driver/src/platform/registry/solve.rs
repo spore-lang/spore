@@ -8,6 +8,24 @@ pub(in super::super) enum Policy {
     Latest,
 }
 
+pub(in super::super) fn locked(
+    needs: &Requirements,
+    fixed: &BTreeSet<&str>,
+    pins: &Releases,
+) -> Result<Releases, String> {
+    let mut available = Index::new();
+    for (name, release) in pins {
+        release.validate(name, false)?;
+        available.insert(name.clone(), vec![release.clone()]);
+    }
+    let resolved =
+        solve(needs, fixed, &available).map_err(|e| format!("invalid spore.lock: {e}"))?;
+    if &resolved != pins {
+        return Err("unused packages in spore.lock".into());
+    }
+    Ok(resolved)
+}
+
 pub(in super::super) fn resolve(
     needs: &Requirements,
     fixed: &BTreeSet<&str>,
@@ -16,19 +34,9 @@ pub(in super::super) fn resolve(
 ) -> Result<Releases, String> {
     if policy == Policy::Locked {
         let pins = locked.ok_or("missing spore.lock; run `spore fetch`")?;
-        let mut available = Index::new();
-        for (name, release) in pins {
-            release.validate(name)?;
-            available.insert(name.clone(), vec![release.clone()]);
-        }
-        let resolved = solve(needs, fixed, &available)
-            .map_err(|e| format!("invalid spore.lock: {e}; run `spore update`"))?;
-        if &resolved != pins {
-            return Err("unused packages in spore.lock; run `spore update`".into());
-        }
-        return Ok(resolved);
+        return self::locked(needs, fixed, pins).map_err(|e| format!("{e}; run `spore update`"));
     }
-    let mut available = index()?;
+    let mut available = index(None)?.packages;
     for (name, pin) in locked.into_iter().flatten() {
         let versions = available
             .get_mut(name)

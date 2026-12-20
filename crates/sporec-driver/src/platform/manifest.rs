@@ -1,5 +1,6 @@
 //! Assemble a closed source graph. Package metadata never supplies native bindings.
 mod lock;
+pub(super) use lock::tool;
 
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -127,8 +128,7 @@ fn sources(root: &Path) -> Result<BTreeMap<String, SourceFile>, String> {
 }
 
 fn modules(
-    git: &str,
-    rev: &str,
+    source: &str,
     sources: Vec<(String, String)>,
 ) -> Result<BTreeMap<String, SourceFile>, String> {
     let mut modules = BTreeMap::new();
@@ -136,7 +136,7 @@ fn modules(
         if !module_name(&name) {
             return Err(format!("invalid Git module name: {name}"));
         }
-        let file = crate::source_file(format!("{git}@{rev}/src/{name}.sp"), text);
+        let file = crate::source_file(format!("{source}/src/{name}.sp"), text);
         modules.insert(name, file);
     }
     Ok(modules)
@@ -161,7 +161,7 @@ fn visit(
             (
                 package.root,
                 package.manifest,
-                Some(modules(git, rev, package.sources)?),
+                Some(modules(&format!("{git}@{rev}"), package.sources)?),
             )
         }
         Dependency::Registry(_) => unreachable!("registry requirements are solved together"),
@@ -300,7 +300,7 @@ fn imports(
     Ok(visible)
 }
 
-pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
+fn local(root: &Path, fetch: bool) -> Result<(Graph, String), String> {
     let mut graph = Graph::new();
     let name = visit(
         &mut graph,
@@ -308,14 +308,97 @@ pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snap
         root,
         &Dependency::Local { path: ".".into() },
         None,
-        command.is_some(),
+        fetch,
     )?;
-    let pending = lock::complete(&mut graph, &name, command)?;
+    Ok((graph, name))
+}
+
+pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
+    let fetch = command.is_some();
+    let (mut graph, name) = local(root, fetch)?;
+    let (pins, pending) = lock::plan(&mut graph, &name, command)?;
+    lock::install(&mut graph, &pins, fetch, "spore fetch")?;
     let snapshot = assemble(graph, name)?;
     if let Some(edit) = pending {
         edit.publish()?;
     }
     Ok(snapshot)
+}
+
+pub fn preview(root: &Path) -> Result<UpdatePlan, String> {
+    let (mut graph, name) = local(root, false)?;
+    let (after, edit) = lock::plan(&mut graph, &name, Some(Packages::Update))?;
+    let Some(edit) = edit else {
+        return Ok(UpdatePlan {
+            lock_changed: false,
+            changes: vec![],
+        });
+    };
+    let before = edit.before;
+    let changes = before
+        .keys()
+        .chain(after.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|name| {
+            let from = before.get(name).map(|r| r.version.to_string());
+            let to = after.get(name).map(|r| r.version.to_string());
+            (from != to).then(|| VersionChange {
+                name: name.clone(),
+                from,
+                to,
+            })
+        })
+        .collect();
+    Ok(UpdatePlan {
+        lock_changed: true,
+        changes,
+    })
+}
+
+pub fn why(root: &Path, name: &str) -> Result<Explanation, String> {
+    let (mut graph, app) = local(root, false)?;
+    let (pins, _) = lock::plan(&mut graph, &app, None)?;
+    let selected = graph
+        .get(name)
+        .map(|p| p.manifest.package.version.clone())
+        .or_else(|| pins.get(name).map(|p| p.version.to_string()))
+        .filter(|_| name != app)
+        .ok_or_else(|| format!("'{name}' is not a dependency of '{app}'"))?;
+    let mut parents = BTreeMap::<&str, Vec<(&str, String)>>::new();
+    for (from, package) in &graph {
+        for (to, spec) in &package.manifest.dependencies {
+            let via = match spec {
+                Dependency::Local { path } => format!("path {}", path.display()),
+                Dependency::Git { git, rev } => format!("{git}@{rev}"),
+                Dependency::Registry(req) => req.clone(),
+            };
+            parents.entry(to).or_default().push((from, via));
+        }
+    }
+    for (from, pin) in &pins {
+        for (to, req) in &pin.dependencies {
+            parents.entry(to).or_default().push((from, req.clone()));
+        }
+    }
+    // Visit each reverse edge once, even in a diamond with many distinct paths.
+    let mut edges = Vec::new();
+    let mut pending = vec![name];
+    while let Some(to) = pending.pop() {
+        for (from, requirement) in parents.remove(to).unwrap_or_default() {
+            edges.push(DependencyEdge {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                requirement,
+            });
+            pending.push(from);
+        }
+    }
+    Ok(Explanation {
+        name: name.to_owned(),
+        version: selected,
+        edges,
+    })
 }
 
 fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {

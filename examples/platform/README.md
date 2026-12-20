@@ -51,6 +51,15 @@ Run these commands inside an application or pass its directory or manifest last:
 - `spore fetch --locked` requires that lock for registry dependencies. With
   an existing lock, both forms restore the same graph without reading the
   index. A stale lock fails rather than upgrading implicitly.
+- `spore why NAME` explains a locked selection offline. It shows the selected
+  version and each reverse dependency edge once, including the requirement,
+  Git pin or path. Local and Git inputs must be available; registry source
+  snapshots are not needed. Use `--json` for `name`, `version` and `edges`.
+- `spore update --dry-run` previews resolution without installing sources or
+  writing a lock. It can fetch the Git index; fixed Git inputs must already
+  be available. `--json` prints `lock_changed` and `changes` to stdout. Each
+  change has `name`, `from` and `to` (null for an addition or removal).
+  A preview is not a source-integrity or build check.
 - `spore update` re-resolves after manifest changes or to adopt new releases.
   Yanked versions remain usable by locked applications, but not new resolutions.
   A changed or missing published pin is an error, not a replacement release.
@@ -69,7 +78,7 @@ Registry packages can only depend on registry versions. Git and path projects
 without registry dependencies need no lock. Keep pinned commits reachable;
 there is no fallback to a branch, tag or different source.
 
-Only `add`, `fetch` and `update` may use Git. Spore reads regular Git blobs
+For a project, only `add`, `fetch` and `update` may use Git. Spore reads regular Git blobs
 for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
 or build scripts. It verifies the registry digest and the source manifest's
 name, version and dependencies before accepting a release. `check`, `test`,
@@ -81,6 +90,45 @@ A checksum is not a signature. Run `spore fetch` to restore damaged snapshots.
 For compiler tests `mise run test` prepares the cache under `.artifacts/`;
 before invoking `cargo test` directly, run
 `cargo run --locked -p spore -- fetch --locked crates/spore/src/exec/template` once.
+
+## Registry tools
+
+`spore x`, `sporex` and `spx` share one parser. Use `spx ./app` for a local
+project or `spx script.sp` for a standalone script. A bare name never searches
+the working directory, its dependencies or `PATH`. The target ends runner
+options; one `--` immediately after it is optional. Later arguments belong
+to the program, even `--help`, `--fetch` and grant flags.
+
+With a trusted [Git registry](https://github.com/spore-lang/spore-registry)
+containing `tools/` records, these commands run the Unix examples:
+
+```sh
+spx --fetch semver compare 1.0.0-rc.1 1.0.0
+spx semver validate 1.0.0
+spx --fetch --allow-argv-read utf8check@0.1.0 README.md
+spx --allow-argv-read utf8check@0.1.0 README.md
+spx --fetch --allow-argv-exec '1,:::' sprout 5 /bin/echo hello
+```
+
+- `--fetch NAME` and `--fetch NAME@latest` read the current index, select the
+  newest non-yanked stable version and remember it for `spx NAME` after a
+  successful build. Failed checks, incompatible hosts and build errors leave
+  the previous default intact. The tool's own exit status does not undo the selection.
+- `--fetch NAME@X.Y.Z` prepares that **exact** version without moving the
+  default. Explicit prereleases are allowed. There are no version ranges for
+  tools. `@latest` always requires `--fetch`.
+- Without `--fetch`, only prepared versions run, without contacting Git. An
+  already prepared release remains usable after a yank. Missing or damaged
+  sources are errors. Re-run with `--fetch` to consult the index and restore
+  an active release. Every `--fetch` invocation also **runs the tool**.
+
+A tool is an application with one default entry and a committed registry-only
+lock. The tool digest includes `spore.lock`. On fetch every pin must match an
+active package record from the same index tree. The runner stores version
+receipts under `$SPORE_HOME/tools/`, shares content-verified source snapshots
+and never modifies the caller's manifest or lock. Treat this cache and the
+index as trusted local inputs. Every invocation rechecks the sources and uses
+only the grants on this invocation. This is not an OS sandbox.
 
 ## Select and connect a platform
 

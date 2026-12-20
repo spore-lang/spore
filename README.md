@@ -91,6 +91,17 @@ spore doc List.fold_left_append
 spore doc -f html -o stdlib.html
 ```
 
+One install provides six commands. `sp` is `spore`, `spx` and `sporex` are `spore x`, and `spc` is [the compiler `sporec`](examples/applications.md#export-a-scalar-function-to-c). The shortcuts launch their installed companions, not shell aliases or programs found on `PATH`. Keep them together. To install **only** `spore`, add `--bin spore` to the install command. `spore x` works either way.
+
+```sh
+sp c examples/grow.sp         # check
+sp r examples/grow.sp         # run → 42
+sp t examples/exprc.sp        # test
+sp b examples/exprc.sp        # build
+spx ./examples/platform --help  # prints the literal argument --help
+spc run examples/grow.sp      # reference evaluator
+```
+
 This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
 
 **All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
@@ -112,6 +123,20 @@ spore build hello-app
 ```
 
 Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
+
+Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
+
+### Run a tool without adding a dependency
+
+`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. On Unix, with a [tool-aware index](examples/platform/README.md#registry-tools):
+
+```sh
+spx --fetch semver compare 1.0.0 2.0.0  # fetch and run → less
+spx semver validate 1.0.0               # offline → valid
+spx --fetch --allow-argv-read utf8check@0.1.0 README.md
+```
+
+Check the name and source before using `--fetch`: it runs code. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 
