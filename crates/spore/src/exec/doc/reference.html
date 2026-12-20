@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="$ui">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spore · $library</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper: light-dark(#fcfcf9, #171e1b);
+  --ink: light-dark(#1e322d, #e4efe6);
+  --leaf: light-dark(#14644c, #91e7be);
+  --muted: light-dark(#596b62, #adbeb3);
+  --wash: light-dark(#eff4ed, #22312b);
+  --line: light-dark(#d9e2da, #37493e);
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+* { box-sizing:border-box }
+body { margin:0; color:var(--ink); background:var(--paper); font:16px/1.8 system-ui,sans-serif; overflow-wrap:anywhere }
+a { color:var(--leaf); text-decoration:none }
+a:hover { text-decoration:underline; text-underline-offset:4px }
+header { position:sticky; top:0; z-index:1; background:var(--paper); border-bottom:1px solid var(--line) }
+.bar, .layout { max-width:1260px; margin:auto; display:grid; grid-template-columns:270px minmax(0,1fr); gap:5%; padding:0 4% }
+.bar { height:78px; align-items:center }
+.logo { display:flex; gap:10px; align-items:center; color:var(--ink); font-size:22px; letter-spacing:-.6px; font-weight:650 }
+.logo span { font-size:15px; font-weight:500; letter-spacing:1px; color:var(--muted); margin-left:4px }
+svg { fill:var(--leaf) }
+select { display:none; max-width:42%; cursor:pointer; min-width:92px }
+.ready select { display:block }
+code, pre, a { direction:ltr; unicode-bidi:isolate }
+.search { display:flex; gap:12px; align-items:center }
+input, button, select { color:inherit; font:inherit; font-size:15px; border:1px solid var(--line); border-radius:9px; background:var(--paper); padding:8px 14px }
+input { width:100%; background:var(--wash); min-width:0 }
+input:focus { outline:2px solid var(--leaf) }
+button { display:none; cursor:pointer }
+.ready .copy { display:block; margin:12px 0 0; color:var(--leaf); font-size:13px; padding:4px 10px }
+.modules { display:flex; gap:6px; margin:8px 0 14px }
+.modules a { color:var(--leaf); background:var(--wash); padding:5px 8px; font-size:14px }
+nav { position:sticky; top:78px; height:calc(100vh - 78px); overflow:auto; padding:16px 24px 60px 0; border-right:1px solid var(--line) }
+nav a { font:14px/1.65 var(--mono); color:var(--muted); display:block; border-radius:6px; padding:4px 10px }
+nav strong a { margin:18px 0 5px; font-size:16px; color:var(--ink); font-weight:700 }
+nav a[aria-current], nav a:hover, #matches a:hover { color:var(--leaf); background:var(--wash); text-decoration:none }
+nav a[aria-current] { box-shadow:inset 3px 0 var(--leaf); font-weight:bold }
+article, #matches { scroll-margin-top:88px; padding:44px 0 100px }
+.crumb, small, .key, summary { color:var(--muted); font-size:13px; font-weight:500 }
+.crumb { display:flex; flex-wrap:wrap; gap:8px; align-items:center }
+.crumb span { margin-left:auto; color:var(--leaf) }
+h1 { font:650 clamp(25px,3.1vw,38px)/1.3 var(--mono); margin:18px 0 2px; letter-spacing:-.045em }
+h1 a { color:inherit }
+h2 { margin:36px 0 14px; font-size:19px; letter-spacing:.04em }
+h3 { margin:20px 0 4px; font-size:14px; color:var(--muted) }
+code, pre, .key, .row a, .outcome { font-family:var(--mono) }
+code { background:var(--wash); border-radius:4px; padding:2px 4px; font-size:.9em }
+pre { font-size:14px; line-height:1.7; border-radius:10px; padding:16px 20px; background:var(--wash); white-space:pre-wrap; tab-size:4 }
+pre code { padding:0; font-size:inherit }
+.signature { border-left:3px solid var(--leaf); margin:26px 0; border-radius:0 9px 9px 0; color:var(--leaf) }
+.doc p:first-child { font-size:18px }
+.warning { padding:10px; border-left:3px solid #dc942c }
+.row { display:grid; grid-template-columns:minmax(150px,28%) 1fr; gap:18px; border-bottom:1px solid var(--line); padding:13px 0; font-size:15px }
+.row a { font-weight:550 }
+.example { border-top:1px solid var(--line); padding:18px 0 }
+.example pre { margin:10px 0 }
+.outcome { color:var(--leaf); white-space:pre-wrap; font-size:14px; margin:8px 0 }
+summary { cursor:pointer; color:var(--leaf); margin-top:9px }
+#matches a { padding:12px; display:block; border-bottom:1px solid var(--line); font:16px/1.6 var(--mono) }
+#matches span { display:block; color:var(--muted); font:14px/1.8 system-ui,sans-serif }
+@media (max-width:780px) {
+  .layout { display:block; padding:0 6% }
+  .bar { grid-template-columns:auto 1fr; height:66px; gap:4% }
+  .logo span { display:none }
+  .search button { display:block; flex-shrink:0 }
+  .search { gap:5px; min-width:0 }
+  .logo { font-size:18px; gap:4px }
+  select { min-width:74px; width:28%; padding:9px 4px; font-size:13px }
+  input,button { padding:7px 10px }
+  input { font-size:16px }
+  nav { position:static; height:auto; border:0 }
+  .ready nav:not(.open) { display:none }
+  .row { display:block }
+  .row a { display:block }
+  pre { padding:12px; font-size:13px }
+  article, #matches { padding-top:28px }
+}
+@media (max-width:375px) {
+  .logo { font-size:0 }
+  .logo svg { width:23px }
+  .bar { gap:2% }
+}
+@media print { header, nav { display:none } .layout { display:block } article[hidden] { display:block } }
+</style>
+</head>
+<body data-initial="$initial">
+<header><div class="bar">
+<a href="#$home" class="logo"><svg width="28" height="32" viewBox="0 0 28 32" aria-hidden="true"><path d="M13 30v-8C4 23 1 18 1 10c9 0 13 4 13 10 1-6 4-8 13-9 0 8-4 12-12 12v7Z"/><circle cx="14" cy="6" r="5"/></svg>Spore<span>$library</span></a>
+<div class="search">
+<input type="search" aria-label="$search" placeholder="$search  /" autocomplete="off">
+<select aria-label="$language">$options</select>
+<button type="button" aria-controls="toc" aria-expanded="false">$menu</button>
+</div></div></header>
+<div class="layout">
+<nav id="toc" aria-label="$toc"><small><span>$toc</span> · $count</small>
+<div class="modules">$modules</div>
+$nav
+</nav>
+<main>
+<div id="matches" hidden aria-live="polite"></div>
+<div id="articles">$articles</div>
+$templates
+</main></div>
+<script>
+const search = document.querySelector('input');
+const languages = document.querySelector('select');
+const messages = $messages;
+const label = key => document.documentElement.lang === 'zh-Hans' ? messages[key] : key;
+const nav = document.querySelector('nav');
+const menu = document.querySelector('.search button');
+const matches = document.querySelector('#matches');
+const pages = document.querySelector('#articles');
+const editions = [document.createDocumentFragment(), ...Array.from(document.querySelectorAll('template'), t => t.content)];
+let active = 0, articles, index;
+function searchHint() {
+  search.placeholder = window.innerWidth > 780
+    ? label('Search names, signatures, descriptions or examples') + '  /'
+    : label('Search');
+}
+window.addEventListener('resize', searchHint);
+function selectEdition() {
+  const query = search.value;
+  const next = languages.selectedIndex;
+  if (active !== next) {
+    editions[active].append(...pages.childNodes);
+    pages.replaceChildren(editions[next]);
+    active = next;
+  }
+  document.documentElement.lang = languages.selectedOptions[0].dataset.ui;
+  const source = languages.querySelector('option[data-source]');
+  if (source) source.textContent = source.dataset.source + ' · ' + label('Original');
+  document.querySelector('.logo span').textContent = label('Standard library');
+  search.setAttribute('aria-label', label('Search library'));
+  searchHint();
+  menu.textContent = label('Menu');
+  nav.querySelector('small span').textContent = label('Modules and public declarations');
+  nav.setAttribute('aria-label', label('Modules and public declarations'));
+  languages.setAttribute('aria-label', label('Language'));
+  articles = [...pages.querySelectorAll('article')];
+  index = articles.map(page => ({
+    page, name: page.id.toLowerCase(),
+    description: page.querySelector('.doc p')?.textContent ?? '',
+    text: [...page.querySelectorAll('.crumb span, .signature, .doc, .example .key, .example pre, .outcome')]
+      .map(node => node.textContent).join(' ').toLowerCase()
+  }));
+  show();
+  if (query) {
+    search.value = query;
+    search.dispatchEvent(new Event('input'));
+  }
+}
+languages.addEventListener('change',selectEdition);
+function toggleMenu(open) {
+  nav.classList.toggle('open', open);
+  menu.setAttribute('aria-expanded', String(open));
+}
+function show() {
+  let id;
+  try { id = decodeURIComponent(location.hash.slice(1)); } catch { id = ''; }
+  const page = articles.find(a => a.id === id) || articles.find(a => a.id === document.body.dataset.initial) || articles[0];
+  for (const a of articles) a.hidden = a !== page;
+  document.title = page.id + ' · Spore · ' + label('Standard library');
+  for (const link of nav.querySelectorAll(':scope > a, strong a')) {
+    if (link.getAttribute('href') === '#' + page.id) {
+      link.setAttribute('aria-current', 'page');
+      if (link.offsetTop < nav.scrollTop || link.offsetTop > nav.scrollTop + nav.clientHeight - 44)
+        nav.scrollTop = link.offsetTop - nav.clientHeight / 3;
+    } else link.removeAttribute('aria-current');
+  }
+  matches.hidden = true;
+  search.value = '';
+  toggleMenu(false);
+  window.scrollTo(0, 0);
+}
+search.addEventListener('input', () => {
+  const query = search.value.trim().toLowerCase();
+  if (!query) return show();
+  toggleMenu(false);
+  for (const page of articles) page.hidden = true;
+  const results = index.filter(item => item.name.includes(query) || item.text.includes(query));
+  const rank = item => item.name === query ? 0 : item.name.endsWith('.' + query) ? 1 : item.name.includes(query) ? 2 : 3;
+  matches.replaceChildren(document.createTextNode(results.length ? results.length + ' ' + label(results.length === 1 ? 'result' : 'results') : label('No matches. Try a module or member name.')));
+  for (const item of results.sort((a,b) => rank(a) - rank(b))) {
+    const link = document.createElement('a');
+    link.href = '#' + item.page.id;
+    link.textContent = item.page.id;
+    const description = document.createElement('span');
+    description.textContent = item.description;
+    link.append(description);
+    matches.append(link);
+  }
+  matches.hidden = false;
+  window.scrollTo(0, 0);
+});
+document.addEventListener('keydown', event => {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key === '/' && event.target !== search) {
+    event.preventDefault();
+    search.focus();
+    search.select();
+  } else if (event.key === 'Escape') {
+    show();
+    search.blur();
+  } else if (event.key === 'Enter' && event.target === search && !matches.hidden) {
+    matches.querySelector('a')?.click();
+    search.blur();
+  }
+});
+menu.addEventListener('click', () => toggleMenu(!nav.classList.contains('open')));
+document.addEventListener('click', event => {
+  const button = event.target.closest('.copy');
+  if (button) {
+    const code = button.nextElementSibling;
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(code.textContent).then(() => {
+        button.textContent = label('Copied');
+        setTimeout(() => { button.textContent = label('Copy program'); }, 1800);
+      }, () => selectCode(button, code));
+    } else selectCode(button, code);
+    return;
+  }
+  const link = event.target.closest('a');
+  if (link && link.hash === location.hash) show();
+});
+function selectCode(button, code) {
+  window.getSelection().selectAllChildren(code);
+  button.textContent = label('Selected. Copy manually.');
+}
+window.addEventListener('hashchange', show);
+document.body.classList.add('ready');
+selectEdition();
+</script>
+</body>
+</html>

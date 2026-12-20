@@ -1,0 +1,15 @@
+[package]
+name = "semver"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "basic-cli"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+basic-cli = { git = "https://github.com/spore-lang/basic-cli", rev = "b3339f6b8f1ae3e34bbdc586b3cb4b0be4b091f1" }

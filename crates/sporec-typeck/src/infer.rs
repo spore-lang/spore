@@ -28,18 +28,8 @@ fn string(s: &str, span: Span) -> Result<String> {
             "no string prefix interpretation",
         ));
     }
-    let width = s.bytes().take_while(|x| *x == b'"').count();
-    if width >= 3 {
-        let body = s[width..s.len() - width]
-            .replace("\r\n", "\n")
-            .replace(['\r', '\u{2028}', '\u{2029}'], "\n");
-        let mut lines = body.split('\n');
-        lines.next();
-        let indent = lines.next_back().unwrap_or("");
-        return Ok(lines
-            .map(|l| l.strip_prefix(indent).unwrap_or(""))
-            .collect::<Vec<_>>()
-            .join("\n"));
+    if s.starts_with("\"\"\"") {
+        return Ok(sporec_parser::block_string(s, |_| {}));
     }
     let mut chars = s[1..s.len() - 1].chars();
     let mut text = String::new();

@@ -1,0 +1,153 @@
+# Spore（孢子）
+
+[English](README.md) · **简体中文** · [官网](https://spore-lang.dev/zh/) · [示例](examples/README.md) · [语言规范](https://github.com/spore-lang/spore-spec)
+
+**Spore 是一门依赖类型编程语言。程序、规格和证明都用 Spore 写。**
+
+把一个函数交给同事或 AI 编程助手重写，哪些行为必须保持不变？在 Spore 里，你可以先把要求写进签名，在实现的位置留一个洞。填好洞后，编译器会检查原来的证明是否仍然成立。
+
+> **研究预览版。** 语言和工具仍在实验阶段，请使用与示例同一版本的编译器。[Spore 验证了什么？](docs/verification.md)
+
+## 一个「孢」字，分两次读
+
+「孢」的 UTF-8 编码是 `E5 AD A2`。假设第一次只读到 `E5 AD`，第二次才读到 `A2`，解码器最后的状态和一次读完这三个字节一样吗？
+
+[流式解码器](examples/formats/text/src/utf8.sp)里有一条更一般的证明：**从任意给定的状态出发，把两段字节依次读入，和拼起来一次读完，得到的状态相同。**
+
+```spore
+pub fn chunks(state: Decoder, a: List[os.Byte], b: List[os.Byte]) -> (
+    feed(state, List.append[os.Byte](a, b)) ~= feed(feed(state, a), b)
+) { List.fold_left_append[os.Byte, Decoder](step, state, a, b) }
+```
+
+`chunks` 是一个普通的 Spore 函数。返回类型写出要证明的等式，函数体借用[标准库里关于列表折叠的定理](stdlib/builtin.sp)完成证明。Spore 编译器直接检查这段证明，无需外部证明助手。
+
+这条定理排除了分块方式对结果的影响。不过，如果解码器每次都把同一种非法编码当成合法编码，这个等式依然可能成立。
+
+准备好 Rust 1.95 或更新版本，就可以从源码检查这条证明，运行[格式库测试](examples/formats/README.md)：
+
+```sh
+git clone https://github.com/spore-lang/spore.git
+cd spore
+cargo run --locked -p spore -- check examples/formats/text/src/utf8.sp
+cargo test --locked -p sporec-driver --example formats
+```
+
+## 改一行，让证明失败
+
+在 [grow.sp](examples/grow.sp) 里，第一个签名要求 `grow` 返回整数。第二个签名写明了**究竟该返回哪个整数**。
+
+```spore
+fn grow(n: Int) -> Int { n + 1 }
+
+fn grows_by_one(n: Int) -> (grow(n) ~= n + 1) { refl(n + 1) }
+
+fn main() -> Int { grow(41) }
+```
+
+```sh
+cargo run --locked -p spore -- run examples/grow.sp
+```
+
+程序输出 `42`。证明对任意整数 `n` 都成立：展开 `grow(n)` 后，等式两边都是 `n + 1`，用自反性 `refl` 就能证明。现在**只改 `grow` 的函数体**，重新运行上面的命令：
+
+| 函数体 | 结果 |
+| --- | --- |
+| `@{}` | `unsolved_hole`：这里留了一个洞，实现还没写完。 |
+| `n + 2` | `type_mismatch`：返回值仍然是整数，但原来的证明不成立了。 |
+| `n + 1` | 证明通过，程序输出 `42`。 |
+
+也可以把 `grow` 的函数体留成 `@{}`，把 [Spore Skill](skills/spore/SKILL.md#fill-a-hole-under-a-fixed-specification) 交给编程助手，让它试试：
+
+> 只填 `examples/grow.sp` 里的洞，保留所有签名和证明。运行 `cargo run --locked -p spore -- check examples/grow.sp`，把改动给我看。
+
+审阅改动时，别忘了核对原来的要求。哪怕有人[把要求改成了「结果等于它自己」](docs/verification.md#what-if-the-specification-is-wrong)，证明也能通过。
+
+## 再试三个实验
+
+- **超时了，谁来关掉刚打开的资源？** [两次竞争](examples/README.md#cancel-an-acquisition)都是超时方胜出。一次不需要清理，另一次宿主已经打开了资源，必须先释放。运行 `cargo run --locked -p spore -- run examples/cancellation.sp` 对比两条执行记录。
+- **运行时用不到的证明，可以不检查吗？** 改动 [`Option` 的 `chain` 函数](examples/README.md#check-the-laws-of-a-family)，让其中一个分支丢弃输入。返回类型仍然匹配，但左单位律不再成立。标记为 `erased` 的证明字段也必须先通过检查，运行时才能省去。
+- **槽位又被占用了，旧句柄还能用吗？** [缓冲区和时钟服务](examples/platform/README.md#combine-a-buffer-service-and-a-clock)关闭缓冲区后复用原来的槽位。即使槽位编号再次有效，宿主也会拒绝旧句柄。
+
+在 Unix 上，运行 `cargo run --locked -p spore-batch --example report`，把一个子进程和两项 CPU 计算组合起来。[批处理宿主](examples/batch/README.md)为每个实例授权一个工具。程序通过[有限流消费器](examples/streams/src/stream.sp)读取数据，返回 `30`。
+
+还可以[运行四个应用](examples/applications.md)：比较 SemVer 版本号，定位非法 UTF-8，用 Sprout 并行执行检查，或看看如何证明把表达式编译成栈指令不会改变求值结果。
+
+## 语言设计
+
+- **类型可以依赖值。** 例如，精化类型 `Int.NonZero` 用 `when` 要求除法的调用方提供除数非零的证据。用 `~=` 表达相等，也可以用[立方路径](examples/paths.sp) `~~` 描述两个端点之间的联系。
+- **从签名就能看出纯度。** `->` 表示纯且终止的计算，可在类型中求值。`~>` 允许修改状态、调用宿主和一般递归。[高阶函数](examples/tick.sp)还可以用 `-[p]->` 让纯度取决于传入的回调。
+- **先描述任务，再执行。** `task { ... }` 和 `await` 构造一棵纯任务树。运行时，`task.run` 和[驱动](examples/platform/README.md#implement-a-driver)协作处理请求、取消和清理。应用能使用哪些 I/O 操作，由它选择的 [Platform](examples/platform/README.md) 提供。
+
+## 安装与使用
+
+上面的例子都不需要全局安装。如果想在命令行直接使用 `spore`，可以在仓库根目录执行：
+
+```sh
+cargo install --path crates/spore --locked
+spore check --verbose examples/algebra.sp
+spore run examples/platform/spore.toml -- hello
+spore doc List.fold_left_append -l zh-Hans
+spore doc -l zh-Hans -f html -o stdlib.html
+```
+
+当前版本随编译器提供三个[标准库](stdlib/)模块。`builtin` 自动加载。用 `import os;` 处理字节路径和目录，用 `import task;` 组合任务和清理操作。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。`basic-cli` 是独立的平台包。
+
+**三个模块都处于实验阶段。** 公开名称和签名可能改变，不保证先经过弃用期。请把编译器和随附的标准库固定在同一提交。`spore doc -f json` 离线列出公开 API 和已有的弃用说明，添加 `-l zh-Hans` 可查阅简体中文手册。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 早于当前语言版本。
+
+`spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
+
+### 创建 Unix 项目
+
+项目模板把 [basic-cli](https://github.com/spore-lang/basic-cli) 固定到一个具体提交。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 只读取[本地 Git 缓存](examples/platform/README.md#package-sources)，不会自动下载依赖。
+
+```sh
+spore new hello-app
+spore fetch hello-app
+spore check hello-app
+spore test hello-app
+spore run hello-app
+spore build hello-app
+./target/hello-app
+```
+
+### 为当前机器构建程序
+
+```sh
+spore build examples/exprc.sp -o target/exprc
+target/exprc
+spore build examples/platform -o target/echo
+target/echo hello
+```
+
+`spore build` 检查入口和宿主接口，不执行程序。默认把已检查的程序、解释器和内置宿主打包成一个可执行文件。应用仍由解释器执行。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换之前的打包产物，不会覆盖无关文件。
+
+独立脚本打包后不具备宿主能力。项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。校验和只能检测意外损坏，不能防篡改。macOS 上用 `/usr/bin/codesign` 对单架构 64 位可执行文件做临时签名和验证，发行签名与公证仍需另行处理。
+
+要生成机器码，可对独立脚本和 Unix basic-cli 项目使用 `spore build --native SDK`。请自行选择[可信的 SDK 和匹配的 Rust 工具链](examples/applications.md#build-machine-code)，不要采用应用提供的 SDK 路径。输出文件必须尚不存在。原生编译失败时，Spore 不会退回解释器打包模式。
+
+## 验证边界与开放问题
+
+`spore check` 直接检查 `.sp` 文件里的证明。编写、检查和运行 Spore 程序都不需要安装 Agda。
+
+语言设计者用 [Agda](https://github.com/spore-lang/spore-spec/tree/main/proofs) 证明 Spore 核心演算和运行时语义模型的性质。[符合性套件](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance)把[编译器的实际结果](tools/conformance/README.md)与规范预期逐项对照。目前还没有覆盖 Rust 编译器和运行时的端到端正确性证明。
+
+我们正在探索两个问题：
+
+- 填洞时，开发者和编程助手需要看到哪些上下文，才能在不修改要求的前提下完成实现？
+- 当多层任务相互竞争，甚至在清理期间还有其他应答到达时，怎样证明执行器始终遵守取消模型？
+
+可以查阅[验证结果与前提](docs/verification.md)。如果检查结果出乎意料，欢迎[提交最小复现](https://github.com/spore-lang/spore/issues)，附上命令、版本和预期结果。安全问题请[私下报告](SECURITY.md)。
+
+## 参与开发
+
+本仓库包含[编译器](crates/sporec-driver)、[命令行工具](crates/spore)、[语言服务器](crates/spore-lsp)和[标准库](stdlib/)。[语言规范](https://github.com/spore-lang/spore-spec)独立维护。最初的引导编译器保存在 `archive/bootstrap-v0` 标签下。
+
+```sh
+mise install
+mise run setup
+mise run check
+mise run test
+```
+
+[贡献指南](AGENTS.md) · [设计演进](EVOLUTION.md) · [MIT 许可证](LICENSE)
