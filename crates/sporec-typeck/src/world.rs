@@ -176,12 +176,6 @@ impl World {
                 trusted,
             };
             if k == Kind::Cases {
-                if item.public.is_some() {
-                    return Err(d.error(
-                        "invalid_visibility",
-                        "cases inherit the family's visibility",
-                    ));
-                }
                 if !self
                     .defs
                     .get(scope)
