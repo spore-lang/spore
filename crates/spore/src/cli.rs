@@ -183,8 +183,8 @@ fn build_parser() -> OptionParser<Cmd> {
         construct!(Cmd::CheckFill {
             hole,
             expr,
-            file,
-            apply
+            apply,
+            file
         })
         .to_options()
         .descr("Verify one hole replacement and print the JSON edit (read-only unless --apply)")
