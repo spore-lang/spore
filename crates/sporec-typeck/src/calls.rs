@@ -424,27 +424,23 @@ impl Checker {
             };
             site.principal.push(v);
         }
+        let mut targets = set.targets;
         let mut matches = vec![];
-        for v in set.targets {
-            let (xs, _, _) = v.ty.function().unwrap();
-            if xs.len() != args.len() {
-                continue;
+        // Select on whole input groups. Only apply() may ask for evidence.
+        for accepts in [Self::equal, Self::compatible, Self::accepts_base] {
+            for (i, v) in targets.iter().enumerate() {
+                let (xs, _, _) = v.ty.function().unwrap();
+                if xs.len() == args.len()
+                    && xs
+                        .iter()
+                        .zip(&site.principal)
+                        .all(|(p, a)| accepts(self, env, &a.ty, &p.ty))
+                {
+                    matches.push(i);
+                }
             }
-            if xs
-                .iter()
-                .zip(&site.principal)
-                .all(|(x, y)| self.equal(env, &x.ty, &y.ty))
-            {
-                matches.clear();
-                matches.push(v);
+            if !matches.is_empty() {
                 break;
-            }
-            if xs
-                .iter()
-                .zip(&site.principal)
-                .all(|(x, y)| self.compatible(env, &y.ty, &x.ty))
-            {
-                matches.push(v);
             }
         }
         if matches.len() != 1 {
@@ -461,7 +457,7 @@ impl Checker {
                 ),
             ));
         }
-        let chosen = matches.pop().unwrap();
+        let chosen = targets.swap_remove(matches[0]);
         let (params, _, _) = chosen.ty.function().unwrap();
         for (i, e) in needs_erasure {
             if !params[i].erased {
