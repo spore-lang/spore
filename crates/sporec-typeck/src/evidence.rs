@@ -45,9 +45,13 @@ impl Checker {
                             continue;
                         }
                         Match(x, arms)
-                            if arms.len() == 2 && self.whnf(&arms[1].1).is("builtin.Empty") =>
+                            if arms.len() == 2
+                                && arms.iter().all(|a| a.guards.is_empty())
+                                && self.whnf(&arms[1].body).is("builtin.Empty") =>
                         {
-                            let (p, body) = &arms[0];
+                            let Arm {
+                                pattern: p, body, ..
+                            } = &arms[0];
                             let mut bound = vec![];
                             p.binders(&mut bound);
                             if bound.iter().any(|k| body.free(k)) {
@@ -65,9 +69,12 @@ impl Checker {
             if pat == Pat::Bool(true)
                 && let Match(subject, arms) = &*x
                 && arms.len() == 2
-                && matches!(&*self.whnf(&arms[1].1), Bool(false))
+                && arms.iter().all(|a| a.guards.is_empty())
+                && matches!(&*self.whnf(&arms[1].body), Bool(false))
             {
-                let (p, body) = &arms[0];
+                let Arm {
+                    pattern: p, body, ..
+                } = &arms[0];
                 let mut bound = vec![];
                 p.binders(&mut bound);
                 if !bound.iter().any(|k| body.free(k)) {

@@ -105,11 +105,21 @@ pub(super) struct Trial {
     shape: Shape,
     inputs: VecDeque<T>,
     prefix: Vec<Value>,
-    arms: VecDeque<(Pat, T)>,
+    arms: VecDeque<Arm>,
     env: Context,
 }
 
 impl Trial {
+    pub(super) fn saved(value: Value, arms: impl Iterator<Item = Arm>, env: Context) -> Box<Self> {
+        Box::new(Self {
+            shape: Shape::Leaf(0),
+            inputs: VecDeque::new(),
+            prefix: vec![value],
+            arms: arms.collect(),
+            env,
+        })
+    }
+
     pub(super) fn new(value: &T, arms: &Alternatives, env: Context, layout: &Layout) -> Box<Self> {
         let mut inputs = VecDeque::new();
         let shape = Shape::collect(value, &mut inputs, layout);
@@ -123,7 +133,48 @@ impl Trial {
     }
 }
 
+pub(super) struct Guard {
+    retry: Box<Trial>,
+    tests: VecDeque<(Pat, T)>,
+    body: T,
+    scope: Context,
+}
+
 impl Machine<'_> {
+    pub(super) fn start_guard(
+        &mut self,
+        arm: Arm,
+        bindings: Bindings,
+        retry: Box<Trial>,
+    ) -> Control {
+        let mut scope = retry.env.clone();
+        scope.locals.extend(bindings);
+        self.next_guard(Box::new(Guard {
+            retry,
+            tests: arm.guards.into(),
+            body: arm.body,
+            scope,
+        }))
+    }
+
+    fn next_guard(&mut self, guard: Box<Guard>) -> Control {
+        let Some((_, test)) = guard.tests.front() else {
+            return Eval(guard.body, guard.scope);
+        };
+        let step = Eval(test.clone(), guard.scope.clone());
+        self.stack.push(Frame::Guard(guard));
+        step
+    }
+
+    pub(super) fn resume_guard(&mut self, mut guard: Box<Guard>, value: Value) -> Result<Control> {
+        let (pattern, _) = guard.tests.pop_front().unwrap();
+        if value.matches(&pattern, &mut guard.scope.locals, self.image, self.layout) {
+            Ok(self.next_guard(guard))
+        } else {
+            self.advance_product(guard.retry, None)
+        }
+    }
+
     pub(super) fn advance_product(
         &mut self,
         mut trial: Box<Trial>,
@@ -132,20 +183,26 @@ impl Machine<'_> {
         if let Some(v) = ready {
             trial.prefix.push(v);
         }
-        while let Some((pat, body)) = trial.arms.front() {
-            if matches!(pat, Pat::Any) {
-                return Ok(Eval(body.clone(), trial.env));
-            }
+        while let Some(arm) = trial.arms.front() {
             let mut attempt = Attempt {
                 prefix: &trial.prefix,
                 image: self.image,
                 layout: self.layout,
                 bindings: Bindings::new(),
             };
-            match trial.shape.attempt(pat, &mut attempt) {
+            let matched = if matches!(arm.pattern, Pat::Any) {
+                Some(true)
+            } else {
+                trial.shape.attempt(&arm.pattern, &mut attempt)
+            };
+            match matched {
                 Some(true) => {
+                    let arm = trial.arms.pop_front().unwrap();
+                    if !arm.guards.is_empty() {
+                        return Ok(self.start_guard(arm, attempt.bindings, trial));
+                    }
                     trial.env.locals.extend(attempt.bindings);
-                    return Ok(Eval(body.clone(), trial.env));
+                    return Ok(Eval(arm.body, trial.env));
                 }
                 Some(false) => {
                     trial.arms.pop_front();

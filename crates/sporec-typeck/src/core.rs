@@ -10,7 +10,24 @@ use std::{
 };
 
 pub use super::purity::Purity;
-pub type Alternatives = Vec<(Pat, T)>;
+pub type Alternatives = Vec<Arm>;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Arm {
+    pub pattern: Pat,
+    pub guards: Vec<(Pat, T)>,
+    pub body: T,
+}
+
+impl Arm {
+    pub fn plain(pattern: Pat, body: T) -> Self {
+        Self {
+            pattern,
+            guards: vec![],
+            body,
+        }
+    }
+}
 pub type Subst = BTreeMap<String, T>;
 
 /// A universe level is the maximum of a constant and successor offsets on
@@ -371,15 +388,7 @@ impl T {
                     .map(|(k, v)| (k.clone(), v.sub(subst)))
                     .collect(),
             ),
-            Predicate(cs) => {
-                let mut inner = subst.clone();
-                let mut tests = vec![];
-                for (pat, x) in cs {
-                    tests.push((pat.clone(), x.sub(&inner)));
-                    pat.shadow(&mut inner);
-                }
-                Predicate(tests).into()
-            }
+            Predicate(cs) => Predicate(sub_tests(cs, &mut subst.clone())).into(),
             // β-reduction of an eliminator reinserts its step inside
             // itself. The inner copy binds the same keys again.
             Lambda(ps, body) | Forall(ps, body) => {
@@ -488,7 +497,16 @@ impl T {
                 body: f(body),
                 value: f(value),
             },
-            Match(t, arms) => Match(f(t), arms.iter().map(|(p, x)| (p.clone(), f(x))).collect()),
+            Match(t, arms) => Match(
+                f(t),
+                arms.iter()
+                    .map(|arm| Arm {
+                        pattern: arm.pattern.clone(),
+                        guards: arm.guards.iter().map(|(p, x)| (p.clone(), f(x))).collect(),
+                        body: f(&arm.body),
+                    })
+                    .collect(),
+            ),
             Let(n, x, y) => Let(n.clone(), f(x), f(y)),
             Block(t) => Block(f(t)),
             AtLevels(t, levels) => AtLevels(
@@ -544,12 +562,27 @@ fn telescope(xs: &[Slot], scope: &mut Subst) -> Vec<Slot> {
         .collect()
 }
 
-fn sub_branches(arms: &[(Pat, T)], subst: &Subst) -> Alternatives {
+fn sub_tests(tests: &[(Pat, T)], subst: &mut Subst) -> Vec<(Pat, T)> {
+    tests
+        .iter()
+        .map(|(pat, x)| {
+            let value = x.sub(subst);
+            pat.shadow(subst);
+            (pat.clone(), value)
+        })
+        .collect()
+}
+
+fn sub_branches(arms: &[Arm], subst: &Subst) -> Alternatives {
     arms.iter()
-        .map(|(p, b)| {
+        .map(|arm| {
             let mut inner = subst.clone();
-            p.shadow(&mut inner);
-            (p.clone(), b.sub(&inner))
+            arm.pattern.shadow(&mut inner);
+            Arm {
+                pattern: arm.pattern.clone(),
+                guards: sub_tests(&arm.guards, &mut inner),
+                body: arm.body.sub(&inner),
+            }
         })
         .collect()
 }

@@ -487,7 +487,7 @@ fn result_constraint(x: &Expr) -> Option<T> {
         Term::Number(_) => Some(T::builtin("Int")),
         Term::Str(_) => Some(T::builtin("Str")),
         Term::If(_, _, a, b) => result_constraint(a).or_else(|| result_constraint(b)),
-        Term::Match(_, arms) => arms.iter().find_map(|(_, body)| result_constraint(body)),
+        Term::Match(_, arms) => arms.iter().find_map(|arm| result_constraint(&arm.body)),
         _ => None,
     }
 }

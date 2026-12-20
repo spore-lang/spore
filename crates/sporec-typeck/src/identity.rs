@@ -95,10 +95,22 @@ impl Keys<'_> {
             Sigma(ps) => Sigma(self.slots(ps, depth).0).into(),
             Match(x, arms) => {
                 let mut out = vec![];
-                for (p, b) in arms {
+                for arm in arms {
                     let mut sub = Subst::new();
-                    let p = pattern(p, depth, &mut sub);
-                    out.push((p, self.normal(&b.sub(&sub), inner)));
+                    let head = pattern(&arm.pattern, depth, &mut sub);
+                    let guards = arm
+                        .guards
+                        .iter()
+                        .map(|(pat, x)| {
+                            let value = self.normal(&x.sub(&sub), inner);
+                            (pattern(pat, depth, &mut sub), value)
+                        })
+                        .collect();
+                    out.push(Arm {
+                        pattern: head,
+                        guards,
+                        body: self.normal(&arm.body.sub(&sub), inner),
+                    });
                 }
                 Match(self.normal(x, inner), out).into()
             }

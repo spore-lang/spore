@@ -35,7 +35,7 @@ mod variance;
 mod views;
 mod world;
 
-use core::{Form::*, Height, Image, Pat, Purity, Slot, Subst, T, bind, sub_slots};
+use core::{Arm, Form::*, Height, Image, Pat, Purity, Slot, Subst, T, bind, sub_slots};
 use sporec_parser::{self as ast, Expr, Item, Kind, Param, Pattern, Source, Span, Statement, Term};
 use std::{
     collections::{BTreeMap, BTreeSet},

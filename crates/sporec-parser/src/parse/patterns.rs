@@ -49,9 +49,17 @@ impl Parser<'_> {
         })
     }
     pub(super) fn branch(&mut self) -> Result<Branch> {
-        let p = self.pattern()?;
+        let pattern = self.pattern()?;
+        let guard = self
+            .eat("when")
+            .then(|| self.refinement(Mode::Full))
+            .transpose()?;
         self.need("=>")?;
-        Ok((p, self.full()?))
+        Ok(Branch {
+            pattern,
+            guard,
+            body: self.full()?,
+        })
     }
     fn matching(&mut self) -> Result<Pattern> {
         let p = self.pattern()?;

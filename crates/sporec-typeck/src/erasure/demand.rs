@@ -290,9 +290,14 @@ impl Graph<'_> {
     fn branches(&mut self, at: Point, v: &T, arms: &core::Alternatives) {
         let source = self.term(v);
         self.require(at, source, Need::Execute);
-        for (p, b) in arms {
-            self.pattern(at, source, p);
-            let body = self.term(b);
+        for arm in arms {
+            self.pattern(at, source, &arm.pattern);
+            for (p, test) in &arm.guards {
+                let value = self.term(test);
+                self.require(at, value, Need::Execute);
+                self.pattern(at, value, p);
+            }
+            let body = self.term(&arm.body);
             self.forward(at, body);
         }
     }

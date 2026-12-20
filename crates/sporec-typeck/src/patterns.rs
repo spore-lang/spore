@@ -338,16 +338,32 @@ impl Checker {
         let mut ty = want.cloned();
         let mut patterns = vec![];
         let mut bodies = vec![];
-        for (p, e) in branches {
+        let mut flow = Purity::default();
+        for ast::Branch {
+            pattern,
+            guard,
+            body: e,
+        } in branches
+        {
             let mut scope = view.clone();
-            let pat = self.pattern(&mut scope, p, subject, false, &mut BTreeSet::new(), span)?;
-            let proof = T::from(Predicate(vec![(pat.clone(), subject.term.clone())]));
+            let mut seen = BTreeSet::new();
+            let pat = self.pattern(&mut scope, pattern, subject, false, &mut seen, span)?;
             if subject.flow.is_pure() {
+                let proof = T::from(Predicate(vec![(pat.clone(), subject.term.clone())]));
                 scope.proofs.push((proof.clone(), Unit.into()));
                 assume(&mut scope, &subject.term, &pat, true);
-                assume(&mut view, &subject.term, &pat, false);
-                view.proofs.push((negative(proof), refutation()));
+                // A guard can fail even when the pattern succeeded.
+                if guard.is_none() {
+                    assume(&mut view, &subject.term, &pat, false);
+                    view.proofs.push((negative(proof), refutation()));
+                }
             }
+            let guards = if let Some(test) = guard {
+                self.guard(&mut scope, test, &mut seen, &mut flow)?
+            } else {
+                patterns.push(pat.clone());
+                vec![]
+            };
             let b = self.infer(&scope, e, want)?;
             self.branch_scope(env, &scope, &b, want, e.span)?;
             if let Some(t) = &ty {
@@ -357,8 +373,7 @@ impl Checker {
             } else {
                 ty = Some(b.ty.clone())
             }
-            patterns.push(pat);
-            bodies.push((b, e));
+            bodies.push((pat, guards, b, e));
         }
         let Some(support) = self.coverage(env, &subject.ty, &patterns)? else {
             return Err(error(
@@ -375,14 +390,17 @@ impl Checker {
             )
         })?;
         // A later arm can widen the result type of every earlier arm.
-        let mut arms = Vec::with_capacity(patterns.len());
-        let mut flow = Purity::default();
-        for (pat, (mut body, e)) in patterns.into_iter().zip(bodies) {
+        let mut arms = Vec::with_capacity(bodies.len());
+        for (pattern, guards, mut body, e) in bodies {
             if want.is_none() {
                 body = self.expect(env, body, &ty, e)?;
             }
             flow.merge(body.flow);
-            arms.push((pat, body.term));
+            arms.push(Arm {
+                pattern,
+                guards,
+                body: body.term,
+            });
         }
         self.close_coverage(&mut arms, support);
         Ok((arms, ty, flow))
@@ -399,7 +417,7 @@ impl Checker {
                 .iter()
                 .map(|path| path.iter().fold(T::local(&key), |t, k| t.select(k)))
                 .collect();
-            arms.push((Pat::Bind(key), Impossible(premises).into()));
+            arms.push(Arm::plain(Pat::Bind(key), Impossible(premises).into()));
         }
     }
 
@@ -521,6 +539,35 @@ impl Checker {
         Ok(Predicate(tests).into())
     }
 
+    fn guard(
+        &mut self,
+        scope: &mut Env,
+        test: &ast::Test,
+        seen: &mut BTreeSet<String>,
+        flow: &mut Purity,
+    ) -> Result<Vec<(Pat, T)>> {
+        let mut tests = vec![];
+        for (p, subject) in test.components() {
+            let mut value = self.infer(scope, subject, None)?;
+            let action = value.term.clone();
+            if !value.flow.is_pure() {
+                // Evidence describes this observation, never a second invocation.
+                let slot = Slot::new(self.key("#guard"), value.ty.clone());
+                scope.insert(&slot.key, &slot);
+                value.term = slot.term();
+            }
+            let pat = self.pattern(scope, p, &value, false, seen, subject.span)?;
+            assume(scope, &value.term, &pat, true);
+            scope.proofs.push((
+                Predicate(vec![(pat.clone(), value.term)]).into(),
+                Unit.into(),
+            ));
+            tests.push((pat, action));
+            flow.merge(value.flow);
+        }
+        Ok(tests)
+    }
+
     pub(super) fn conditional(
         &mut self,
         env: &Env,
@@ -621,7 +668,11 @@ impl Checker {
             .zip(saved)
             .rev()
             .fold(good.term, |then, ((p, s), binding)| {
-                let choose = Match(s, vec![(p, then), (Pat::Any, bad.term.clone())]).into();
+                let choose = Match(
+                    s,
+                    vec![Arm::plain(p, then), Arm::plain(Pat::Any, bad.term.clone())],
+                )
+                .into();
                 if let Some((k, action)) = binding {
                     Let(k, action, choose).into()
                 } else {

@@ -251,7 +251,7 @@ impl Conversion<'_> {
                     let input = instance(&a);
                     let output = if n == m { instance(&b) } else { b.clone() };
                     let v = self.translate(c, &local, &input, &output, false)?;
-                    arms.push((Pat::Record(q, pattern), v));
+                    arms.push(Arm::plain(Pat::Record(q, pattern), v));
                 }
                 self.maps.remove(&(a, b));
                 return Ok(Rebuild {

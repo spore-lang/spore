@@ -11,7 +11,7 @@ mod values;
 
 use Control::{Apply, Eval, Return};
 use sporec_typeck::Layout;
-use sporec_typeck::core::{Alternatives, Form::*, Image, Pat, Slot, Subst, T};
+use sporec_typeck::core::{Alternatives, Arm, Form::*, Image, Pat, Slot, Subst, T};
 use std::{
     collections::{BTreeMap, VecDeque},
     rc::Rc,
@@ -62,6 +62,7 @@ enum Frame {
     Task(Box<task::Executor>, task::After),
     Let(String, T, Context),
     Product(Box<product::Trial>),
+    Guard(Box<product::Guard>),
     AtLevels(Subst),
     Select(String),
     Match(Alternatives, Context),
@@ -372,6 +373,7 @@ impl<'a> Machine<'a> {
                 }
             }
             Frame::Match(arms, env) => self.choose(value, arms, env)?,
+            Frame::Guard(guard) => self.resume_guard(guard, value)?,
             Frame::Callee(args, env, mode) => self.inputs(
                 Action::Invoke {
                     target: value,
@@ -441,13 +443,19 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn choose(&self, value: Value, arms: Alternatives, mut env: Context) -> Result<Control> {
-        for (p, b) in arms {
+    fn choose(&mut self, value: Value, arms: Alternatives, mut env: Context) -> Result<Control> {
+        let mut arms = arms.into_iter();
+        while let Some(arm) = arms.next() {
             let mut bindings = Bindings::new();
-            if value.matches(&p, &mut bindings, self.image, self.layout) {
-                env.locals.extend(bindings);
-                return Ok(Eval(b, env));
+            if !value.matches(&arm.pattern, &mut bindings, self.image, self.layout) {
+                continue;
             }
+            if !arm.guards.is_empty() {
+                let retry = product::Trial::saved(value, arms, env);
+                return Ok(self.start_guard(arm, bindings, retry));
+            }
+            env.locals.extend(bindings);
+            return Ok(Eval(arm.body, env));
         }
         Err("no arm covers this value".into())
     }

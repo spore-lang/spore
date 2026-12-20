@@ -89,6 +89,26 @@ fn sequence_submits_and_collects_tasks_in_input_order() {
 fn sequential_and_conditional_awaits_respect_the_selected_path() {
     for (body, replies, expected) in [
         (
+            "task { match (await ask(1), await ask(2)) { (1,let n) when n > 2 => await ask(4), _ => await ask(3) } }",
+            "[1,2,3]",
+            "(123, 3)",
+        ),
+        (
+            "task { match (await ask(1),await ask(2)) { (2,_) => 0, _ when true => await ask(3), _ => 4 } }",
+            "[1,3]",
+            "(13, 3)",
+        ),
+        (
+            "task { match (await ask(1),await ask(2)) { _ when false => 0, (let a, let b) => a+b } }",
+            "[1,2]",
+            "(12, 3)",
+        ),
+        (
+            "task { match (await ask(1),await ask(2)) { _ when true => await ask(3), _ => 4 } }",
+            "[3]",
+            "(3, 3)",
+        ),
+        (
             "task { await ask(1) * 10 + await ask(2) }",
             "[1,2]",
             "(12, 12)",
