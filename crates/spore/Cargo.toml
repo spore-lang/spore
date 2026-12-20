@@ -3,7 +3,7 @@ name = "spore"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore language CLI (check, run, watch, scaffold, format)"
+description = "Spore language CLI (check, test, run, build, doc, watch, scaffold, format)"
 repository.workspace = true
 license.workspace = true
 
@@ -13,13 +13,23 @@ path = "src/main.rs"
 
 [dependencies]
 bpaf = { workspace = true }
+crc32fast = "1"
+icu_locale = { workspace = true }
+indexmap = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-mini = { workspace = true }
 owo-colors = { workspace = true }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+pulldown-cmark = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-driver = { path = "../sporec-driver", default-features = false }
 sporec-parser = { path = "../sporec-parser" }
-
-[dev-dependencies]
-serde_json = { workspace = true }
+sporec-stdlib = { path = "../sporec-stdlib" }
 tempfile = "3"
+toml = { workspace = true, features = ["preserve_order"] }
+
+[target."cfg(unix)".dependencies]
+spore-batch = { path = "../spore-batch" }

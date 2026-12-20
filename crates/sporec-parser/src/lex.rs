@@ -54,6 +54,37 @@ fn newline(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
 }
 
+pub(crate) fn lines(text: &str) -> Vec<(usize, &str)> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(newline) {
+        lines.push((text.len() - rest.len(), &rest[..i]));
+        let end = &rest[i..];
+        rest = end
+            .strip_prefix("\r\n")
+            .unwrap_or_else(|| &end[end.chars().next().unwrap().len_utf8()..]);
+    }
+    lines.push((text.len() - rest.len(), rest));
+    lines
+}
+
+/// Decode a lexed block literal. Each callback receives the byte offset of a
+/// content line after stripping the closing indentation, relative to the token.
+pub fn block_string(literal: &str, mut line_offset: impl FnMut(usize)) -> String {
+    let mut body = lines(literal);
+    let indent = body.pop().unwrap().1.trim_end_matches('"');
+    let mut text = String::new();
+    for (i, (offset, line)) in body.into_iter().skip(1).enumerate() {
+        let value = line.strip_prefix(indent).unwrap_or("");
+        line_offset(offset + line.len() - value.len());
+        if i > 0 {
+            text.push('\n');
+        }
+        text.push_str(value);
+    }
+    text
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     Word,
