@@ -1,6 +1,6 @@
 # Run a release check in Spore
 
-Start with `spore` and Git on a Unix development machine. No application
+Start with `spore` on Unix. Only `spore fetch` needs Git. No application
 requires Rust source or a custom launcher. To build the toolchain itself
 from this checkout, use `cargo build --release --locked -p spore` and
 `export PATH="$PWD/target/release:$PATH"`.
@@ -32,8 +32,7 @@ Change `1.0.0-rc.1` to `1.0.0-rc.01`: the batch exits 1 but still reports
 the other two results. Copy the four executables to a different directory
 on a compatible machine, set `bin` to that directory and substitute local
 input paths. The executables need neither the checkout, the Git cache nor a
-`spore` installation. These default builds embed checked core and the
-interpreter. The same checks also work with native binaries.
+`spore` installation.
 
 The three command-line applications pin the same [basic-cli commit](https://github.com/spore-lang/basic-cli/tree/b3339f6b8f1ae3e34bbdc586b3cb4b0be4b091f1).
 Only the first fetch needs the network. Application logic is in Spore.
@@ -48,32 +47,50 @@ spore run --allow-argv-exec '1,:::' examples/sprout -- 5 /bin/echo hello
 
 ## Build machine code
 
-Use the same Rust 1.95 toolchain for both checkouts and application builds.
-Build a trusted [compiler revision](https://github.com/spore-lang/spore/commit/49d8e80964000f3316a2bd337269bed0b091b3f4)
-separately. In that checkout run
-`cargo build --release --locked -p sporec-driver -p spore-rt` and
-`export SDK="$PWD/target/release"`. Keep `sporec`, `libspore_rt.rlib` and
-`deps/` together. Return to the application checkout after `spore fetch`:
+The commands above already build machine code. Compare the two execution
+paths with the same source and permissions:
 
 ```sh
-cargo build --release --locked -p spore -p spore-batch
-export PATH="$PWD/target/release:$PATH"
-bin="$PWD/target/native"
-spore build --native "$SDK" examples/exprc.sp -o "$bin/exprc"
-spore build --native "$SDK" examples/semver -o "$bin/semver"
-spore build --native "$SDK" --allow-argv-read examples/utf8check -o "$bin/utf8check"
-spore build --native "$SDK" --allow-argv-exec '1,:::' examples/sprout -o "$bin/sprout"
-"$bin/sprout" 10 "$bin/semver" validate 1.0.0 ::: "$bin/utf8check" README.md ::: "$bin/exprc"
-SPORE_TEST_NATIVE_SDK="$SDK" cargo test --release --locked -p spore --test applications --test semver
+spore run examples/semver -- compare 1.0.0-rc.2 1.0.0-rc.10
+spore run --interpret examples/semver -- compare 1.0.0-rc.2 1.0.0-rc.10
 ```
 
-Use fresh output paths. `spore` checks the package origin and ABI, then
-passes the same resolved sources and import maps to `sporec` for checking
-and native compilation. The grants are supplied separately. The build links
-the Unix provider from `libspore_batch.rlib` beside `spore`; a CLI-only wheel
-is not an SDK. The resulting executable needs neither compiler nor interpreter.
-Both modes use the same per-invocation policy. Unsupported code, a missing
-SDK or an incompatible provider fails the build instead of changing modes.
+`spore` checks the resolved module graph and the provider interface before
+[lowering the program](../crates/sporec-codegen/src/aot/managed.rs). Cranelift
+emits functions for the current machine. They call a [prelinked runtime](../crates/spore-batch/src/app/main.rs)
+for arbitrary-precision integers, closures, tasks and host operations. The
+application contains machine code and constants, not checked core. The header,
+code and constants must fit a fixed 4 MiB text reservation, even for a small
+application. Overflow or unsupported code fails the build. There is no
+interpreter fallback. The [optional native cache](../README.md#sharing-native-builds-across-checkouts)
+can reuse that executable across checkouts.
+
+### Export a scalar function to C
+
+For compiler development, the separate `sporec` binary also exposes an
+experimental scalar backend. This is **not** the default `spore` backend.
+Use fresh output paths:
+
+```sh
+cargo build --locked -p sporec-driver --bin sporec
+target/debug/sporec build --object examples/calendar.sp -o target/calendar.o
+target/debug/sporec build examples/calendar.sp -o target/calendar
+target/calendar
+```
+
+`--object` emits a host object without calling `cc`. For a two-argument
+`fn main(x: Int, y: Int) -> Int`, call `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`
+with a writable result slot. Status 0 means success (`Bool` uses 0/1 and
+`Unit` uses 0); status 1 means arithmetic failure. Ignore the slot on failure.
+See the [external caller tests](../crates/sporec-driver/tests/native.rs).
+Without `--object`, `cc` links a no-argument entry. The scalar cache reuses
+individual functions and resolves relocations for each new object.
+
+Only pure first-order `Int`, `Bool` and `Unit` computations are supported.
+Out-of-range signed 64-bit constants fail compilation; out-of-range intermediate
+results fail at runtime. Remainders remain nonnegative. For unbounded integers
+use `spore build` or `sporec build --managed` for a script. `sporec run` is
+the reference evaluator.
 
 ## SemVer
 
@@ -151,7 +168,7 @@ The [direct evaluator and stack VM](exprc.sp) compute `1 - (6 * 7)` as
 For every expression `e`, continuation `k` and stack `s`, `correct` proves
 `execute(compile(e, k), s) ~= execute(k, push(eval(e), s))` by structural
 induction. With `Halt` and an empty stack this gives the example's comparison.
-The two semantics share arithmetic. This does not verify the Rust interpreter.
+The two semantics share arithmetic. This does not verify Spore's native backend or interpreter.
 Exprc uses no platform or host capabilities.
 
 ## Reproduce the evidence
@@ -172,7 +189,7 @@ continuation after `ED` from 159 to 160 and run `spore test examples/utf8check`.
 The Python check exercises actual files. The Node comparison excludes prefix
 normalization and numbers beyond the reference library's limits.
 
-For a local throughput measurement, time the bundled executable:
+For a local throughput measurement, time the standalone executable:
 
 ```sh
 time "$bin/utf8check" < /dev/null

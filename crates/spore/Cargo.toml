@@ -13,19 +13,17 @@ path = "src/main.rs"
 
 [dependencies]
 bpaf = { workspace = true }
-crc32fast = "1"
 icu_locale = { workspace = true }
 indexmap = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-mini = { workspace = true }
 owo-colors = { workspace = true }
-postcard = { version = "1", default-features = false, features = ["alloc"] }
 pulldown-cmark = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
-sporec-driver = { path = "../sporec-driver", default-features = false }
+sporec-driver = { path = "../sporec-driver" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-stdlib = { path = "../sporec-stdlib" }
 tempfile = "3"

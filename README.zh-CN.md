@@ -99,7 +99,7 @@ spore doc -l zh-Hans -f html -o stdlib.html
 
 ### 创建 Unix 项目
 
-项目模板把 [basic-cli](https://github.com/spore-lang/basic-cli) 固定到一个具体提交。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 只读取[本地 Git 缓存](examples/platform/README.md#package-sources)，不会自动下载依赖。
+项目模板把 [basic-cli](https://github.com/spore-lang/basic-cli) 固定到一个具体提交。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 只读取[本地源码快照](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 
 ```sh
 spore new hello-app
@@ -120,11 +120,30 @@ spore build examples/platform -o target/echo
 target/echo hello
 ```
 
-`spore build` 检查入口和宿主接口，不执行程序。默认把已检查的程序、解释器和内置宿主打包成一个可执行文件。应用仍由解释器执行。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换之前的打包产物，不会覆盖无关文件。
+`spore build` 检查入口、证明和宿主接口，然后生成机器码，不执行应用。安装好的 `spore` 自带编译器和运行时。构建应用不需要另外安装 Rust 或链接器。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换能识别的 Spore 产物，不会覆盖无关文件。
 
-独立脚本打包后不具备宿主能力。项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。校验和只能检测意外损坏，不能防篡改。macOS 上用 `/usr/bin/codesign` 对单架构 64 位可执行文件做临时签名和验证，发行签名与公证仍需另行处理。
+`spore run` 编译并运行临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
 
-要生成机器码，可对独立脚本和 Unix basic-cli 项目使用 `spore build --native SDK`。请自行选择[可信的 SDK 和匹配的 Rust 工具链](examples/applications.md#build-machine-code)，不要采用应用提供的 SDK 路径。输出文件必须尚不存在。原生编译失败时，Spore 不会退回解释器打包模式。
+编译出的独立脚本不具备宿主能力。项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
+
+### 在工作树之间共享原生构建缓存
+
+Unix 上默认不启用缓存。可在工作树之外指定可信的本机绝对路径：
+
+```sh
+export SPORE_NATIVE_CACHE="$HOME/.cache/spore"
+export SPORE_NATIVE_CACHE_REPORT=1
+spore build examples/exprc.sp
+spore run examples/exprc.sp
+spore cache stats
+spore cache gc --dry-run
+```
+
+每次调用都重新检查源码、证明、擦除和权限。编译器（含运行时）、降级后的程序、宿主和授权规则相同时，可以复用可执行文件。每份输出独立，执行结果不缓存。`SPORE_HOME` 下的包缓存与此无关。
+
+- `spore-native-v1/` 必须归当前用户所有且仅本人可访问。校验和能检测意外损坏，不能防范恶意写入。查找失败时照常编译。
+- `SPORE_NATIVE_CACHE_MODE` 默认为 `read-write`。`read-only` 不写入也不刷新访问时间，`off` 绕过缓存。可用 `SPORE_NATIVE_CACHE_SALT` 隔离不同构建。
+- `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
 
 ## 验证边界与开放问题
 

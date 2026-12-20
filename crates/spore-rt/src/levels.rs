@@ -7,7 +7,6 @@ use std::{borrow::Cow, collections::BTreeMap, fmt::Write, rc::Rc};
 #[derive(Clone)]
 pub struct Label {
     pub text: Cow<'static, str>,
-    show: Option<fn(&Self) -> String>,
     levels: Vec<Value>,
 }
 
@@ -15,31 +14,33 @@ impl<T: Into<Cow<'static, str>>> From<T> for Label {
     fn from(text: T) -> Self {
         Self {
             text: text.into(),
-            show: None,
             levels: vec![],
         }
     }
 }
 
 impl Label {
-    pub fn new(text: &'static str, levels: Vec<Value>, show: fn(&Self) -> String) -> Self {
+    pub fn new(text: &'static str, levels: Vec<Value>) -> Self {
         Self {
             text: text.into(),
             levels,
-            show: Some(show),
         }
     }
     fn at_levels(&self, subst: &[(&str, Value)]) -> Self {
         Self {
             text: self.text.clone(),
-            show: self.show,
             levels: self.levels.iter().map(|v| v.at_levels(subst)).collect(),
         }
     }
     pub(super) fn render(&self) -> Cow<'_, str> {
-        match self.show {
-            Some(f) => Cow::Owned(f(self)),
-            None => Cow::Borrowed(&self.text),
+        if self.levels.is_empty() {
+            Cow::Borrowed(&self.text)
+        } else {
+            Cow::Owned(super::display::fill(
+                &self.text,
+                &super::Hint::default(),
+                self,
+            ))
         }
     }
     pub fn level(&self, slot: usize) -> String {
@@ -123,6 +124,7 @@ impl Value {
             }
             Node::Type(label) => Node::Type(label.at_levels(subst)),
             Node::Closure(code, env) => Node::Closure(*code, env.iter().map(apply).collect()),
+            Node::Compiled(id, env) => Node::Compiled(*id, env.iter().map(apply).collect()),
             Node::Record { tag, label, fields } => Node::Record {
                 tag,
                 label: label.at_levels(subst),

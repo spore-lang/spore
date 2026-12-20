@@ -34,13 +34,15 @@ or processes.
 package graph before fetching. Git packages cannot request local path
 dependencies. Spore reads `spore.toml` and flat `src/*.sp` blobs from each
 commit, not a mutable checkout, and rejects symlinks in those inputs. No
-submodules or build scripts are run. Git is required on development machines
-using these dependencies, not by the built executable.
+submodules or build scripts are run. Only `fetch` invokes Git. It saves a
+source snapshot for each pin in the trusted local cache (`~/.spore/git` by
+default; set `SPORE_HOME` to an absolute directory to isolate it).
 
-The trusted local object cache defaults to `~/.spore/git`; set `SPORE_HOME`
-to an absolute directory to isolate it. A populated cache is sufficient for
-`check`, `test`, `run` and `build` offline. Cache misses never fall back to
-a branch. For the compiler's own tests `mise run test` prepares the cache
+`check`, `test`, `run` and `build` read and check those sources offline.
+If a snapshot is missing, damaged or predates this format, run `spore fetch`
+again. It can rebuild the snapshot from existing Git objects. Checksums
+detect accidental corruption, not hostile writers. A missing commit never
+falls back to a branch. For the compiler's own tests `mise run test` prepares the cache
 under `.artifacts/`; before invoking `cargo test` directly, run
 `cargo run --locked -p spore -- fetch crates/spore/src/exec/template` once.
 
@@ -67,7 +69,7 @@ under `.artifacts/`; before invoking `cargo test` directly, run
    and specifies the public export fields it expects. Source identity,
    target, module, operation names, argument and result types, purity
    and both sets of names must agree before execution.
-5. Each instance owns its host state and interpreter. Instantiation runs
+5. Each instance owns its host state and runtime values. Instantiation runs
    the pure adapter once. Its closures can call runtime operations later.
    In the console project, only the exported `run` reads argv, invokes
    the application and translates its exit value.

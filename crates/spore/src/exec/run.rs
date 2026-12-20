@@ -1,5 +1,5 @@
-use crate::{cli::Permissions, exec::console, util::fail_message};
-use sporec_driver::{cli, platform::Checked};
+use crate::{cli::Permissions, exec::console, native, util::fail_message};
+use sporec_driver::{Host, cli, platform::Checked};
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -7,6 +7,7 @@ pub(crate) fn exec_run(
     file: &str,
     json: bool,
     allow_file_read: bool,
+    interpret: bool,
     permissions: Permissions,
     args: Vec<OsString>,
 ) -> ExitCode {
@@ -22,8 +23,14 @@ pub(crate) fn exec_run(
             Err(err) => return cli::report_failure(err, false),
         };
         cli::report_warnings(&checked.sources, &checked.warnings, false);
+        if !interpret {
+            return match console::compile(&checked, &permissions) {
+                Ok(program) => native::run(program, checked.name(), args, false),
+                Err(message) => fail_message(&message, false),
+            };
+        }
         return match console::link(checked, &permissions) {
-            Ok(program) => program.run(None, args, &permissions),
+            Ok(program) => program.run(args, &permissions),
             Err(message) => fail_message(&message, false),
         };
     }
@@ -36,5 +43,16 @@ pub(crate) fn exec_run(
             json,
         );
     }
-    cli::run(file, allow_file_read, json)
+    if interpret {
+        return cli::run(file, allow_file_read, json);
+    }
+    let host = if allow_file_read {
+        Host::FileRead
+    } else {
+        Host::Pure
+    };
+    match native::script(file, host, json) {
+        Ok(program) => native::run(program, file, args, json),
+        Err(code) => code,
+    }
 }

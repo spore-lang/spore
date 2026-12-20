@@ -1,63 +1,93 @@
-//! The SDK is a builder choice, never a path from an application manifest.
-use crate::{cli::Permissions, exec::console, target::project};
-use sporec_driver::{cli::report_warnings, platform::Checked};
+//! The CLI lowers the checked snapshot in-process. The same native application
+//! is either published to the output directory or run from a private one.
+use crate::{cli::Permissions, exec::console, target::project, util::fail_message};
+use sporec_driver::{
+    CheckedFiles, Host,
+    build::{self, Program},
+    cli,
+    platform::Checked,
+};
 use std::{
-    env,
-    io::Write,
+    env::consts::EXE_SUFFIX,
+    ffi::OsString,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, ExitCode},
 };
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-pub(crate) fn build(
-    file: &str,
-    output: Option<PathBuf>,
-    permissions: Permissions,
-    sdk: &Path,
-) -> Result<PathBuf> {
-    let mut compiler = Command::new(sdk.canonicalize()?.join("sporec"));
-    let (name, request) = if let Some(root) = project(file) {
-        let (checked, inputs) = Checked::native_inputs(root).map_err(|e| e.to_string())?;
-        report_warnings(&checked.sources, &checked.warnings, false);
-        let name = checked.name().to_owned();
-        if checked.origin().target != "spore-basic-cli-v1" {
-            return Err("native projects require basic-cli".into());
-        }
-        console::link(checked, &permissions)?;
-        let host = env::current_exe()?.with_file_name("libspore_batch.rlib");
-        if !host.is_file() {
-            return Err("build the spore-batch release library beside spore".into());
-        }
-        compiler
-            .arg("link")
-            .arg("--host")
-            .arg(host)
-            .arg("--policy")
-            .arg(serde_json::to_string(&permissions)?)
-            .stdin(Stdio::piped());
-        (name, Some(serde_json::to_vec(&inputs)?))
+pub(crate) fn build(file: &str, output: Option<PathBuf>, permissions: Permissions) -> ExitCode {
+    let (name, program) = if let Some(root) = project(file) {
+        let checked = match Checked::load(root) {
+            Ok(checked) => checked,
+            Err(err) => return cli::report_failure(err, false),
+        };
+        cli::report_warnings(&checked.sources, &checked.warnings, false);
+        (
+            checked.name().to_owned(),
+            console::compile(&checked, &permissions),
+        )
     } else {
         if permissions != Permissions::default() {
-            return Err("basic-cli permissions require a platform project".into());
+            return fail_message("basic-cli permissions require a platform project", false);
         }
-        let name = Path::new(file)
-            .file_stem()
-            .ok_or("missing script name")?
-            .to_string_lossy()
-            .into_owned();
-        compiler
-            .args(["build", "--managed"])
-            .arg(std::path::absolute(file)?);
-        (name, None)
+        let Some(name) = Path::new(file).file_stem() else {
+            return fail_message("missing script name", false);
+        };
+        let program = match script(file, Host::Pure, false) {
+            Ok(p) => p,
+            Err(code) => return code,
+        };
+        (name.to_string_lossy().into_owned(), Ok(program))
     };
-    let path = output.unwrap_or_else(|| Path::new("target").join(name));
-    let mut child = compiler.arg("-o").arg(&path).spawn()?;
-    let sent = request.map(|bytes| child.stdin.take().unwrap().write_all(&bytes));
-    let status = child.wait()?;
-    if !status.success() {
-        return Err(format!("native compiler failed: {status}").into());
+    let path = output.unwrap_or_else(|| Path::new("target").join(format!("{name}{EXE_SUFFIX}")));
+    let program = match program {
+        Ok(p) => p,
+        Err(msg) => return fail_message(&msg, false),
+    };
+    if let Err(error) = build::executable(program, &path) {
+        return fail_message(&error.to_string(), false);
     }
-    sent.transpose()?;
-    Ok(path)
+    println!("built {}", path.display());
+    ExitCode::SUCCESS
+}
+
+pub(crate) fn script(file: &str, host: Host, json: bool) -> Result<Program, ExitCode> {
+    let checked = CheckedFiles::check(&[file]).map_err(|e| cli::report_failure(e, json))?;
+    cli::report_warnings(&checked.sources, &checked.warnings, json);
+    checked.native(host).map_err(|msg| fail_message(&msg, json))
+}
+
+pub(crate) fn run(program: Program, name: &str, args: Vec<OsString>, json: bool) -> ExitCode {
+    execute(program, name, args, json).unwrap_or_else(|e| fail_message(&e.to_string(), json))
+}
+
+fn execute(
+    program: Program,
+    name: &str,
+    args: Vec<OsString>,
+    json: bool,
+) -> Result<ExitCode, Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join(format!("app{EXE_SUFFIX}"));
+    build::executable(program, &path)?;
+    let mut cmd = Command::new(path);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::arg0(&mut cmd, name);
+    #[cfg(not(unix))]
+    let _ = name;
+    cmd.args(args);
+    if json {
+        let output = cmd.output()?;
+        if !output.status.success() {
+            return Err(String::from_utf8(output.stderr)?.trim_end().into());
+        }
+        let text = String::from_utf8(output.stdout)?;
+        let value = text.strip_suffix('\n').ok_or("missing native result")?;
+        sporec_diagnostics::print_json(&serde_json::json!({ "status":"ok", "value":value }));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let status = cmd.status()?;
+    let Some(code) = status.code() else {
+        return Err(format!("native program failed: {status}").into());
+    };
+    Ok(ExitCode::from(u8::try_from(code)?))
 }

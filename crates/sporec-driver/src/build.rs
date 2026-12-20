@@ -1,43 +1,39 @@
+//! Host-native output. The compiler, application runtime and provider ABI are
+//! one distribution unit. A project cannot supply a linker, library or grant.
 mod cache;
-mod project;
-
+use crate::{CheckedFiles, Host, cli};
+pub use spore_rt::aot::Entry;
+use spore_rt::aot::text::{self, CAPACITY};
+pub use sporec_codegen::aot::Program;
 use sporec_codegen::aot::{Object, Scalar};
-use sporec_driver::{CheckedFiles, cli};
 use std::{
-    env, fs,
+    fs,
+    io::{Read, Seek, SeekFrom},
     path::Path,
     process::{Command, ExitCode},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+static RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime"));
+const OFFSET: usize = include!(concat!(env!("OUT_DIR"), "/offset"));
 
-pub(super) fn build(
-    file: &str,
-    output: &Path,
-    object: bool,
-    managed: bool,
-    runtime: Option<&Path>,
-) -> ExitCode {
+pub fn build(file: &str, output: &Path, object: bool, managed: bool) -> ExitCode {
     let checked = match CheckedFiles::check(&[file]) {
         Ok(checked) => checked,
         Err(err) => return cli::report_failure(err, false),
     };
     cli::report_warnings(&checked.sources, &checked.warnings, false);
-    let result = publish(output, |dir| {
+    report(publish(output, false, |dir| {
         if managed {
             if object {
                 return Err("--object requires the scalar backend".into());
             }
-            link_managed(dir, &checked.native_source()?, runtime, None)?;
+            link(dir, checked.native(Host::Pure)?)?;
             Ok("app")
         } else {
-            if runtime.is_some() {
-                return Err("--runtime requires --managed".into());
-            }
             scalar(dir, cache::object(&checked)?, object)
         }
-    });
-    report(result)
+    }))
 }
 
 fn report(result: Result<()>) -> ExitCode {
@@ -47,18 +43,78 @@ fn report(result: Result<()>) -> ExitCode {
     }
 }
 
-fn publish(output: &Path, emit: impl FnOnce(&Path) -> Result<&'static str>) -> Result<()> {
+pub fn inspect_cache(remove: bool) -> ExitCode {
+    report(cache::inspect(remove))
+}
+
+pub fn executable(program: Program, output: &Path) -> Result<()> {
+    publish(output, true, |dir| {
+        link(dir, program)?;
+        Ok("app")
+    })
+}
+
+fn publish(
+    output: &Path,
+    rebuild: bool,
+    emit: impl FnOnce(&Path) -> Result<&'static str>,
+) -> Result<()> {
     let parent = output
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let stage = tempfile::tempdir_in(parent)?;
-    let artifact = emit(stage.path())?;
-    // Publish only completed output, without following or replacing an existing path.
-    fs::hard_link(stage.path().join(artifact), output)
-        .map_err(|e| format!("{}: {e}", output.display()))?;
+    let artifact = stage.path().join(emit(stage.path())?);
+    if rebuild && output.try_exists()? {
+        if !fs::symlink_metadata(output)?.is_file() || !previous(output)? {
+            return Err(format!("refusing to overwrite {}", output.display()).into());
+        }
+        fs::rename(artifact, output)?;
+    } else {
+        fs::hard_link(artifact, output).map_err(|e| format!("{}: {e}", output.display()))?;
+    }
     Ok(())
+}
+
+fn previous(path: &Path) -> Result<bool> {
+    let mut file = fs::File::open(path)?;
+    if file.metadata()?.len() < (OFFSET + CAPACITY) as u64 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(OFFSET as u64))?;
+    let mut slot = vec![0; CAPACITY];
+    file.read_exact(&mut slot)?;
+    Ok(text::metadata(&slot).is_ok())
+}
+
+fn link(dir: &Path, program: Program) -> Result<()> {
+    cache::managed(dir, program, |program| {
+        let (code, data) = program.compile()?;
+        let mut binary = RUNTIME.to_vec();
+        text::install(&mut binary[OFFSET..OFFSET + CAPACITY], &code, &data)?;
+        cache::write_app(dir, &binary)?;
+        #[cfg(target_os = "macos")]
+        for args in [
+            &[
+                "--force",
+                "--sign",
+                "-",
+                "--identifier",
+                "org.spore-lang.app",
+            ][..],
+            &["--verify", "--strict"],
+        ] {
+            let output = Command::new("/usr/bin/codesign")
+                .args(args)
+                .arg(dir.join("app"))
+                .output()?;
+            if !output.status.success() {
+                return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
+            }
+        }
+        Ok(())
+    })
 }
 
 fn scalar(dir: &Path, code: Object, object: bool) -> Result<&'static str> {
@@ -86,55 +142,4 @@ fn scalar(dir: &Path, code: Object, object: bool) -> Result<&'static str> {
         return Err(format!("cc failed: {status}").into());
     }
     Ok("app")
-}
-
-pub(super) fn link(host: &Path, policy: Option<&str>, output: &Path) -> ExitCode {
-    report(publish(output, |dir| {
-        let project: project::Project = serde_json::from_reader(std::io::stdin().lock())?;
-        let permissions = policy
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or_default();
-        let source = project.compile(permissions)?;
-        link_managed(dir, &source, None, Some(host))?;
-        Ok("app")
-    }))
-}
-
-pub(super) fn inspect_cache(remove: bool) -> ExitCode {
-    report(cache::inspect(remove))
-}
-
-fn link_managed(
-    dir: &Path,
-    source: &str,
-    runtime: Option<&Path>,
-    host: Option<&Path>,
-) -> Result<()> {
-    let exe = env::current_exe()?;
-    let sdk = runtime
-        .unwrap_or_else(|| exe.parent().unwrap())
-        .canonicalize()?;
-    let mut rustc = sporec_driver::managed_rustc(&sdk, true)?;
-    let host = host.map(Path::canonicalize).transpose()?;
-    if let Some(host) = &host {
-        let deps = host.parent().ok_or("missing library parent")?.join("deps");
-        rustc
-            .arg("--extern")
-            .arg(format!("spore_batch={}", host.display()))
-            .arg("-L")
-            .arg(format!("dependency={}", deps.display()));
-    }
-    cache::managed(dir, source, &sdk, host.as_deref(), || {
-        fs::write(dir.join("program.rs"), source)?;
-        let status = rustc
-            .current_dir(dir)
-            .args(["program.rs", "-o", "app"])
-            .status()
-            .map_err(|e| format!("could not start rustc: {e}"))?;
-        if !status.success() {
-            return Err(format!("rustc failed: {status}").into());
-        }
-        Ok(())
-    })
 }

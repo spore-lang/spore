@@ -28,41 +28,21 @@ spore fetch path/to/spore.toml  # once for a new Git pin, after reviewing its UR
 spore check path/to/spore.toml
 spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2
-spore build path/to/spore.toml -o target/app  # checked core + host runtime
+spore build path/to/spore.toml -o target/app  # standalone native executable
 ./target/app arg1 arg2
 ```
 
-For a native binary instead of a bundle, use `spore build --native SDK`
-with an explicitly trusted `sporec` and Rust runtime directory. Unix
-basic-cli projects also need the `spore-batch` release library beside
-`spore`. Use fresh output paths and the same explicit grants in either
-mode. See [native setup](../../examples/applications.md#build-machine-code).
+`spore build` and `spore run` compile to machine code using the installed
+CLI. Only `fetch` needs Git. For a differential check, run the same input
+with `spore run --interpret` and the same explicit grants. Report native
+build errors rather than switching modes to make a test pass. See
+[native limits](../../examples/applications.md#build-machine-code).
 
 For standalone scripts that take `os.FileRead`, opt in explicitly:
 
 ```bash
 spore run --allow-file-read path/to/file.sp
 ```
-
-If the separate `sporec` compiler is installed, `sporec build file.sp -o app`
-links a pure scalar entry with `cc`. Use a new output path. This experimental
-backend checks signed 64-bit arithmetic and does not support general records,
-closures, tasks or Platform projects. Use `spore run` as the reference for
-mathematical integers; a native build never falls back to it. With a matching
-release `spore-rt` SDK and `rustc`, `sporec build --managed file.sp -o app`
-compiles nullary programs with records, recursive calls, closures, unbounded
-integers, natural numbers, induction, paths, `Ref` and `task.run`. Runtime
-arrows do not grant host operations. `--object` is only for the scalar
-backend. For a Unix basic-cli
-project use a compatible project CLI with `spore build --native SDK`. It
-resolves and checks the package graph before calling `sporec link`; do not
-pass a project manifest as a standalone script or infer host grants.
-
-To share native builds locally, set `SPORE_NATIVE_CACHE` to an absolute,
-trusted directory outside the checkouts. Use `SPORE_NATIVE_CACHE_REPORT=1`
-for hit and miss diagnostics, `sporec cache stats` for usage, and
-`SPORE_NATIVE_CACHE_MODE=off` for an uncached comparison. Always choose a
-fresh output path. Cache hits do not bypass type or proof checks.
 
 ## Fill a hole under a fixed specification
 

@@ -788,7 +788,6 @@ checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
 dependencies = [
  "num-integer",
  "num-traits",
- "serde",
 ]
 
 [[package]]
@@ -1067,13 +1066,11 @@ name = "spore"
 version = "0.1.0"
 dependencies = [
  "bpaf",
- "crc32fast",
  "icu_locale",
  "indexmap",
  "notify",
  "notify-debouncer-mini",
  "owo-colors",
- "postcard",
  "pulldown-cmark",
  "serde",
  "serde_json",
@@ -1092,6 +1089,7 @@ name = "spore-batch"
 version = "0.1.0"
 dependencies = [
  "rustix",
+ "spore-rt",
  "sporec-driver",
  "tempfile",
 ]
@@ -1111,7 +1109,10 @@ dependencies = [
 name = "spore-rt"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "num-bigint",
+ "postcard",
+ "serde",
  "stacker",
 ]
 
@@ -1124,6 +1125,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-object",
  "num-bigint",
+ "serde",
  "spore-rt",
  "sporec-parser",
  "sporec-typeck",
@@ -1150,6 +1152,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "spore-rt",
  "sporec-codegen",
  "sporec-diagnostics",
  "sporec-parser",
@@ -1175,7 +1178,6 @@ name = "sporec-typeck"
 version = "0.1.0"
 dependencies = [
  "num-bigint",
- "serde",
  "sporec-parser",
  "sporec-stdlib",
  "stacker",

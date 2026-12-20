@@ -1,10 +1,10 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
 //! check the complete graph, then link it to an explicit Rust provider.
+pub mod console;
 mod git;
 mod manifest;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
-use serde::{Deserialize, Serialize};
 use sporec_codegen::platform::Linked;
 pub use sporec_codegen::platform::{
     Abi, BigInt, Bindings, Closing, DataValue, Handle, Instance, Lease, Operation, Progress,
@@ -14,9 +14,8 @@ use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
 use sporec_typeck::platform::{self, Assembly, CheckedImage};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
-    #[serde(skip)]
     pub root: PathBuf,
     pub package: String,
     pub version: String,
@@ -32,14 +31,11 @@ struct Snapshot {
     assembly: Assembly,
 }
 
-#[derive(Serialize, Deserialize)]
 pub struct Checked {
     name: String,
     origin: Origin,
-    #[serde(skip)]
     pub sources: Vec<SourceFile>,
     checked: CheckedImage,
-    #[serde(skip)]
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -62,20 +58,14 @@ impl Checked {
         Self::check(manifest::resolve(root, false).map_err(CheckFailure::Message)?)
     }
 
-    /// The external compiler rechecks source, never a deserialized trusted IR.
-    /// Both sides see the same immutable package graph, even for local files.
-    pub fn native_inputs(root: &Path) -> Result<(Self, serde_json::Value), CheckFailure> {
-        let snapshot = manifest::resolve(root, false).map_err(CheckFailure::Message)?;
-        let assembly = &snapshot.assembly;
-        let inputs = serde_json::json!({
-            "names": snapshot.names,
-            "sources": snapshot.sources.iter().map(|s| s.contents()).collect::<Vec<_>>(),
-            "imports": assembly.imports.iter().map(|map| map.as_ref()).collect::<Vec<_>>(),
-            "entry": assembly.entry,
-            "adapter": assembly.adapter,
-            "host": assembly.host,
-        });
-        Ok((Self::check(snapshot)?, inputs))
+    #[cfg(feature = "native")]
+    pub fn native<S>(
+        &self,
+        bindings: &Bindings<S>,
+        entry: spore_rt::aot::Entry,
+    ) -> Result<sporec_codegen::aot::Program, String> {
+        bindings.validate(&self.checked)?;
+        sporec_codegen::aot::project(&self.checked, entry)
     }
 
     fn check(snapshot: Snapshot) -> Result<Self, CheckFailure> {

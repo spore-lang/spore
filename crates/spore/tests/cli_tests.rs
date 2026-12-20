@@ -85,6 +85,11 @@ fn scaffold_check_and_run_round_trip() {
 fn canonical_examples_check_and_run_with_expected_values() {
     let examples = repo_root().join("examples");
     let expected = [
+        ("calendar.sp", "146097"),
+        (
+            "exprc.sp",
+            "(-41, List[Int].Item { value: -41, rest: List[Int].Empty {} })",
+        ),
         ("grow.sp", "42"),
         ("tick.sp", "23"),
         ("products.sp", "(1, 12, 12)"),
@@ -108,6 +113,12 @@ fn canonical_examples_check_and_run_with_expected_values() {
             .output()
             .unwrap();
         assert!(run_out.status.success(), "{file}: {run_out:?}");
+        let reference = Command::new(env!("CARGO_BIN_EXE_spore"))
+            .args(["run", "--interpret", path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert!(reference.status.success(), "{file}: {reference:?}");
+        assert_eq!(run_out.stdout, reference.stdout, "{file}");
         assert_eq!(
             String::from_utf8_lossy(&run_out.stdout).trim(),
             want,

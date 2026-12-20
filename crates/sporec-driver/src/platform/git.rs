@@ -2,11 +2,14 @@
 //! recurse into submodules or contact a remote during normal compilation.
 use std::{
     env, fs,
+    io::Write,
     path::{Path, PathBuf},
     process::Command,
 };
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Package {
+    #[serde(skip)]
     pub root: PathBuf,
     pub manifest: String,
     pub sources: Vec<(String, String)>,
@@ -64,17 +67,53 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(result.stdout)
 }
 
+const SNAPSHOT: &str = "spore-sources-v1";
+
+// The local cache is trusted, like Git's object database. Bind the
+// snapshot to its pin to detect accidental corruption or transposition.
+fn checksum(url: &str, rev: &str, bytes: &[u8]) -> blake3::Hash {
+    blake3::Hasher::new()
+        .update(url.as_bytes())
+        .update(rev.as_bytes())
+        .update(bytes)
+        .finalize()
+}
+
+impl Package {
+    fn read(root: PathBuf, url: &str, rev: &str) -> std::io::Result<Self> {
+        let bytes = fs::read(root.join(SNAPSHOT))?;
+        let (sum, body) = bytes
+            .split_at_checked(blake3::OUT_LEN)
+            .ok_or(std::io::ErrorKind::UnexpectedEof)?;
+        if checksum(url, rev, body).as_bytes() != sum {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        let mut package: Self = serde_json::from_slice(body)?;
+        package.root = root;
+        Ok(package)
+    }
+
+    fn save(&self, url: &str, rev: &str) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec(self)?;
+        let mut file = tempfile::NamedTempFile::new_in(&self.root)?;
+        file.write_all(checksum(url, rev, &bytes).as_bytes())?;
+        file.write_all(&bytes)?;
+        file.persist(self.root.join(SNAPSHOT))?;
+        Ok(())
+    }
+}
+
 pub(super) fn load(url: &str, rev: &str, fetch: bool) -> Result<Package, String> {
     let root = cache(url, rev)?;
+    if !fetch {
+        return Package::read(root, url, rev).map_err(|e| {
+            format!("cannot read {url}@{rev}: {e}; run `spore fetch` for this project")
+        });
+    }
     let kind = || git(&root, &["cat-file", "-t", rev]);
     let object = if let Ok(object) = kind() {
         object
     } else {
-        if !fetch {
-            return Err(format!(
-                "missing {url}@{rev}; run `spore fetch` for this project"
-            ));
-        }
         fs::create_dir_all(&root).map_err(|e| e.to_string())?;
         git(&root, &["init", "--bare", "--template=", "."])?;
         git(
@@ -118,16 +157,44 @@ pub(super) fn load(url: &str, rev: &str, fetch: bool) -> Result<Package, String>
             manifest = Some(contents);
         }
     }
-    Ok(Package {
+    let package = Package {
         root,
         manifest: manifest.ok_or_else(|| format!("missing spore.toml at {url}@{rev}"))?,
         sources,
-    })
+    };
+    package.save(url, rev).map_err(|e| e.to_string())?;
+    Ok(package)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshots_are_bound_to_the_pin_and_can_be_replaced_after_damage() {
+        let dir = tempfile::tempdir().unwrap();
+        let package = Package {
+            root: dir.path().into(),
+            manifest: "[package]".into(),
+            sources: vec![("main".into(), "static main = 42;".into())],
+        };
+        let read = |url, rev| Package::read(dir.path().into(), url, rev);
+        package.save("repo", "a").unwrap();
+        assert!(read("other", "a").is_err());
+        assert!(read("repo", "b").is_err());
+        let path = dir.path().join(SNAPSHOT);
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[0] ^= 1;
+        for bad in [&bytes[..], &bytes[..3]] {
+            fs::write(&path, bad).unwrap();
+            assert!(read("repo", "a").is_err());
+        }
+        package.save("repo", "a").unwrap();
+        let restored = read("repo", "a").unwrap();
+        assert_eq!(restored.sources, package.sources);
+        assert_eq!(restored.manifest, package.manifest);
+    }
+
     #[test]
     fn reject_non_pins_and_paths_before_accessing_git() {
         let url = "https://github.com/spore-lang/basic-cli";

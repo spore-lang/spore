@@ -99,7 +99,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 ### Create a Unix project
 
-The template pins [basic-cli](https://github.com/spore-lang/basic-cli) to a specific commit. The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` use the [local Git cache](examples/platform/README.md#package-sources) without downloading packages.
+The template pins [basic-cli](https://github.com/spore-lang/basic-cli) to a specific commit. The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` read a [local source snapshot](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app
@@ -120,150 +120,30 @@ spore build examples/platform -o target/echo
 target/echo hello
 ```
 
-`spore build` checks the entry point and host interface without running the program. By default, it bundles the checked program, interpreter and built-in providers in one executable. The interpreter still runs the application. Without `-o`, it writes `target/<name>`. Rebuilding can replace a previous bundle, not an unrelated file.
+`spore build` checks the entry point, proofs and host interface, then compiles to machine code without running the application. The installed `spore` includes the compiler and runtime. You don't need Rust or a separate linker to build applications. Without `-o`, the output is `target/<name>`. A rebuild can replace a recognized Spore executable, not an unrelated file.
 
-Standalone bundles have no host capabilities. Project bundles apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. The checksum detects corruption, not tampering. On macOS, `/usr/bin/codesign` signs and verifies a single-architecture 64-bit executable ad hoc; release signing and notarization remain separate.
+`spore run` compiles and launches a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
 
-For machine code, `spore build --native SDK` supports standalone scripts and Unix basic-cli projects. Choose a [trusted SDK and matching Rust toolchain](examples/applications.md#build-machine-code) yourself, not a path supplied by an application. Use a fresh output path. If native compilation fails, Spore does not fall back to a bundle.
-
-## Native compilation (experimental)
-
-The compiler binary `sporec` is separate from the `spore` tool above. Build it
-from this checkout on macOS or Linux with Rust 1.95 and a system `cc`:
-
-```bash
-cargo build --release --locked -p sporec-driver --bin sporec
-target/release/sporec run examples/calendar.sp
-target/release/sporec build examples/calendar.sp -o target/calendar
-./target/calendar
-```
-
-Both executions print `146097`. `run` evaluates the checked program.
-`build` lowers the same checked core to [scalar instructions](crates/sporec-codegen/src/aot/ir.rs),
-emits machine code with Cranelift and calls `cc` to link a small, fixed
-[entry point](crates/sporec-driver/src/entry.c) that prints the result.
-The executable needs neither the Spore interpreter nor the sources. Choose a
-new output path for each build; an existing file is never replaced.
-
-The default scalar backend covers pure, first-order `Int`, `Bool` and `Unit` computations,
-including sibling imports, direct calls, local bindings, scalar matches and
-checked integer arithmetic. Executables require a zero-argument `main` or
-static entry (with the usual `answer` fallback). Closures, general data
-structures, runtime effects and Platform projects are not supported. No
-unsupported program silently falls back to the interpreter.
-
-Spore `Int` remains unbounded. After erasure, this backend rejects integer
-constants outside the signed 64-bit range. An out-of-range intermediate result
-fails at runtime, even if the final value would fit. Division keeps Spore's
-nonnegative remainder rule. Use `run` or `build --managed` for arbitrary-precision computations.
-
-`sporec build --object input.sp -o output.o` skips `cc` and also permits
-explicit `Int` parameters. For `fn main(x: Int, y: Int) -> Int`, the host C
-ABI is `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`. Pass a writable
-result slot. Status `0` means success (`Bool` uses 0/1 and `Unit` uses 0);
-status `1` means arithmetic failure and the slot must be ignored. See the
-[external caller test](crates/sporec-driver/tests/native.rs). This ABI is
-experimental and targets the build machine, not a portable object format.
-
-### Managed native programs
-
-`--managed` compiles records, tuples, nested patterns, recursive functions,
-lexical closures and mathematical integers. It emits Rust functions, not a
-checked tree or a bytecode stream. `rustc` links those functions with the
-small [`spore-rt`](crates/spore-rt) library; neither a compiler nor the
-interpreter is required on the destination machine. It is a second native
-backend, not an automatic fallback from the scalar ABI.
-
-```bash
-cargo build --release --locked -p sporec-driver -p spore-rt
-target/release/sporec build --managed examples/calendar.sp -o target/days
-./target/days
-```
-
-Use the same Rust toolchain for the release SDK and the application. Keep
-`libspore_rt.rlib` and its `deps/` beside `sporec` or supply a trusted release
-directory via `--runtime DIR`. Only the scalar backend exports `--object`.
-Managed standalone programs take no arguments. They may use `Ref` and
-`task.run` with a Spore driver (try [driver.sp](examples/driver.sp)). Strings support equality and
-Unicode scalar traversal. List induction sees the original tail, including
-when a byte list is backed by a shared slice. Natural numbers use compact
-magnitudes; induction supplies each predecessor and its result. Tree
-induction computes a subtree only when its hypothesis is called. Paths
-compile to functions on coordinates. None of these execution rules change
-definitional equality or permit a runtime axiom.
-
-For a standalone result, the compiler derives constructor names and field
-types from the checked entry signature. For example, [monad.sp](examples/monad.sp)
-prints `Option[Int].Some` even when a generic function no longer carries
-its type argument. Rendering does not re-run initializers or expose hidden
-case indices as record fields. For recursive types, display rules follow
-only the fields of the actual result, even if their type arguments change.
-
-The [native observer](tools/conformance/README.md#observe-managed-native-programs)
-compiles and runs each requested binding independently. The scalar ABI is
-not used in this comparison. Unsupported programs are errors, not requests
-to run the reference evaluator.
-
-### Compiling Unix basic-cli projects
-
-`sporec link` is the compiler side of a private build protocol, not a
-package resolver. A compatible `spore build --native SDK` supplies a single
-snapshot of the resolved sources, module identities and import maps on stdin.
-It verifies the package origin and both directions of the ABI first. The SDK
-checks those sources again, compiles the pure adapter and exported `run`, and
-links the builder's trusted `libspore_batch.rlib` and `deps/` with the program.
-No manifest selects a native library. Grants are a separate builder argument,
-never a field in the snapshot. Without an explicit grant, file reads, terminal
-access and command execution are denied. The builder and SDK must use the
-same Rust toolchain; these Rust libraries are not a stable plugin ABI.
-
-The interpreter and generated functions use [one task scheduler](crates/spore-rt/src/task.rs).
-It issues a fresh ticket per submission, buffers replies during cleanup and
-waits for losing branches to cancel and release before resuming a race. The
-Unix CLI waits on a pending provider call with its original wake; child
-processes and timers run concurrently. This synchronous entry is distinct
-from the interpreter's externally stepped embedding API.
+Built scripts have no host capabilities. Projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
 
 ### Sharing native builds across checkouts
 
-On macOS or Linux, point `sporec` at a trusted, local cache directory. The
-cache is off by default. No daemon or Cargo wrapper is required. Use the
-same release compiler and SDK in each checkout:
+On Unix, opt in with an absolute path to trusted local storage outside the checkout:
 
-```bash
+```sh
 export SPORE_NATIVE_CACHE="$HOME/.cache/spore"
 export SPORE_NATIVE_CACHE_REPORT=1
-compiler="$PWD/target/release/sporec"
-out=$(mktemp -d)
-"$compiler" build --managed examples/monad.sp -o "$out/first"
-"$compiler" build --managed examples/monad.sp -o "$out/second"
-"$compiler" cache stats
+spore build examples/exprc.sp
+spore run examples/exprc.sp
+spore cache stats
+spore cache gc --dry-run
 ```
 
-Reports on stderr identify hits, misses and bypasses. Every build still
-checks source, proofs and erasure. A scalar build reuses individual Cranelift
-functions, resolves their relocations in the new object and still runs `cc`
-unless you pass `--object`. Managed builds and `spore build --native SDK`
-reuse an executable only for the same generated Rust (including project
-grants), compiler, SDK and provider library inputs, and tool fingerprints.
-The cache never supplies permissions or the result of running a program.
+The compiler checks source, proofs, erasure and permissions on every invocation. It can reuse an executable for the same compiler (including its runtime), lowered program, provider and grants. Each output is a separate file. The cache never supplies a program result. It is independent of the package cache in `SPORE_HOME`.
 
-- Use an absolute path outside the source tree. `spore-native-v1/` must be
-  private and owned by you. Use only trusted storage and tools: checksums
-  detect corruption, not hostile writers. Concurrent writers coordinate by
-  key. Each output is a separate file; existing outputs are never replaced.
-- `SPORE_NATIVE_CACHE_MODE` is `read-write` by default. `read-only` allows
-  hits without updating ages or storing misses. `off` bypasses the cache.
-  If a cache lookup fails, the compiler builds normally.
-- `SPORE_NATIVE_CACHE_BYTES` limits stored entry bytes (default 512 MiB).
-  Writes trim the least recently used entries first. `sporec cache gc --dry-run`
-  previews a smaller budget; `sporec cache gc` applies it. Both report JSON
-  with the entry count and bytes before collection, budget, reclaimable bytes
-  and bytes removed. Locks and filesystem overhead are not counted.
-- Managed keys hash library candidates in `deps/` and probe `rustc`, `cc`
-  and `ld`. Keep the toolchain and SDK stable during builds. Change
-  `SPORE_NATIVE_CACHE_SALT` when changing other inputs such as system libraries
-  or custom wrapper configuration. See the [fingerprint inputs](crates/sporec-driver/src/build/cache/key.rs).
+- `spore-native-v1/` must be private and owned by you. Checksums detect accidental corruption, not hostile writers. A failed lookup does not prevent compilation.
+- `SPORE_NATIVE_CACHE_MODE` defaults to `read-write`. `read-only` neither stores misses nor refreshes hits. `off` bypasses the cache. Change `SPORE_NATIVE_CACHE_SALT` to isolate builds.
+- `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
 
 ## Verification and open questions
 

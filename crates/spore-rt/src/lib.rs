@@ -1,7 +1,10 @@
-//! Runtime for compiled programs. The only executable payload is a Rust
-//! function pointer. No source, checker, or expression tree is needed.
+//! Runtime for native functions. No source, checker, or expression tree is needed.
 #![forbid(unsafe_code)]
+pub mod aot;
+pub mod display;
 mod effects;
+#[cfg(unix)]
+mod file;
 mod integer;
 mod levels;
 mod list;
@@ -9,7 +12,7 @@ pub mod task;
 pub use integer::*;
 pub use levels::Label;
 use num_bigint::BigInt;
-use std::{io::Write, process::ExitCode, rc::Rc};
+use std::rc::Rc;
 
 pub type Result<T> = std::result::Result<T, String>;
 pub type Code = fn(&mut Runtime, &[Value], Vec<Value>) -> Result<Next>;
@@ -21,8 +24,6 @@ pub struct Hint {
     pub text: Rc<str>,
     pub args: Rc<[Self]>,
 }
-
-pub type Labels = fn(&Hint, &str, &Label) -> Option<(String, Vec<(&'static str, Hint)>)>;
 
 pub enum Next {
     Done(Value),
@@ -52,6 +53,7 @@ enum Node {
         label: Label,
         fields: Vec<(&'static str, Value)>,
     },
+    Compiled(u32, Vec<Value>),
     Closure(Code, Vec<Value>),
     Primitive(Code),
 }
@@ -60,7 +62,7 @@ impl Node {
     fn detach(&mut self, pending: &mut Vec<Value>) {
         match self {
             Self::Record { fields, .. } => pending.extend(fields.drain(..).map(|(_, v)| v)),
-            Self::Closure(_, captures) => pending.append(captures),
+            Self::Compiled(_, captures) | Self::Closure(_, captures) => pending.append(captures),
             Self::Ticket { request, .. } => pending.push(std::mem::replace(request, Value::unit())),
             _ => {}
         }
@@ -183,10 +185,10 @@ impl Value {
     }
 
     pub fn render(&self) -> Result<String> {
-        self.render_with(Hint::default(), |_, _, _| None)
+        self.render_with(Hint::default(), &display::View::default())
     }
 
-    fn render_with(&self, root: Hint, labels: Labels) -> Result<String> {
+    fn render_with(&self, root: Hint, labels: &display::View) -> Result<String> {
         enum Part<'a> {
             Item(&'a Value, Hint),
             Text(&'a str),
@@ -221,9 +223,11 @@ impl Value {
                 Node::Reference(_) => text.push_str("<ref>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
-                Node::Closure(..) | Node::Primitive(_) => text.push_str("<function>"),
+                Node::Compiled(..) | Node::Closure(..) | Node::Primitive(_) => {
+                    text.push_str("<function>")
+                }
                 Node::Record { tag, label, fields } => {
-                    let view = labels(&hint, tag, label);
+                    let view = labels.rule(&hint, tag, label);
                     // The compiler appends hidden case indices after source fields.
                     let visible = fields.partition_point(|(key, _)| !key.starts_with("#index:"));
                     let fields = &fields[..visible];
@@ -232,8 +236,8 @@ impl Value {
                         text.push('(');
                         work.push(Text(if fields.len() == 1 { ",)" } else { ")" }));
                     } else {
-                        if let Some((name, _)) = &view {
-                            text.push_str(name);
+                        if let Some(rule) = view {
+                            text.push_str(&display::fill(&rule.name, &hint, label));
                         } else {
                             text.push_str(&label.render());
                         }
@@ -245,13 +249,16 @@ impl Value {
                     }
                     for (i, (key, field)) in fields.iter().enumerate().rev() {
                         let child = if tuple {
-                            hint.args.get(i)
+                            hint.args.get(i).cloned()
                         } else {
-                            view.as_ref().and_then(|(_, fields)| {
-                                fields.iter().find(|(k, _)| k == key).map(|(_, ty)| ty)
+                            view.and_then(|rule| {
+                                rule.fields
+                                    .iter()
+                                    .find(|(k, _)| k == key)
+                                    .map(|(_, ty)| ty.instantiate(&hint, label))
                             })
                         };
-                        work.push(Item(field, child.cloned().unwrap_or_default()));
+                        work.push(Item(field, child.unwrap_or_default()));
                         if !tuple {
                             work.push(Text(": "));
                             work.push(Text(key));
@@ -270,6 +277,7 @@ impl Value {
 #[derive(Default)]
 pub struct Runtime {
     host: Option<Box<dyn std::any::Any>>,
+    program: Option<aot::Program>,
     heap: Vec<Value>,
     next_ticket: BigInt,
 }
@@ -295,12 +303,12 @@ impl Runtime {
     }
     pub fn call(&mut self, mut f: Value, mut args: Vec<Value>) -> Result<Value> {
         loop {
-            let (code, env) = match &*f.0 {
-                Node::Closure(code, env) => (code, env.as_slice()),
-                Node::Primitive(code) => (code, &[][..]),
-                _ => return Err("not a function".into()),
-            };
-            let next = stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || code(self, env, args))?;
+            let next = stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || match &*f.0 {
+                Node::Compiled(id, env) => aot::call(self, *id, env, args),
+                Node::Closure(code, env) => code(self, env, args),
+                Node::Primitive(code) => code(self, &[], args),
+                _ => Err("not a function".into()),
+            })?;
             match next {
                 Next::Done(value) => return Ok(value),
                 Next::Tail(target, inputs) => {
@@ -308,29 +316,6 @@ impl Runtime {
                     args = inputs;
                 }
             }
-        }
-    }
-}
-
-pub fn standalone(
-    entry: fn(&mut Runtime) -> Result<Value>,
-    root: Hint,
-    labels: Labels,
-) -> ExitCode {
-    if std::env::args_os().len() > 1 {
-        eprintln!("standalone scripts do not accept arguments");
-        return ExitCode::from(2);
-    }
-    match entry(&mut Runtime::default()).and_then(|v| v.render_with(root, labels)) {
-        Ok(value) => {
-            let mut out = std::io::stdout().lock();
-            ExitCode::from(u8::from(
-                writeln!(out, "{value}").and_then(|()| out.flush()).is_err(),
-            ))
-        }
-        Err(e) => {
-            eprintln!("{e}");
-            ExitCode::FAILURE
         }
     }
 }

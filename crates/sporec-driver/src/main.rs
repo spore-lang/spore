@@ -1,7 +1,7 @@
 //! `sporec` — Spore compiler CLI.
 
 #[cfg(feature = "native")]
-mod build;
+use sporec_driver::build;
 
 use bpaf::*;
 use sporec_driver::cli;
@@ -12,18 +12,11 @@ enum Cmd {
     #[cfg(feature = "native")]
     Cache { remove: bool },
     #[cfg(feature = "native")]
-    Link {
-        host: std::path::PathBuf,
-        policy: Option<String>,
-        output: std::path::PathBuf,
-    },
-    #[cfg(feature = "native")]
     Build {
         file: String,
         output: std::path::PathBuf,
         object: bool,
         managed: bool,
-        runtime: Option<std::path::PathBuf>,
     },
     Check {
         files: Vec<String>,
@@ -87,54 +80,19 @@ fn parser() -> OptionParser<Cmd> {
             .help("Emit a relocatable object instead of linking an executable")
             .switch();
         let managed = long("managed")
-            .help("Compile managed values and closures with rustc")
+            .help("Use the same arbitrary-precision native backend as spore build")
             .switch();
-        let runtime = long("runtime")
-            .argument::<std::path::PathBuf>("DIR")
-            .help("Trusted directory containing libspore_rt.rlib and deps/")
-            .optional();
-        let host = long("host")
-            .argument::<std::path::PathBuf>("RLIB")
-            .help("Trusted basic-cli provider library");
-        let policy = long("policy")
-            .argument::<String>("JSON")
-            .help("Invocation grants supplied by the builder, not the source graph")
-            .optional();
-        let link_cmd = construct!(Cmd::Link {
-            host,
-            policy,
-            output()
-        })
-        .to_options()
-        .descr("Compile the resolved basic-cli project supplied by spore on stdin")
-        .command("link");
         let build_cmd = construct!(Cmd::Build {
             output(),
             object,
             managed,
-            runtime,
             file
         })
         .to_options()
         .descr("Compile to host machine code (default: checked signed 64-bit scalars)")
         .command("build");
-        let stats = pure(false)
-            .to_options()
-            .descr("Show native cache usage as JSON")
-            .command("stats");
-        let gc = long("dry-run")
-            .help("Preview removal without writing")
-            .switch()
-            .map(|dry| !dry)
-            .to_options()
-            .descr("Trim the native cache to its byte budget")
-            .command("gc");
-        let remove = construct!([stats, gc]);
-        let cache_cmd = construct!(Cmd::Cache { remove })
-            .to_options()
-            .descr("Inspect the builder's SPORE_NATIVE_CACHE")
-            .command("cache");
-        construct!([commands, build_cmd, link_cmd, cache_cmd])
+        let cache_cmd = cli::cache_command().map(|remove| Cmd::Cache { remove });
+        construct!([commands, build_cmd, cache_cmd])
     };
     commands
         .to_options()
@@ -147,19 +105,12 @@ fn main() -> ExitCode {
         #[cfg(feature = "native")]
         Cmd::Cache { remove } => build::inspect_cache(remove),
         #[cfg(feature = "native")]
-        Cmd::Link {
-            host,
-            policy,
-            output,
-        } => build::link(&host, policy.as_deref(), &output),
-        #[cfg(feature = "native")]
         Cmd::Build {
             file,
             output,
             object,
             managed,
-            runtime,
-        } => build::build(&file, &output, object, managed, runtime.as_deref()),
+        } => build::build(&file, &output, object, managed),
         Cmd::Check {
             files,
             verbose,

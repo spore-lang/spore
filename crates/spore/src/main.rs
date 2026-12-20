@@ -1,6 +1,5 @@
 //! `spore` — Spore language CLI.
 
-mod bundle;
 mod cli;
 mod exec;
 mod native;
@@ -11,13 +10,8 @@ use cli::{Cmd, build_parser};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match bundle::launch() {
-        Ok(Some(status)) => return status,
-        Err(err) => return util::fail_message(&err.to_string(), false),
-        Ok(None) => (),
-    }
-    let cmd = build_parser().run();
-    match cmd {
+    match build_parser().run() {
+        Cmd::Cache(remove) => sporec_driver::build::inspect_cache(remove),
         Cmd::Doc(options) => exec::doc::exec(options),
         Cmd::Check {
             files,
@@ -29,27 +23,15 @@ fn main() -> ExitCode {
             file,
             json,
             allow_file_read,
+            interpret,
             permissions,
             args,
-        } => exec::run::exec_run(&file, json, allow_file_read, permissions, args),
+        } => exec::run::exec_run(&file, json, allow_file_read, interpret, permissions, args),
         Cmd::Build {
             file,
             output,
             permissions,
-            native,
-        } => {
-            let result = match native {
-                Some(sdk) => native::build(&file, output, permissions, &sdk),
-                None => bundle::build(&file, output, permissions),
-            };
-            match result {
-                Ok(path) => {
-                    println!("built {}", path.display());
-                    ExitCode::SUCCESS
-                }
-                Err(err) => util::fail_message(&err.to_string(), false),
-            }
-        }
+        } => native::build(&file, output, permissions),
         Cmd::Fetch { file } => {
             let Some(root) = target::project(&file) else {
                 return util::fail_message("expected a project directory or spore.toml", false);
