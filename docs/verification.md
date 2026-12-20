@@ -1,6 +1,11 @@
 # What is verified?
 
-Spore checks properties that you state in a program. The compiler itself is a Rust implementation. There is no end-to-end proof that it implements the [language specification](https://github.com/spore-lang/spore-spec).
+In [grow.sp](../examples/grow.sp), `grow` and `grows_by_one` are both Spore functions. The second function’s return type states a property of the first. Its body is the proof. `spore check` type-checks both functions directly, without translating them to Agda or calling an external proof assistant.
+
+Two separate questions concern the language itself:
+
+- **Do the rules have the intended properties?** The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) cover formal models, such as the pure core and task cancellation.
+- **Does the implementation follow the rules?** Conformance tests compare observed behavior with the [language specification](https://github.com/spore-lang/spore-spec). Replaying selected observations in Agda checks those cases, not the Rust compiler or runtime for all inputs.
 
 ## What if the specification is wrong?
 

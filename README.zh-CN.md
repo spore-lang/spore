@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文** · [官网](https://spore-lang.dev/zh/) · [示例](examples/README.md) · [语言规范](https://github.com/spore-lang/spore-spec)
 
-**Spore 是一门依赖类型编程语言。你可以在代码旁边，直接用 Spore 证明它满足哪些性质。**
+**Spore 是一门依赖类型编程语言。程序、规格和证明都用 Spore 写。**
 
 把一个函数交给同事或 AI 编程助手重写，哪些行为必须保持不变？在 Spore 里，你可以先把要求写进签名，在实现的位置留一个洞。填好洞后，编译器会检查原来的证明是否仍然成立。
 
@@ -20,7 +20,9 @@ pub fn chunks(state: Decoder, a: List[os.Byte], b: List[os.Byte]) -> (
 ) { List.fold_left_append[os.Byte, Decoder](step, state, a, b) }
 ```
 
-返回类型写的是要证明的等式。函数体借用[标准库里关于列表折叠的定理](stdlib/builtin.sp)完成证明。它排除了分块方式对结果的影响。不过，如果解码器每次都把同一种非法编码当成合法编码，这个等式依然可能成立。
+`chunks` 是一个普通的 Spore 函数。返回类型写出要证明的等式，函数体借用[标准库里关于列表折叠的定理](stdlib/builtin.sp)完成证明。Spore 编译器直接检查这段证明，无需外部证明助手。
+
+这条定理排除了分块方式对结果的影响。不过，如果解码器每次都把同一种非法编码当成合法编码，这个等式依然可能成立。
 
 准备好 Rust 1.95 或更新版本，就可以从源码检查这条证明，运行[格式库测试](examples/formats/README.md)：
 
@@ -124,7 +126,9 @@ target/echo hello
 
 ## 验证边界与开放问题
 
-Spore 编译器检查程序里的证明。[符合性套件](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance)把[编译器的实际结果](tools/conformance/README.md)与规范预期逐项对照。[Agda 证明](https://github.com/spore-lang/spore-spec/tree/main/proofs)讨论的是形式模型的性质。目前还没有覆盖 Rust 编译器和运行时的端到端正确性证明。
+`spore check` 直接检查 `.sp` 文件里的证明。编写、检查和运行 Spore 程序都不需要安装 Agda。
+
+语言设计者用 [Agda](https://github.com/spore-lang/spore-spec/tree/main/proofs) 证明 Spore 核心演算和运行时语义模型的性质。[符合性套件](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance)把[编译器的实际结果](tools/conformance/README.md)与规范预期逐项对照。目前还没有覆盖 Rust 编译器和运行时的端到端正确性证明。
 
 我们正在探索两个问题：
 
