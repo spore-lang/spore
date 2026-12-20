@@ -67,9 +67,11 @@ Run these commands inside an application or pass its directory or manifest last:
 
 Projects locked to `basic-cli` 0.2.0 can still use `spore fetch --locked`.
 To migrate, install the Alpha toolchain, change the requirement in `spore.toml`
-to `=0.0.1-alpha.1` and run `spore update --dry-run`. Review all changes
-before running `spore update` and committing the manifest and lock together.
-Do not delete other pins or just change the version in the lock.
+to `=0.0.1-alpha.1` and run `spore update --dry-run`. If it reports
+`registry removed 'basic-cli@0.2.0'`, follow the [registry migration instructions](https://github.com/spore-lang/spore-registry#moving-to-the-alpha-toolchain)
+to run both the preview and `spore update` against the last index containing
+both versions. Review the plan before applying it. Commit the manifest and lock
+together; do not discard other pins.
 
 If a pre-launch lock reports `registry changed immutable release 'basic-cli@0.2.0'`,
 compare `[packages.basic-cli]` with the [original 0.2.0 record](https://github.com/spore-lang/spore-registry/blob/90be2396294df5120044532355af92b51085e404/packages/basic-cli/0.2.0.toml).
