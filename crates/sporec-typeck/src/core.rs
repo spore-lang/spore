@@ -642,6 +642,31 @@ fn display_list<T: fmt::Display>(
     }
     Ok(())
 }
+impl fmt::Display for Pat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Pat::Never => f.write_str("<never>"),
+            Pat::Any => f.write_str("_"),
+            Pat::Bind(key) => write!(f, "let {}", name(key)),
+            Pat::Integer(n) => n.fmt(f),
+            Pat::Bool(true) => f.write_str("Bool.True {}"),
+            Pat::Bool(false) => f.write_str("Bool.False {}"),
+            Pat::Record(tag, fields) if tag == "#tuple" => {
+                f.write_str("(")?;
+                display_list(f, fields.iter().map(|(_, p)| p))?;
+                f.write_str(")")
+            }
+            Pat::Record(tag, fields) => {
+                write!(f, "{} {{ ", show(tag))?;
+                for (key, p) in fields {
+                    write!(f, "{key}: {p}, ")?;
+                }
+                f.write_str("... }")
+            }
+        }
+    }
+}
+
 impl fmt::Display for Face {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -814,7 +839,15 @@ impl fmt::Display for T {
             Impossible(_) => f.write_str("match … {}"),
             Predicate(cs) => {
                 f.write_str("when (")?;
-                display_list(f, cs.iter().map(|(_, x)| x))?;
+                for (i, (pattern, subject)) in cs.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    if !matches!(pattern, Pat::Bool(true)) {
+                        write!(f, "{pattern} = ")?;
+                    }
+                    subject.fmt(f)?;
+                }
                 f.write_str(")")
             }
             Lambda(ps, b) => {

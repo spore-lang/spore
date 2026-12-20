@@ -229,6 +229,37 @@ fn branch_evidence_and_erasure_are_not_inferred_from_spelling() {
 }
 
 #[test]
+fn evidence_keeps_distinct_patterns_on_the_same_subject() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("main.sp"),
+        "fn f(d: Int) -> Int {
+            if let x = d, 0 = d { let law: d ~= 0 = @{}; x } else { 1 }
+        }",
+    )
+    .unwrap();
+    let report = invoke(root, &["check", "--json", "main.sp"], false);
+    let hole = &report["diagnostics"][0]["hole"];
+    assert_eq!(
+        hole["evidence"],
+        json!([
+            "when (0 = d)",
+            "when (let x = d)",
+            "when (let x = d, 0 = d)"
+        ])
+    );
+    let id = hole["id"].as_str().unwrap();
+    for (proof, ok) in [("refl(0)", true), ("refl(1)", false)] {
+        invoke(
+            root,
+            &["check-fill", "main.sp", "--hole", id, "--expr", proof],
+            ok,
+        );
+    }
+}
+
+#[test]
 fn fills_freeze_sibling_inputs_and_do_not_hide_another_hole() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

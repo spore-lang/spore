@@ -30,7 +30,7 @@ The CLI location is `diagnostics[i].primary_span` (file and one-based line/colum
 | `expected_type` | string or null | Displayed goal supplied by the checker. Null if the expression must synthesize a type. |
 | `static_position` | boolean | Whether the checker is in a static position, not a summary of what the enclosing function may do. |
 | `bindings` | array | Visible locals by name. Each has `name` and `ty` strings and an `erased` boolean. An erased binding is not a runtime input. |
-| `evidence` | array of strings | Distinct displayed propositions available from the current branches. Not a search for additional consequences. |
+| `evidence` | array of strings | Distinct propositions from the current branches. Patterns on one subject stay distinct, e.g. `when (let x = d)` and `when (0 = d)`. No search for additional consequences. |
 | `related_signatures` | array of strings | Signature hints mentioning the enclosing declaration's name. A token match in the same scope is neither name resolution nor a complete list of laws. |
 
 Type and evidence strings are for display, not stable syntax or proof certificates. The historical bootstrap batch format and `spore holes` are not this interface. Named holes, batch solving, ranking, budgets and cross-module dependency discovery are not supported.
