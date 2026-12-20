@@ -126,6 +126,45 @@ Standalone bundles have no host capabilities. Project bundles apply the [selecte
 
 For machine code, `spore build --native SDK` supports standalone scripts and Unix basic-cli projects. Choose a [trusted SDK and matching Rust toolchain](examples/applications.md#build-machine-code) yourself, not a path supplied by an application. Use a fresh output path. If native compilation fails, Spore does not fall back to a bundle.
 
+## Native compilation (experimental)
+
+The compiler binary `sporec` is separate from the `spore` tool above. Build it
+from this checkout on macOS or Linux with Rust 1.95 and a system `cc`:
+
+```bash
+cargo build --release --locked -p sporec-driver --bin sporec
+target/release/sporec run examples/calendar.sp
+target/release/sporec build examples/calendar.sp -o target/calendar
+./target/calendar
+```
+
+Both executions print `146097`. `run` evaluates the checked program.
+`build` lowers the same checked core to [scalar instructions](crates/sporec-codegen/src/aot/ir.rs),
+emits machine code with Cranelift and calls `cc` to link a small, fixed
+[entry point](crates/sporec-driver/src/entry.c) that prints the result.
+The executable needs neither the Spore interpreter nor the sources. Choose a
+new output path for each build; an existing file is never replaced.
+
+The native subset covers pure, first-order `Int`, `Bool` and `Unit` computations,
+including sibling imports, direct calls, local bindings, scalar matches and
+checked integer arithmetic. Executables require a zero-argument `main` or
+static entry (with the usual `answer` fallback). Closures, general data
+structures, runtime effects and Platform projects are not supported. No
+unsupported program silently falls back to the interpreter.
+
+Spore `Int` remains unbounded. After erasure, this backend rejects integer
+constants outside the signed 64-bit range. An out-of-range intermediate result
+fails at runtime, even if the final value would fit. Division keeps Spore's
+nonnegative remainder rule. Use `run` for arbitrary-precision computations.
+
+`sporec build --object input.sp -o output.o` skips `cc` and also permits
+explicit `Int` parameters. For `fn main(x: Int, y: Int) -> Int`, the host C
+ABI is `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`. Pass a writable
+result slot. Status `0` means success (`Bool` uses 0/1 and `Unit` uses 0);
+status `1` means arithmetic failure and the slot must be ignored. See the
+[external caller test](crates/sporec-driver/tests/native.rs). This ABI is
+experimental and targets the build machine, not a portable object format.
+
 ## Verification and open questions
 
 You don’t need Agda to write, check, or run Spore programs. `spore check` verifies proofs directly in your `.sp` files.

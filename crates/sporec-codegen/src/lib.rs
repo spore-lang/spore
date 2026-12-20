@@ -1,5 +1,7 @@
 //! Stack machine for the checked next-edition core. Every run owns its
 //! mutable cells. A closure captures values, including stable cell indices.
+#[cfg(feature = "native")]
+pub mod aot;
 #[cfg(unix)]
 mod file_read;
 mod native;
@@ -101,6 +103,13 @@ pub fn run(image: &Image, entry: &str) -> Result<String> {
     run_with(image, entry, Host::Pure)
 }
 
+fn entry_name<'a>(image: &'a Image, entry: &'a str) -> &'a str {
+    image
+        .definitions
+        .get_key_value(&format!("#root.{entry}"))
+        .map_or(entry, |(name, _)| name)
+}
+
 pub fn run_with(image: &Image, entry: &str, host: Host) -> Result<String> {
     let (value, result) = evaluate(image, entry, host)?;
     value.display(image, Some(result))
@@ -129,12 +138,7 @@ pub fn validate_entry(image: &Image, entry: &str, host: Host) -> Result<()> {
 }
 
 fn prepare<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Layout, Control, &'a T)> {
-    let local = format!("#root.{entry}");
-    let entry = if image.definitions.contains_key(&local) {
-        &local
-    } else {
-        entry
-    };
+    let entry = entry_name(image, entry);
     let mut initial = Context::default();
     let def = image
         .definitions

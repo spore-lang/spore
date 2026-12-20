@@ -20,6 +20,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 
 | File | Expected value | What to inspect |
 | --- | --- | --- |
+| [calendar.sp](calendar.sp) | `146097` | Days in a 400-year Gregorian cycle; compare [native and interpreted execution](../README.md#native-compilation-experimental) |
 | [grow.sp](grow.sp) | `42` | A proof that the result is one greater than the input for every integer |
 | [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
 | [products.sp](products.sp) | `(1, 12, 12)` | Short-circuit matching, strict construction and reuse across arms |

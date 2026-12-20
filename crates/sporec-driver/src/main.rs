@@ -1,4 +1,7 @@
-//! `sporec` — stateless Spore compiler CLI (`check` / `run`).
+//! `sporec` — stateless Spore compiler CLI.
+
+#[cfg(feature = "native")]
+mod build;
 
 use bpaf::*;
 use sporec_driver::cli;
@@ -6,6 +9,12 @@ use std::process::ExitCode;
 
 #[derive(Debug, Clone)]
 enum Cmd {
+    #[cfg(feature = "native")]
+    Build {
+        file: String,
+        output: std::path::PathBuf,
+        object: bool,
+    },
     Check {
         files: Vec<String>,
         verbose: bool,
@@ -54,7 +63,24 @@ fn parser() -> OptionParser<Cmd> {
         .command("run")
     };
 
-    construct!([check_cmd, run_cmd])
+    let commands = construct!([check_cmd, run_cmd]);
+    #[cfg(feature = "native")]
+    let commands = {
+        let file = positional::<String>("FILE").help("Spore entry source file");
+        let output = short('o')
+            .long("output")
+            .argument::<std::path::PathBuf>("PATH")
+            .help("Write to a new file (never overwrite)");
+        let object = long("object")
+            .help("Emit a relocatable object instead of linking an executable")
+            .switch();
+        let build_cmd = construct!(Cmd::Build {output, object, file})
+            .to_options()
+            .descr("Compile pure scalar code to host machine code (experimental, checked signed 64-bit arithmetic)")
+            .command("build");
+        construct!([commands, build_cmd])
+    };
+    commands
         .to_options()
         .descr("Spore compiler")
         .version(env!("CARGO_PKG_VERSION"))
@@ -62,6 +88,12 @@ fn parser() -> OptionParser<Cmd> {
 
 fn main() -> ExitCode {
     match parser().run() {
+        #[cfg(feature = "native")]
+        Cmd::Build {
+            file,
+            output,
+            object,
+        } => build::build(&file, &output, object),
         Cmd::Check {
             files,
             verbose,

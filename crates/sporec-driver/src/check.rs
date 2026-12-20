@@ -153,6 +153,11 @@ impl CheckedFiles {
         sporec_codegen::run_with(&self.image, &self.entry(), host)
     }
 
+    #[cfg(feature = "native")]
+    pub fn native_object(&self) -> Result<sporec_codegen::aot::Object, String> {
+        sporec_codegen::aot::compile(&self.image, &self.entry())
+    }
+
     pub fn into_standalone(self) -> Result<Standalone, String> {
         let entry = self.entry();
         sporec_codegen::validate_entry(&self.image, &entry, Host::Pure)?;
