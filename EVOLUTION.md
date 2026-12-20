@@ -178,6 +178,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 7. `check` 与 `test` 不链接宿主。`build` 校验入口和宿主接口，打包已检查的核心表示及当前机器的运行时。Unix 命令行平台共享输入、输出、进程和计时器；打包时选定授权规则，运行时才按实参签发权限。
 8. 打包可以省掉重复检查，不能省掉逐字节解释执行。`build --native SDK` 让构建者显式选择本机编译器。项目管理器只读取一次模块图，向编译器交付源码快照，授权规则单独传递。两条构建路径共用同一个 Unix 提供者和[应用进程测试](crates/spore/tests/applications.rs)。
 9. `sporec build` 将已检查的纯标量程序降为[运行时指令](crates/sporec-codegen/src/aot/ir.rs)，由 Cranelift 生成本机目标文件。可单独导出接收整数的函数，也可链接无参入口。解释执行保留为对照。
+10. SemVer 和 UTF-8 检查器需要在启动后读取参数和字节。项目管理器向 `sporec link` 交付同一份已解析的模块源码和导入关系。编译器重新检查源码，编译连接函数和导出入口，链接构建者指定的 Unix 提供者。源码快照不能携带授权，也不被当成可信的已检查程序。
 
 ### 理由
 

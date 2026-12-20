@@ -2,6 +2,7 @@
 //! function pointer. No source, checker, or expression tree is needed.
 #![forbid(unsafe_code)]
 mod integer;
+mod list;
 pub use integer::*;
 use num_bigint::BigInt;
 use std::{io::Write, process::ExitCode, rc::Rc};
@@ -21,6 +22,10 @@ enum Node {
     Unit,
     Bool(bool),
     Int(BigInt),
+    Text(String),
+    Type(&'static str),
+    Bytes(Rc<[u8]>, usize),
+    Handle(Box<dyn std::any::Any>),
     Record {
         tag: &'static str,
         label: &'static str,
@@ -63,6 +68,33 @@ impl Value {
     pub fn is_bool(&self, b: bool) -> bool {
         matches!(&*self.0, Node::Bool(v) if *v == b)
     }
+    pub fn as_bool(&self) -> Result<bool> {
+        match &*self.0 {
+            Node::Bool(b) => Ok(*b),
+            _ => Err("not a boolean".into()),
+        }
+    }
+    pub fn ty(label: &'static str) -> Self {
+        Self(Rc::new(Node::Type(label)))
+    }
+    pub fn text(s: impl Into<String>) -> Self {
+        Self(Rc::new(Node::Text(s.into())))
+    }
+    pub fn as_str(&self) -> Result<&str> {
+        match &*self.0 {
+            Node::Text(s) => Ok(s),
+            _ => Err("not a string".into()),
+        }
+    }
+    pub fn handle<T: 'static>(h: T) -> Self {
+        Self(Rc::new(Node::Handle(Box::new(h))))
+    }
+    pub fn as_handle<T: 'static>(&self) -> Result<&T> {
+        let Node::Handle(h) = &*self.0 else {
+            return Err("not a handle".into());
+        };
+        h.downcast_ref().ok_or_else(|| "wrong handle type".into())
+    }
     pub fn closure(code: Code, captures: Vec<Self>) -> Self {
         Self(Rc::new(Node::Closure(code, captures)))
     }
@@ -76,11 +108,20 @@ impl Value {
     pub fn tag(&self) -> Option<&'static str> {
         match &*self.0 {
             Node::Record { tag, .. } => Some(tag),
+            Node::Bytes(bytes, i) => Some(if *i == bytes.len() {
+                "builtin.List.Empty"
+            } else {
+                "builtin.List.Item"
+            }),
             _ => None,
         }
     }
     pub fn field(&self, key: &str) -> Option<Self> {
         match &*self.0 {
+            Node::Bytes(bytes, i) if key == "value" => bytes.get(*i).copied().map(Self::byte),
+            Node::Bytes(bytes, i) if key == "rest" && *i < bytes.len() => {
+                Some(Self(Rc::new(Node::Bytes(bytes.clone(), i + 1))))
+            }
             Node::Record { fields, .. } => fields
                 .iter()
                 .find(|(k, _)| *k == key)
@@ -111,6 +152,17 @@ impl Value {
             };
             match &*value.0 {
                 Node::Int(n) => text.push_str(&n.to_string()),
+                Node::Type(label) => text.push_str(label),
+                Node::Text(s) => text.push_str(&format!("{s:?}")),
+                Node::Bytes(bytes, i) => text.push_str(
+                    &Self::list(
+                        "List[os.Byte].Empty",
+                        "List[os.Byte].Item",
+                        bytes[*i..].iter().copied().map(Self::byte),
+                    )
+                    .render(),
+                ),
+                Node::Handle(_) => text.push_str("<host handle>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
                 Node::Closure(..) => text.push_str("<function>"),
@@ -145,9 +197,20 @@ impl Value {
 }
 
 #[derive(Default)]
-pub struct Runtime;
+pub struct Runtime {
+    host: Option<Box<dyn std::any::Any>>,
+}
 
 impl Runtime {
+    pub fn connect<T: 'static>(&mut self, state: T) {
+        self.host = Some(Box::new(state));
+    }
+    pub fn host<T: 'static>(&mut self) -> Result<&mut T> {
+        self.host
+            .as_mut()
+            .and_then(|h| h.downcast_mut())
+            .ok_or_else(|| "unavailable platform operation".into())
+    }
     pub fn call(&mut self, mut f: Value, mut args: Vec<Value>) -> Result<Value> {
         loop {
             let Node::Closure(code, env) = &*f.0 else {
@@ -170,7 +233,7 @@ pub fn standalone(entry: fn(&mut Runtime) -> Result<Value>) -> ExitCode {
         eprintln!("standalone scripts do not accept arguments");
         return ExitCode::from(2);
     }
-    match entry(&mut Runtime) {
+    match entry(&mut Runtime::default()) {
         Ok(value) => {
             let mut out = std::io::stdout().lock();
             ExitCode::from(u8::from(

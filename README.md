@@ -183,8 +183,23 @@ target/release/sporec build --managed examples/calendar.sp -o target/days
 Use the same Rust toolchain for the release SDK and the application. Keep
 `libspore_rt.rlib` and its `deps/` beside `sporec` or supply a trusted release
 directory via `--runtime DIR`. Only the scalar backend exports `--object`.
-Managed standalone programs take no arguments. Unsupported primitives and
+Managed standalone programs take no arguments. Strings support equality and
+Unicode scalar traversal. List induction sees the original tail, including
+when a byte list is backed by a shared slice. Unsupported primitives and
 unresolved runtime axioms fail the build.
+
+### Compiling Unix basic-cli projects
+
+`sporec link` is the compiler side of a private build protocol, not a
+package resolver. A compatible `spore build --native SDK` supplies a single
+snapshot of the resolved sources, module identities and import maps on stdin.
+It verifies the package origin and both directions of the ABI first. The SDK
+checks those sources again, compiles the pure adapter and exported `run`, and
+links the builder's trusted `libspore_batch.rlib` and `deps/` with the program.
+No manifest selects a native library. Grants are a separate builder argument,
+never a field in the snapshot. Without an explicit grant, file reads, terminal
+access and command execution are denied. The builder and SDK must use the
+same Rust toolchain; these Rust libraries are not a stable plugin ABI.
 
 ## Verification and open questions
 

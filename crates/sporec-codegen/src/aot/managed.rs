@@ -5,6 +5,7 @@ use crate::{Convention, native::accelerated, output::constructor};
 use sporec_typeck::{
     Layout,
     core::{Alternatives, Form::*, Image, Pat, Slot, T},
+    platform::{Abi, CONNECTION, CheckedImage, Signature},
 };
 use std::{collections::BTreeMap, fmt::Write};
 
@@ -13,6 +14,7 @@ type Scope = BTreeMap<String, usize>;
 struct Lower<'a> {
     image: &'a Image,
     layout: Layout,
+    imports: BTreeMap<String, String>,
     globals: Scope,
     pending: Vec<String>,
     next: usize,
@@ -46,6 +48,48 @@ pub fn standalone(image: &Image, entry: &str) -> Result<String> {
     lower.finish()
 }
 
+pub fn basic_cli(
+    checked: CheckedImage,
+    read: bool,
+    terminal: bool,
+    exec: Option<(usize, String)>,
+) -> Result<String> {
+    if checked.host() != "basic-cli::native"
+        || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
+    {
+        return Err("expected a basic-cli run export".into());
+    }
+    let mut imports = BTreeMap::new();
+    for (name, signature) in checked.operations() {
+        let args = signature.inputs.iter().enumerate().map(|(i,ty)| {
+            Ok(match ty {
+                Abi::Str => format!("Data::Str(a[{i}].as_str()?.to_owned())"),
+                Abi::Int => format!("Data::Int(a[{i}].integer()?.to_string().parse().map_err(|_|\"invalid host integer\")?)"),
+                Abi::Bool => format!("Data::Bool(a[{i}].as_bool()?)"),
+                Abi::Bytes => format!("Data::Bytes(a[{i}].raw_bytes()?)"),
+                Abi::Strings => format!("Data::Strings(a[{i}].items()?.iter().map(|s|s.as_str().map(str::to_owned)).collect::<Result<_>>()?)"),
+                Abi::Handle => format!("Data::Handle(a[{i}].as_handle::<Handle>()?.clone())"),
+                _ => return Err(format!("unsupported basic-cli parameter: {ty:?}")),
+            })
+        }).collect::<Result<Vec<_>>>()?.join(",");
+        imports.insert(
+            format!("{}.{name}", checked.host()),
+            format!("V::closure(|vm,_,a|request(vm,{name:?},vec![{args}]),vec![])"),
+        );
+    }
+    let image = checked.into_image();
+    let mut lower = Lower::new(&image, CONNECTION)?;
+    lower.imports = imports;
+    lower.source.push_str(include_str!("basic_cli.rs"));
+    let root = lower.global(CONNECTION)?;
+    writeln!(
+        lower.source,
+        "fn start() -> Result<u8> {{launch(|vm| Ok({root}), {read}, {terminal}, {exec:?})}}"
+    )
+    .unwrap();
+    lower.finish()
+}
+
 impl<'a> Lower<'a> {
     fn new(image: &'a Image, entry: &str) -> Result<Self> {
         let layout = image.layout(entry, accelerated);
@@ -53,8 +97,17 @@ impl<'a> Lower<'a> {
             return Err(format!("'{entry}' depends on a runtime axiom"));
         }
         Ok(Self {
-            image, layout, globals: Scope::new(), pending: vec![], next: 0,
-            source: "#![forbid(unsafe_code)]\n#![allow(unused_variables, unused_imports)]\nuse spore_rt::{Runtime, Result, Value as V, Next};\n".into(),
+            image,
+            layout,
+            imports: BTreeMap::new(),
+            globals: Scope::new(),
+            pending: vec![],
+            next: 0,
+            source: concat!(
+                "#![forbid(unsafe_code)]\n#![allow(unused_variables, unused_imports)]\n",
+                "use spore_rt::{Runtime, Result, Value as V, Next};\n"
+            )
+            .into(),
         })
     }
     fn fresh(&mut self) -> usize {
@@ -85,10 +138,13 @@ impl<'a> Lower<'a> {
     }
 
     fn global(&mut self, name: &str) -> Result<String> {
+        if let Some(import) = self.imports.get(name) {
+            return Ok(import.clone());
+        }
         if accelerated(name) || !self.image.definitions.contains_key(name) {
             let op =
                 primitive(name).ok_or_else(|| format!("unsupported native primitive '{name}'"))?;
-            return Ok(format!("V::closure(|_,_,a| Ok(Next::Done({op})), vec![])"));
+            return Ok(format!("V::closure(|vm,_,a| Ok(Next::Done({op})), vec![])"));
         }
         let next = self.globals.len();
         let id = self.globals.entry(name.into()).or_insert_with(|| {
@@ -104,15 +160,16 @@ impl<'a> Lower<'a> {
         let mut captures = vec![];
         let mut out = String::new();
         for (key, reg) in outer {
-            if self.layout.variables.contains(key) && body.contains(key) {
+            if body.contains(key) {
                 writeln!(out, "let v{reg} = env[{}].clone();", captures.len()).unwrap();
                 scope.insert(key.clone(), *reg);
                 captures.push(format!("v{reg}.clone()"));
             }
         }
-        // A placeholder preserves each erased position for indirect calls.
+        // Dynamic projections pass a receiver even if no direct call names
+        // this method. Only callers may elide computation of a pure input.
         for (i, slot) in slots.iter().enumerate() {
-            if !slot.erased && self.layout.variables.contains(&slot.key) {
+            if !slot.erased && body.contains(&slot.key) {
                 let reg = self.fresh();
                 scope.insert(slot.key.clone(), reg);
                 writeln!(out, "let v{reg} = args[{i}].clone();").unwrap();
@@ -146,6 +203,10 @@ impl<'a> Lower<'a> {
                 ..
             } => "V::unit()".into(),
             Integer(n) => integer(n),
+            Text(s) => format!("V::text({s:?})"),
+            Nominal(..) | Pi(..) | Universe(..) | Sigma(..) => {
+                format!("V::ty({:?})", t.to_string())
+            }
             Bool(b) => format!("V::boolean({b})"),
             Local(_) => format!("v{}.clone()", self.value(t, scope, out)?),
             Global(name, _) => self.global(name)?,
@@ -159,6 +220,9 @@ impl<'a> Lower<'a> {
                     scope.insert(k.clone(), reg);
                 }
                 return self.term(body, scope, out, tail);
+            }
+            Instantiate(f, _) if matches!(&**f,Global(name,_) if primitive(name).is_some()) => {
+                return self.term(f, scope, out, tail);
             }
             Call(f, args) | Instantiate(f, args) => {
                 let callee = self.value(f, scope, out)?;
@@ -187,7 +251,10 @@ impl<'a> Lower<'a> {
                 });
             }
             Record(tag, fields) => self.record(tag, fields, scope, out)?,
-            Select(x, key) => format!("v{}.required({key:?})?", self.value(x, scope, out)?),
+            Select(x, key) => {
+                let receiver = self.value(x, scope, out)?;
+                self.select(receiver, key)?
+            }
             Match(x, arms) => return self.branches(x, arms, scope, out, tail),
             _ => return Err(format!("unsupported native expression: {t}")),
         };
@@ -196,6 +263,24 @@ impl<'a> Lower<'a> {
         } else {
             expr
         })
+    }
+
+    fn select(&mut self, receiver: usize, key: &str) -> Result<String> {
+        let mut methods = String::new();
+        let image = self.image;
+        for tag in image.types.keys() {
+            if let Some(method) = image.method(tag, key) {
+                let function = self.global(method)?;
+                writeln!(methods, "Some({tag:?}) => {{let f = {function}; vm.call(f, vec![v{receiver}.clone()])?}},").unwrap();
+            }
+        }
+        let field = format!("v{receiver}.required({key:?})?");
+        if methods.is_empty() {
+            return Ok(field);
+        }
+        Ok(format!(
+            "match v{receiver}.field({key:?}) {{ Some(x) => x, None => match v{receiver}.tag() {{ {methods} _ => {field} }} }}"
+        ))
     }
 
     fn record(
@@ -300,6 +385,9 @@ fn integer(n: &num_bigint::BigInt) -> String {
 
 fn primitive(name: &str) -> Option<&'static str> {
     Some(match name {
+        "builtin.Str.same" => "V::boolean(a[0].as_str()? == a[1].as_str()?)",
+        "builtin.Str.scalars" => "a[0].scalars()?",
+        "builtin.List.inductor" => "vm.fold(a[1].clone(), a[2].clone(), a[3].clone())?",
         "builtin.Int.add" => "V::int(a[0].integer()? + a[1].integer()?)",
         "builtin.Int.subtract" => "V::int(a[0].integer()? - a[1].integer()?)",
         "builtin.Int.multiply" => "V::int(a[0].integer()? * a[1].integer()?)",
