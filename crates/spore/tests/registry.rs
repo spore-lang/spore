@@ -299,6 +299,34 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
 }
 
 #[test]
+fn tools_without_an_active_stable_release_remember_the_newest_prerelease() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    let stable = p.tool("1.0.0", &platform, echo);
+    let mut withdrawn = read(&stable);
+    withdrawn.insert("yanked".into(), true.into());
+    fs::write(stable, toml::to_string(&withdrawn).unwrap()).unwrap();
+    p.tool("0.0.1-alpha.2", &platform, echo);
+    p.tool("0.0.1-alpha.10", &platform, echo);
+    commit(&p.registry);
+
+    for target in ["talk", "talk@latest"] {
+        p.ok(&["x", "--fetch", target, "hello"]);
+        p.ok(&["x", "--fetch", "talk@0.0.1-alpha.2", "hello"]);
+        let out = p
+            .command()
+            .env("PATH", "")
+            .args(["x", "talk", "offline"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"offline");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("talk@0.0.1-alpha.10 "));
+    }
+}
+
+#[test]
 fn tool_fetch_rejects_unreviewed_pins_and_failed_checks_before_selecting_a_default() {
     let p = Project::new();
     let platform = read(&p.console());

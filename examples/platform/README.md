@@ -30,7 +30,8 @@ selects `basic-cli` as its platform and declares a registry dependency:
 basic-cli = "=0.2.0"
 ```
 
-The equals sign matters: this Unix provider supports exactly 0.2.0. For
+The equals sign matters: the Unix provider accepts only `basic-cli`
+0.0.1-alpha.1 and the original 0.2.0. For
 ordinary libraries `"0.2.0"` and `"0.2"` accept compatible releases below
 0.3.0. Requirements use Cargo's SemVer rules, including explicit opt-in for
 prereleases. The [Git index](https://github.com/spore-lang/spore-registry)
@@ -117,9 +118,10 @@ spx --allow-argv-read utf8check@0.1.0 README.md
 spx --fetch --allow-argv-exec '1,:::' sprout 5 /bin/echo hello
 ```
 
-- `--fetch NAME` and `--fetch NAME@latest` read the current index, select the
-  newest non-yanked stable version and remember it for `spx NAME` after a
-  successful build. Failed checks, incompatible hosts and build errors leave
+- `--fetch NAME` and `--fetch NAME@latest` ignore yanked releases and choose
+  the newest stable release, or the newest prerelease if no stable one is active.
+  A successful build sets the offline default for `spx NAME`.
+  Failed checks, incompatible hosts and build errors leave
   the previous default intact. The tool's own exit status does not undo the selection.
 - `--fetch NAME@X.Y.Z` prepares that **exact** version without moving the
   default. Explicit prereleases are allowed. There are no version ranges for
@@ -218,7 +220,7 @@ Both instances can suspend before the host starts draining the queue.
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
   `native`. On Unix it also implements `spore-basic-cli-v1` for
-  `basic-cli` 0.2.0. Other targets use the Rust embedding API.
+  `basic-cli` 0.0.1-alpha.1 and the original 0.2.0. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
