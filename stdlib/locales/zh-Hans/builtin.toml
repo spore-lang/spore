@@ -5,8 +5,8 @@ module = "builtin"
 [[entry]]
 kind = "module"
 name = "builtin"
-based_on = "v1:sha256:89b234938caaa0a082f963f7256f6d09ac7fe288f746496dcb1d511fa4481689"
-text = "Spore 预加载这些基础类型、依赖归纳器、同一证明和立方路径。`a ~= b` 表示 `Id`，`a ~~ b` 表示 `Path`。"
+based_on = "v1:sha256:bf0beef92b4f10404f7a161f5bd97f6e4e26346ab120afe123857f6b24f3e88b"
+text = "实验阶段。Spore 预加载这些基础类型、依赖归纳器、同一证明和立方路径。`a ~= b` 表示 `Id`，`a ~~ b` 表示 `Path`。"
 
 [[entry]]
 kind = "type"

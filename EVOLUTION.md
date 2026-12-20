@@ -171,7 +171,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 1. 应用可通过 `spore.toml` 选择本地平台。普通纯函数 `connect(app)` 产生宿主可调用的导出记录。私有宿主操作按来源、目标和签名装配，每个实例保存自己的状态。共用执行器在虚拟机栈里保存任务进度，阻塞与分步入口复用相同的取消、清理和应答顺序。见[命令行与回调宿主示例](examples/platform/README.md)。
 2. 归档旧引导编译器到 tag `archive/bootstrap-v0`，移除 `next` 分支与 `--next` 双轨开关，直接将 `main` 切换至新 Spore 语言编译器与运行时。
-3. 根 [`stdlib/`](stdlib/README.md) 直接在主仓作为一级资产维护（包含 `builtin.sp`、`os.sp`、`task.sp` 及其模块手册、目录与译文），Rust 符合性观察与 Agda 重放脚本迁入 [`tools/conformance/`](tools/conformance/README.md)；`spore-spec` 仅保留语言规范、形式化证明、最小文法预设 `spec/grammar/prelude.sp` 与实现中立的检查工具。
+3. 根 [`stdlib/`](stdlib/) 直接在主仓作为一级资产维护（包含 `builtin.sp`、`os.sp`、`task.sp` 及其目录与译文），Rust 符合性观察与 Agda 重放脚本迁入 [`tools/conformance/`](tools/conformance/README.md)；`spore-spec` 仅保留语言规范、形式化证明、最小文法预设 `spec/grammar/prelude.sp` 与实现中立的检查工具。
 4. [执行器](examples/platform/README.md)逐次签发凭证，宿主把资源核验与取得操作权合并。不同服务共用平台请求与依赖应答族。单请求可在清理后交付高层计划。标准库通过标量遍历实现 UTF-8 编码，平台独立传递原始字节。见[六项决策与证明](https://github.com/spore-lang/spore-spec/blob/4b7dbd014a01140f81f21ea2c9374962787d7d6b/proofs/DesignReview.md)。
 5. 按[记录规则](https://github.com/spore-lang/spore-spec/pull/62)，`as super = raw;` 只提供向上投影，`refines raw;` 还允许从唯一保留的字段自动构造记录。其余字段必须擦除，证据不能取自默认值。`from` 恢复为普通名字。
 6. [批处理平台](examples/batch/README.md)用同一协议组合进程捕获和计算工作。宿主逐次检查实例授权，独立排空两路输出，在交付前等待所负责的工作停止并完成清理。普通 Spore 包用状态、拉取任务和自然数归纳实现有限消费。

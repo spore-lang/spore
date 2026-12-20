@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Website](https://spore-lang.dev/) · [Examples](examples/README.md) · [Specification](https://github.com/spore-lang/spore-spec)
 
-**Spore is a dependently typed programming language for writing code and proofs side by side.**
+**In Spore, you write programs, specifications, and proofs in one dependently typed language.**
 
 What should stay true when a teammate or a coding agent rewrites a function? Spore lets you put that requirement in a signature, leave a hole for the implementation, and have the compiler check the proof when you fill it in.
 
@@ -20,7 +20,9 @@ pub fn chunks(state: Decoder, a: List[os.Byte], b: List[os.Byte]) -> (
 ) { List.fold_left_append[os.Byte, Decoder](step, state, a, b) }
 ```
 
-The return type states the equality. The body proves it using a [standard library theorem](stdlib/builtin.md#列表与分块扫描) about folding over lists. This rules out a change in behavior caused by the split. A decoder that consistently accepts the wrong bytes could still satisfy this law.
+`chunks` is an ordinary Spore function. Its return type states the equality, and its body proves it using a [standard library theorem](stdlib/builtin.sp) about folding over lists. The Spore compiler checks the proof without an external proof assistant.
+
+The proof rules out a change in behavior caused by the split. A decoder that consistently accepts the wrong bytes could still satisfy this law.
 
 With Rust 1.95 or later, check the proof and run the [format library tests](examples/formats/README.md) from source:
 
@@ -89,7 +91,9 @@ spore doc List.fold_left_append
 spore doc -f html -o stdlib.html
 ```
 
-The [standard library reference](stdlib/README.md) works offline. Use `-l zh-Hans` for Simplified Chinese. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
+This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
+
+**All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
@@ -143,7 +147,9 @@ The compiler checks source, proofs, erasure and permissions on every invocation.
 
 ## Verification and open questions
 
-Spore checks proofs in your program. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) establish properties of formal models. There is no end-to-end proof of the Rust compiler or runtime.
+You don’t need Agda to write, check, or run Spore programs. `spore check` verifies proofs directly in your `.sp` files.
+
+Language designers use [Agda](https://github.com/spore-lang/spore-spec/tree/main/proofs) to model Spore’s core calculus and runtime semantics and prove properties of those models. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. There is no end-to-end proof of the Rust compiler or runtime.
 
 Two questions we are exploring:
 
@@ -154,7 +160,7 @@ See [verification results and assumptions](docs/verification.md). If a check sur
 
 ## Development
 
-This repository contains the [compiler](crates/sporec-driver), [CLI](crates/spore), [language server](crates/spore-lsp) and [standard library](stdlib/README.md). The [language specification](https://github.com/spore-lang/spore-spec) lives separately. The original bootstrap compiler is archived at `archive/bootstrap-v0`.
+This repository contains the [compiler](crates/sporec-driver), [CLI](crates/spore), [language server](crates/spore-lsp) and [standard library](stdlib/). The [language specification](https://github.com/spore-lang/spore-spec) lives separately. The original bootstrap compiler is archived at `archive/bootstrap-v0`.
 
 ```sh
 mise install

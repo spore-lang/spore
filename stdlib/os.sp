@@ -1,5 +1,5 @@
 @doc.module("""
-Unix byte paths and read-only directory access.
+Experimental. Unix byte paths and read-only directory access.
 Write `import os;` to use the path, result and directory interfaces.
 """)
 
