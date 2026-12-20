@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
   "crates/spore",
+  "crates/spore-batch",
   "crates/spore-lsp",
   "crates/sporec-codegen",
   "crates/sporec-diagnostics",
@@ -28,13 +29,18 @@ stacker = "0.1.25"
 ariadne = "0.6"
 # CLI
 bpaf = { version = "0.9", features = ["dull-color"] }
+# Standard library reference
+icu_locale = "2"
+indexmap = { version = "2", features = ["serde"] }
 # File watching
 notify = "8"
 notify-debouncer-mini = "0.7"
 owo-colors = "4"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 # Serialization
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 thiserror = "2"
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 tracing = "0.1"

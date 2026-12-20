@@ -5,9 +5,9 @@ module = "task"
 [[entry]]
 kind = "module"
 name = "task"
-based_on = "v1:sha256:976b23a6eb87874c3b6bc39aa5f4fa668044955ca84aad1962e689ab161e0b98"
+based_on = "v1:sha256:dc7b435c2e229081a5a33b0289652801722d4876bb77519873ef31fed1e56719"
 text = '''
-良基纯异步任务、不可中断资源清理、纯状态机与宿主异步驱动接口。
+实验阶段。良基纯异步任务、不可中断资源清理、纯状态机与宿主异步驱动接口。
 写 `import task;` 可用 `Task` 或 `task { ... }` 构造纯任务，并在 `~>` 边界驱动执行。'''
 
 [[entry]]

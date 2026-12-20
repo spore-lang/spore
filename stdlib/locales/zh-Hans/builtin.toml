@@ -5,8 +5,8 @@ module = "builtin"
 [[entry]]
 kind = "module"
 name = "builtin"
-based_on = "v1:sha256:89b234938caaa0a082f963f7256f6d09ac7fe288f746496dcb1d511fa4481689"
-text = "Spore 预加载这些基础类型、依赖归纳器、同一证明和立方路径。`a ~= b` 表示 `Id`，`a ~~ b` 表示 `Path`。"
+based_on = "v1:sha256:bf0beef92b4f10404f7a161f5bd97f6e4e26346ab120afe123857f6b24f3e88b"
+text = "实验阶段。Spore 预加载这些基础类型、依赖归纳器、同一证明和立方路径。`a ~= b` 表示 `Id`，`a ~~ b` 表示 `Path`。"
 
 [[entry]]
 kind = "type"
@@ -431,6 +431,46 @@ text = '''
 例如，计算长度时只要在每步给递归结果加一。
 
 {{code.1}}'''
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.fold_left"
+based_on = "v1:sha256:09d01a44a5040ec47d89261b70573a582317dbc5800fe14eacdc5e683e452030"
+text = '''
+从 `initial` 出发，自左向右遍历列表。每次调用 `step`，第一个参数都是当前状态。
+列表为空时原样返回初始状态。
+
+{{code.1}}'''
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.fold_right"
+based_on = "v1:sha256:d770410731f96efe3a1d1d7cf51fe9829a7457ee9dc759436f289d23be24fb0f"
+text = "将每个元素与其尾部列表的折叠结果合并。对 `[x, y]` 折叠得到 `step(x, step(y, initial))`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.append"
+based_on = "v1:sha256:4b6103475856a8cb7a9ea68a8c662f34ffe08560a2004a5f9f49613a8a3cbbd8"
+text = "把 `ys` 接在 `xs` 后面，保留两个列表各自的元素顺序。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.fold_left_append"
+based_on = "v1:sha256:79eb22d6315246e510a039515320c476ea53bef78e45bf355149dae387b2e584"
+text = "证明对 `List.append(xs, ys)` 做左折叠，等同于先折叠 `xs`，再用所得状态继续折叠 `ys`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.length"
+based_on = "v1:sha256:04def19462b5e53f5b800a682803f0b6b73e75c287258ae7b1c6175f28c0054b"
+text = "统计 `xs` 的元素个数。空列表的长度为零。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.every"
+based_on = "v1:sha256:afbaa6c1ad455c3078f0bcbd69594d1ed4d399ea6a1b74af6abb6b2184f7e9ea"
+text = "从左向右检查元素，遇到第一个不满足条件的元素就停止。空列表返回 `true`。"
 
 [[entry]]
 kind = "type"

@@ -43,14 +43,24 @@ description = "Check workspace compilation against the MSRV toolchain"
 extends = "no-args"
 run = "cargo check --workspace --all-targets --locked"
 
+[tasks."fetch:fixtures"]
+description = "Fetch pinned test packages into the workspace cache"
+extends = "no-args"
+env.SPORE_HOME = "{{config_root}}/.artifacts/spore-home"
+run = "cargo run --locked -p spore -- fetch crates/spore/src/exec/template"
+
 [tasks.test]
 description = "Run workspace Rust tests"
 extends = "no-args"
+depends = ["fetch:fixtures"]
+env.SPORE_HOME = "{{config_root}}/.artifacts/spore-home"
 run = "cargo test --workspace --locked"
 
 [tasks.coverage]
 description = "Collect workspace Rust test coverage into .artifacts/quality/lcov.info"
 extends = "no-args"
+depends = ["fetch:fixtures"]
+env.SPORE_HOME = "{{config_root}}/.artifacts/spore-home"
 run = [
   "mkdir -p .artifacts/quality",
   "cargo llvm-cov test --workspace --locked --lcov --output-path .artifacts/quality/lcov.info -- --no-capture",

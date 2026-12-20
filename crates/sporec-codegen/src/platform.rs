@@ -144,6 +144,37 @@ impl<S> Bindings<S> {
     pub fn export(&mut self, name: &str, signature: Signature) -> Result<()> {
         insert_once(&mut self.exports, name, signature)
     }
+
+    /// Invoke one linked import from compiled code. A pending import keeps its
+    /// original wake until the provider has delivered the typed reply.
+    pub fn call(
+        &self,
+        state: &mut S,
+        name: &str,
+        inputs: Vec<DataValue>,
+        wait: impl FnOnce(&mut S, &Wake) -> Result<DataValue>,
+    ) -> Result<DataValue> {
+        let (signature, operation) = self
+            .operations
+            .get(name)
+            .ok_or_else(|| format!("unbound platform operation '{name}'"))?;
+        if !inputs
+            .iter()
+            .map(DataValue::abi)
+            .eq(signature.inputs.iter().cloned())
+        {
+            return Err(format!("wrong arguments for '{name}'"));
+        }
+        let wake = Wake(Arc::new(()));
+        let reply = match operation(state, inputs, wake.clone())? {
+            Poll::Ready(value) => value,
+            Poll::Pending => wait(state, &wake)?,
+        };
+        if reply.abi() != signature.result {
+            return Err(format!("invalid reply for '{name}'"));
+        }
+        Ok(reply)
+    }
 }
 
 impl<S> Default for Bindings<S> {
