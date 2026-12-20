@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md) · [Website](https://spore-lang.dev/) · [Examples](examples/README.md) · [Specification](https://github.com/spore-lang/spore-spec)
 
-**Spore is a dependently typed programming language for writing code and proofs side by side.**
+**In Spore, you write programs, specifications, and proofs in one dependently typed language.**
 
 What should stay true when a teammate or a coding agent rewrites a function? Spore lets you put that requirement in a signature, leave a hole for the implementation, and have the compiler check the proof when you fill it in.
 
@@ -20,7 +20,9 @@ pub fn chunks(state: Decoder, a: List[os.Byte], b: List[os.Byte]) -> (
 ) { List.fold_left_append[os.Byte, Decoder](step, state, a, b) }
 ```
 
-The return type states the equality. The body proves it using a [standard library theorem](stdlib/builtin.sp) about folding over lists. This rules out a change in behavior caused by the split. A decoder that consistently accepts the wrong bytes could still satisfy this law.
+`chunks` is an ordinary Spore function. Its return type states the equality, and its body proves it using a [standard library theorem](stdlib/builtin.sp) about folding over lists. The Spore compiler checks the proof without an external proof assistant.
+
+The proof rules out a change in behavior caused by the split. A decoder that consistently accepts the wrong bytes could still satisfy this law.
 
 With Rust 1.95 or later, check the proof and run the [format library tests](examples/formats/README.md) from source:
 
@@ -124,7 +126,9 @@ For machine code, `spore build --native SDK` supports standalone scripts and Uni
 
 ## Verification and open questions
 
-Spore checks proofs in your program. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) establish properties of formal models. There is no end-to-end proof of the Rust compiler or runtime.
+You don’t need Agda to write, check, or run Spore programs. `spore check` verifies proofs directly in your `.sp` files.
+
+Language designers use [Agda](https://github.com/spore-lang/spore-spec/tree/main/proofs) to model Spore’s core calculus and runtime semantics and prove properties of those models. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. There is no end-to-end proof of the Rust compiler or runtime.
 
 Two questions we are exploring:
 
