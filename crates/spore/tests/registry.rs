@@ -75,16 +75,34 @@ impl Project {
     }
 
     fn publish(&self, name: &str, version: &str, deps: &str, source: &str) -> PathBuf {
-        let package = tempfile::tempdir().unwrap();
-        let repo = package.path();
-        git(repo, &["init", "--template=", "-q"]);
-        fs::create_dir(repo.join("src")).unwrap();
         let manifest = format!(
             "[package]\nname='{name}'\nversion='{version}'\ntype='package'\n[dependencies]\n{deps}\n"
         );
         let module = format!("src/{name}.sp");
-        fs::write(repo.join("spore.toml"), &manifest).unwrap();
-        fs::write(repo.join(&module), source).unwrap();
+        self.record(None, &[("spore.toml", &manifest), (&module, source)])
+    }
+
+    fn record(&self, directory: Option<&str>, files: &[(&str, &str)]) -> PathBuf {
+        let package = tempfile::tempdir().unwrap();
+        let repo = package.path();
+        git(repo, &["init", "--template=", "-q"]);
+        let root = repo.join(directory.unwrap_or_default());
+        fs::create_dir_all(root.join("src")).unwrap();
+        let mut bytes = if directory.is_some() {
+            b"spore-tool-v1\0".to_vec()
+        } else {
+            b"spore-package-v1\0".to_vec()
+        };
+        for &(path, text) in files {
+            fs::write(root.join(path), text).unwrap();
+            for field in [path, text] {
+                bytes.extend((field.len() as u64).to_be_bytes());
+                bytes.extend(field.as_bytes());
+            }
+        }
+        let manifest = read(&root.join("spore.toml"));
+        let name = manifest["package"]["name"].as_str().unwrap();
+        let version = manifest["package"]["version"].as_str().unwrap();
         let rev = commit(repo);
         let cache = self.home.join("git/github.com/example").join(name);
         fs::create_dir_all(&cache).unwrap();
@@ -92,23 +110,74 @@ impl Project {
             &cache,
             &["clone", "--bare", "--local", repo.to_str().unwrap(), &rev],
         );
-        let mut bytes = b"spore-package-v1\0".to_vec();
-        for field in ["spore.toml", &manifest, &module, source] {
-            bytes.extend((field.len() as u64).to_be_bytes());
-            bytes.extend(field.as_bytes());
-        }
         let mut sha = String::new();
         for b in Sha256::digest(bytes) {
             write!(sha, "{b:02x}").unwrap();
         }
-        let dir = self.registry.join("packages").join(name);
+        let kind = if directory.is_some() {
+            "tools"
+        } else {
+            "packages"
+        };
+        let dir = self.registry.join(kind).join(name);
         fs::create_dir_all(&dir).unwrap();
         let record = dir.join(format!("{version}.toml"));
-        let metadata = format!(
-            "version='{version}'\ngit='https://github.com/example/{name}'\nrev='{rev}'\nsha256='{sha}'\n[dependencies]\n{deps}\n"
-        );
-        fs::write(&record, metadata).unwrap();
+        let mut metadata = toml::toml! {
+            version = (version)
+            git = (format!("https://github.com/example/{name}"))
+            rev = (rev)
+            sha256 = (sha)
+        };
+        if let Some(deps) = manifest.get("dependencies") {
+            metadata.insert("dependencies".into(), deps.clone());
+        }
+        if let Some(directory) = directory {
+            metadata.insert("directory".into(), directory.into());
+        }
+        fs::write(&record, toml::to_string(&metadata).unwrap()).unwrap();
         record
+    }
+
+    fn console(&self) -> PathBuf {
+        self.record(
+            None,
+            &[
+                (
+                    "spore.toml",
+                    include_str!("../../../examples/platform/console/spore.toml"),
+                ),
+                (
+                    "src/bridge.sp",
+                    include_str!("../../../examples/platform/console/src/bridge.sp"),
+                ),
+                (
+                    "src/cli.sp",
+                    include_str!("../../../examples/platform/console/src/cli.sp"),
+                ),
+                (
+                    "src/native.sp",
+                    include_str!("../../../examples/platform/console/src/native.sp"),
+                ),
+            ],
+        )
+    }
+
+    fn tool(&self, version: &str, platform: &toml::Table, main: &str) -> PathBuf {
+        let lock = format!(
+            "format=1\n[root]\nconsole='0.1'\n[packages.console]\n{}",
+            toml::to_string(platform).unwrap()
+        );
+        let manifest = format!(
+            "[package]\nname='talk'\nversion='{version}'\ntype='application'\n[project]\nplatform='console'\ndefault-entry='app'\n[entries.app]\npath='main.sp'\nbinding='main'\n[dependencies]\nconsole='0.1'\n"
+        );
+        self.record(
+            Some("apps/talk"),
+            &[
+                ("spore.lock", &lock),
+                ("spore.toml", &manifest),
+                ("src/main.sp", main),
+            ],
+        )
     }
 
     fn command(&self) -> Command {
@@ -135,6 +204,129 @@ impl Project {
         );
         assert_eq!(files(), before);
     }
+}
+
+#[test]
+fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    let active = p.tool("0.1.10", &platform, echo);
+    p.tool(
+        "0.1.2",
+        &platform,
+        &echo.replace("=> echo(text)", "=> echo(\"older\")"),
+    );
+    p.tool("0.2.0-rc.1", &platform, "invalid");
+    commit(&p.registry);
+    p.reject(&["add", "talk"], "no compatible");
+    p.reject(&["x", "--fetch", "console"], "no active registry tool");
+    p.reject(&["x", "talk", "--fetch"], "no prepared tool");
+    p.reject(&["x", "talk@latest"], "requires --fetch");
+    p.reject(&["x", "--fetch", "talk@0.1"], "exact tool version");
+    let unrelated = p.app.join("spore.lock");
+    fs::write(&unrelated, "not the tool's lock").unwrap();
+    fs::create_dir(p.app.join("talk")).unwrap();
+    fs::write(p.app.join("talk/spore.toml"), "not the tool").unwrap();
+    let out = p
+        .command()
+        .args(["x", "--fetch", "talk@latest", "--allow-argv-read"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"--allow-argv-read");
+    let older = p
+        .command()
+        .args(["x", "--fetch", "talk@0.1.2", "hello"])
+        .output()
+        .unwrap();
+    assert!(older.status.success(), "{older:?}");
+    assert_eq!(older.stdout, b"older");
+    let offline = |name: &str| {
+        p.command()
+            .env("PATH", "")
+            .env("SPORE_REGISTRY", "unused")
+            .args(["x", name, "--help"])
+            .output()
+            .unwrap()
+    };
+    assert_eq!(offline("talk").stdout, b"--help");
+    assert_eq!(offline("talk@0.1.2").stdout, b"older");
+    assert_eq!(
+        p.command()
+            .args(["x", "talk"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+    let mut record = read(&active);
+    let snapshot = p
+        .home
+        .join("registry/sha256")
+        .join(record["sha256"].as_str().unwrap())
+        .join("sources");
+    let original = fs::read(&snapshot).unwrap();
+    let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    data["lock"] = "".into();
+    fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
+    p.reject(&["x", "talk", "--fetch"], "spore x --fetch talk@0.1.10");
+    p.ok(&["x", "--fetch", "talk", "--help"]);
+    assert_eq!(fs::read(&snapshot).unwrap(), original);
+    record.insert("yanked".into(), true.into());
+    fs::write(active, toml::to_string(&record).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["x", "--fetch", "talk@0.1.10"], "no active");
+    p.reject(
+        &[
+            "x",
+            "--fetch",
+            "--allow-argv-exec",
+            "1,:::",
+            "talk",
+            "updated",
+        ],
+        "no compatible provider",
+    );
+    assert_eq!(offline("talk").stdout, b"--help");
+    p.ok(&["x", "--fetch", "talk", "updated"]);
+    assert_eq!(offline("talk").stdout, b"older");
+    assert_eq!(
+        fs::read_to_string(unrelated).unwrap(),
+        "not the tool's lock"
+    );
+}
+
+#[test]
+fn tool_fetch_rejects_unreviewed_pins_and_failed_checks_before_selecting_a_default() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    p.tool("1.0.0", &platform, echo);
+    commit(&p.registry);
+    p.ok(&["x", "--fetch", "talk", "ok"]);
+    p.tool("1.0.1", &platform, "fn main() -> Int { false }");
+    commit(&p.registry);
+    p.reject(&["x", "--fetch", "talk", "bad"], "apps/talk/src/main.sp");
+    p.reject(&["x", "talk@1.0.1"], "no prepared");
+    let mut wrong = platform.clone();
+    wrong["rev"] = "0".repeat(40).into();
+    let record = p.tool("1.0.2", &wrong, echo);
+    commit(&p.registry);
+    p.reject(
+        &["x", "--fetch", "talk", "bad"],
+        "not an active registry release",
+    );
+    let mut invalid = read(&record);
+    invalid["directory"] = "../local".into();
+    fs::write(record, toml::to_string(&invalid).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["x", "--fetch", "talk", "bad"], "invalid tool directory");
+    p.ok(&["x", "talk", "still works"]);
+    p.publish("answer", "1.2.0", "", "pub fn get() -> Int { 42 }");
+    commit(&p.registry);
+    p.ok(&["add", "answer"]);
 }
 
 #[test]
@@ -175,6 +367,18 @@ fn add_locks_transitive_sources_and_only_update_moves_them() {
     commit(&p.registry);
     let store = p.home.join("registry");
     fs::rename(&store, p.home.join("old-store")).unwrap();
+    let preview = p
+        .command()
+        .args(["update", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&preview.stdout).unwrap(),
+        serde_json::json!({"lock_changed": true,"changes":[{"name":"number", "from":"0.1.0", "to":"0.1.10"}]})
+    );
+    assert_eq!(fs::read(&file).unwrap(), lock);
+    assert!(!store.exists());
     let mut locked = p.command();
     let out = locked
         .env("SPORE_REGISTRY", "must-not-read-index")
@@ -238,6 +442,29 @@ fn resolve_diamonds_and_reject_cycles_and_source_conflicts() {
     let lock = read(&p.app.join("spore.lock"));
     assert_eq!(lock["packages"]["atom"]["version"].as_str(), Some("1.0.0"));
     assert_eq!(lock["packages"].as_table().unwrap().len(), 3);
+    let why = p
+        .command()
+        .env("PATH", "")
+        .env("SPORE_HOME", p.app.join("empty"))
+        .args(["why", "atom", "--json"])
+        .output()
+        .unwrap();
+    assert!(why.status.success(), "{why:?}");
+    let report: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+    assert_eq!(report["version"], "1.0.0");
+    let edges = report["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 4);
+    for (from, to, requirement) in [
+        ("echo", "both", "1"),
+        ("both", "atom", "1"),
+        ("both", "right", "1"),
+        ("right", "atom", "=1.0.0"),
+    ] {
+        assert!(
+            edges.contains(&serde_json::json!({"from":from,"to":to,"requirement":requirement}))
+        );
+    }
+    p.reject(&["why", "left"], "not a dependency");
 }
 
 #[test]

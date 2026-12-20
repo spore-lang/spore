@@ -10,6 +10,57 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
+fn installed_commands_work_without_a_shell_or_path_lookup() {
+    let examples = repo_root().join("examples");
+    let run = |binary, args: &[&str]| {
+        Command::new(binary)
+            .current_dir(&examples)
+            .env("PATH", "")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let sp = env!("CARGO_BIN_EXE_sp");
+    for args in [["c", "exprc.sp"], ["t", "exprc.sp"], ["fmt", "--help"]] {
+        let out = run(sp, &args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+    assert_eq!(run(sp, &["r", "grow.sp"]).stdout, b"42\n");
+    let temp = tempfile::tempdir().unwrap();
+    let output = temp
+        .path()
+        .join(format!("app{}", std::env::consts::EXE_SUFFIX));
+    let built = run(sp, &["b", "grow.sp", "-o", output.to_str().unwrap()]);
+    assert!(built.status.success(), "{built:?}");
+    assert_eq!(Command::new(output).output().unwrap().stdout, b"42\n");
+    for compiler in [env!("CARGO_BIN_EXE_sporec"), env!("CARGO_BIN_EXE_spc")] {
+        let result = run(compiler, &["run", "--json", "grow.sp"]);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&result.stdout).unwrap()["value"],
+            "42"
+        );
+    }
+    for runner in [env!("CARGO_BIN_EXE_spx"), env!("CARGO_BIN_EXE_sporex")] {
+        assert_eq!(run(runner, &["grow.sp"]).stdout, b"42\n");
+        for arg in [
+            "--help",
+            "--fetch",
+            "--allow-argv-read",
+            "--allow-argv-exec=0,:::",
+            "a * $HOME",
+        ] {
+            let out = run(runner, &["./platform", arg]);
+            assert!(out.status.success(), "{arg}: {out:?}");
+            assert_eq!(out.stdout, arg.as_bytes());
+        }
+        assert_eq!(run(runner, &["./platform", "--", "--"]).stdout, b"--");
+        assert_eq!(run(runner, &["./platform"]).status.code(), Some(2));
+    }
+    assert_eq!(run(sp, &["x", "./platform", "hello"]).stdout, b"hello");
+}
+
+#[test]
 fn denied_warnings_keep_structured_diagnostics() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("main.sp");

@@ -72,7 +72,7 @@ experimental scalar backend. This is **not** the default `spore` backend.
 Use fresh output paths:
 
 ```sh
-cargo build --locked -p sporec-driver --bin sporec
+cargo build --locked -p spore --bin sporec
 target/debug/sporec build --object examples/calendar.sp -o target/calendar.o
 target/debug/sporec build examples/calendar.sp -o target/calendar
 target/calendar
@@ -82,7 +82,7 @@ target/calendar
 `fn main(x: Int, y: Int) -> Int`, call `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`
 with a writable result slot. Status 0 means success (`Bool` uses 0/1 and
 `Unit` uses 0); status 1 means arithmetic failure. Ignore the slot on failure.
-See the [external caller tests](../crates/sporec-driver/tests/native.rs).
+See the [external caller tests](../crates/spore/tests/native.rs).
 Without `--object`, `cc` links a no-argument entry. The scalar cache reuses
 individual functions and resolves relocations for each new object.
 

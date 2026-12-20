@@ -47,6 +47,36 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
+pub use manifest::{preview, why};
+pub use registry::Tool;
+
+#[derive(serde::Serialize)]
+pub struct UpdatePlan {
+    pub lock_changed: bool,
+    pub changes: Vec<VersionChange>,
+}
+
+#[derive(serde::Serialize)]
+pub struct VersionChange {
+    pub name: String,
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct Explanation {
+    pub name: String,
+    pub version: String,
+    pub edges: Vec<DependencyEdge>,
+}
+
+#[derive(serde::Serialize)]
+pub struct DependencyEdge {
+    pub from: String,
+    pub to: String,
+    pub requirement: String,
+}
+
 pub enum Packages<'a> {
     Fetch { locked: bool },
     Update,
@@ -63,6 +93,11 @@ impl Checked {
     /// host declarations. Neither checking nor linking executes host code.
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
         Self::check(manifest::resolve(root, None).map_err(CheckFailure::Message)?)
+    }
+
+    /// Resolve a standalone tool without consulting the invoking project.
+    pub fn tool(target: &str, fetch: bool) -> Result<(Self, Tool), CheckFailure> {
+        registry::tool(target, fetch)
     }
 
     #[cfg(feature = "native")]

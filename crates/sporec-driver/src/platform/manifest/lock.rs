@@ -33,15 +33,14 @@ fn load(text: &str) -> Result<Lock, String> {
     Ok(lock)
 }
 
-fn install(
-    graph: &mut Graph,
+fn pinned(
     name: &str,
     pin: &registry::Release,
-    fetch: bool,
-) -> Result<(), String> {
-    let package = pin.load(fetch)?;
-    let manifest = parse(&package.root, &package.manifest, Some(name))?;
-    if manifest.package.version != pin.version.to_string()
+    package: git::Package,
+) -> Result<PackageFiles, String> {
+    let expected = pin.directory.is_none().then_some(name);
+    let manifest = parse(&package.root, &package.manifest, expected)?;
+    if manifest.package.name != name || manifest.package.version != pin.version.to_string()
         || manifest.dependencies.len() != pin.dependencies.len()
         || manifest.dependencies.iter().any(|(dep, spec)| {
             !matches!(spec, Dependency::Registry(req) if pin.dependencies.get(dep) == Some(req))
@@ -49,22 +48,69 @@ fn install(
     {
         return Err(format!("registry metadata does not match '{name}@{}'", pin.version));
     }
-    graph.insert(
-        name.to_owned(),
-        PackageFiles {
-            root: package.root,
-            manifest,
-            modules: modules(&pin.git, &pin.rev, package.sources)?,
-        },
-    );
+    Ok(PackageFiles {
+        root: package.root,
+        manifest,
+        modules: modules(&pin.source(), package.sources)?,
+    })
+}
+
+pub(super) fn install(
+    graph: &mut Graph,
+    pins: &registry::Releases,
+    fetch: bool,
+    restore: &str,
+) -> Result<(), String> {
+    for (name, pin) in pins {
+        graph.insert(name.clone(), pinned(name, pin, pin.load(fetch, restore)?)?);
+    }
     Ok(())
 }
 
-pub(super) fn complete(
+pub(in super::super) fn tool(
+    name: &str,
+    pin: &registry::Release,
+    index: Option<&registry::Index>,
+) -> Result<Snapshot, String> {
+    let restore = format!("spore x --fetch {name}@{}", pin.version);
+    let package = pin.load(index.is_some(), &restore)?;
+    let lock = load(package.lock.as_deref().ok_or("missing tool lock")?)?;
+    let app = pinned(name, pin, package)?;
+    if lock.root != app.manifest.dependencies
+        || !lock.inputs.is_empty()
+        || app.manifest.entries.len() != 1
+    {
+        return Err("expected one tool entry and a matching registry-only lock".into());
+    }
+    let needs = pin
+        .dependencies
+        .iter()
+        .map(|(dep, req)| Ok((dep.clone(), vec![registry::requirement(dep, req)?])))
+        .collect::<Result<_, String>>()?;
+    let pins = registry::locked(&needs, &BTreeSet::from([name]), &lock.packages)?;
+    if let Some(index) = index {
+        for (dep, release) in &pins {
+            if !index
+                .get(dep)
+                .is_some_and(|versions| versions.contains(release))
+            {
+                return Err(format!(
+                    "tool pin '{dep}@{}' is not an active registry release",
+                    release.version
+                ));
+            }
+        }
+    }
+    let mut graph = Graph::from([(name.to_owned(), app)]);
+    install(&mut graph, &pins, index.is_some(), &restore)?;
+    assemble(graph, name.to_owned())
+}
+
+pub(super) fn plan(
     graph: &mut Graph,
     app: &str,
     command: Option<Packages<'_>>,
-) -> Result<Option<Edit>, String> {
+) -> Result<(registry::Releases, Option<Edit>), String> {
     let root = graph[app].root.clone();
     let lock_path = root.join("spore.lock");
     let original = existing(&lock_path)?;
@@ -101,7 +147,7 @@ pub(super) fn complete(
         None
     };
     if needs.is_empty() && prior.is_none() {
-        return Ok(None);
+        return Ok((registry::Releases::new(), None));
     }
     let policy = match command {
         Some(Packages::Update) => Policy::Latest,
@@ -153,22 +199,25 @@ pub(super) fn complete(
     if policy == Policy::Locked && prior.as_ref() != Some(&lock) {
         return Err("spore.lock does not match dependencies; run `spore update`".into());
     }
-    for (name, pin) in &lock.packages {
-        install(graph, name, pin, command.is_some())?;
-    }
     if manifest.is_none() && prior.as_ref() == Some(&lock) {
-        return Ok(None);
+        return Ok((lock.packages, None));
     }
     let text = toml::to_string(&lock).map_err(|e| e.to_string())?;
-    Ok(Some(Edit {
-        root,
-        original,
-        text,
-        manifest,
-    }))
+    let before = prior.map(|p| p.packages).unwrap_or_default();
+    Ok((
+        lock.packages,
+        Some(Edit {
+            root,
+            original,
+            text,
+            manifest,
+            before,
+        }),
+    ))
 }
 
 pub(super) struct Edit {
+    pub before: registry::Releases,
     root: PathBuf,
     original: Option<String>,
     text: String,

@@ -34,8 +34,14 @@ spore build path/to/spore.toml -o target/app  # standalone native executable
 
 Review and commit the application's `spore.lock`. Use `spore fetch --locked`
 to reproduce it, `spore add NAME[@REQUIREMENT]` for a new direct dependency,
-and `spore update` only to re-resolve versions deliberately. These are the
-only commands that may download packages. See [package sources](../../examples/platform/README.md#package-sources).
+and `spore update` only to re-resolve versions deliberately. Inspect a pin
+with `spore why NAME --json` or preview changes with `spore update --dry-run --json`.
+The preview reads the index but does not install sources. See [package sources](../../examples/platform/README.md#package-sources).
+
+`sp` is `spore`; `spc` is the compiler `sporec`. `spore x` (`spx` or `sporex`)
+runs an explicit local path or a prepared [registry tool](../../examples/platform/README.md#registry-tools).
+Never add `--fetch` implicitly: it authorizes fetching **and running** a tool
+with its own lock. Put grants before the target, never in application arguments.
 
 `spore build` and `spore run` compile to machine code using the installed
 CLI. For a differential check, run the same input

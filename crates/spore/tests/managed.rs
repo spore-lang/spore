@@ -1,4 +1,4 @@
-#![cfg(all(feature = "native", unix))]
+#![cfg(unix)]
 
 use std::{fs, path::Path, process::Command};
 
@@ -135,7 +135,10 @@ fn opened_indices_remain_computable_but_are_not_extra_fields() {
 #[test]
 fn recursive_views_erase_only_the_forgotten_field() {
     let dir = tempfile::tempdir().unwrap();
-    compare(dir.path(), include_str!("language/structural-map.sp"));
+    compare(
+        dir.path(),
+        include_str!("../../sporec-driver/tests/language/structural-map.sp"),
+    );
 }
 
 #[test]
