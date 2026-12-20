@@ -1,7 +1,12 @@
 //! Lift closures to native functions and emit straight-line Rust for each
 //! block. Source identifiers never become Rust identifiers or paths.
 use super::Result;
-use crate::{Convention, native::accelerated, output::constructor};
+use crate::{
+    Convention,
+    native::accelerated,
+    output::constructor,
+    product::{self, Shape},
+};
 use sporec_typeck::{
     Layout,
     core::{Alternatives, Form::*, Image, Pat, Slot, T},
@@ -28,10 +33,8 @@ pub fn standalone(image: &Image, entry: &str) -> Result<String> {
         .get(entry)
         .ok_or_else(|| format!("missing executable entry '{entry}'"))?;
     let invoke = image.functions.contains(entry);
-    if !def.levels.is_empty()
-        || (invoke && !matches!(&*def.ty, Pi(ps, purity, _) if ps.is_empty() && purity.is_pure()))
-    {
-        return Err("expected a pure standalone entry without arguments".into());
+    if !def.levels.is_empty() || (invoke && !matches!(&*def.ty, Pi(ps, _, _) if ps.is_empty())) {
+        return Err("expected a standalone entry without arguments".into());
     }
     let mut lower = Lower::new(image, entry)?;
     let root = lower.global(entry)?;
@@ -317,26 +320,74 @@ impl<'a> Lower<'a> {
         out: &mut String,
         tail: bool,
     ) -> Result<String> {
-        let r = self.value(subject, scope, out)?;
         let block = self.fresh();
+        let shape;
+        let subject = if product::direct(subject).is_some() {
+            let mut inputs = std::collections::VecDeque::new();
+            shape = Shape::collect(subject, &mut inputs, &self.layout);
+            // A skipped component must stay unevaluated. A later arm that
+            // reaches the same component must see the original result.
+            for (i, input) in inputs.iter().enumerate() {
+                writeln!(out, "let c{block}_{i} = std::cell::OnceCell::new();").unwrap();
+                writeln!(out, "let p{block}_{i} = |vm: &mut Runtime| c{block}_{i}.get_or_init(|| -> Result<V> {{").unwrap();
+                let value = self.term(input, &mut scope.clone(), out, false)?;
+                writeln!(out, "Ok({value}) }}).clone();").unwrap();
+            }
+            Subject::Direct(block, &shape)
+        } else {
+            Subject::Stored(self.value(subject, scope, out)?)
+        };
         writeln!(out, "let v{block} = 'm{block}: {{").unwrap();
         for (pattern, body) in arms {
             let mut inner = scope.clone();
-            let mut tests = vec![];
-            self.pattern(r, pattern, &mut inner, &mut tests);
-            if !tests.is_empty() {
-                writeln!(out, "if {} {{", tests.join(" && ")).unwrap();
-            }
+            let guards = if matches!(pattern, Pat::Any) {
+                0
+            } else {
+                self.guard(subject, pattern, &mut inner, out)
+            };
             let expr = self.term(body, &mut inner, out, tail)?;
             writeln!(out, "break 'm{block} {expr};").unwrap();
-            if tests.is_empty() {
+            if guards == 0 {
                 writeln!(out, "}};").unwrap();
                 return Ok(format!("v{block}"));
             }
-            writeln!(out, "}}").unwrap();
+            out.push_str(&"}\n".repeat(guards));
         }
         writeln!(out, "return Err(\"no arm covers this value\".into()); }};").unwrap();
         Ok(format!("v{block}"))
+    }
+
+    fn guard(
+        &mut self,
+        subject: Subject<'_>,
+        pat: &Pat,
+        scope: &mut Scope,
+        out: &mut String,
+    ) -> usize {
+        if let (Subject::Direct(block, Shape::Product(parts)), Pat::Record(_, fields)) =
+            (subject, pat)
+        {
+            return parts
+                .iter()
+                .zip(fields)
+                .map(|(part, (_, p))| self.guard(Subject::Direct(block, part), p, scope, out))
+                .sum();
+        }
+        let reg = match subject {
+            Subject::Stored(reg) => reg,
+            Subject::Direct(block, part) => {
+                let reg = self.fresh();
+                writeln!(out, "let v{reg} = {};", force(block, part)).unwrap();
+                reg
+            }
+        };
+        let mut tests = vec![];
+        self.pattern(reg, pat, scope, &mut tests);
+        if tests.is_empty() {
+            return 0;
+        }
+        writeln!(out, "if {} {{", tests.join(" && ")).unwrap();
+        1
     }
 
     fn pattern(&mut self, reg: usize, p: &Pat, scope: &mut Scope, tests: &mut Vec<String>) {
@@ -373,6 +424,27 @@ impl<'a> Lower<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Subject<'a> {
+    Stored(usize),
+    Direct(usize, &'a Shape),
+}
+
+fn force(block: usize, shape: &Shape) -> String {
+    match shape {
+        Shape::Leaf(i) => format!("p{block}_{i}(vm)?"),
+        Shape::Product(parts) => {
+            let fields = parts
+                .iter()
+                .enumerate()
+                .map(|(i, part)| format!("(\"{i}\",{})", force(block, part)))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("V::record(\"#tuple\",\"#tuple\",vec![{fields}])")
+        }
+    }
+}
+
 fn strict(t: &T) -> bool {
     matches!(&**t, Argument { execute: true, .. })
 }
@@ -385,6 +457,10 @@ fn integer(n: &num_bigint::BigInt) -> String {
 
 fn primitive(name: &str) -> Option<&'static str> {
     Some(match name {
+        "builtin.Ref.new" => "vm.allocate(a[0].clone())",
+        "builtin.Ref.get" => "vm.cell(&a[0])?.clone()",
+        "builtin.Ref.set" => "{ *vm.cell(&a[0])? = a[1].clone(); V::unit() }",
+        "task.run" => "vm.run_task(a[0].clone(), a[1].clone())?",
         "builtin.Str.same" => "V::boolean(a[0].as_str()? == a[1].as_str()?)",
         "builtin.Str.scalars" => "a[0].scalars()?",
         "builtin.List.inductor" => "vm.fold(a[1].clone(), a[2].clone(), a[3].clone())?",

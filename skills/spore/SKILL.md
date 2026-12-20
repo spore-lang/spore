@@ -50,8 +50,8 @@ backend checks signed 64-bit arithmetic and does not support general records,
 closures, tasks or Platform projects. Use `spore run` as the reference for
 mathematical integers; a native build never falls back to it. With a matching
 release `spore-rt` SDK and `rustc`, `sporec build --managed file.sp -o app`
-compiles pure programs with records, recursive calls, closures and unbounded
-integers. `--object` is only for the scalar backend. For a Unix basic-cli
+compiles nullary programs with records, recursive calls, closures, unbounded
+integers, `Ref` and `task.run`. Runtime arrows do not grant host operations. `--object` is only for the scalar backend. For a Unix basic-cli
 project use a compatible project CLI with `spore build --native SDK`. It
 resolves and checks the package graph before calling `sporec link`; do not
 pass a project manifest as a standalone script or infer host grants.

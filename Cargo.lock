@@ -1027,6 +1027,7 @@ dependencies = [
  "cranelift-module",
  "cranelift-object",
  "num-bigint",
+ "spore-rt",
  "sporec-parser",
  "sporec-typeck",
  "target-lexicon",
