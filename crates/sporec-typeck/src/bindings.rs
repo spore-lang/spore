@@ -59,6 +59,10 @@ impl Checker {
         });
         // Check data before consumers. Forward references use the same table
         // and trigger lazy header formation, never a placeholder definition.
+        // A header may query a later type's parents or projections. Nested
+        // declarations share the queue until the outer layouts are ready.
+        let outermost = self.layout_bounds.is_none();
+        self.layout_bounds.get_or_insert_default();
         for q in &keys {
             let d = &self.world.defs[q];
             if matches!(d.item.kind, Kind::Type | Kind::Case) {
@@ -72,6 +76,12 @@ impl Checker {
             if matches!(d.item.kind, Kind::Type | Kind::Case) {
                 let file = d.file;
                 self.layout(q).map_err(|e| e.at(file))?;
+            }
+        }
+        if outermost && let Some(bounds) = self.layout_bounds.take() {
+            for (env, from, to, span) in bounds {
+                self.require_bound(&env, &from, &to, span)
+                    .map_err(|e| e.at(env.file))?;
             }
         }
         for q in &keys {

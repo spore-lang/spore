@@ -219,6 +219,19 @@ impl Checker {
         args: &[Expr],
         want: Option<&T>,
     ) -> Result<Value> {
+        if let (core::SUBTYPE, [source, target]) = (op, args) {
+            let from = self.type_term(env, source)?;
+            let to = self.type_term(env, target)?;
+            self.unify_levels(env, &from, &to, x.span)?;
+            if let Some(bounds) = &mut self.layout_bounds {
+                bounds.push((env.clone(), from.clone(), to.clone(), x.span));
+            } else {
+                self.require_bound(env, &from, &to, x.span)?;
+            }
+            let relation = T::from(Nominal(op.into(), vec![from, to]));
+            let h = self.height(env, &relation);
+            return Ok(Value::new(relation, Universe(h)));
+        }
         if matches!(op, "~=" | "~~") && args.len() == 2 {
             let a = self.infer(&env.logic(), &args[0], None)?;
             let b = self.infer(&env.logic(), &args[1], Some(&a.ty))?;

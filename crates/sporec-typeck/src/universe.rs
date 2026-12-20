@@ -297,6 +297,11 @@ impl Checker {
         let ty = self.whnf(t);
         match &*ty {
             Universe(h) => h.clone().shift(&1u32.into()),
+            Nominal(q, args) if q == core::SUBTYPE => {
+                args.iter().fold(Height::default(), |h, arg| {
+                    h.join(self.height_in(env, arg, seen))
+                })
+            }
             Pi(xs, ..) | Forall(xs, _) | Sigma(xs) => {
                 let mut scope = env.clone();
                 let mut h = Height::default();
