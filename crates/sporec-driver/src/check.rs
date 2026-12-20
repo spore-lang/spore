@@ -159,6 +159,14 @@ impl CheckedFiles {
     }
 
     #[cfg(feature = "native")]
+    pub fn native_object_with_cache(
+        &self,
+        store: &mut dyn sporec_codegen::aot::CacheKvStore,
+    ) -> Result<sporec_codegen::aot::Object, String> {
+        sporec_codegen::aot::compile_with_cache(&self.image, &self.entry(), Some(store))
+    }
+
+    #[cfg(feature = "native")]
     pub fn native_source(&self) -> Result<String, String> {
         sporec_codegen::aot::standalone(&self.image, &self.entry())
     }

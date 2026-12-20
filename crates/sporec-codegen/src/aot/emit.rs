@@ -9,10 +9,13 @@ use cranelift_codegen::{
     settings::{self, Configurable},
 };
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
-use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
+use cranelift_module::{FuncId, Linkage, Module, ModuleReloc, default_libcall_names};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
-pub(super) fn object(functions: &[Function]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+pub(super) fn object(
+    functions: &[Function],
+    mut cache: Option<&mut dyn super::CacheKvStore>,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut flags = settings::builder();
     flags.set("is_pic", "true")?;
     flags.set("opt_level", "speed")?;
@@ -58,7 +61,21 @@ pub(super) fn object(functions: &[Function]) -> Result<Vec<u8>, Box<dyn std::err
         b.ins().return_(&[ok]);
         b.seal_all_blocks();
         b.finalize(config);
-        module.define_function(id, &mut ctx)?;
+        if let Some(store) = cache.as_deref_mut() {
+            // A reusable stencil does not own symbol numbers. Resolve every
+            // relocation against this module, including on an exact hit.
+            ctx.compile_with_cache(module.isa(), store, &mut Default::default())
+                .map_err(|e| e.inner)?;
+            let buffer = &ctx.compiled_code().unwrap().buffer;
+            let relocs = buffer
+                .relocs()
+                .iter()
+                .map(|r| ModuleReloc::from_mach_reloc(r, &ctx.func, id))
+                .collect::<Vec<_>>();
+            module.define_function_bytes(id, buffer.alignment.into(), buffer.data(), &relocs)?;
+        } else {
+            module.define_function(id, &mut ctx)?;
+        }
         module.clear_context(&mut ctx);
     }
     Ok(module.finish().emit()?)

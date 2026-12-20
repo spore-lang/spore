@@ -8,7 +8,7 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
-cranelift-codegen = { version = "0.135.12", optional = true }
+cranelift-codegen = { version = "0.135.12", features = ["incremental-cache"], optional = true }
 cranelift-frontend = { version = "0.135.12", optional = true }
 cranelift-module = { version = "0.135.12", optional = true }
 cranelift-object = { version = "0.135.12", optional = true }

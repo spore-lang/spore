@@ -1,4 +1,4 @@
-//! `sporec` — stateless Spore compiler CLI.
+//! `sporec` — Spore compiler CLI.
 
 #[cfg(feature = "native")]
 mod build;
@@ -9,6 +9,8 @@ use std::process::ExitCode;
 
 #[derive(Debug, Clone)]
 enum Cmd {
+    #[cfg(feature = "native")]
+    Cache { remove: bool },
     #[cfg(feature = "native")]
     Link {
         host: std::path::PathBuf,
@@ -116,7 +118,23 @@ fn parser() -> OptionParser<Cmd> {
         .to_options()
         .descr("Compile to host machine code (default: checked signed 64-bit scalars)")
         .command("build");
-        construct!([commands, build_cmd, link_cmd])
+        let stats = pure(false)
+            .to_options()
+            .descr("Show native cache usage as JSON")
+            .command("stats");
+        let gc = long("dry-run")
+            .help("Preview removal without writing")
+            .switch()
+            .map(|dry| !dry)
+            .to_options()
+            .descr("Trim the native cache to its byte budget")
+            .command("gc");
+        let remove = construct!([stats, gc]);
+        let cache_cmd = construct!(Cmd::Cache { remove })
+            .to_options()
+            .descr("Inspect the builder's SPORE_NATIVE_CACHE")
+            .command("cache");
+        construct!([commands, build_cmd, link_cmd, cache_cmd])
     };
     commands
         .to_options()
@@ -126,6 +144,8 @@ fn parser() -> OptionParser<Cmd> {
 
 fn main() -> ExitCode {
     match parser().run() {
+        #[cfg(feature = "native")]
+        Cmd::Cache { remove } => build::inspect_cache(remove),
         #[cfg(feature = "native")]
         Cmd::Link {
             host,

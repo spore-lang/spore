@@ -58,6 +58,12 @@ project use a compatible project CLI with `spore build --native SDK`. It
 resolves and checks the package graph before calling `sporec link`; do not
 pass a project manifest as a standalone script or infer host grants.
 
+To share native builds locally, set `SPORE_NATIVE_CACHE` to an absolute,
+trusted directory outside the checkouts. Use `SPORE_NATIVE_CACHE_REPORT=1`
+for hit and miss diagnostics, `sporec cache stats` for usage, and
+`SPORE_NATIVE_CACHE_MODE=off` for an uncached comparison. Always choose a
+fresh output path. Cache hits do not bypass type or proof checks.
+
 ## Fill a hole under a fixed specification
 
 An explicit `@{}` marks unfinished work. Unlike `_`, it does not ask the checker to infer a solution.
