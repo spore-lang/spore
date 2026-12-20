@@ -1,30 +1,14 @@
-//! The console target is one provider of the public platform API.
-use crate::util::fail_message;
-use sporec_driver::{
-    CheckFailure, cli,
-    platform::{Abi, Bindings, Checked, DataValue, Program, Signature},
-};
+//! Closed provider selection. The manifest never selects a native library to load.
+use crate::{cli::Permissions, util::fail_message};
+use sporec_driver::platform::{Abi, Bindings, Checked, DataValue, Program, Signature};
 use std::{
     ffi::OsString,
     io::{self, Write},
-    path::Path,
     process::ExitCode,
     task::Poll,
 };
 
-pub(crate) fn project(file: &str) -> Option<&Path> {
-    let path = Path::new(file);
-    if path.file_name()? != "spore.toml" {
-        return None;
-    }
-    Some(
-        path.parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new(".")),
-    )
-}
-
-struct Console {
+pub(crate) struct Console {
     args: Vec<String>,
 }
 
@@ -54,53 +38,100 @@ fn bindings() -> Result<Bindings<Console>, String> {
     Ok(bindings)
 }
 
-fn load(root: &Path) -> Result<Program<Console>, CheckFailure> {
-    let checked = Checked::load(root)?;
-    let mut provider = checked.origin().clone();
-    provider.target = "spore-console-v1".into();
-    provider.module = "native".into();
-    checked.link(&provider, bindings().map_err(CheckFailure::Message)?)
+pub(crate) enum Provider {
+    Console(Program<Console>),
+    #[cfg(unix)]
+    Basic(Program<spore_batch::Host>),
 }
 
-pub(crate) fn check(root: &Path, verbose: bool, json: bool, deny: bool) -> ExitCode {
-    let program = match load(root) {
-        Ok(checked) => checked,
-        Err(e) => return cli::report_failure(e, json),
-    };
-    if verbose && !json {
-        println!("{} linked to spore-console-v1", program.name);
+pub(crate) fn link(checked: Checked, permissions: &Permissions) -> Result<Provider, String> {
+    let origin = checked.origin().clone();
+    match (origin.target.as_str(), origin.module.as_str()) {
+        ("spore-console-v1", "native") if permissions == &Permissions::default() => {
+            checked.link(&origin, bindings()?).map(Provider::Console)
+        }
+        #[cfg(unix)]
+        ("spore-basic-cli-v1", "native")
+            if origin.package == "basic-cli" && origin.version == "0.2.0" =>
+        {
+            checked
+                .link(&origin, spore_batch::cli::operations()?)
+                .map(Provider::Basic)
+        }
+        _ => {
+            return Err(format!(
+                "no compatible provider for {} ({}) with these permissions",
+                origin.package, origin.target
+            ));
+        }
     }
-    cli::report_check(&program.sources, &program.warnings, json, deny)
+    .map_err(|e| e.to_string())
 }
 
-pub(crate) fn run(root: &Path, arguments: Vec<OsString>) -> ExitCode {
-    let program = match load(root) {
-        Ok(checked) => checked,
-        Err(e) => return cli::report_failure(e, false),
-    };
-    cli::report_warnings(&program.sources, &program.warnings, false);
-    let mut args = vec![program.name.clone()];
-    for arg in arguments {
-        let Ok(text) = arg.into_string() else {
-            eprintln!("console arguments must be valid UTF-8");
-            return ExitCode::from(2);
+impl Provider {
+    pub(crate) fn run(
+        self,
+        name: Option<OsString>,
+        arguments: Vec<OsString>,
+        permissions: &Permissions,
+    ) -> ExitCode {
+        let package = match &self {
+            Self::Console(p) => &p.name,
+            #[cfg(unix)]
+            Self::Basic(p) => &p.name,
         };
-        args.push(text);
-    }
-    let result = program
-        .instantiate(Console { args })
-        .and_then(|mut instance| {
-            let code = instance.run("run", vec![], |_, _| {
-                Err("unexpected pending console operation".into())
-            })?;
-            instance.close()?;
-            let DataValue::Int(n) = code else {
-                return Err("expected an integer exit code".into());
+        let mut args = Vec::new();
+        for arg in std::iter::once(name.unwrap_or_else(|| package.into())).chain(arguments) {
+            let Ok(text) = arg.into_string() else {
+                eprintln!("console arguments must be valid UTF-8");
+                return ExitCode::from(2);
             };
-            u8::try_from(n).map_err(|_| "platform exit code outside 0..255".into())
-        });
-    match result {
-        Ok(code) => ExitCode::from(code),
-        Err(message) => fail_message(&message, false),
+            args.push(text);
+        }
+        let result = match self {
+            Self::Console(program) => {
+                program
+                    .instantiate(Console { args })
+                    .and_then(|mut instance| {
+                        let code = instance.run("run", vec![], |_, _| {
+                            Err("unexpected pending console operation".into())
+                        })?;
+                        instance.close()?;
+                        Ok(code)
+                    })
+            }
+            #[cfg(unix)]
+            Self::Basic(program) => {
+                let commands = permissions
+                    .exec_argv
+                    .as_ref()
+                    .map(|(n, sep)| (*n, sep.as_str()));
+                let host = spore_batch::cli::instance(
+                    args,
+                    permissions.read_argv,
+                    permissions.terminal,
+                    commands,
+                );
+                program.instantiate(host).and_then(|mut instance| {
+                    let code = instance.run("run", vec![], spore_batch::Host::wait)?;
+                    if instance.state().outstanding() != 0 {
+                        return Err("unfinished platform work".into());
+                    }
+                    instance.close()?;
+                    Ok(code)
+                })
+            }
+        };
+        match result {
+            Ok(DataValue::Int(n)) => match u8::try_from(n) {
+                Ok(code) => ExitCode::from(code),
+                Err(_) => fail_message("platform exit code outside 0..255", false),
+            },
+            Ok(_) => fail_message("expected an integer exit code", false),
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(2)
+            }
+        }
     }
 }

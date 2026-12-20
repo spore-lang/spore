@@ -63,6 +63,29 @@ fn program(source: &str, body: &str, replies: &str) -> String {
 }
 
 #[test]
+fn machine_simulation_threads_events_left_to_right() {
+    assert_eq!(
+        run(r#"
+            import task;
+            static machine = task.Machine[Int, Int, Unit] {
+                initial: 4, update: (s, x) => (10 * s + x, []),
+            };
+            static main = task.Machine.simulate[Int, Int, Unit](machine, [1, 2, 3]);
+        "#),
+        "4123"
+    );
+}
+
+#[test]
+fn sequence_submits_and_collects_tasks_in_input_order() {
+    let body = r#"task {
+        let xs = await task.Task.sequence[Int, Reply, Int]([ask(1), ask(2), ask(3)]);
+        List.fold_left[Int, Int]((n, x) => 10 * n + x, 0, xs)
+    }"#;
+    assert_eq!(scenario(DRIVER, body, "[1,2,3]"), "(123, 123)");
+}
+
+#[test]
 fn sequential_and_conditional_awaits_respect_the_selected_path() {
     for (body, replies, expected) in [
         (

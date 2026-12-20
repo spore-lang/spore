@@ -15,6 +15,10 @@ path = "src/main.rs"
 name = "observe_native"
 required-features = ["native"]
 
+[[example]]
+name = "formats"
+test = true
+
 [dependencies]
 bpaf = { workspace = true }
 serde = { workspace = true }

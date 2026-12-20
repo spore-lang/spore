@@ -1,0 +1,4 @@
+[package]
+name = "streams"
+version = "0.1.0"
+type = "package"

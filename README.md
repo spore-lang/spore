@@ -1,70 +1,130 @@
 # Spore (孢子)
 
-**A dependently typed programming language with explicit purity boundaries, structured tasks, and platform-mediated I/O.**
+**English** · [简体中文](README.zh-CN.md) · [Website](https://spore-lang.dev/) · [Examples](examples/README.md) · [Specification](https://github.com/spore-lang/spore-spec)
 
-Spore separates pure, total computation (`->`) from runtime effects (`~>`), verifies refinement conditions (`when`), dependent types, cubical paths (`~~`), identity proofs (`~=`), and termination before execution, and routes all host I/O through explicit Platform packages.
+**In Spore, you write programs, specifications, and proofs in one dependently typed language.**
 
-The normative language specification, formal proofs, and conformance suite live in [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec). This repository owns the core standard library ([`stdlib/`](stdlib/README.md): [`builtin.sp`](stdlib/builtin.sp), [`os.sp`](stdlib/os.sp), [`task.sp`](stdlib/task.sp)) and the Rust conformance and Agda replay runners ([`tools/conformance/`](tools/conformance/README.md)).
+What should stay true when a teammate or a coding agent rewrites a function? Spore lets you put that requirement in a signature, leave a hole for the implementation, and have the compiler check the proof when you fill it in.
 
-> The legacy May-2026 bootstrap compiler is preserved at git tag `archive/bootstrap-v0`.
+> **Research preview.** The language and tools are experimental. Use the compiler from this checkout. [What is verified?](docs/verification.md)
 
-## Key Features
+## A character split across two reads
 
-- **Purity as a first-class boundary** — `A -> B` is pure and total (eligible for type-level definitional reduction); `A ~> B` is runtime computation (mutable `Ref` cells, platform operations, general recursion); `A -[p]-> B` is purity-polymorphic.
-- **Dependent types, refinements, and proofs** — non-cumulative universes (`Type@<u>`), `when (cond)` refinement evidence, `Id` (`~=`), cubical `Path` (`~~`), erased proof parameters/fields (`erased`), and structural/explicit `decreases` termination checking.
-- **Structured tasks and cancellation** — `task { ... }` and `await` build pure task trees. The shared executor issues [one ticket per submission](examples/platform/README.md#implement-a-driver) and waits for cancellation and cleanup before it resumes a winner. [A staged plan](examples/plan.sp) uses `Task.request_then` to return a future task after cleanup.
-- **Platform-mediated host boundary** — applications select a Platform in `spore.toml`, connect via a pure `connect(app)` adapter, and never invoke unverified native code directly.
-- **Standalone capability opt-in** — single-file scripts stay isolated by default and require `--allow-file-read` to receive a read-only `os.FileRead` host capability.
+The first character in Spore’s Chinese name, 孢子, takes three UTF-8 bytes: `E5 AD A2`. Suppose a read ends after `E5 AD` and the next starts with `A2`. Does the decoder reach the same state as if it had read all three bytes at once?
 
-## Install
+Our [streaming decoder](examples/formats/text/src/utf8.sp) answers that question for **every starting state and every pair of byte sequences**:
 
-### From source (`cargo`)
-
-Requires Rust 1.95+.
-
-```bash
-cargo install --git https://github.com/spore-lang/spore spore --locked
+```spore
+pub fn chunks(state: Decoder, a: List[os.Byte], b: List[os.Byte]) -> (
+    feed(state, List.append[os.Byte](a, b)) ~= feed(feed(state, a), b)
+) { List.fold_left_append[os.Byte, Decoder](step, state, a, b) }
 ```
 
-### Via `uv`
+`chunks` is an ordinary Spore function. Its return type states the equality, and its body proves it using a [standard library theorem](stdlib/builtin.sp) about folding over lists. The Spore compiler checks the proof without an external proof assistant.
 
-Requires Python 3.13+.
+The proof rules out a change in behavior caused by the split. A decoder that consistently accepts the wrong bytes could still satisfy this law.
 
-```bash
-uv tool install spore-lang
-spore --version
+With Rust 1.95 or later, check the proof and run the [format library tests](examples/formats/README.md) from source:
+
+```sh
+git clone https://github.com/spore-lang/spore.git
+cd spore
+cargo run --locked -p spore -- check examples/formats/text/src/utf8.sp
+cargo test --locked -p sporec-driver --example formats
 ```
 
-## Quick Start
+## Try breaking a proof
 
-Check and run any standalone example in [`examples/`](examples/README.md):
+In [grow.sp](examples/grow.sp), the first signature says that `grow` returns an integer. The second says **which** integer.
 
-```bash
-cargo run --locked -p spore -- check --verbose examples/algebra.sp
-cargo run --locked -p spore -- run examples/algebra.sp
+```spore
+fn grow(n: Int) -> Int { n + 1 }
+
+fn grows_by_one(n: Int) -> (grow(n) ~= n + 1) { refl(n + 1) }
+
+fn main() -> Int { grow(41) }
 ```
 
-Run a multi-file Platform console project ([`examples/platform/`](examples/platform/README.md)):
-
-```bash
-cargo run --locked -p spore -- check examples/platform/spore.toml
-cargo run --locked -p spore -- run examples/platform/spore.toml -- "hello"
+```sh
+cargo run --locked -p spore -- run examples/grow.sp
 ```
 
-Scaffold a new project:
+The program prints `42`. The proof works for any `n`: unfolding `grow(n)` leaves `n + 1` on both sides, so reflexivity (`refl`) suffices. Change **only the body of `grow`** and rerun the command:
 
-```bash
-cargo run --locked -p spore -- new hello-app
-cargo run --locked -p spore -- check hello-app/src/main.sp
-cargo run --locked -p spore -- run hello-app/src/main.sp
+| Body | What happens |
+| --- | --- |
+| `@{}` | `unsolved_hole`: the implementation is unfinished. |
+| `n + 2` | `type_mismatch`: the result is still an integer, but the proof fails. |
+| `n + 1` | The proof checks and the program prints `42`. |
+
+To try this with a coding agent, leave `@{}` in `grow`, give the agent the [Spore skill](skills/spore/SKILL.md#fill-a-hole-under-a-fixed-specification) and ask:
+
+> Fill only the hole in `examples/grow.sp`. Keep the signatures and proof unchanged. Run `cargo run --locked -p spore -- check examples/grow.sp` and show me the diff.
+
+Review the diff. The compiler checks the property you wrote. It cannot tell if someone [weakened the property](docs/verification.md#what-if-the-specification-is-wrong) to make a change pass.
+
+## More experiments
+
+- **Cancel an operation that just finished.** In [a race against a timeout](examples/README.md#cancel-an-acquisition), the timeout wins twice. One run needs no cleanup; in the other the host has already opened a resource. Run `cargo run --locked -p spore -- run examples/cancellation.sp` to see both traces.
+- **Erase a proof without losing the check.** [Change one branch of `Option`'s `chain`](examples/README.md#check-the-laws-of-a-family) to discard a value. The result type still fits, but the left identity law fails. Spore checks `erased` proof fields before dropping them at runtime.
+- **Try to reuse a closed handle.** A [buffer and clock service](examples/platform/README.md#combine-a-buffer-service-and-a-clock) reuses a slot. The host rejects the old handle even though its slot number is valid again.
+
+On Unix, run `cargo run --locked -p spore-batch --example report` to combine a subprocess with two CPU jobs. The [batch host](examples/batch/README.md) grants one tool per instance. The program uses a [finite stream consumer](examples/streams/src/stream.sp) and returns `30`.
+
+[Run four applications](examples/applications.md): compare SemVer releases, locate invalid UTF-8, run checks in parallel with Sprout, or inspect a proof that compiling an expression to stack instructions preserves its value.
+
+## How Spore works
+
+- **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
+- **Purity is visible in signatures.** `->` marks pure, total functions that can compute inside types. `~>` permits mutation, host calls and general recursion. A [higher-order function](examples/tick.sp) can inherit a callback's purity with `-[p]->`.
+- **Tasks describe work before it runs.** `task { ... }` and `await` build a pure task tree. At runtime, `task.run` coordinates requests, cancellation and cleanup with a [driver](examples/platform/README.md#implement-a-driver). A [Platform](examples/platform/README.md) supplies the application's I/O operations.
+
+## Install and explore
+
+The commands above need no global installation. To install the CLI from the same checkout:
+
+```sh
+cargo install --path crates/spore --locked
+spore check --verbose examples/algebra.sp
+spore run examples/platform/spore.toml -- hello
+spore doc List.fold_left_append
+spore doc -f html -o stdlib.html
 ```
 
-For read-only directory inspection via `os.FileRead`:
+This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
 
-```bash
-cargo run --locked -p spore -- check examples/directory.sp
-cargo run --locked -p spore -- run --allow-file-read examples/directory.sp
+**All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
+
+`spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
+
+### Create a Unix project
+
+The template pins [basic-cli](https://github.com/spore-lang/basic-cli) to a specific commit. The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` use the [local Git cache](examples/platform/README.md#package-sources) without downloading packages.
+
+```sh
+spore new hello-app
+spore fetch hello-app
+spore check hello-app
+spore test hello-app
+spore run hello-app
+spore build hello-app
+./target/hello-app
 ```
+
+### Build for the current machine
+
+```sh
+spore build examples/exprc.sp -o target/exprc
+target/exprc
+spore build examples/platform -o target/echo
+target/echo hello
+```
+
+`spore build` checks the entry point and host interface without running the program. By default, it bundles the checked program, interpreter and built-in providers in one executable. The interpreter still runs the application. Without `-o`, it writes `target/<name>`. Rebuilding can replace a previous bundle, not an unrelated file.
+
+Standalone bundles have no host capabilities. Project bundles apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. The checksum detects corruption, not tampering. On macOS, `/usr/bin/codesign` signs and verifies a single-architecture 64-bit executable ad hoc; release signing and notarization remain separate.
+
+For machine code, `spore build --native SDK` supports standalone scripts and Unix basic-cli projects. Choose a [trusted SDK and matching Rust toolchain](examples/applications.md#build-machine-code) yourself, not a path supplied by an application. Use a fresh output path. If native compilation fails, Spore does not fall back to a bundle.
 
 ## Native compilation (experimental)
 
@@ -157,39 +217,28 @@ Unix CLI waits on a pending provider call with its original wake; child
 processes and timers run concurrently. This synchronous entry is distinct
 from the interpreter's externally stepped embedding API.
 
-## Workspace Architecture
+## Verification and open questions
 
-| Crate | Role |
-| --- | --- |
-| [`crates/spore-rt`](crates/spore-rt) | Managed native values, closures, tail calls, and the shared task scheduler |
-| [`crates/sporec-stdlib`](crates/sporec-stdlib) | Embeds core standard library [`stdlib/`](stdlib/README.md) (`builtin`, `os`, `task`) |
-| [`crates/sporec-parser`](crates/sporec-parser) | Lexer, recursive-descent parser, operator precedence, AST |
-| [`crates/sporec-typeck`](crates/sporec-typeck) | Elaborator, normalizer, universe/purity/termination/erasure/platform checker |
-| [`crates/sporec-codegen`](crates/sporec-codegen) | Core evaluator, scalar native backend, resumable `Task` VM, `Ref` store, `Platform` runtime |
-| [`crates/sporec-diagnostics`](crates/sporec-diagnostics) | Shared Diagnostic IR, Ariadne terminal renderer, JSON/LSP projections |
-| [`crates/sporec-driver`](crates/sporec-driver) | Multi-file loader, package/platform driver, `sporec` binary, Rust embedding API |
-| [`crates/spore`](crates/spore) | User-facing CLI (`check`, `run`, `new`, `watch`, `format`) |
-| [`crates/spore-lsp`](crates/spore-lsp) | Language Server Protocol server |
+You don’t need Agda to write, check, or run Spore programs. `spore check` verifies proofs directly in your `.sp` files.
 
-## Examples
+Language designers use [Agda](https://github.com/spore-lang/spore-spec/tree/main/proofs) to model Spore’s core calculus and runtime semantics and prove properties of those models. The [conformance suite](https://github.com/spore-lang/spore-spec/tree/main/spec/conformance) compares [compiler observations](tools/conformance/README.md) with the specification. There is no end-to-end proof of the Rust compiler or runtime.
 
-See [`examples/README.md`](examples/README.md) for the full standalone suite (`tick`, `products`, `tasks`, `driver`, `plan`, `counter`, `projection`, `paths`, `algebra`, `monad`, `directory`) and [`examples/platform/README.md`](examples/platform/README.md) for manifest-backed console and event-loop hosts.
+Two questions we are exploring:
 
-The [memory and clock example](examples/services/src/main.sp) shares one request protocol across two services. Its [Rust host](crates/sporec-driver/examples/platform_resources.rs) rejects a saved handle after close and slot reuse, while transferring binary data through `List[os.Byte]`. Text conversion stays in the Spore library, which encodes UTF-8 over `Str.scalars`.
+- What context should a hole expose so that a person or an agent can fill it without changing the specification?
+- How can we show that the executor follows the cancellation model for arbitrary nested races, including replies that arrive during cleanup?
+
+See [verification results and assumptions](docs/verification.md). If a check surprises you, [share a small reproducer](https://github.com/spore-lang/spore/issues) with the command, revision and expected result. Report security issues [privately](SECURITY.md).
 
 ## Development
 
-Tooling and quality gates are managed with [`mise.toml`](mise.toml) and [`prek.toml`](prek.toml):
+This repository contains the [compiler](crates/sporec-driver), [CLI](crates/spore), [language server](crates/spore-lsp) and [standard library](stdlib/). The [language specification](https://github.com/spore-lang/spore-spec) lives separately. The original bootstrap compiler is archived at `archive/bootstrap-v0`.
 
-```bash
+```sh
 mise install
 mise run setup
 mise run check
 mise run test
 ```
 
-See [`AGENTS.md`](AGENTS.md) for contributor guidelines and [`EVOLUTION.md`](EVOLUTION.md) for design evolution history.
-
-## License
-
-[MIT](LICENSE)
+[Contributor guide](AGENTS.md) · [Design history](EVOLUTION.md) · [MIT license](LICENSE)
