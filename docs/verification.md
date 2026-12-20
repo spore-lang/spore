@@ -21,13 +21,20 @@ When delegating an implementation, fix the signature and the property first. Lim
 
 ## Cancellation and cleanup
 
+`task { ... }` and `await` build a pure task description. Only `task.run` drives it. `Task.all` starts children in input order and collects results in that order, even if replies arrive in reverse. `Task.race` waits for the loser to stop and release its resources before continuing. Neither operation detaches a child. There is no general `spawn`, `parallel_scope`, channel or `select` API. The `~>` arrow permits runtime work; it does not specify a time budget or a list of effects.
+
 [The cancellation experiment](../examples/README.md#cancel-an-acquisition) illustrates three different kinds of evidence:
 
 - **Execution.** The example exercises two replies from a simulated driver. The [executor tests](../crates/sporec-driver/tests/language/task.rs) also cover cancellation during use and completions that arrive during cleanup.
 - **Model.** In the [Agda cancellation model](https://github.com/spore-lang/spore-spec/blob/main/proofs/Task/Cancellation.agda), `zero-leaks` pairs successful acquisitions with cleanups in executions that finish with no outstanding scopes. If cancellation comes too late, `AlreadyCompleted` carries the resource that still needs releasing.
 - **Host contract.** The [driver](../examples/platform/README.md#implement-a-driver) must report the real outcome and complete cleanup requests. If it reports `Cancelled` after actually opening a resource, the executor has no handle to release. Forced process termination falls outside this model.
 
-The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) establish properties of the models. They do not prove that the Rust executor follows those models for every nested race and task schedule.
+Two [nested executor tests](../crates/sporec-driver/tests/platform/executor.rs) replay fixed replies with immediate callbacks, blocking waits and stepwise resumption:
+
+- A losing `All` group has one buffered result and one acquisition. If cancellation succeeds, the executor skips the inner release. If the acquisition has already completed, it releases the resource exactly once, without using it. The outer release finishes before the parent submits its next request.
+- Both replies to a nested race arrive during a sibling’s cleanup. The first buffered reply wins after cleanup. Reversing their arrival reverses the winner, not the order of the `All` results.
+
+Run `cargo test --locked -p sporec-driver --test platform executor::` to compare the event traces. The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) establish properties of the models. They do not prove that the Rust executor follows those models for every nested race and task schedule.
 
 ## Reproduce the checks
 
