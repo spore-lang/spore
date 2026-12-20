@@ -104,6 +104,16 @@ pub fn run(image: &Image, entry: &str) -> Result<String> {
     run_with(image, entry, Host::Pure)
 }
 
+fn coordinates(coords: &[String]) -> Vec<T> {
+    coords
+        .iter()
+        .map(|n| match n.as_str() {
+            "0" | "1" => T::named(n),
+            _ => T::local(n),
+        })
+        .collect()
+}
+
 fn entry_name<'a>(image: &'a Image, entry: &'a str) -> &'a str {
     image
         .definitions
@@ -318,16 +328,7 @@ impl<'a> Machine<'a> {
                 Eval(value.clone(), env)
             }
             At(p, coords, _) => {
-                let args = coords
-                    .iter()
-                    .map(|n| {
-                        if matches!(n.as_str(), "0" | "1") {
-                            T::named(n)
-                        } else {
-                            T::local(n)
-                        }
-                    })
-                    .collect();
+                let args = coordinates(coords);
                 self.stack
                     .push(Frame::Callee(args, env.clone(), Convention::default()));
                 Eval(p.clone(), env)

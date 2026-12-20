@@ -24,7 +24,16 @@ fn host_buffers_share_the_spore_byte_list_interface() {
         vec![],
     );
     let sum = Runtime::default().fold(Value::int(0), step, chunk).unwrap();
-    assert_eq!(sum.render(), "26792");
+    assert_eq!(sum.render().unwrap(), "26792");
+}
+
+#[test]
+fn compact_naturals_can_be_observed_even_when_unary_output_is_too_large() {
+    let large = Value::natural(u128::MAX.into());
+    let previous = large.required("previous").unwrap();
+    assert_eq!(previous.nat().unwrap(), &(u128::MAX - 1).into());
+    assert!(large.render().is_err());
+    assert!(Value::natural(0.into()).field("previous").is_none());
 }
 
 #[test]
@@ -40,7 +49,7 @@ fn deep_shared_graphs_and_tail_calls_do_not_recurse_on_the_thread_stack() {
     }
     let graph = Value::record("Root", "Root", vec![("left", rest), ("right", f.clone())]);
     let value = Runtime::default().call(f, vec![]).unwrap();
-    assert_eq!(value.render(), "7");
+    assert_eq!(value.render().unwrap(), "7");
     drop(graph);
     assert_eq!(keep.required("tail").unwrap().tag(), Some("Cons"));
 }

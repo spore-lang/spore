@@ -12,6 +12,10 @@ name = "sporec"
 path = "src/main.rs"
 
 [[example]]
+name = "observe_native"
+required-features = ["native"]
+
+[[example]]
 name = "formats"
 test = true
 
