@@ -1,5 +1,5 @@
 @doc.module("""
-Pure well-founded tasks, uninterruptible resource cleanup, pure state machines, and the host async driver interface.
+Experimental. Pure well-founded tasks, uninterruptible resource cleanup, pure state machines, and the host async driver interface.
 Write `import task;` to build pure tasks with `Task` or `task { ... }` and drive them at the `~>` boundary.
 """)
 
@@ -246,15 +246,14 @@ pub type@<u, v, w> Task[
     pub fn@<i, j, k> sequence[R: Type@<i>, P: R -> Type@<j>, X: Type@<k>](
         items: List[Task[R, P, X]],
     ) -> Task[R, P, List[X]] {
-        List.inductor[Task[R, P, X]](
-            _ => Task[R, P, List[X]],
-            Task.done[R, P, List[X]]([]),
-            (head, _, rest) =>
+        List.fold_right[Task[R, P, X], Task[R, P, List[X]]](
+            (head, rest) =>
                 Task.bind[R, P, X, List[X]](head, x =>
                     Task.map[R, P, List[X], List[X]](rest, xs =>
                         List[X].Item { value: x, rest: xs }
                     )
                 ),
+            Task.done[R, P, List[X]]([]),
             items,
         )
     }
@@ -286,12 +285,7 @@ pub type@<u, v, w> Machine[S: Type@<u>, Event: Type@<v>, Command: Type@<w>] {
         machine: Machine[State, Ev, Cmd],
         events: List[Ev],
     ) -> State {
-        List.inductor[Ev](
-            _ => State -> State,
-            s => s,
-            (ev, _, rest) => s => rest(machine.update(s, ev).0),
-            events,
-        )(machine.initial)
+        List.fold_left[Ev, State]((s, ev) => machine.update(s, ev).0, machine.initial, events)
     }
 }
 

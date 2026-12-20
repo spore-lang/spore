@@ -1,6 +1,6 @@
 ---
 name: spore
-description: Write, check, format, debug, and structure Spore language programs (`*.sp`, `spore.toml`), including dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
+description: Write, check, format, debug, and structure Spore programs (`*.sp`, `spore.toml`), including filling explicit holes (`@{}`) under a fixed specification, dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
 ---
 
 # Writing Spore Programs
@@ -18,12 +18,25 @@ spore format --check path/to/file.sp # verify canonical formatting (or drop --ch
 spore run path/to/file.sp            # execute standalone `main`
 ```
 
-For multi-file Platform projects, pass `spore.toml`:
+For Platform projects, pass a directory or `spore.toml`, or run inside the project.
+`check` validates the project without linking a host. Put pure nullary Boolean
+functions named `test_*` in the application's modules; `test` runs them without
+calling the entry point or granting any host operations.
 
 ```bash
+spore fetch path/to/spore.toml  # once for a new Git pin, after reviewing its URL
 spore check path/to/spore.toml
+spore test path/to/spore.toml
 spore run path/to/spore.toml -- arg1 arg2
+spore build path/to/spore.toml -o target/app  # checked core + host runtime
+./target/app arg1 arg2
 ```
+
+For a native binary instead of a bundle, use `spore build --native SDK`
+with an explicitly trusted `sporec` and Rust runtime directory. Unix
+basic-cli projects also need the `spore-batch` release library beside
+`spore`. Use fresh output paths and the same explicit grants in either
+mode. See [native setup](../../examples/applications.md#build-machine-code).
 
 For standalone scripts that take `os.FileRead`, opt in explicitly:
 
@@ -39,6 +52,14 @@ mathematical integers; a native build never falls back to it. With a matching
 release `spore-rt` SDK and `rustc`, `sporec build --managed file.sp -o app`
 compiles pure programs with records, recursive calls, closures and unbounded
 integers. `--object` is only for the scalar backend.
+
+## Fill a hole under a fixed specification
+
+An explicit `@{}` marks unfinished work. Unlike `_`, it does not ask the checker to infer a solution.
+
+1. Locate the requested hole, its expected type, the bindings in scope and any laws that mention the definition. Check the original file or project first so you can distinguish existing diagnostics from new ones.
+2. Replace only the requested hole. Keep the signatures, purity, preconditions, law statements and tests fixed. Do not introduce an axiom to discharge a goal. If the goal seems false, report the conflicting obligation or a counterexample instead.
+3. Inspect the diff and recheck the enclosing file or project. Report any remaining holes or failed checks. A passing example only covers the inputs it ran.
 
 ## Minimal Complete Examples
 

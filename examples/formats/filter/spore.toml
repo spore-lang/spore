@@ -1,0 +1,14 @@
+[package]
+name = "filter"
+version = "0.1.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = []
+target = "byte-filter-v1"
+
+[dependencies]
+text = { path = "../text" }

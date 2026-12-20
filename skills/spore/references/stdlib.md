@@ -6,6 +6,8 @@ Spore provides three built-in core standard library modules:
 - **`os`** — opt-in via `import os;`.
 - **`task`** — opt-in via `import task;`.
 
+Use `spore doc Id.inductor` to check a declaration and its examples, `spore doc -f json` for the installed public index, or `spore doc -l zh-Hans -f html -o stdlib.html` for a searchable offline manual. Expected results are not implementation observations.
+
 ## `builtin` (Preloaded)
 
 ### Numbers and Order
@@ -26,6 +28,9 @@ Spore provides three built-in core standard library modules:
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.inductor`).
 - `Str` — Unicode scalar sequences (`Str.same`, `Str.scalars(text: Str) -> List[Int]`).
 - `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.inductor`.
+  - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.
+  - `List.fold_left[A, S](step, initial, xs)` takes a pure `(S, A) -> S` step. `List.fold_right[A, S]` takes `(A, S) -> S`.
+  - `List.fold_left_append[A, S](step, initial, xs, ys)` proves that folding over `List.append[A](xs, ys)` equals carrying the state from `xs` into `ys`.
 - `Either[A, B]` — `Either[A, B].Left { value: a }`, `Either[A, B].Right { value: b }`, `Either.inductor`.
 - `W[A, B]` — well-founded trees `W[A, B].Sup { label: a, children: f }`, `W.inductor`.
 
@@ -46,7 +51,7 @@ Spore provides three built-in core standard library modules:
 
 ```spore
 fn sum_list(xs: List[Int]) -> Int {
-    List.inductor[Int](_ => Int, 0, (x, _, acc) => x + acc, xs)
+    List.fold_left[Int, Int](Int.add, 0, xs)
 }
 
 fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
@@ -57,6 +62,7 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
 ## `os` (`import os;`)
 
 - `os.Byte` — `Int when byte_range(self)` (`0..=255`); `List[os.Byte]` crosses host boundaries without UTF-8 loss.
+- `os.encode_scalars(xs: List[Int]) -> Either[Int, List[os.Byte]]` — first invalid scalar index in `Left`, UTF-8 bytes in `Right`.
 - `os.Path` — raw Unix byte paths:
   - `os.Path.from_text(text: Str) -> os.Path` (pure UTF-8 encoding via `Str.scalars`)
   - `path.is_absolute() -> Bool`

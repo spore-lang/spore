@@ -1,8 +1,10 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
 //! check the complete graph, then link it to an explicit Rust provider.
+mod git;
 mod manifest;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
+use serde::{Deserialize, Serialize};
 use sporec_codegen::platform::Linked;
 pub use sporec_codegen::platform::{
     Abi, BigInt, Bindings, Closing, DataValue, Handle, Instance, Lease, Operation, Progress,
@@ -12,8 +14,9 @@ use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
 use sporec_typeck::platform::{self, Assembly, CheckedImage};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Origin {
+    #[serde(skip)]
     pub root: PathBuf,
     pub package: String,
     pub version: String,
@@ -29,12 +32,15 @@ struct Snapshot {
     assembly: Assembly,
 }
 
+#[derive(Serialize, Deserialize)]
 pub struct Checked {
     name: String,
     origin: Origin,
-    sources: Vec<SourceFile>,
+    #[serde(skip)]
+    pub sources: Vec<SourceFile>,
     checked: CheckedImage,
-    warnings: Vec<Diagnostic>,
+    #[serde(skip)]
+    pub warnings: Vec<Diagnostic>,
 }
 
 pub struct Program<S> {
@@ -44,17 +50,42 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
+/// Fetch missing immutable dependencies. Checking itself never fetches.
+pub fn fetch(root: &Path) -> Result<(), String> {
+    manifest::resolve(root, true).map(|_| ())
+}
+
 impl Checked {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
+        Self::check(manifest::resolve(root, false).map_err(CheckFailure::Message)?)
+    }
+
+    /// The external compiler rechecks source, never a deserialized trusted IR.
+    /// Both sides see the same immutable package graph, even for local files.
+    pub fn native_inputs(root: &Path) -> Result<(Self, serde_json::Value), CheckFailure> {
+        let snapshot = manifest::resolve(root, false).map_err(CheckFailure::Message)?;
+        let assembly = &snapshot.assembly;
+        let inputs = serde_json::json!({
+            "names": snapshot.names,
+            "sources": snapshot.sources.iter().map(|s| s.contents()).collect::<Vec<_>>(),
+            "imports": assembly.imports.iter().map(|map| map.as_ref()).collect::<Vec<_>>(),
+            "entry": assembly.entry,
+            "adapter": assembly.adapter,
+            "host": assembly.host,
+        });
+        Ok((Self::check(snapshot)?, inputs))
+    }
+
+    fn check(snapshot: Snapshot) -> Result<Self, CheckFailure> {
         let Snapshot {
             name,
             origin,
             names,
             sources,
             assembly,
-        } = manifest::resolve(root).map_err(CheckFailure::Message)?;
+        } = snapshot;
         let mut modules = vec![];
         let mut diagnostics = vec![];
         for source in &sources {
@@ -90,6 +121,14 @@ impl Checked {
             checked,
             warnings,
         })
+    }
+
+    pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
+        crate::check::tests(self.checked.image(), &format!("{}::", self.name))
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     pub fn origin(&self) -> &Origin {
