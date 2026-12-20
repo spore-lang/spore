@@ -1,5 +1,5 @@
 @doc.module("""
-Pure well-founded tasks, uninterruptible resource cleanup, pure state machines, and the host async driver interface.
+Experimental. Pure well-founded tasks, uninterruptible resource cleanup, pure state machines, and the host async driver interface.
 Write `import task;` to build pure tasks with `Task` or `task { ... }` and drive them at the `~>` boundary.
 """)
 
