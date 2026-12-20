@@ -1011,6 +1011,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "spore-rt"
+version = "0.1.0"
+dependencies = [
+ "num-bigint",
+ "stacker",
+]
+
+[[package]]
 name = "sporec-codegen"
 version = "0.1.0"
 dependencies = [

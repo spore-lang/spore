@@ -48,7 +48,10 @@ If the separate `sporec` compiler is installed, `sporec build file.sp -o app`
 links a pure scalar entry with `cc`. Use a new output path. This experimental
 backend checks signed 64-bit arithmetic and does not support general records,
 closures, tasks or Platform projects. Use `spore run` as the reference for
-mathematical integers; a native build never falls back to it.
+mathematical integers; a native build never falls back to it. With a matching
+release `spore-rt` SDK and `rustc`, `sporec build --managed file.sp -o app`
+compiles pure programs with records, recursive calls, closures and unbounded
+integers. `--object` is only for the scalar backend.
 
 ## Fill a hole under a fixed specification
 

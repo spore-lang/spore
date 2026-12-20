@@ -14,6 +14,8 @@ enum Cmd {
         file: String,
         output: std::path::PathBuf,
         object: bool,
+        managed: bool,
+        runtime: Option<std::path::PathBuf>,
     },
     Check {
         files: Vec<String>,
@@ -74,10 +76,23 @@ fn parser() -> OptionParser<Cmd> {
         let object = long("object")
             .help("Emit a relocatable object instead of linking an executable")
             .switch();
-        let build_cmd = construct!(Cmd::Build {output, object, file})
-            .to_options()
-            .descr("Compile pure scalar code to host machine code (experimental, checked signed 64-bit arithmetic)")
-            .command("build");
+        let managed = long("managed")
+            .help("Compile managed values and closures with rustc")
+            .switch();
+        let runtime = long("runtime")
+            .argument::<std::path::PathBuf>("DIR")
+            .help("Trusted directory containing libspore_rt.rlib and deps/")
+            .optional();
+        let build_cmd = construct!(Cmd::Build {
+            output,
+            object,
+            managed,
+            runtime,
+            file
+        })
+        .to_options()
+        .descr("Compile to host machine code (default: checked signed 64-bit scalars)")
+        .command("build");
         construct!([commands, build_cmd])
     };
     commands
@@ -93,7 +108,9 @@ fn main() -> ExitCode {
             file,
             output,
             object,
-        } => build::build(&file, &output, object),
+            managed,
+            runtime,
+        } => build::build(&file, &output, object, managed, runtime.as_deref()),
         Cmd::Check {
             files,
             verbose,
