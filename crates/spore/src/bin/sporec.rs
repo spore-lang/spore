@@ -1,11 +1,20 @@
-//! `sporec` — stateless Spore compiler CLI (`check` / `run`).
+//! `sporec` — Spore compiler CLI.
 
 use bpaf::*;
-use sporec_driver::cli;
+use sporec_driver::{build, cli};
 use std::process::ExitCode;
 
 #[derive(Debug, Clone)]
 enum Cmd {
+    Cache {
+        remove: bool,
+    },
+    Build {
+        file: String,
+        output: std::path::PathBuf,
+        object: bool,
+        managed: bool,
+    },
     Check {
         files: Vec<String>,
         verbose: bool,
@@ -54,14 +63,47 @@ fn parser() -> OptionParser<Cmd> {
         .command("run")
     };
 
-    construct!([check_cmd, run_cmd])
+    let build_cmd = {
+        let file = positional::<String>("FILE").help("Spore entry source file");
+        let output = || {
+            short('o')
+                .long("output")
+                .argument::<std::path::PathBuf>("PATH")
+                .help("Write to a new file (never overwrite)")
+        };
+        let object = long("object")
+            .help("Emit a relocatable object instead of linking an executable")
+            .switch();
+        let managed = long("managed")
+            .help("Use the same arbitrary-precision native backend as spore build")
+            .switch();
+        construct!(Cmd::Build {
+            output(),
+            object,
+            managed,
+            file
+        })
         .to_options()
-        .descr("Spore compiler")
+        .descr("Compile to host machine code (default: checked signed 64-bit scalars)")
+        .command("build")
+    };
+    let cache_cmd = cli::cache_command().map(|remove| Cmd::Cache { remove });
+    construct!([check_cmd, run_cmd, build_cmd, cache_cmd])
+        .to_options()
+        .descr("Spore compiler (sporec or spc) · use spore for projects and tools")
+        .fallback_to_usage()
         .version(env!("CARGO_PKG_VERSION"))
 }
 
 fn main() -> ExitCode {
     match parser().run() {
+        Cmd::Cache { remove } => build::inspect_cache(remove),
+        Cmd::Build {
+            file,
+            output,
+            object,
+            managed,
+        } => build::build(&file, &output, object, managed),
         Cmd::Check {
             files,
             verbose,

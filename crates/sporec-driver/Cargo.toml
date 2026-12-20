@@ -3,27 +3,37 @@ name = "sporec-driver"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Spore language compiler driver (stateless: source -> checked image / runtime execution)"
+description = "Spore language compiler driver, evaluator and native builds"
 repository.workspace = true
 license.workspace = true
 
-[[bin]]
-name = "sporec"
-path = "src/main.rs"
+[[example]]
+name = "observe_native"
+required-features = ["native"]
 
 [[example]]
 name = "formats"
 test = true
 
 [dependencies]
+blake3 = "1.8"
 bpaf = { workspace = true }
+semver = { version = "1", features = ["serde"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2.workspace = true
+spore-rt = { path = "../spore-rt" }
 sporec-codegen = { path = "../sporec-codegen" }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-typeck = { path = "../sporec-typeck" }
-toml = { workspace = true }
-
-[dev-dependencies]
 tempfile = "3"
+toml = { workspace = true, features = ["display"] }
+toml_edit = "0.25"
+
+[target."cfg(unix)".dependencies]
+rustix = { version = "1", features = ["process"], optional = true }
+
+[features]
+default = ["native"]
+native = ["dep:rustix", "sporec-codegen/native"]

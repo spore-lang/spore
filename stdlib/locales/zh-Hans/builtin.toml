@@ -118,18 +118,6 @@ text = "带有 `Int.is_nonzero` 成立的证据的整数。"
 
 [[entry]]
 kind = "fn"
-name = "builtin.Int.divide"
-based_on = "v1:sha256:64d4e2430284c8acb13e30d5e6f29a7f920ed6b442a5ef55052407c421cf48de"
-text = "返回 `x` 除以 `y` 的欧几里得商，对应的余数非负。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.Int.remainder"
-based_on = "v1:sha256:a8ef27b4b9cb94931522501c835248280fdce9786c6089a5a418d06a54201f09"
-text = "返回 `x` 除以 `y` 的欧几里得余数，取值从零开始，小于 `y` 的绝对值。"
-
-[[entry]]
-kind = "fn"
 name = "builtin.Int.nonzero_of_pos"
 based_on = "v1:sha256:b76f318b871e127733245acf5d50867f21bb00ff13586288af78baf3fcc15087"
 text = "从正数证据证明非零。除法前显式引用这个引理。"
@@ -151,6 +139,18 @@ kind = "fn"
 name = "builtin.Int.remainder_bounds"
 based_on = "v1:sha256:d5b0b0d1607691145bcde469f474c7221bd78e080f84203e753465e0926d5bf8"
 text = "从商余核验成功的证据中提取余数非负且严格小于除数绝对值的证据。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.divide"
+based_on = "v1:sha256:64d4e2430284c8acb13e30d5e6f29a7f920ed6b442a5ef55052407c421cf48de"
+text = "返回 `x` 除以 `y` 的欧几里得商，对应的余数非负。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.remainder"
+based_on = "v1:sha256:a8ef27b4b9cb94931522501c835248280fdce9786c6089a5a418d06a54201f09"
+text = "返回 `x` 除以 `y` 的欧几里得余数，取值从零开始，小于 `y` 的绝对值。"
 
 [[entry]]
 kind = "type"

@@ -12,9 +12,16 @@ pub struct Layout {
     pub indices: BTreeSet<String>,
     pub assumptions: BTreeSet<String>,
     fields: BTreeSet<(String, String)>,
+    uncalled: BTreeSet<T>,
 }
 
 impl Layout {
+    /// A shared record slot can require constructing a closure even when
+    /// this particular field is never called and has no retained captures.
+    pub fn uncalled(&self, lambda: &T) -> bool {
+        self.uncalled.contains(lambda)
+    }
+
     pub fn keeps(&self, tag: &T, field: &str) -> bool {
         if core::is_index(field) {
             return self.indices.contains(field);
@@ -102,6 +109,7 @@ struct Graph<'a> {
     // Compiler-generated structural maps have a known input and body
     // even on a recursive back edge.
     mappers: BTreeMap<String, Point>,
+    closures: Vec<(T, Point, Point)>,
     fields: BTreeMap<(String, String), Point>,
     indices: BTreeMap<String, Point>,
     queue: VecDeque<(Point, Need)>,
@@ -116,6 +124,7 @@ impl<'a> Graph<'a> {
             locals: BTreeMap::new(),
             globals: BTreeMap::new(),
             mappers: BTreeMap::new(),
+            closures: vec![],
             fields: BTreeMap::new(),
             indices: BTreeMap::new(),
             queue: VecDeque::new(),
@@ -229,7 +238,22 @@ impl<'a> Graph<'a> {
             }
         }
         let needed = |i: &Point| !self.nodes[*i].uses.is_empty();
+        let mut uncalled = self
+            .closures
+            .iter()
+            .filter(|(_, value, body)| needed(value) && !needed(body))
+            .map(|(lambda, _, _)| lambda.clone())
+            .collect::<BTreeSet<_>>();
+        // A checked term can be shared at several demand points.
+        if !uncalled.is_empty() {
+            for (lambda, _, body) in &self.closures {
+                if needed(body) {
+                    uncalled.remove(lambda);
+                }
+            }
+        }
         Layout {
+            uncalled,
             variables: self
                 .locals
                 .into_iter()
@@ -290,14 +314,14 @@ impl Graph<'_> {
     fn branches(&mut self, at: Point, v: &T, arms: &core::Alternatives) {
         let source = self.term(v);
         self.require(at, source, Need::Execute);
-        for arm in arms {
+        for (arm, body) in arms {
             self.pattern(at, source, &arm.pattern);
             for (p, test) in &arm.guards {
                 let value = self.term(test);
                 self.require(at, value, Need::Execute);
                 self.pattern(at, value, p);
             }
-            let body = self.term(&arm.body);
+            let body = self.term(body);
             self.forward(at, body);
         }
     }
@@ -417,7 +441,9 @@ impl Graph<'_> {
                     }
                 }
                 Lambda(_, b) => {
-                    self.nodes[at].producer = Producer::Closure(self.term(b));
+                    let body = self.term(b);
+                    self.closures.push((t.clone(), at, body));
+                    self.nodes[at].producer = Producer::Closure(body);
                 }
                 Call(f, args) | Instantiate(f, args) => self.call(at, f, args),
                 Select(x, k) => {

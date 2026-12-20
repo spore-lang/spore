@@ -237,7 +237,7 @@ impl Image {
             }
             Match(x, arms) => {
                 let value = go(x);
-                'arms: for arm in arms {
+                'arms: for (arm, body) in arms {
                     let mut subst = Subst::new();
                     match self.match_known(&value, &arm.pattern, &mut subst, budget) {
                         Some(true) => {}
@@ -252,7 +252,7 @@ impl Image {
                             None => break 'arms,
                         }
                     }
-                    return go(&arm.body.sub(&subst));
+                    return go(&body.sub(&subst));
                 }
                 return t.clone();
             }
@@ -505,7 +505,7 @@ impl Image {
             }
         })
     }
-    pub(super) fn method(&self, head: &str, k: &str) -> Option<&str> {
+    pub fn method(&self, head: &str, k: &str) -> Option<&str> {
         std::iter::once(head)
             .chain(
                 self.parents
@@ -629,14 +629,14 @@ impl Checker {
             (Match(x, xs), Match(y, ys)) => {
                 same(x, y)
                     && xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|(a, b)| {
+                    && xs.iter().zip(ys).all(|((a, left), (b, right))| {
                         let mut rename = Subst::new();
                         align_patterns(&a.pattern, &b.pattern, &mut rename)
                             && a.guards.len() == b.guards.len()
                             && a.guards.iter().zip(&b.guards).all(|((p, x), (q, y))| {
                                 same(&x.sub(&rename), y) && align_patterns(p, q, &mut rename)
                             })
-                            && same(&a.body.sub(&rename), &b.body)
+                            && same(&left.sub(&rename), right)
                     })
             }
             (At(p, is, _), At(q, js, _)) => is == js && same(p, q),

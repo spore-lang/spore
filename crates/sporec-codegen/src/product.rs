@@ -18,13 +18,13 @@ pub(super) fn direct(t: &T) -> Option<&[(String, T)]> {
     }
 }
 
-enum Shape {
+pub(super) enum Shape {
     Leaf(usize),
     Product(Vec<Shape>),
 }
 
 impl Shape {
-    fn collect(term: &T, inputs: &mut VecDeque<T>, layout: &Layout) -> Self {
+    pub(super) fn collect(term: &T, inputs: &mut VecDeque<T>, layout: &Layout) -> Self {
         if let Some(fields) = direct(term) {
             let tag = T::named("#tuple");
             return Self::Product(
@@ -143,7 +143,7 @@ pub(super) struct Guard {
 impl Machine<'_> {
     pub(super) fn start_guard(
         &mut self,
-        arm: Arm,
+        (arm, body): Arm,
         bindings: Bindings,
         retry: Box<Trial>,
     ) -> Control {
@@ -152,7 +152,7 @@ impl Machine<'_> {
         self.next_guard(Box::new(Guard {
             retry,
             tests: arm.guards.into(),
-            body: arm.body,
+            body,
             scope,
         }))
     }
@@ -183,7 +183,7 @@ impl Machine<'_> {
         if let Some(v) = ready {
             trial.prefix.push(v);
         }
-        while let Some(arm) = trial.arms.front() {
+        while let Some((arm, _)) = trial.arms.front() {
             let mut attempt = Attempt {
                 prefix: &trial.prefix,
                 image: self.image,
@@ -197,12 +197,12 @@ impl Machine<'_> {
             };
             match matched {
                 Some(true) => {
-                    let arm = trial.arms.pop_front().unwrap();
+                    let (arm, body) = trial.arms.pop_front().unwrap();
                     if !arm.guards.is_empty() {
-                        return Ok(self.start_guard(arm, attempt.bindings, trial));
+                        return Ok(self.start_guard((arm, body), attempt.bindings, trial));
                     }
                     trial.env.locals.extend(attempt.bindings);
-                    return Ok(Eval(arm.body, trial.env));
+                    return Ok(Eval(body, trial.env));
                 }
                 Some(false) => {
                     trial.arms.pop_front();

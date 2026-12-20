@@ -1,5 +1,7 @@
 //! Stack machine for the checked next-edition core. Every run owns its
 //! mutable cells. A closure captures values, including stable cell indices.
+#[cfg(feature = "native")]
+pub mod aot;
 #[cfg(unix)]
 mod file_read;
 mod native;
@@ -10,6 +12,10 @@ mod task;
 mod values;
 
 use Control::{Apply, Eval, Return};
+use spore_rt::{
+    aot::Script,
+    task::{After, Executor, TaskValue},
+};
 use sporec_typeck::Layout;
 use sporec_typeck::core::{Alternatives, Arm, Form::*, Image, Pat, Slot, Subst, T};
 use std::{
@@ -59,7 +65,7 @@ enum Action {
 }
 
 enum Frame {
-    Task(Box<task::Executor>, task::After),
+    Task(Box<Executor<Value>>, After<Value>),
     Let(String, T, Context),
     Product(Box<product::Trial>),
     Guard(Box<product::Guard>),
@@ -102,6 +108,23 @@ pub fn run(image: &Image, entry: &str) -> Result<String> {
     run_with(image, entry, Host::Pure)
 }
 
+fn coordinates(coords: &[String]) -> Vec<T> {
+    coords
+        .iter()
+        .map(|n| match n.as_str() {
+            "0" | "1" => T::named(n),
+            _ => T::local(n),
+        })
+        .collect()
+}
+
+fn entry_name<'a>(image: &'a Image, entry: &'a str) -> &'a str {
+    image
+        .definitions
+        .get_key_value(&format!("#root.{entry}"))
+        .map_or(entry, |(name, _)| name)
+}
+
 pub fn run_with(image: &Image, entry: &str, host: Host) -> Result<String> {
     let (value, result) = evaluate(image, entry, host)?;
     value.display(image, Some(result))
@@ -125,18 +148,7 @@ pub fn run_test(image: &Image, entry: &str) -> Result<bool> {
     Err("test did not return a boolean".into())
 }
 
-pub fn validate_entry(image: &Image, entry: &str, host: Host) -> Result<()> {
-    prepare(image, entry, host).map(|_| ())
-}
-
-fn prepare<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Layout, Control, &'a T)> {
-    let local = format!("#root.{entry}");
-    let entry = if image.definitions.contains_key(&local) {
-        &local
-    } else {
-        entry
-    };
-    let mut initial = Context::default();
+fn script_entry<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Script, &'a T)> {
     let def = image
         .definitions
         .get(entry)
@@ -144,40 +156,51 @@ fn prepare<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Layout, Con
     if !def.levels.is_empty() {
         return Err("entry needs level arguments".into());
     }
-    let layout = image.layout(entry, native::accelerated);
+    if !image.functions.contains(entry) {
+        return Ok((Script::Value, &def.ty));
+    }
+    let Pi(ps, _, result) = &*def.ty else {
+        return Err("entry needs implicit arguments".into());
+    };
+    let script = match ps.as_slice() {
+        [] => Script::Function,
+        [p] if !p.erased && p.ty.is("os.FileRead") => {
+            if !matches!(host, Host::FileRead) {
+                return Err("os.FileRead requires --allow-file-read".into());
+            }
+            #[cfg(not(unix))]
+            return Err("os.FileRead requires a Unix host".into());
+            #[cfg(unix)]
+            Script::FileRead
+        }
+        _ => return Err("entry must take no arguments or one os.FileRead".into()),
+    };
+    Ok((script, result))
+}
+
+fn executable_layout(image: &Image, entry: &str, accelerated: fn(&str) -> bool) -> Result<Layout> {
+    let layout = image.layout(entry, accelerated);
     if !layout.assumptions.is_empty() {
         return Err(format!("'{entry}' depends on a runtime axiom"));
     }
-    let mut result = &def.ty;
-    let mut term = T::global(entry);
-    if image.functions.contains(entry) {
-        let Pi(ps, _, ty) = &*def.ty else {
-            return Err("entry needs implicit arguments".into());
-        };
-        let args = match ps.as_slice() {
-            [] => vec![],
-            [p] if !p.erased && p.ty.is("os.FileRead") => {
-                if !matches!(host, Host::FileRead) {
-                    return Err("os.FileRead requires --allow-file-read".into());
-                }
-                #[cfg(not(unix))]
-                return Err("os.FileRead requires a Unix host".into());
-                #[cfg(unix)]
-                {
-                    initial.locals.insert("#fs".into(), file_read::capability());
-                    vec![T::local("#fs")]
-                }
-            }
-            _ => return Err("entry must take no arguments or one os.FileRead".into()),
-        };
-        term = term.call(args);
-        result = ty;
-    }
-    Ok((layout, Eval(term, initial), result))
+    Ok(layout)
 }
 
 fn evaluate<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Value, &'a T)> {
-    let (layout, control, result) = prepare(image, entry, host)?;
+    let entry = entry_name(image, entry);
+    let (script, result) = script_entry(image, entry, host)?;
+    let layout = executable_layout(image, entry, native::accelerated)?;
+    let term = T::global(entry);
+    let control = match script {
+        Script::Value => Eval(term, Context::default()),
+        Script::Function => Eval(term.call(vec![]), Context::default()),
+        #[cfg(unix)]
+        Script::FileRead => {
+            let mut initial = Context::default();
+            initial.locals.insert("#fs".into(), file_read::capability());
+            Eval(term.call(vec![T::local("#fs")]), initial)
+        }
+    };
     let mut machine = Machine::new(image, &layout);
     match machine.drive(control)? {
         Boundary::Returned(value) => Ok((value, result)),
@@ -314,16 +337,7 @@ impl<'a> Machine<'a> {
                 Eval(value.clone(), env)
             }
             At(p, coords, _) => {
-                let args = coords
-                    .iter()
-                    .map(|n| {
-                        if matches!(n.as_str(), "0" | "1") {
-                            T::named(n)
-                        } else {
-                            T::local(n)
-                        }
-                    })
-                    .collect();
+                let args = coordinates(coords);
                 self.stack
                     .push(Frame::Callee(args, env.clone(), Convention::default()));
                 Eval(p.clone(), env)
@@ -336,7 +350,10 @@ impl<'a> Machine<'a> {
 
     fn next(&mut self, frame: Frame, value: Value) -> Result<Control> {
         Ok(match frame {
-            Frame::Task(executor, after) => executor.returned(self, after, value)?,
+            Frame::Task(mut executor, after) => {
+                executor.returned(after, value)?;
+                self.advance_task(executor)?
+            }
             Frame::Product(trial) => self.advance_product(trial, Some(value))?,
             Frame::AtLevels(levels) => Return(value.at_levels(&levels)),
             Frame::Let(n, b, mut env) => {
@@ -347,18 +364,7 @@ impl<'a> Machine<'a> {
             Frame::Select(n) => {
                 if let Some(field) = value.field(&n) {
                     Return(field)
-                } else if let Some(q) = value.tag().and_then(|tag| {
-                    std::iter::once(tag)
-                        .chain(
-                            self.image
-                                .parents
-                                .get(tag)
-                                .into_iter()
-                                .flatten()
-                                .map(String::as_str),
-                        )
-                        .find_map(|owner| self.image.methods.get(&(owner.into(), n.clone())))
-                }) {
+                } else if let Some(q) = value.tag().and_then(|tag| self.image.method(tag, &n)) {
                     let body = &self.image.definitions[q].body;
                     let Lambda(ps, b) = &**body else {
                         return Err(format!("invalid receiver for {q}"));
@@ -445,17 +451,17 @@ impl<'a> Machine<'a> {
 
     fn choose(&mut self, value: Value, arms: Alternatives, mut env: Context) -> Result<Control> {
         let mut arms = arms.into_iter();
-        while let Some(arm) = arms.next() {
+        while let Some((arm, body)) = arms.next() {
             let mut bindings = Bindings::new();
             if !value.matches(&arm.pattern, &mut bindings, self.image, self.layout) {
                 continue;
             }
             if !arm.guards.is_empty() {
                 let retry = product::Trial::saved(value, arms, env);
-                return Ok(self.start_guard(arm, bindings, retry));
+                return Ok(self.start_guard((arm, body), bindings, retry));
             }
             env.locals.extend(bindings);
-            return Ok(Eval(arm.body, env));
+            return Ok(Eval(body, env));
         }
         Err("no arm covers this value".into())
     }

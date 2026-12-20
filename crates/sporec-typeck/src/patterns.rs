@@ -396,11 +396,7 @@ impl Checker {
                 body = self.expect(env, body, &ty, e)?;
             }
             flow.merge(body.flow);
-            arms.push(Arm {
-                pattern,
-                guards,
-                body: body.term,
-            });
+            arms.push((ArmHead { pattern, guards }, body.term));
         }
         self.close_coverage(&mut arms, support);
         Ok((arms, ty, flow))
@@ -417,7 +413,7 @@ impl Checker {
                 .iter()
                 .map(|path| path.iter().fold(T::local(&key), |t, k| t.select(k)))
                 .collect();
-            arms.push(Arm::plain(Pat::Bind(key), Impossible(premises).into()));
+            arms.push(plain_arm(Pat::Bind(key), Impossible(premises).into()));
         }
     }
 
@@ -668,7 +664,7 @@ impl Checker {
             .fold(good.term, |then, ((p, s), binding)| {
                 let choose = Match(
                     s,
-                    vec![Arm::plain(p, then), Arm::plain(Pat::Any, bad.term.clone())],
+                    vec![plain_arm(p, then), plain_arm(Pat::Any, bad.term.clone())],
                 )
                 .into();
                 if let Some((k, action)) = binding {

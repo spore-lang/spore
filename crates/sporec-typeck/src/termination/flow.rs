@@ -689,7 +689,7 @@ impl Routine<'_> {
                         g.premises.push((value, self.owner.to_owned()));
                     }
                     g.contributes.push((value, out));
-                    for arm in arms {
+                    for (arm, body) in arms {
                         let outer = g.locals.clone();
                         let mut scope = env.clone();
                         for (pat, tested, input) in std::iter::once((&arm.pattern, x, Some(value)))
@@ -706,7 +706,7 @@ impl Routine<'_> {
                                 g.contributes.push((source, out));
                             }
                         }
-                        let r = self.walk(g, &arm.body, &scope);
+                        let r = self.walk(g, body, &scope);
                         g.locals = outer;
                         g.link(r, out);
                     }
