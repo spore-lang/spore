@@ -26,6 +26,7 @@ Use `spore doc Id.inductor` to check a declaration and its examples, `spore doc 
 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.inductor`).
+- `Byte` — an `Int` refined to `0..=255`. Host channels carry `List[Byte]` without text conversion.
 - `Str` — Unicode scalar sequences (`Str.same`, `Str.scalars(text: Str) -> List[Int]`).
 - `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.inductor`.
   - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.
@@ -61,7 +62,7 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
 
 ## `os` (`import os;`)
 
-- `os.Byte` — `Int when byte_range(self)` (`0..=255`); `List[os.Byte]` crosses host boundaries without UTF-8 loss.
+- `os.Byte` — compatibility alias for the preloaded `Byte` type.
 - `os.encode_scalars(xs: List[Int]) -> Either[Int, List[os.Byte]]` — first invalid scalar index in `Left`, UTF-8 bytes in `Right`.
 - `os.Path` — raw Unix byte paths:
   - `os.Path.from_text(text: Str) -> os.Path` (pure UTF-8 encoding via `Str.scalars`)

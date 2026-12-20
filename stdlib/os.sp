@@ -3,12 +3,10 @@ Experimental. Unix byte paths and read-only directory access.
 Write `import os;` to use the path, result and directory interfaces.
 """)
 
-## An integer from 0 through 255 inclusive. Lists of bytes cross the host boundary without text conversion.
-pub static Byte = Int when byte_range(self);
+import builtin;
 
-fn byte_range(value: Int) -> Bool {
-    if value >= 0, value < 256 { true } else { false }
-}
+## Compatibility alias for the preloaded `Byte` type.
+pub static Byte = builtin.Byte;
 
 @doc("""
 Stores Unix path bytes verbatim.
@@ -70,7 +68,7 @@ fn join_byte(byte: Byte, tail: List[Byte], joined: List[Byte]) -> List[Byte] {
 # payload widths below every constructed value is in 0..255.
 fn pack(base: Int, payload: Int) -> Byte {
     let b = base + payload;
-    if byte_range(b) { b } else { 0 }
+    if b >= 0, b < 256 { b } else { 0 }
 }
 
 fn continuation(n: Int, rest: List[Byte]) -> List[Byte] {

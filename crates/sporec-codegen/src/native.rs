@@ -70,7 +70,7 @@ pub(super) fn byte(b: u8) -> Value {
     )
 }
 pub(super) fn byte_list(bytes: &[u8]) -> Value {
-    Value::list(T::global("os.Byte"), bytes.iter().copied().map(byte))
+    Value::list(T::global("builtin.Byte"), bytes.iter().copied().map(byte))
 }
 
 impl Value {

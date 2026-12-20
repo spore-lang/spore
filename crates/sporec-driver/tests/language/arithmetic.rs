@@ -124,6 +124,27 @@ fn w_induction_exposes_one_hypothesis_for_each_child() {
 }
 
 #[test]
+fn bytes_need_both_bounds_without_importing_os() {
+    assert_eq!(
+        run("fn inc(b: Byte, h: when (b.value < 255)) -> Byte {
+                 let lo = Int.succ_nonneg(b.value, _);
+                 let hi = Int.succ_lt_succ(b.value, 255, h);
+                 b.value + 1
+             }
+             static main = (inc(0, ()).value, inc(254, ()).value);"),
+        "(1, 255)"
+    );
+    for src in [
+        "static bad: Byte = -1;",
+        "static bad: Byte = 256;",
+        "fn bad(n:Int, lo:when (n >= 0)) -> Byte { n }",
+        "fn bad(n:Int, hi:when (n < 256)) -> Byte { n }",
+    ] {
+        reject(src, "missing_evidence");
+    }
+}
+
+#[test]
 fn scalar_encoding_rejects_the_first_invalid_index_not_the_byte_offset() {
     assert_eq!(
         run(r#"import os;
