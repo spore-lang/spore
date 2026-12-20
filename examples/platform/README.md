@@ -27,7 +27,7 @@ selects `basic-cli` as its platform and declares a registry dependency:
 
 ```toml
 [dependencies]
-basic-cli = "=0.2.0"
+basic-cli = "=0.0.1-alpha.1"
 ```
 
 The equals sign matters: the Unix provider accepts only `basic-cli`
@@ -65,12 +65,17 @@ Run these commands inside an application or pass its directory or manifest last:
   Yanked versions remain usable by locked applications, but not new resolutions.
   A changed or missing published pin is an error, not a replacement release.
 
-If you used the pre-launch template, `spore update` may report `registry
-changed immutable release 'basic-cli@0.2.0'`. Compare `[packages.basic-cli]`
-with the [template lock](../../crates/spore/src/exec/template/spore.lock).
-Only if the old `rev` is `a458cd61eda934c94a3af021f3bfac7503d5f141` and
-all other fields match, replace just `rev` with the template's merged commit.
-Run `spore fetch --locked` and review the one-line diff. Do not discard other pins.
+Projects locked to `basic-cli` 0.2.0 can still use `spore fetch --locked`.
+To migrate, install the Alpha toolchain, change the requirement in `spore.toml`
+to `=0.0.1-alpha.1` and run `spore update --dry-run`. Review all changes
+before running `spore update` and committing the manifest and lock together.
+Do not delete other pins or just change the version in the lock.
+
+If a pre-launch lock reports `registry changed immutable release 'basic-cli@0.2.0'`,
+compare `[packages.basic-cli]` with the [original 0.2.0 record](https://github.com/spore-lang/spore-registry/blob/90be2396294df5120044532355af92b51085e404/packages/basic-cli/0.2.0.toml).
+Only if the old `rev` is `a458cd61eda934c94a3af021f3bfac7503d5f141` and all
+other fields match, replace just `rev` with the record's commit. Run
+`spore fetch --locked` and review the one-line diff before migrating.
 
 Spore chooses one version per name across the graph. It tries package names in
 lexical order and compatible versions newest first, backtracking on conflicts
@@ -113,8 +118,8 @@ containing `tools/` records, these commands run the Unix examples:
 ```sh
 spx --fetch semver compare 1.0.0-rc.1 1.0.0
 spx semver validate 1.0.0
-spx --fetch --allow-argv-read utf8check@0.1.0 README.md
-spx --allow-argv-read utf8check@0.1.0 README.md
+spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
+spx --allow-argv-read utf8check@0.0.1-alpha.1 README.md
 spx --fetch --allow-argv-exec '1,:::' sprout 5 /bin/echo hello
 ```
 

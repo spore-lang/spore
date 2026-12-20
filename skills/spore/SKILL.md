@@ -41,7 +41,9 @@ The preview reads the index but does not install sources. See [package sources](
 `sp` is `spore`; `spc` is the compiler `sporec`. `spore x` (`spx` or `sporex`)
 runs an explicit local path or a prepared [registry tool](../../examples/platform/README.md#registry-tools).
 Never add `--fetch` implicitly: it authorizes fetching **and running** a tool
-with its own lock. Put grants before the target, never in application arguments.
+with its own lock. An unversioned fetch prefers a stable release but can run
+an active prerelease if no stable one is available. Put grants before the target,
+never in application arguments.
 
 `spore build` and `spore run` compile to machine code using the installed
 CLI. For a differential check, run the same input
@@ -92,7 +94,7 @@ fn main() ~> (: Int, : Int) {
 ```toml
 [package]
 name = "hello-console"
-version = "0.1.0"
+version = "0.0.1-alpha.1"
 type = "application"
 
 [project]

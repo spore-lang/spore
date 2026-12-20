@@ -14,7 +14,7 @@ fn program() -> Result<Program<Option<String>>, String> {
             .canonicalize()
             .map_err(|e| e.to_string())?,
         package: "filter".into(),
-        version: "0.1.0".into(),
+        version: "0.0.1-alpha.1".into(),
         target: "byte-filter-v1".into(),
         module: "native".into(),
     };

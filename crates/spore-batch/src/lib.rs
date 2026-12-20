@@ -285,7 +285,7 @@ pub fn link(app: &Path, platform: &Path) -> Result<Program<Host>, String> {
     let provider = Origin {
         root: platform.canonicalize().map_err(|e| e.to_string())?,
         package: "batch".into(),
-        version: "0.1.0".into(),
+        version: "0.0.1-alpha.1".into(),
         module: "native".into(),
         target: "batch-v1".into(),
     };
