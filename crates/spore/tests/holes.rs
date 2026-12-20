@@ -94,9 +94,10 @@ fn apply_authorizes_only_one_rechecked_fill_and_never_overwrites_a_stale_import(
     let root = dir.path();
     let file = root.join("main.sp");
     let sibling = root.join("api.sp");
-    let source = "# 孢 @{}\nimport api; fn f(n:Int) -> Int { @{} } fn law() -> (f(1) ~= api.two) { refl(2) }";
+    let api = "pub static two = 2; pub fn is_two() -> (2 ~= two) { refl(2) }";
+    let source = "# 孢 @{}\nimport api; fn f(n:Int) -> Int { @{} } fn law() -> (f(1) ~= api.two) { api.is_two() }";
     fs::write(&file, source).unwrap();
-    fs::write(&sibling, "pub static two = 2;").unwrap();
+    fs::write(&sibling, api).unwrap();
     let report = invoke(root, &["check", "--json", "main.sp"], false);
     let id = report["diagnostics"][0]["hole"]["id"].as_str().unwrap();
     let apply = |expr: &str, ok| {
@@ -115,10 +116,10 @@ fn apply_authorizes_only_one_rechecked_fill_and_never_overwrites_a_stale_import(
         )
     };
     apply("n + 2", false);
-    fs::write(&sibling, "pub static two = 2; # changed").unwrap();
+    fs::write(&sibling, format!("{api} # changed")).unwrap();
     apply("n + 1", false);
     assert_eq!(fs::read_to_string(&file).unwrap(), source);
-    fs::write(&sibling, "pub static two = 2;").unwrap();
+    fs::write(&sibling, api).unwrap();
     let edit = apply("n + 1", true);
     assert_eq!(edit["replacement"], "(n + 1)");
     apply("n + 1", false);
