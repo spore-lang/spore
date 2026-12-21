@@ -96,7 +96,9 @@ impl Image {
                     let Some(d) = self.definitions.get(n) else {
                         return t.clone();
                     };
-                    if remaining == 0 || matches!(&*d.body, Lambda(..)) {
+                    if remaining == 0
+                        || matches!(&*d.body, Lambda(ps, _) if !core::dimension_slots(ps))
+                    {
                         return t.clone();
                     }
                     remaining -= 1;
@@ -282,6 +284,7 @@ impl Image {
                             .collect();
                         b.sub(&sub)
                     }
+                    _ if &path != p => return At(path, coords.clone(), view.clone()).into(),
                     _ => return t.clone(),
                 }
             }
@@ -576,6 +579,18 @@ impl Checker {
                 xs.iter().zip(ys).all(|(x, y)| {
                     x.erased == y.erased && x.upper == y.upper && same(&x.ty.sub(&renaming), &y.ty)
                 }) && same(&r.sub(&renaming), s)
+            }
+            // Contract a dimension eta expansion only for comparison.
+            // Its projection may retain faces absent from the inferred type.
+            (Lambda(ps, body), _) | (_, Lambda(ps, body)) if core::dimension_slots(ps) => {
+                let other = if matches!(&*a, Lambda(..)) { &b } else { &a };
+                let projects = |t: &T| {
+                    matches!(&**t, At(p, coords, _)
+                        if coords.iter().eq(ps.iter().map(|x| &x.key))
+                            && !coords.iter().any(|i| p.contains(i))
+                            && same(p, other))
+                };
+                projects(body) || projects(&self.reduce(env, body))
             }
             (Lambda(ps, body), _) if matches!(&**body,Call(f,xs) if xs==&ps.iter().map(Slot::term).collect::<Vec<_>>()&&eta(f)&&same(f,&b)) => {
                 true

@@ -321,6 +321,73 @@ fn a_dimension_family_checks_the_actual_fibres() {
 }
 
 #[test]
+fn kan_fibres_follow_the_actual_coordinates_and_the_remaining_applications() {
+    check(
+        "fn diagonal(q:Path[Type@<0>,Int,Ref[Int]],
+                     p:@(x,y) -> Type@<0> @[x=0=>q@y, x=1 & y=0=>Ref[Int]]) {
+             @i -> p@(i,i)
+         }
+         fn cut(p:@(x,y) -> Type@<0> @[x=1=>Ref[Int]]) { @i -> p@0@i }
+         fn apply(p:@i -> (Bool -> Type@<0>) @[i=0=>b => if b {Ref[Int]} else {Int}]) {
+             @j -> p@j(false)
+         }",
+    );
+    for src in [
+        "fn bad(p:@(x,y) -> Type@<0> @[x=1 & y=1=>Ref[Int]]) { @i -> p@(i,i) }",
+        "fn bad(p:@i -> (@j -> Type@<0>) @[i=0=>@j => Ref[Int]]) { @x -> p@x@x }",
+        "fn bad(p:@i -> (Int -> Type@<0>) @[i=0=>n => Ref[Int]]) {
+             let line:@j -> (Int -> Type@<0>) = p; let t = line; @x -> t@x(1)
+         }",
+        "fn bad(p:@i -> ([n:Int] -> Type@<0>) @[i=0=>[n] => Ref[Int]]) { @x -> p@x[1] }",
+    ] {
+        reject(src, "non_kan_carrier");
+    }
+}
+
+#[test]
+fn weakening_a_type_line_does_not_hide_its_endpoint_computation() {
+    for arg in ["q", "@i => q@i"] {
+        let source = format!(
+            "fn fibre(p:@j -> Type@<0>) {{ @x -> p@0 }}
+             fn use_line(q:Int ~~ Ref[Int]) {{ fibre({arg}) }}"
+        );
+        check(&source);
+        reject(&source.replace("p@0", "p@1"), "non_kan_carrier");
+    }
+    reject(
+        "fn bad(q:Int ~~ Ref[Int]) { let x = @i => q@i; let y = @j => x@j; @k -> y@k }",
+        "non_kan_carrier",
+    );
+}
+
+#[test]
+fn named_dimension_abstractions_compute_under_projection() {
+    let source = "static family = @(i,j) => Int;
+                  static line = @i => 42;
+                  static beta: (line@1 ~= 42) = refl(42);
+                  fn cell(x:family@0@1) { Path.refl(x)@0 }
+                  static main = cell(line@0);";
+    assert_eq!(run(source), "42");
+    reject(
+        "static family = @(i,j) => Ref[Int]; fn cell(x:family@0@1) { Path.refl(x)@0 }",
+        "non_kan_carrier",
+    );
+}
+
+#[test]
+fn dimension_eta_compares_fresh_coordinates_in_order() {
+    check(
+        "fn eta(p:@i -> Int) -> ((@i => { let x = p@i; x }) ~= p) { refl(p) }
+         fn expand(p:@i -> Int @[1=>7]) -> (@i -> Int @[1=>7]) { @i => p@i }
+         fn full(p:@i -> Int @[1=>7]) -> (expand(p) ~= p) { refl(p) }",
+    );
+    reject(
+        "fn bad(p:@(x,y) -> Int) -> ((@(x,y) => p@(y,x)) ~= p) { refl(p) }",
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn a_curried_or_aliased_family_must_have_kan_fibres() {
     let defs = "static Family = Int -> Type@<0>;
                 fn one(F:Family,x:F(1)) { Path.refl(x)@0 }

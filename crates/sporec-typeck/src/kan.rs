@@ -30,21 +30,20 @@ struct Callback {
 }
 
 fn local_root(mut t: &T) -> Option<&str> {
-    while let Select(base, _) | AtLevels(base, _) | Instantiate(base, _) = &**t {
-        t = base;
-    }
-    if let Local(key) = &**t {
-        Some(key)
-    } else {
-        None
+    loop {
+        match spine(t).last()? {
+            Local(key) => return Some(key),
+            Select(base, _) | AtLevels(base, _) => t = base,
+            _ => return None,
+        }
     }
 }
 
-fn head(mut t: &T) -> &core::Form {
-    while let Call(f, _) | Instantiate(f, _) | At(f, ..) = &**t {
-        t = f;
-    }
-    t
+fn spine(t: &T) -> impl Iterator<Item = &core::Form> {
+    std::iter::successors(Some(&**t), |part| match part {
+        Call(f, _) | Instantiate(f, _) | At(f, ..) => Some(&**f),
+        _ => None,
+    })
 }
 
 #[derive(Default)]
@@ -360,8 +359,8 @@ impl Checker {
         }
         // Termination on concrete indices does not imply that unfolding a
         // family at a neutral index generates a finite set of distinct types.
-        let family = head(input);
-        if let Global(q, _) = family
+        let family = spine(input).last();
+        if let Some(Global(q, _)) = family
             && active.insert(q.clone(), ty.clone()).is_some()
         {
             return Err(error(
@@ -371,7 +370,7 @@ impl Checker {
             ));
         }
         descend(|| self.kan_shape(env, &ty, span, active))?;
-        if let Global(q, _) = family {
+        if let Some(Global(q, _)) = family {
             active.remove(q);
         }
         Ok(())
@@ -388,7 +387,7 @@ impl Checker {
         match &**ty {
             Universe(_) | Predicate(_) => {}
             Local(_) | Call(..) | Instantiate(..) | At(..) => {
-                let Local(key) = head(ty) else {
+                let Some(Local(key)) = spine(ty).last() else {
                     return Err(invalid());
                 };
                 if self.kan.arbitrary.contains(key) {
@@ -401,11 +400,12 @@ impl Checker {
                 if self.kan.expanding.contains(key) {
                     return Err(invalid());
                 }
-                if let At(_, _, view) = &**ty
-                    && let Cube(_, _, faces) = &**view
-                {
-                    for (_, fibre) in faces {
-                        self.kan(env, fibre, span, active)?;
+                // A wall of p@i may itself return a family. Check the whole
+                // fibre (e.g. p@i@j or p@i(x)) under each reachable face.
+                for part in spine(ty) {
+                    let At(_, coords, view) = part else { continue };
+                    for sub in Self::boundary_cases(view, coords) {
+                        self.kan(env, &ty.sub(&sub), span, active)?;
                     }
                 }
                 let Some(sites) = self.kan.instances.remove(key) else {
