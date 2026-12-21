@@ -508,6 +508,33 @@ fn acquiring_an_effectful_cube_is_strict_and_is_not_repeated() {
 }
 
 #[test]
+fn function_paths_round_trip_without_identifying_distinct_witnesses() {
+    check(
+        r#"
+        fn assemble[A: Type, B: A -> Type, f: (x: A) -> B(x), g: (x: A) -> B(x)](
+            p: f ~~ g
+        ) -> (Path.funext(Path.pointwise(p)) ~= p) { refl(p) }
+        fn apply[A: Type, B: A -> Type, f: (x: A) -> B(x), g: (x: A) -> B(x)](
+            h: (x: A) -> (f(x) ~~ g(x))
+        ) -> (Path.pointwise(Path.funext(h)) ~= h) { refl(h) }
+        fn at_refl(f: Int -> Int, x: Int) -> (Id.pointwise(refl(f))(x) ~= refl(f(x))) {
+            refl(refl(f(x)))
+        }
+        "#,
+    );
+    reject(
+        "fn bad(f: Int -> Int, p: f ~~ f, q: f ~~ f) -> (
+            Path.funext(Path.pointwise(p)) ~= q
+        ) { refl(q) }",
+        "type_mismatch",
+    );
+    reject(
+        "fn bad(f: Int ~> Int) { Id.pointwise(refl(f))(0) }",
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn coordinates_follow_captures_and_paths_are_callable_after_transport() {
     let p = check(
         r#"
@@ -517,8 +544,8 @@ fn coordinates_follow_captures_and_paths_are_callable_after_transport() {
         static reversed = Path.reverse(Id.to_path(refl(42)))@1;
         static joined = Path.compose(Path.refl(4), Path.refl(4))@0;
         static mapped = Path.map(shift, Path.refl(8))@0;
-        static f = function_path_from_pointwise[Int, _ => Int, shift, shift](x => Path.refl(shift(x)))@1;
-        static projected = f(9);
+        static f = Path.funext[Int, _ => Int, shift, shift](x => Path.refl(shift(x)));
+        static projected = Path.pointwise(f)(9)@1;
     "#,
     );
     for (name, value) in [

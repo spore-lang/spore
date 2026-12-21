@@ -12,7 +12,7 @@ members = ["builtin.add", "builtin.multiply", "builtin.same"]
 
 [groups.inductive_data]
 title = "Inductive data"
-members = ["builtin.Nat", "builtin.List", "builtin.W"]
+members = ["builtin.Nat", "builtin.List", "builtin.WellFoundedTree"]
 
 [groups.identity]
 title = "Identity and transport"
@@ -28,7 +28,7 @@ members = ["builtin.is_contr", "builtin.is_prop", "builtin.is_set"]
 
 [groups.extensionality]
 title = "Function extensionality"
-members = ["builtin.function_path_from_pointwise", "builtin.funext"]
+members = ["builtin.funext"]
 
 [groups.byte_paths]
 title = "Byte paths"

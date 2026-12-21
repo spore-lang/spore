@@ -10,7 +10,7 @@
       "D-builtin-mltt",
       "S-eq-refl"
     ],
-    "source": "import builtin;\n\nfn@<u, v> apply_pi[A: Type@<u>, B: A -> Type@<v>](f: (x: A) -> B(x), a: A) -> B(a) { f(a) }\n\nfn@<u, v> rebuild_pair[A: Type@<u>, B: A -> Type@<v>](\n    s: (x: A, : B(x))\n) -> builtin.Id[(x: A, : B(x)), (s.0, s.1), s] {\n    builtin.Id.refl[(x: A, : B(x))](s)\n}\n\nfn@<v> from_empty[C: builtin.Empty -> Type@<v>](e: builtin.Empty) -> C(e) {\n    builtin.Empty.induct(C, e)\n}\n\nfn@<u, v> fold_list[A: Type@<u>, B: Type@<v>](\n    empty: B, item: (A, B) -> B, xs: builtin.List[A]\n) -> B {\n    builtin.List.induct@<u, v>[A](_ => B, empty, (x, tail, result) => item(x, result), xs)\n}\n\nstatic one: builtin.Nat = builtin.Nat.Succ { previous: builtin.Nat.Zero {} };\nstatic rebuilt: builtin.Nat = builtin.Nat.induct(\n    n => builtin.Nat, builtin.Nat.Zero {}, (n, k) => builtin.Nat.Succ { previous: k }, one\n);\nstatic succ_beta: builtin.Id[builtin.Nat, rebuilt, one] = builtin.refl(one);\n\nfn@<k> identity_type[T: Type@<k>](x: T, y: T) -> Type@<k> { Id[T, x, y] }\n\nfn@<u, v> apply_id_induct[A: Type@<u>, a: A, b: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a)), p: builtin.Id[A, a, b]\n) -> C(p) { builtin.Id.induct(C, base, p) }\n\nfn@<u, v> id_induct_at_refl[A: Type@<u>, a: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a))\n) -> builtin.Id[C(builtin.refl(a)), builtin.Id.induct[A, a, a](C, base, builtin.refl(a)), base] {\n    refl(base)\n}\n\nfn@<u, v> transport_at_refl[A: Type@<u>, a: A](F: A -> Type@<v>, v: F(a)) -> (\n    builtin.Id.transport[A, a, a](F, builtin.refl(a), v) ~= v\n) { builtin.refl(v) }\n\nfn@<u> merge_ids[A: Type@<u>, a: A, b: A](\n    unique_a: builtin.Id.is_set(A), p: a ~= b, q: a ~= b\n) -> (p ~= q) {\n    builtin.Id.by_uniqueness[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional_id[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (f ~= g) {\n    builtin.funext[A, B, f, g](h)\n}\n",
+    "source": "import builtin;\n\nfn@<u, v> apply_pi[A: Type@<u>, B: A -> Type@<v>](f: (x: A) -> B(x), a: A) -> B(a) { f(a) }\n\nfn@<u, v> rebuild_pair[A: Type@<u>, B: A -> Type@<v>](\n    s: (x: A, : B(x))\n) -> builtin.Id[(x: A, : B(x)), (s.0, s.1), s] {\n    builtin.Id.refl[(x: A, : B(x))](s)\n}\n\nfn@<v> from_empty[C: builtin.Empty -> Type@<v>](e: builtin.Empty) -> C(e) {\n    builtin.Empty.induct(C, e)\n}\n\nfn@<u, v> fold_list[A: Type@<u>, B: Type@<v>](\n    empty: B, item: (A, B) -> B, xs: builtin.List[A]\n) -> B {\n    builtin.List.induct@<u, v>[A](_ => B, empty, (x, tail, result) => item(x, result), xs)\n}\n\nstatic one: builtin.Nat = builtin.Nat.Succ { previous: builtin.Nat.Zero {} };\nstatic rebuilt: builtin.Nat = builtin.Nat.induct(\n    n => builtin.Nat, builtin.Nat.Zero {}, (n, k) => builtin.Nat.Succ { previous: k }, one\n);\nstatic succ_beta: builtin.Id[builtin.Nat, rebuilt, one] = builtin.refl(one);\n\nfn@<k> identity_type[T: Type@<k>](x: T, y: T) -> Type@<k> { Id[T, x, y] }\n\nfn@<u, v> apply_id_induct[A: Type@<u>, a: A, b: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a)), p: builtin.Id[A, a, b]\n) -> C(p) { builtin.Id.induct(C, base, p) }\n\nfn@<u, v> id_induct_at_refl[A: Type@<u>, a: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a))\n) -> builtin.Id[C(builtin.refl(a)), builtin.Id.induct[A, a, a](C, base, builtin.refl(a)), base] {\n    refl(base)\n}\n\nfn@<u, v> transport_at_refl[A: Type@<u>, a: A](F: A -> Type@<v>, v: F(a)) -> (\n    builtin.Id.transport[A, a, a](F, builtin.refl(a), v) ~= v\n) { builtin.refl(v) }\n\nfn@<u> merge_ids[A: Type@<u>, a: A, b: A](\n    unique_a: builtin.Id.is_set(A), p: a ~= b, q: a ~= b\n) -> (p ~= q) {\n    builtin.Id.by_uniqueness[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional_id[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (f ~= g) {\n    builtin.Id.funext[A, B, f, g](h)\n}\n",
     "stop": "static/accept"
   },
   "builtin-mltt-computation": {
@@ -78,7 +78,7 @@
       "S-id",
       "D-builtin-mltt"
     ],
-    "source": "import builtin;\n\nfn pair_diff(s: (x: Int, : Int)) -> Int { s.0 - s.1 }\nstatic from_unit: Int = builtin.Unit.induct(u => Int, 7, ());\nstatic from_unit_record: Int = builtin.Unit.induct(u => Int, 11, builtin.Unit {});\nstatic from_id: Int = builtin.Id.induct[Int, 0, 0]([x] => p => Int, 9, builtin.refl(0));\nstatic from_pair: Int = pair_diff((9, 5));\nstatic from_false: Int = builtin.Bool.induct(b => Int, 3, 8, builtin.false);\nstatic from_true: Int = builtin.Bool.induct(b => Int, 3, 8, builtin.true);\nstatic from_left: Int = builtin.Either.induct[Int, Int](\n    s => Int, x => x + 2, y => y, builtin.Either[Int, Int].Left { value: 10 }\n);\nstatic from_right: Int = builtin.Either.induct[Int, Int](\n    s => Int, x => x, y => y + 1, builtin.Either[Int, Int].Right { value: 10 }\n);\n\nstatic two: builtin.Nat = builtin.Nat.Succ {\n    previous: builtin.Nat.Succ { previous: builtin.Nat.Zero {} }\n};\nstatic from_nat: Int = builtin.Nat.induct(n => Int, 2, (n, ih) => ih + 3, two);\n\nfn Arity(label: builtin.Bool) -> Type@<0> {\n    builtin.Bool.induct(b => Type@<0>, builtin.Empty, builtin.Unit, label)\n}\nstatic leaf: builtin.W[builtin.Bool, Arity] = builtin.W[builtin.Bool, Arity].Node {\n    label: builtin.false, children: e => match e {}\n};\nstatic root: builtin.W[builtin.Bool, Arity] = builtin.W[builtin.Bool, Arity].Node {\n    label: builtin.true, children: u => leaf\n};\nfn count_step(\n    label: builtin.Bool, children: Arity(label) -> builtin.W[builtin.Bool, Arity],\n    ih: Arity(label) -> Int\n) -> Int {\n    builtin.Bool.induct(b => (Arity(b) -> Int) -> Int, f => 1, f => 1 + f(()), label)(ih)\n}\nstatic from_tree: Int = builtin.W.induct[builtin.Bool, Arity](t => Int, count_step, root);\n\nfn digits(xs: List[Int]) -> Int {\n    List.induct[Int](ys => Int, 0, (x, tail, ih) => x + 10 * ih, xs)\n}\nstatic from_empty_list: Int = digits([]);\nstatic from_items: Int = digits([1, 2, 3]);\n\nfn HeadResult(xs: List[Int]) -> Type@<0> {\n    match xs { List[Int].Empty {} => Unit, List[Int].Item { ... } => Int }\n}\nfn head_or_unit(xs: List[Int]) -> HeadResult(xs) {\n    List.induct[Int](HeadResult, (), (x, tail, ih) => x, xs)\n}\nstatic empty_head: Unit = head_or_unit([]);\nstatic first_head: Int = head_or_unit([7, 8]);\n",
+    "source": "import builtin;\n\nfn pair_diff(s: (x: Int, : Int)) -> Int { s.0 - s.1 }\nstatic from_unit: Int = builtin.Unit.induct(u => Int, 7, ());\nstatic from_unit_record: Int = builtin.Unit.induct(u => Int, 11, builtin.Unit {});\nstatic from_id: Int = builtin.Id.induct[Int, 0, 0]([x] => p => Int, 9, builtin.refl(0));\nstatic from_pair: Int = pair_diff((9, 5));\nstatic from_false: Int = builtin.Bool.induct(b => Int, 3, 8, builtin.false);\nstatic from_true: Int = builtin.Bool.induct(b => Int, 3, 8, builtin.true);\nstatic from_left: Int = builtin.Either.induct[Int, Int](\n    s => Int, x => x + 2, y => y, builtin.Either[Int, Int].Left { value: 10 }\n);\nstatic from_right: Int = builtin.Either.induct[Int, Int](\n    s => Int, x => x, y => y + 1, builtin.Either[Int, Int].Right { value: 10 }\n);\n\nstatic two: builtin.Nat = builtin.Nat.Succ {\n    previous: builtin.Nat.Succ { previous: builtin.Nat.Zero {} }\n};\nstatic from_nat: Int = builtin.Nat.induct(n => Int, 2, (n, ih) => ih + 3, two);\n\nfn Arity(label: builtin.Bool) -> Type@<0> {\n    builtin.Bool.induct(b => Type@<0>, builtin.Empty, builtin.Unit, label)\n}\nstatic leaf: builtin.WellFoundedTree[builtin.Bool, Arity] = builtin.WellFoundedTree[builtin.Bool, Arity].Node {\n    label: builtin.false, children: e => match e {}\n};\nstatic root: builtin.WellFoundedTree[builtin.Bool, Arity] = builtin.WellFoundedTree[builtin.Bool, Arity].Node {\n    label: builtin.true, children: u => leaf\n};\nfn count_step(\n    label: builtin.Bool, children: Arity(label) -> builtin.WellFoundedTree[builtin.Bool, Arity],\n    ih: Arity(label) -> Int\n) -> Int {\n    builtin.Bool.induct(b => (Arity(b) -> Int) -> Int, f => 1, f => 1 + f(()), label)(ih)\n}\nstatic from_tree: Int = builtin.WellFoundedTree.induct[builtin.Bool, Arity](t => Int, count_step, root);\n\nfn digits(xs: List[Int]) -> Int {\n    List.induct[Int](ys => Int, 0, (x, tail, ih) => x + 10 * ih, xs)\n}\nstatic from_empty_list: Int = digits([]);\nstatic from_items: Int = digits([1, 2, 3]);\n\nfn HeadResult(xs: List[Int]) -> Type@<0> {\n    match xs { List[Int].Empty {} => Unit, List[Int].Item { ... } => Int }\n}\nfn head_or_unit(xs: List[Int]) -> HeadResult(xs) {\n    List.induct[Int](HeadResult, (), (x, tail, ih) => x, xs)\n}\nstatic empty_head: Unit = head_or_unit([]);\nstatic first_head: Int = head_or_unit([7, 8]);\n",
     "stop": "dynamic/ok"
   },
   "builtin-path-computation": {
@@ -86,6 +86,10 @@
       "applied": {
         "type": "Int",
         "value": "4"
+      },
+      "at_input": {
+        "type": "Int",
+        "value": "8"
       },
       "end": {
         "type": "Int",
@@ -106,7 +110,7 @@
       "D-dimension",
       "D-app"
     ],
-    "source": "fn increment(n: Int) -> Int { n + 1 }\n\nstatic start: Int = Id.to_path(refl(7))@0;\nstatic end: Int = Path.map(increment, Path.refl(7))@1;\nstatic applied: Int = function_path_from_pointwise[Int, _ => Int, increment, increment](\n    x => Path.refl(increment(x))\n)@0(3);\n",
+    "source": "fn increment(n: Int) -> Int { n + 1 }\n\nstatic start: Int = Id.to_path(refl(7))@0;\nstatic end: Int = Path.map(increment, Path.refl(7))@1;\nstatic path = Path.funext[Int, _ => Int, increment, increment](\n    x => Path.refl(increment(x))\n);\nstatic applied: Int = path@0(3);\nstatic at_input: Int = Path.pointwise(path)(7)@1;\n",
     "stop": "dynamic/ok"
   },
   "builtin-preloaded-names": {
@@ -164,6 +168,20 @@
     "source": "fn wrong() -> (1 ~= 2) { refl(1) }\n",
     "stop": "static/reject"
   },
+  "funext-pointwise": {
+    "bindings": {},
+    "file": "spec/conformance/cases/static/accept/funext-pointwise.sp",
+    "rules": [
+      "S-equality",
+      "S-eq-refl",
+      "S-id",
+      "S-path",
+      "D-builtin-mltt",
+      "D-dimension"
+    ],
+    "source": "fn@<u, v> at_refl[A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x)](x: A) -> (\n    Id.pointwise(refl(f))(x) ~= refl(f(x))\n) { refl(refl(f(x))) }\n\nfn@<u, v> at_inputs[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~~ g(x))) -> (\n    Path.pointwise(Path.funext[A, B, f, g](h)) ~= h\n) { refl(h) }\n\nfn@<u, v> reassemble[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](p: f ~~ g) -> (\n    Path.funext[A, B, f, g](Path.pointwise(p)) ~= p\n) { refl(p) }\n",
+    "stop": "static/accept"
+  },
   "funext-unfolds": {
     "bindings": {},
     "file": "spec/conformance/cases/static/accept/funext-unfolds.sp",
@@ -172,7 +190,7 @@
       "S-path",
       "S-eq-refl"
     ],
-    "source": "fn@<u, v> unfold_funext[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (\n    funext[A, B, f, g](h) ~= Path.to_id[(x: A) -> B(x), f, g](\n        function_path_from_pointwise[A, B, f, g](x => Id.to_path[B(x), f(x), g(x)](h(x)))\n    )\n) {\n    refl(funext[A, B, f, g](h))\n}\n",
+    "source": "fn@<u, v> unfold_funext[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (\n    funext[A, B, f, g](h) ~= Path.to_id[(x: A) -> B(x), f, g](\n        Path.funext[A, B, f, g](x => Id.to_path[B(x), f(x), g(x)](h(x)))\n    )\n) {\n    refl(Id.funext[A, B, f, g](h))\n}\n",
     "stop": "static/accept"
   },
   "homotopy-levels": {
@@ -615,7 +633,7 @@
       "S-path",
       "S-primitive"
     ],
-    "source": "fn@<u> reverse[A: Type@<u>, a: A, b: A](p: Path[A, a, b]) -> Path[A, b, a] {\n    Path.reverse[A, a, b](p)\n}\n\nfn@<u> paths_equal[A: Type@<u>, a: A, b: A](\n    unique_a: is_set(A), p: Path[A, a, b], q: Path[A, a, b]\n) -> (p ~~ q) {\n    Path.by_uniqueness[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional[A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)](\n    h: (x: A) -> (f(x) ~~ g(x))\n) -> (f ~~ g) {\n    function_path_from_pointwise[A, B, f, g](h)\n}\n\nfn@<u, v> carry[A: Type@<u>, a: A, b: A](\n    F: A -> Type@<v>, p: Path[A, a, b], value: F(a)\n) -> F(b) {\n    Path.transport[A, a, b](F, p, value)\n}\n\nfn@<u, v> transport_at_constant[A: Type@<u>, a: A](F: A -> Type@<v>, x: F(a)) -> (\n    Path.transport[A, a, a](F, Path.refl(a), x) ~~ x\n) { Path.transport_refl[A, a](F, x) }\n\nfn@<u, v> induction_at_constant[A: Type@<u>, a: A](\n    C[x: A]: (q: a ~~ x) -> Type@<v>, d: C(Path.refl(a))\n) -> (Path.induct[A, a, a](C, d, Path.refl(a)) ~~ d) {\n    Path.induct_refl[A, a](C, d)\n}\n",
+    "source": "fn@<u> reverse[A: Type@<u>, a: A, b: A](p: Path[A, a, b]) -> Path[A, b, a] {\n    Path.reverse[A, a, b](p)\n}\n\nfn@<u> paths_equal[A: Type@<u>, a: A, b: A](\n    unique_a: is_set(A), p: Path[A, a, b], q: Path[A, a, b]\n) -> (p ~~ q) {\n    Path.by_uniqueness[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional[A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)](\n    h: (x: A) -> (f(x) ~~ g(x))\n) -> (f ~~ g) {\n    Path.funext[A, B, f, g](h)\n}\n\nfn@<u, v> carry[A: Type@<u>, a: A, b: A](\n    F: A -> Type@<v>, p: Path[A, a, b], value: F(a)\n) -> F(b) {\n    Path.transport[A, a, b](F, p, value)\n}\n\nfn@<u, v> transport_at_constant[A: Type@<u>, a: A](F: A -> Type@<v>, x: F(a)) -> (\n    Path.transport[A, a, a](F, Path.refl(a), x) ~~ x\n) { Path.transport_refl[A, a](F, x) }\n\nfn@<u, v> induction_at_constant[A: Type@<u>, a: A](\n    C[x: A]: (q: a ~~ x) -> Type@<v>, d: C(Path.refl(a))\n) -> (Path.induct[A, a, a](C, d, Path.refl(a)) ~~ d) {\n    Path.induct_refl[A, a](C, d)\n}\n",
     "stop": "static/accept"
   },
   "path-record-construction": {

@@ -103,22 +103,22 @@ fn successor_evidence_across_zero_is_constructive() {
 }
 
 #[test]
-fn w_induction_exposes_one_hypothesis_for_each_child() {
+fn tree_induction_exposes_one_hypothesis_for_each_child() {
     assert_eq!(
         run(r#"
         fn Arity(label: Bool) -> Type@<0> {
             Bool.induct(_ => Type@<0>, Empty, Bool, label)
         }
-        static Tree = W[Bool, Arity];
-        static leaf: Tree = W[Bool, Arity].Node { label: false, children: e => match e {} };
+        static Tree = WellFoundedTree[Bool, Arity];
+        static leaf: Tree = WellFoundedTree[Bool, Arity].Node { label: false, children: e => match e {} };
         fn branch(left: Tree, right: Tree) -> Tree {
-            W[Bool, Arity].Node { label: true, children: b => if b { right } else { left } }
+            WellFoundedTree[Bool, Arity].Node { label: true, children: b => if b { right } else { left } }
         }
         fn count(label: Bool, children: Arity(label) -> Tree, ih: Arity(label) -> Int) -> Int {
             Bool.induct(b => (Arity(b) -> Int) -> Int, _ => 1, f => 1 + f(false) + f(true), label)(ih)
         }
         static tree: Tree = branch(leaf, branch(leaf, leaf));
-        static main = W.induct[Bool, Arity](_ => Int, count, tree);
+        static main = WellFoundedTree.induct[Bool, Arity](_ => Int, count, tree);
         static ok: main ~= 5 = refl(5);
     "#),
         "5"

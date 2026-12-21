@@ -112,7 +112,7 @@ console = { path = "console" }
    - `A -[p]-> B` with `[p: Purity]`: polymorphic over purity; callers automatically solve the minimal purity (`Pure` if pure callbacks, `Runtime` if any runtime call).
 2. **Whole-module imports only.**
    - Write `import task;`, `import os;`, or `import helper;` and qualify members at use sites (`task.Task`, `os.Path`, `helper.fn_name`).
-   - `builtin` is preloaded automatically (`Int`, `Nat`, `Bool`, `Str`, `Unit`, `Empty`, `List`, `Either`, `W`, `Id`, `Path`, `Ref`, `HostHandle`, `HandleResult`, `true`, `false`, `refl`, `Id.reverse`, `Id.compose`, `Id.map`, `funext`).
+   - `builtin` is preloaded automatically (`Int`, `Nat`, `Bool`, `Str`, `Unit`, `Empty`, `List`, `Either`, `WellFoundedTree`, `Id`, `Path`, `Ref`, `HostHandle`, `HandleResult`, `true`, `false`, `refl`, `Id.reverse`, `Id.compose`, `Id.map`, `funext`).
 3. **Total elimination and no runtime failures.**
    - Integer `/` and `%` require `Int.NonZero` (`Int when Int.is_nonzero(self)`). Guard with `if Int.is_nonzero(y) { x / y } else { ... }` or pass `erased ok: when (Int.is_nonzero(y))`.
    - `let P = e;` requires an exhaustive pattern; use `if P = e { ... } else { ... }` or `match e { ... }` for fallible patterns.

@@ -96,8 +96,8 @@ fn reject_negative_cycles_even_inside_other_families() {
         r#"
         type Tree { cases { case Done; case Fork { pub field grow: Int -> Tree; } } }
         type Forest {cases {case Branch {pub field next: List[Forest];} case Stop;}}
-        fn descend(t: W[Unit, _ => Unit]) -> Int {
-            match t { W.Node { label: _, children: let child } => descend(child(())) }
+        fn descend(t: WellFoundedTree[Unit, _ => Unit]) -> Int {
+            match t { WellFoundedTree.Node { label: _, children: let child } => descend(child(())) }
         }
     "#,
     );

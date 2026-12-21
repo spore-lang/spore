@@ -108,6 +108,15 @@ fn imports_bind_only_the_named_module_and_stay_private() {
 }
 
 #[test]
+fn a_single_letter_tree_name_belongs_to_the_user() {
+    reject(
+        "fn inspect(tree: W[Bool, _ => Unit]) -> Unit { () }",
+        "unknown_type",
+    );
+    check("type W { pub field size: Int; } static tree = W { size: 3 };");
+}
+
+#[test]
 fn preloaded_reflexivity_is_a_transparent_polymorphic_binding() {
     check(
         r#"

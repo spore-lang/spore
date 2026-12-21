@@ -32,9 +32,9 @@ Use `spore doc Id.induct` to check a declaration and its examples, `spore doc -f
   - `List.fold_left[A, S](step, initial, xs)` takes a pure `(S, A) -> S` step. `List.fold_right[A, S]` takes `(A, S) -> S`.
   - `List.fold_left_append[A, S](step, initial, xs, ys)` proves that folding over `List.append[A](xs, ys)` equals carrying the state from `xs` into `ys`.
 - `Either[A, B]` — `Either[A, B].Left { value: a }`, `Either[A, B].Right { value: b }`, `Either.induct`.
-- `W[A, B]` — well-founded trees `W[A, B].Node { label: a, children: f }`, `W.induct`.
+- `WellFoundedTree[A, B]` — well-founded trees `WellFoundedTree[A, B].Node { label: a, children: f }`, `WellFoundedTree.induct`.
 
-Use `match` directly for custom inductive types. The standard library supplies `induct` per family, not a universal function: `Nat.induct` passes the result for the predecessor, while `W.induct` passes a function returning a result for each child index.
+Use `match` directly for custom inductive types. The standard library supplies `induct` per family, not a universal function: `Nat.induct` passes the result for the predecessor, while `WellFoundedTree.induct` passes a function returning a result for each child index.
 
 ### Refinements, Identity, and Cubical Paths
 
@@ -43,7 +43,7 @@ Use `match` directly for custom inductive types. The standard library supplies `
 - `Path[A, x, y]` (infix `x ~~ y`) — `@i => expr`, projection `p@i`, `Path.refl`, `Path.induct`, `Path.transport`, `Path.reverse`, `Path.compose`, `Path.map`, `Path.by_uniqueness`, `Path.to_id`.
 - `Id.induct` and `Id.transport` reduce on reflexivity. Use `Path.induct_refl` and `Path.transport_refl` for the corresponding path witnesses.
 - `is_contr(A)`, `is_prop(A)` and `is_set(A)` use paths. `Id.is_prop(A)` and `Id.is_set(A)` use identity proofs; neither kind of uniqueness is implicit.
-- `funext` and `function_path_from_pointwise` assemble pointwise identities and paths, respectively, for pure functions.
+- `Id.funext` (also `funext`) and `Path.funext` turn pointwise identities and paths into equality of pure functions. `Id.pointwise(p)(x)` and `Path.pointwise(p)(x)` go the other way at input `x`.
 
 ### Mutable State and Host Handles
 

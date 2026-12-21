@@ -159,7 +159,7 @@ impl Machine<'_> {
                     return Ok(recur(vec![m.clone(), z.clone(), step.clone(), tail]));
                 }
             }
-            ("builtin.W.induct", [m, step, v]) => {
+            ("builtin.WellFoundedTree.induct", [m, step, v]) => {
                 let children = v.field("children").ok_or("invalid tree")?;
                 let hypothesis = Data::Induction {
                     motive: m.clone(),
@@ -208,7 +208,7 @@ pub(super) fn accelerated(name: &str) -> bool {
         name,
         "builtin.Nat.induct"
             | "builtin.List.induct"
-            | "builtin.W.induct"
+            | "builtin.WellFoundedTree.induct"
             | "builtin.Int.add"
             | "builtin.Int.negate"
             | "builtin.Int.is_nonzero"

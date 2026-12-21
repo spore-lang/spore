@@ -110,6 +110,20 @@ fn nested_level_equations_share_a_single_solution_across_the_telescope() {
 }
 
 #[test]
+fn unfolding_specializes_inferred_levels_inside_polymorphic_bodies() {
+    let witness = "fn@<k> witness[T: Type@<k>](x: T) -> (x ~= x) { Id.refl(x) }";
+    check(&format!(
+        "{witness}
+         static low: witness(0) ~= refl(0) = refl(refl(0));
+         static high: witness(Int) ~= refl(Int) = refl(refl(Int));"
+    ));
+    reject(
+        &format!("{witness} static wrong = witness@<1>(0);"),
+        "universe_mismatch",
+    );
+}
+
+#[test]
 fn the_evaluator_and_conversion_specialize_the_same_level_arguments() {
     assert_eq!(
         run(r#"

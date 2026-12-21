@@ -417,9 +417,9 @@ impl Image {
                     }
                 }
             }
-            ("builtin.W.induct", [m, step, x]) => {
+            ("builtin.WellFoundedTree.induct", [m, step, x]) => {
                 if let Record(tag, fs) = &*go(x)
-                    && tag.is("builtin.W.Node")
+                    && tag.is("builtin.WellFoundedTree.Node")
                 {
                     let label = fs.iter().find(|(k, _)| k == "label")?.1.clone();
                     let children = fs.iter().find(|(k, _)| k == "children")?.1.clone();
@@ -543,7 +543,9 @@ impl Checker {
         self.whnf(&value)
     }
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
-        self.conv(env, x, y, 48)
+        // Equal recursive calls may contain different holes solved to the same
+        // level. Compare their instances before unfolding either body.
+        x == y || self.conv(env, &self.resolve_levels(x), &self.resolve_levels(y), 48)
     }
     fn conv(&self, env: &Env, x: &T, y: &T, n: usize) -> bool {
         if x == y {

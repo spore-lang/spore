@@ -57,7 +57,7 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
   - Writing a recursive function in `->` without a proved decreasing measure.
 - **Fixes:**
   - Change `->` to `~>` for runtime/effectful functions, or abstract over `[p: Purity]` with `-[p]->` for higher-order combinators.
-  - For pure recursion, recurse structurally on an inductive parameter (or use `Nat.induct` / `List.induct` / `W.induct`), or add `decreases measure_expr`.
+  - For pure recursion, recurse structurally on an inductive parameter (or use `Nat.induct` / `List.induct` / `WellFoundedTree.induct`), or add `decreases measure_expr`.
 
 ### `expected_task`
 

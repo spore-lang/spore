@@ -155,6 +155,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn short_preloaded_names_require_explicit_review() {
+        let world = World::collect(&[]).unwrap();
+        for key in world.children_of("builtin") {
+            let item = &world.defs[key].item;
+            if item.public.is_some() && item.kind != Kind::Operator {
+                let name = &item.name.node;
+                assert!(name == "Id" || name.chars().count() > 2, "{key}");
+            }
+        }
+    }
+
+    #[test]
     fn alpha_renaming_preserves_contracts_but_spelling_cannot_grant_authority() {
         let source = r#"
             pub primitive type@<i> Id[A:Type@<i>,start:A,end:A]: Type@<i> {

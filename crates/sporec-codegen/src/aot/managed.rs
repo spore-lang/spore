@@ -77,7 +77,7 @@ impl Function {
 }
 
 fn accelerated(name: &str) -> bool {
-    name != "builtin.W.induct" && native::accelerated(name)
+    name != "builtin.WellFoundedTree.induct" && native::accelerated(name)
 }
 
 struct Lower<'a> {
