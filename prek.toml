@@ -66,12 +66,12 @@ hooks = [
     entry = "check-jsonschema --check-metaschema",
     language = "python",
     additional_dependencies = ["check-jsonschema==0.39.0"],
-    files = '^docs/schemas/.*\.schema\.json$',
+    files = '^schemas/.*\.schema\.json$',
   },
   {
     id = "spore-manifest-schema",
     name = "Spore manifest schema",
-    entry = "check-jsonschema --schemafile docs/schemas/spore-manifest.schema.json",
+    entry = "check-jsonschema --schemafile schemas/spore-manifest.schema.json",
     language = "python",
     additional_dependencies = ["check-jsonschema==0.39.0"],
     files = '(^|/)spore\.toml$',
@@ -79,7 +79,7 @@ hooks = [
   {
     id = "spore-lock-schema",
     name = "Spore lockfile schema",
-    entry = "check-jsonschema --default-filetype toml --schemafile docs/schemas/spore-lock.schema.json",
+    entry = "check-jsonschema --default-filetype toml --schemafile schemas/spore-lock.schema.json",
     language = "python",
     additional_dependencies = ["check-jsonschema==0.39.0"],
     files = '(^|/)spore\.lock$|\.sp\.lock$',

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spore-lang/spore/blob/main/docs/schemas/spore-lock.schema.json",
+  "$id": "https://github.com/spore-lang/spore/blob/main/schemas/spore-lock.schema.json",
   "title": "Spore Lockfile",
   "description": "Structure of spore.lock and sidecar FILE.sp.lock files.",
   "type": "object",

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spore-lang/spore/blob/main/docs/schemas/spore-script.schema.json",
+  "$id": "https://github.com/spore-lang/spore/blob/main/schemas/spore-script.schema.json",
   "title": "Spore Inline Script Metadata",
   "description": "Decoded TOML payload of a leading `# /// script` comment block in a standalone .sp file.",
   "type": "object",

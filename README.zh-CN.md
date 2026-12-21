@@ -137,7 +137,7 @@ spore build examples/scripts/argc.sp -o target/argc
 
 带有前导 `# /// script` 块的单文件会被 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 和 `spx` 自动识别；在 shebang 中、需要把路径后的全部参数（含 `--`、`--fetch`、`--interpret` 和 `--allow-*`）原样交给应用时，或需要脱离外围项目运行普通 `.sp` 文件时，显式传入 `--script`。
 
-`requires-spore` 在 `spore.toml`（`[package]`）和 `# /// script` 中都只检查当前版本，不自动安装编译器。脚本头也支持可选的 `entry`（默认 `main`）和 `platform-packages`，与 `spore.toml` 保持一致（见[清单 Schema](docs/schemas/spore-manifest.schema.json)、[脚本元数据 Schema](docs/schemas/spore-script.schema.json) 与[锁文件 Schema](docs/schemas/spore-lock.schema.json)）。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。首次使用索引依赖时，运行 `spore fetch --script FILE.sp` 并提交 `FILE.sp.lock`。修改脚本头后，用 `spore update --script FILE.sp --dry-run` 预览，确认后去掉 `--dry-run` 更新锁。检查、测试、运行和构建都保持离线。
+`requires-spore` 在 `spore.toml`（`[package]`）和 `# /// script` 中都只检查当前版本，不自动安装编译器。脚本头也支持可选的 `entry`（默认 `main`）和 `platform-packages`，与 `spore.toml` 保持一致（见[清单 Schema](schemas/spore-manifest.schema.json)、[脚本元数据 Schema](schemas/spore-script.schema.json) 与[锁文件 Schema](schemas/spore-lock.schema.json)）。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。首次使用索引依赖时，运行 `spore fetch --script FILE.sp` 并提交 `FILE.sp.lock`。修改脚本头后，用 `spore update --script FILE.sp --dry-run` 预览，确认后去掉 `--dry-run` 更新锁。检查、测试、运行和构建都保持离线。
 
 宿主授权写在脚本路径**之前**。内联清单不能授权。只有信任脚本首行时才用 `./` 直接执行，因为操作系统允许它指定命令和选项。
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/spore-lang/spore/blob/main/docs/schemas/spore-manifest.schema.json",
+  "$id": "https://github.com/spore-lang/spore/blob/main/schemas/spore-manifest.schema.json",
   "title": "Spore Package Manifest",
   "description": "Structure of spore.toml for Spore applications, packages, and platforms.",
   "type": "object",

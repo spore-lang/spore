@@ -25,9 +25,9 @@ Unix `os.FileRead` capability.
 The [project template](../../crates/spore/src/exec/template/spore.toml)
 selects `basic-cli` as its platform and declares a registry dependency (see
 the Draft 2020-12 JSON Schemas for
-[manifests](../../docs/schemas/spore-manifest.schema.json),
-[inline scripts](../../docs/schemas/spore-script.schema.json) and
-[lockfiles](../../docs/schemas/spore-lock.schema.json)):
+[manifests](../../schemas/spore-manifest.schema.json),
+[inline scripts](../../schemas/spore-script.schema.json) and
+[lockfiles](../../schemas/spore-lock.schema.json)):
 
 ```toml
 [dependencies]
