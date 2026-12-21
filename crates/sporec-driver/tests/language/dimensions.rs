@@ -346,10 +346,14 @@ fn kan_fibres_follow_the_actual_coordinates_and_the_remaining_applications() {
 
 #[test]
 fn weakening_a_type_line_does_not_hide_its_endpoint_computation() {
-    for arg in ["q", "@i => q@i"] {
+    for body in [
+        "fibre(q)",
+        "fibre(@i => q@i)",
+        "let line = @i => q@i; let forwarded = @j => line@j; fibre(forwarded)",
+    ] {
         let source = format!(
             "fn fibre(p:@j -> Type@<0>) {{ @x -> p@0 }}
-             fn use_line(q:Int ~~ Ref[Int]) {{ fibre({arg}) }}"
+             fn use_line(q:Int ~~ Ref[Int]) {{ {body} }}"
         );
         check(&source);
         reject(&source.replace("p@0", "p@1"), "non_kan_carrier");
