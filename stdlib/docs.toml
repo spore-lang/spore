@@ -16,19 +16,19 @@ members = ["builtin.Nat", "builtin.List", "builtin.W"]
 
 [groups.identity]
 title = "Identity and transport"
-members = ["builtin.Id", "builtin.refl", "builtin.transport", "builtin.symm", "builtin.compose", "builtin.congr_arg"]
-
-[groups.uniqueness]
-title = "Uniqueness and extensionality"
-members = ["builtin.Subsingleton", "builtin.UniqueId", "builtin.squash", "builtin.funext"]
+members = ["builtin.Id", "builtin.refl"]
 
 [groups.paths]
 title = "Cubical paths"
-members = ["builtin.Path", "builtin.UniquePath", "builtin.path_squash", "builtin.path_symm", "builtin.path_congr_arg", "builtin.function_path_from_pointwise", "builtin.path_transport", "builtin.path_transport_refl", "builtin.path_compose"]
+members = ["builtin.Path"]
 
-[groups.bridges]
-title = "Converting between paths and identity"
-members = ["builtin.id_to_path", "builtin.path_to_id"]
+[groups.homotopy]
+title = "Homotopy levels"
+members = ["builtin.is_contr", "builtin.is_prop", "builtin.is_set"]
+
+[groups.extensionality]
+title = "Function extensionality"
+members = ["builtin.function_path_from_pointwise", "builtin.funext"]
 
 [groups.byte_paths]
 title = "Byte paths"

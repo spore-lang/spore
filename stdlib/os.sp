@@ -50,7 +50,7 @@ pub type Path {
         match relative.bytes {
             List[Byte].Empty {} => base,
             _ => Path {
-                bytes: List.inductor[Byte](xs => List[Byte], relative.bytes, join_byte, base.bytes)
+                bytes: List.induct[Byte](xs => List[Byte], relative.bytes, join_byte, base.bytes)
             }
         }
     }

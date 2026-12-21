@@ -22,7 +22,7 @@ fn seconds(xs: List[Int], n: Int) -> Int {
 
 # Preserve empty groups: a leading, trailing or doubled separator is an error.
 fn split(args: Args) -> List[Args] {
-    List.inductor[Str](_ => List[Args], [[]], (s, _, groups) => {
+    List.induct[Str](_ => List[Args], [[]], (s, _, groups) => {
         if s == ":::" { List[Args].Item { value: [], rest: groups } } else {
             match groups {
                 List[Args].Item { value: let command, rest: let tail } => List[Args].Item {
@@ -45,7 +45,7 @@ fn valid(groups: List[Args], remaining: Int) -> Bool {
 }
 
 fn plan(groups: List[Args]) -> List[Job] {
-    List.inductor[Args](_ => List[Job], [], (cmd, _, rest) => match cmd {
+    List.induct[Args](_ => List[Job], [], (cmd, _, rest) => match cmd {
         List[Str].Empty {} => rest,
         List[Str].Item { value: let tool, rest: let args } => List[Job].Item {
             value: process.capture(process.command(tool, args, [])), rest: rest,

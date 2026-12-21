@@ -337,7 +337,7 @@ fn safety_tracks_the_proof_of_a_change_of_carrier() {
     let template = r#"
         type Box[A:Type] {pub erased field x:A;}
         axiom static impossible: Id[Type@<0>,Unit,Empty];
-        static bad=transport[Type@<0>,Unit,Empty](x=>Box[x],impossible,Box[Unit]{x:()});
+        static bad=Id.transport[Type@<0>,Unit,Empty](x=>Box[x],impossible,Box[Unit]{x:()});
         fn die(erased x: Empty) -> Int{match x{}}
         static main = die(bad.x);
     "#;
@@ -345,7 +345,7 @@ fn safety_tracks_the_proof_of_a_change_of_carrier() {
         template.to_owned(),
         template
             .replace("Id[", "Path[")
-            .replace("transport[", "path_transport["),
+            .replace("Id.transport[", "Path.transport["),
         template.replace("die(bad.x)", "match bad { Box[Empty]{x:let x} => die(x) }"),
     ] {
         reject(&source, "unproved_precondition");
@@ -353,11 +353,11 @@ fn safety_tracks_the_proof_of_a_change_of_carrier() {
     for bad in [
         r#"axiom static coerce: Id[Type@<0>, Empty, Unit];
         fn bad(erased h: Empty) -> Int { match h {} }
-        static applied=transport[Type@<0>,Empty,Unit](A=>(erased _:A)->Int, coerce,bad);
+        static applied=Id.transport[Type@<0>,Empty,Unit](A=>(erased _:A)->Int, coerce,bad);
         static main=applied(());"#,
         r#"axiom static coerce: Id[Type@<0>, Unit, Empty];
         type F[A:Type] { pub field call: () -> A; }
-        static f=transport[Type@<0>,Unit,Empty](A=>F[A], coerce,F[Unit]{call:()=>()});
+        static f=Id.transport[Type@<0>,Unit,Empty](A=>F[A], coerce,F[Unit]{call:()=>()});
         fn bad(erased h:Empty) -> Int { match h {} }
         static main=bad(f.call());"#,
     ] {

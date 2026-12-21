@@ -97,7 +97,7 @@ fn reject_negative_cycles_even_inside_other_families() {
         type Tree { cases { case Done; case Fork { pub field grow: Int -> Tree; } } }
         type Forest {cases {case Branch {pub field next: List[Forest];} case Stop;}}
         fn descend(t: W[Unit, _ => Unit]) -> Int {
-            match t { W.Sup { label: _, children: let child } => descend(child(())) }
+            match t { W.Node { label: _, children: let child } => descend(child(())) }
         }
     "#,
     );
@@ -270,12 +270,12 @@ fn projection_calls_a_dimension_abstraction_and_tracks_its_result() {
 #[test]
 fn transporting_a_callback_is_distinct_from_calling_it() {
     for expression in [
-        "path_transport[Int,3,3](x => ()->Int, Path.refl(3), loop)",
-        "transport[Int,3,3](x => ()->Int, Id.refl(3), loop)",
-        "let cast = path_transport[Int,3,3]; cast(x => ()->Int, Path.refl(3), loop)",
-        "path_transport_refl[Int,3](x => ()->Int, loop)@1",
-        "Int.inductor(_ => ()->Int, _ => loop, _ => loop, 1)",
-        "let pick = Int.inductor; pick(_ => ()->Int, _ => loop, _ => loop, 1)",
+        "Path.transport[Int,3,3](x => ()->Int, Path.refl(3), loop)",
+        "Id.transport[Int,3,3](x => ()->Int, Id.refl(3), loop)",
+        "let cast = Path.transport[Int,3,3]; cast(x => ()->Int, Path.refl(3), loop)",
+        "Path.transport_refl[Int,3](x => ()->Int, loop)@1",
+        "Int.induct(_ => ()->Int, _ => loop, _ => loop, 1)",
+        "let pick = Int.induct; pick(_ => ()->Int, _ => loop, _ => loop, 1)",
     ] {
         reject(
             &format!("fn loop() -> Int {{ {expression}() }}"),
@@ -285,7 +285,7 @@ fn transporting_a_callback_is_distinct_from_calling_it() {
         assert_eq!(run(&finite), "1");
     }
     reject(
-        "fn loop() -> Int { let select = Int.inductor; select(_=>Int, _=>loop(), _=>1, 7) }",
+        "fn loop() -> Int { let select = Int.induct; select(_=>Int, _=>loop(), _=>1, 7) }",
         "type_mismatch",
     );
 }

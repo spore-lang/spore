@@ -28,9 +28,9 @@ title = "同一与运输"
 
 [[entry]]
 kind = "group"
-name = "uniqueness"
-based_on = "v1:sha256:d708fe9ac2cb2c23fbd246155eb45a9c9c1f082ad26522785563d983687f69af"
-title = "唯一性与外延性"
+name = "homotopy"
+based_on = "v1:sha256:2bd3e5f0a7c80bf1082379e40ecff041556c02ef2dafa3d04f4cdcf8ed68d84d"
+title = "同伦层级"
 
 [[entry]]
 kind = "group"
@@ -40,9 +40,9 @@ title = "立方路径"
 
 [[entry]]
 kind = "group"
-name = "bridges"
-based_on = "v1:sha256:ea4006791a04ddee0411347551bf8869343f0960c91343380e8fe25ebaedadda"
-title = "路径与同一的转换"
+name = "extensionality"
+based_on = "v1:sha256:e603e04cc89108172ede98c96c6f6095da2f9ed5e9f014eb987cc00a89221566"
+title = "函数外延性"
 
 [[entry]]
 kind = "group"

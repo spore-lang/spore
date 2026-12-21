@@ -16,10 +16,10 @@ pub(super) enum CallablePrimitive {
 impl CallablePrimitive {
     pub(super) fn lookup(name: &str) -> Option<Self> {
         Some(match name {
-            "builtin.Int.inductor" => Self::Sign,
-            "builtin.Id.inductor" | "builtin.Path.inductor" => Self::Return(1),
-            "builtin.path_transport" => Self::Return(2),
-            "builtin.path_transport_refl" | "builtin.Path.inductor_refl" => Self::ConstantLine(1),
+            "builtin.Int.induct" => Self::Sign,
+            "builtin.Id.induct" | "builtin.Path.induct" => Self::Return(1),
+            "builtin.Path.transport" => Self::Return(2),
+            "builtin.Path.transport_refl" | "builtin.Path.induct_refl" => Self::ConstantLine(1),
             _ => return None,
         })
     }
@@ -159,7 +159,7 @@ mod tests {
         let source = r#"
             pub primitive type@<i> Id[A:Type@<i>,start:A,end:A]: Type@<i> {
                 pub primitive fn@<v> refl[T:Type@<v>](point:T) -> Id[T,point,point];
-                pub primitive fn@<u,v> inductor[T:Type@<u>,l:T,r:T](
+                pub primitive fn@<u,v> induct[T:Type@<u>,l:T,r:T](
                     family[z:T]: (p:Id[T,l,z]) -> Type@<v>,
                     initial:family(Id.refl(l)),proof:Id[T,l,r]
                 ) -> family(proof);
@@ -194,6 +194,24 @@ mod tests {
                 .unwrap_err()
                 .code,
             "unknown_primitive"
+        );
+    }
+
+    #[test]
+    fn path_transport_must_return_the_destination_fibre() {
+        let source = r#"
+            pub primitive type@<k> Path[T: Type@<k>, x: T, y: T] {
+                pub primitive fn@<u, v> transport[A: Type@<u>, a: A, b: A](
+                    F: A -> Type@<v>, p: Path[A, a, b], value: F(a)
+                ) -> F(a);
+            }
+        "#;
+        let module = ast::parse(source).unwrap();
+        assert_eq!(
+            check_standard(StandardModule::Builtin, &module)
+                .unwrap_err()
+                .code,
+            "primitive_signature"
         );
     }
 

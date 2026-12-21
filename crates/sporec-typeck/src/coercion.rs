@@ -197,9 +197,9 @@ impl Conversion<'_> {
                     .translate(c, &p.term(), &xs[0], &ys[0], false)?
                     .lambda(&[p]);
                 let name = if n == "builtin.Id" {
-                    "builtin.congr_arg"
+                    "builtin.Id.map"
                 } else {
-                    "builtin.path_congr_arg"
+                    "builtin.Path.map"
                 };
                 c.definition(name)?;
                 T::global(name)

@@ -2,33 +2,64 @@ use super::*;
 
 #[test]
 fn paths_and_dimensions_require_kan_carriers_but_identity_does_not() {
-    check("fn same(f: Int ~> Int) -> (f ~= f) { refl(f) }
+    check(
+        "fn same(f: Int ~> Int) -> (f ~= f) { refl(f) }
            fn cell(x: Ref[Int]) -> (x ~= x) { refl(x) }
-           fn transport_io(f: Int ~> Int) { Id.inductor[Int,0,0]([x] => p => Int ~> Int, f, refl(0)) }
+           fn transport_io(f: Int ~> Int) { Id.induct[Int,0,0]([x] => p => Int ~> Int, f, refl(0)) }
            fn pure(f: Int -> Int) -> (f ~~ f) { Path.refl(f) }
            fn generic[A: Type](x: A) -> Path[A, x, x] { @i => x }
-           static good = generic(42);");
+           static good = generic(42);",
+    );
     for src in [
         "fn bad(f: Int ~> Int) -> (f ~~ f) { Path.refl(f) }",
         "fn bad[p: Purity](f: Int -[p]-> Int) -> (f ~~ f) { @i => f }",
         "fn bad(f: Int ~> Int) -> Path[Int ~> Int, f, f] { @i => f }",
         "fn bad(f: Int ~> Int) { Path.refl(f) }",
-        "fn bad(f: Int ~> Int) { id_to_path(refl(f)) }",
-        "fn bad(f: Int ~> Int) { path_to_id[Int ~> Int, f, f] }",
-        "fn bad(f: Int ~> Int) { Path.inductor[Int,0,0]([x] => p => Int ~> Int, f, Path.refl(0)) }",
-        "fn bad(f: Int ~> Int) { let cast = path_transport[Int,0,0]; cast(x => Int ~> Int, Path.refl(0), f) }",
-        "static bad = path_transport[Bool,false,false](x => if x {Ref[Int]} else {Int}, Path.refl(false), 1);",
-        "fn bad(x:Ref[Int]) { path_transport[Type@<0>,Ref[Int],Ref[Int]](t => t, Path.refl(Ref[Int]), x) }",
+        "fn bad(f: Int ~> Int) { Id.to_path(refl(f)) }",
+        "fn bad(f: Int ~> Int) { Path.to_id[Int ~> Int, f, f] }",
+        "fn bad(f: Int ~> Int) { Path.induct[Int,0,0]([x] => p => Int ~> Int, f, Path.refl(0)) }",
+        "fn bad(f: Int ~> Int) { let cast = Path.transport[Int,0,0]; cast(x => Int ~> Int, Path.refl(0), f) }",
+        "static bad = Path.transport[Bool,false,false](x => if x {Ref[Int]} else {Int}, Path.refl(false), 1);",
+        "fn bad(x:Ref[Int]) { Path.transport[Type@<0>,Ref[Int],Ref[Int]](t => t, Path.refl(Ref[Int]), x) }",
         "static bad = Path.refl[Int ~> Int];",
         "static bad = @i -> Ref[Int];",
         "type Box { pub field T:Type@<0>; pub field x:T; } fn bad(b:Box) { Path.refl(b.x) }",
         "fn bad(p:Path[Type@<0>, Int, Ref[Int]]) { @i -> p@i }",
         "axiom static T: Type@<0>; fn bad(x:T) { Path.refl(x) }",
         "fn bad(x: HostHandle) { @i => x }",
-        "fn bad(f: Int ~> Int) { path_transport(_ => Int ~> Int, Path.refl(0), f) }",
+        "fn bad(f: Int ~> Int) { Path.transport(_ => Int ~> Int, Path.refl(0), f) }",
     ] {
         reject(src, "non_kan_carrier");
     }
+}
+
+#[test]
+fn homotopy_predicates_require_paths_not_just_identity_proofs() {
+    check(
+        r#"
+        fn@<u> prop[A: Type@<u>](h: is_contr(A)) -> is_prop(A) {
+            (x, y) => Path.compose(Path.reverse(h.1(x)), h.1(y))
+        }
+        fn cells(x: Ref[Int], y: Ref[Int], h: Id.is_prop(Ref[Int])) -> (x ~= y) {
+            h(x, y)
+        }
+        fn paths[A: Type, a: A, b: A](h: is_set(A), p: a ~~ b, q: a ~~ b) -> (p ~~ q) {
+            Path.by_uniqueness(h, p, q)
+        }
+    "#,
+    );
+    for predicate in ["is_contr", "is_prop", "is_set"] {
+        reject(
+            &format!("fn bad(h: {predicate}(Ref[Int])) -> Unit {{ () }}"),
+            "non_kan_carrier",
+        );
+    }
+    reject(
+        "fn mix[A: Type, a: A, b: A](h: Id.is_set(A), p: a ~~ b, q: a ~~ b) {
+            Path.by_uniqueness[A, a, b](h, p, q)
+        }",
+        "type_mismatch",
+    );
 }
 
 #[test]
@@ -273,7 +304,7 @@ fn renaming_binders_or_passing_the_motive_does_not_drop_kan_requirements() {
          }",
         "non_kan_carrier",
     );
-    let cast = "fn cast(F:Int -> Type, x:F(0)) { path_transport[Int,0,0](F,Path.refl(0),x) }";
+    let cast = "fn cast(F:Int -> Type, x:F(0)) { Path.transport[Int,0,0](F,Path.refl(0),x) }";
     check(&format!("{cast} static ok = cast(_ => Int, 42);"));
     reject(
         &format!("{cast} fn bad(x:Ref[Int]) {{ cast(_ => Ref[Int], x) }}"),
@@ -483,9 +514,9 @@ fn coordinates_follow_captures_and_paths_are_callable_after_transport() {
         fn shift(x: Int) -> Int {x + 2}
         fn end(p: Path[Int, 8, 8]) -> Int { (@i => shift(p@i))@1 }
         fn main() -> Int { end(Path.refl(8)) }
-        static reversed = path_symm(id_to_path(refl(42)))@1;
-        static joined = path_compose(Path.refl(4), Path.refl(4))@0;
-        static mapped = path_congr_arg(shift, Path.refl(8))@0;
+        static reversed = Path.reverse(Id.to_path(refl(42)))@1;
+        static joined = Path.compose(Path.refl(4), Path.refl(4))@0;
+        static mapped = Path.map(shift, Path.refl(8))@0;
         static f = function_path_from_pointwise[Int, _ => Int, shift, shift](x => Path.refl(shift(x)))@1;
         static projected = f(9);
     "#,

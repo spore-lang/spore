@@ -34,7 +34,7 @@ fn driver() ~> task.Driver[Q, P] {
         },
         cancel: t => {
             let ts = Ref.get(queued);
-            let keep = List.inductor[Ticket](_ => List[Ticket], [],
+            let keep = List.induct[Ticket](_ => List[Ticket], [],
                 (u, _, rest) => if t.same(u) { rest } else { List[Ticket].Item { value: u, rest: rest } }, ts);
             Ref.set(queued, keep);
             task.CancelOutcome[Q, P, t.request].Cancelled {}

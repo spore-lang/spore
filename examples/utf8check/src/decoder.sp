@@ -51,11 +51,11 @@ fn prepend[S: Type, A: Type](step: (S, A) -> S, b: A, rest: S -> S) -> (S -> S) 
 
 # Represent a chunk by its effect on the incoming decoder state.
 fn scan[S: Type, A: Type](step: (S, A) -> S, xs: List[A]) -> (S -> S) {
-    List.inductor[A](_ => S -> S, s => s, (b, _, rest) => prepend[S, A](step, b, rest), xs)
+    List.induct[A](_ => S -> S, s => s, (b, _, rest) => prepend[S, A](step, b, rest), xs)
 }
 
 fn append[A: Type](x: List[A], y: List[A]) -> List[A] {
-    List.inductor[A](_ => List[A], y, (b, _, rest) => List[A].Item { value: b, rest: rest }, x)
+    List.induct[A](_ => List[A], y, (b, _, rest) => List[A].Item { value: b, rest: rest }, x)
 }
 
 fn chunks[S: Type, A: Type](step: (S, A) -> S, s: S, x: List[A], y: List[A]) ->

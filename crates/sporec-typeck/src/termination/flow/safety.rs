@@ -44,7 +44,7 @@ impl Graph {
             [
                 "builtin.Int.divide",
                 "builtin.Int.remainder",
-                "builtin.Empty.inductor",
+                "builtin.Empty.induct",
             ]
             .into_iter()
             .filter_map(|q| self.globals.get(q).copied()),

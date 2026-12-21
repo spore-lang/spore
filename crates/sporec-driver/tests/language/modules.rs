@@ -128,16 +128,16 @@ fn induction_reduces_through_transparent_aliases_but_not_a_shadowing_axiom() {
         static@<u> proof = witness@<u>;
         fn@<u, v> beta[A: Type@<u>, a: A](
             C[x: A]: (q: Id[A, a, x]) -> Type@<v>, d: C(refl(a))
-        ) -> (Id.inductor(C, d, proof[A](a)) ~= d) { refl(d) }
+        ) -> (Id.induct(C, d, proof[A](a)) ~= d) { refl(d) }
 
         static at_int = Id.refl[Int];
-        static concrete: Id.inductor[Int,1,1]([x] => q => Int, 42, at_int(1)) ~= 42 = refl(42);
+        static concrete: Id.induct[Int,1,1]([x] => q => Int, 42, at_int(1)) ~= 42 = refl(42);
     "#,
     );
     reject(
         r#"
         axiom fn refl(a: Int) -> Id[Int,a,a];
-        static forged: Id.inductor[Int,1,1]([x] => q => Int, 42, refl(1)) ~= 42 = Id.refl(42);
+        static forged: Id.induct[Int,1,1]([x] => q => Int, 42, refl(1)) ~= 42 = Id.refl(42);
     "#,
         "type_mismatch",
     );
