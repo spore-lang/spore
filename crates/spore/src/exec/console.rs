@@ -1,41 +1,56 @@
 //! Closed provider selection. The manifest never selects a native library to load.
 use crate::{cli::Permissions, util::fail_message};
-use sporec_driver::platform::{Abi, Bindings, Checked, DataValue, Program, Signature};
-use std::{
-    ffi::OsString,
-    io::{self, Write},
-    process::ExitCode,
-    task::Poll,
+use sporec_driver::{
+    build::{self, Entry},
+    platform::{
+        Bindings, Checked, DataValue, Program,
+        console::{self, Console},
+    },
 };
+use std::{ffi::OsString, process::ExitCode};
 
-pub(crate) struct Console {
-    args: Vec<String>,
+enum Selected {
+    Console(Bindings<Console>),
+    #[cfg(unix)]
+    Basic(Bindings<spore_batch::Host>),
 }
 
-fn bindings() -> Result<Bindings<Console>, String> {
-    let mut bindings = Bindings::<Console>::new();
-    bindings.export("run", Signature::runtime([], Abi::Int))?;
-    bindings.operation(
-        "argv",
-        Signature::runtime([], Abi::Strings),
-        |state, _, _| Ok(Poll::Ready(DataValue::Strings(state.args.clone()))),
-    )?;
-    bindings.operation(
-        "stdout_write",
-        Signature::runtime([Abi::Str], Abi::Int),
-        |_, args, _| {
-            let [DataValue::Str(text)] = args.as_slice() else {
-                return Err("expected a string".into());
-            };
-            let mut out = io::stdout().lock();
-            let status = match out.write_all(text.as_bytes()).and_then(|_| out.flush()) {
-                Ok(()) => 0,
-                Err(err) => err.raw_os_error().unwrap_or(1),
-            };
-            Ok(Poll::Ready(DataValue::Int(status.into())))
-        },
-    )?;
-    Ok(bindings)
+fn select(checked: &Checked, permissions: &Permissions) -> Result<Selected, String> {
+    let origin = checked.origin();
+    match (origin.target.as_str(), origin.module.as_str()) {
+        ("spore-console-v1", "native") if permissions == &Permissions::default() => {
+            console::bindings().map(Selected::Console)
+        }
+        #[cfg(unix)]
+        ("spore-basic-cli-v1", "native")
+            if origin.package == "basic-cli"
+                && matches!(origin.version.as_str(), "0.0.1-alpha.1" | "0.2.0") =>
+        {
+            spore_batch::cli::operations().map(Selected::Basic)
+        }
+        _ => Err(format!(
+            "no compatible provider for {} ({}) with these permissions",
+            origin.package, origin.target
+        )),
+    }
+}
+
+pub(crate) fn compile(
+    checked: &Checked,
+    permissions: &Permissions,
+) -> Result<build::Program, String> {
+    match select(checked, permissions)? {
+        Selected::Console(bindings) => checked.native(&bindings, Entry::Console),
+        #[cfg(unix)]
+        Selected::Basic(bindings) => checked.native(
+            &bindings,
+            Entry::Basic {
+                read: permissions.read_argv,
+                terminal: permissions.terminal,
+                exec: permissions.exec_argv.clone(),
+            },
+        ),
+    }
 }
 
 pub(crate) enum Provider {
@@ -46,42 +61,23 @@ pub(crate) enum Provider {
 
 pub(crate) fn link(checked: Checked, permissions: &Permissions) -> Result<Provider, String> {
     let origin = checked.origin().clone();
-    match (origin.target.as_str(), origin.module.as_str()) {
-        ("spore-console-v1", "native") if permissions == &Permissions::default() => {
-            checked.link(&origin, bindings()?).map(Provider::Console)
-        }
+    match select(&checked, permissions)? {
+        Selected::Console(bindings) => checked.link(&origin, bindings).map(Provider::Console),
         #[cfg(unix)]
-        ("spore-basic-cli-v1", "native")
-            if origin.package == "basic-cli" && origin.version == "0.2.0" =>
-        {
-            checked
-                .link(&origin, spore_batch::cli::operations()?)
-                .map(Provider::Basic)
-        }
-        _ => {
-            return Err(format!(
-                "no compatible provider for {} ({}) with these permissions",
-                origin.package, origin.target
-            ));
-        }
+        Selected::Basic(bindings) => checked.link(&origin, bindings).map(Provider::Basic),
     }
     .map_err(|e| e.to_string())
 }
 
 impl Provider {
-    pub(crate) fn run(
-        self,
-        name: Option<OsString>,
-        arguments: Vec<OsString>,
-        permissions: &Permissions,
-    ) -> ExitCode {
+    pub(crate) fn run(self, arguments: Vec<OsString>, permissions: &Permissions) -> ExitCode {
         let package = match &self {
             Self::Console(p) => &p.name,
             #[cfg(unix)]
             Self::Basic(p) => &p.name,
         };
-        let mut args = Vec::new();
-        for arg in std::iter::once(name.unwrap_or_else(|| package.into())).chain(arguments) {
+        let mut args = vec![package.clone()];
+        for arg in arguments {
             let Ok(text) = arg.into_string() else {
                 eprintln!("console arguments must be valid UTF-8");
                 return ExitCode::from(2);

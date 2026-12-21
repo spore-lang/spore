@@ -22,34 +22,129 @@ Unix `os.FileRead` capability.
 
 ## Package sources
 
-Use a local `path` dependency while editing two packages together. For a
-public GitHub package, replace `path` with `git` and a full lowercase `rev`
-([new project manifest](../../crates/spore/src/exec/template/spore.toml)).
-Use the repository URL, not a branch, PR URL or tag. Keep the commit reachable
-upstream; after a squash merge, repin to a published commit before deleting
-the source branch. A pin identifies code; it does not grant access to files
-or processes.
+The [project template](../../crates/spore/src/exec/template/spore.toml)
+selects `basic-cli` as its platform and declares a registry dependency:
 
-`spore fetch [PROJECT]` retrieves missing Git commits over HTTPS. Review the
-package graph before fetching. Git packages cannot request local path
-dependencies. Spore reads `spore.toml` and flat `src/*.sp` blobs from each
-commit, not a mutable checkout, and rejects symlinks in those inputs. No
-submodules or build scripts are run. Git is required on development machines
-using these dependencies, not by the built executable.
+```toml
+[dependencies]
+basic-cli = "=0.2.0"
+```
 
-The trusted local object cache defaults to `~/.spore/git`; set `SPORE_HOME`
-to an absolute directory to isolate it. A populated cache is sufficient for
-`check`, `test`, `run` and `build` offline. Cache misses never fall back to
-a branch. For the compiler's own tests `mise run test` prepares the cache
-under `.artifacts/`; before invoking `cargo test` directly, run
-`cargo run --locked -p spore -- fetch crates/spore/src/exec/template` once.
+The equals sign matters: the Unix provider accepts only `basic-cli`
+0.0.1-alpha.1 and the original 0.2.0. For
+ordinary libraries `"0.2.0"` and `"0.2"` accept compatible releases below
+0.3.0. Requirements use Cargo's SemVer rules, including explicit opt-in for
+prereleases. The [Git index](https://github.com/spore-lang/spore-registry)
+contains version records, not executable installation instructions. To review
+a different index, set `SPORE_REGISTRY` to the absolute path of a trusted
+Git checkout; only its committed `HEAD` is read, not working-tree edits.
+
+Run these commands inside an application or pass its directory or manifest last:
+
+- `spore add NAME[@REQUIREMENT]` adds a new direct dependency. Without a
+  requirement it writes the chosen stable version as a compatible range.
+  It prefers existing pins, preserves manifest comments and does not choose
+  a platform for you. Edit existing requirements in `spore.toml` instead.
+- `spore fetch` resolves the graph if the application needs a registry
+  package and has no lock. Review and commit [spore.lock](../../crates/spore/src/exec/template/spore.lock).
+  A lock records the direct requirements, dependency edges of local and Git
+  inputs, and each registry version, source commit, SHA-256 and dependencies.
+- `spore fetch --locked` requires that lock for registry dependencies. With
+  an existing lock, both forms restore the same graph without reading the
+  index. A stale lock fails rather than upgrading implicitly.
+- `spore why NAME` explains a locked selection offline. It shows the selected
+  version and each reverse dependency edge once, including the requirement,
+  Git pin or path. Local and Git inputs must be available; registry source
+  snapshots are not needed. Use `--json` for `name`, `version` and `edges`.
+- `spore update --dry-run` previews resolution without installing sources or
+  writing a lock. It can fetch the Git index; fixed Git inputs must already
+  be available. `--json` prints `lock_changed` and `changes` to stdout. Each
+  change has `name`, `from` and `to` (null for an addition or removal).
+  A preview is not a source-integrity or build check.
+- `spore update` re-resolves after manifest changes or to adopt new releases.
+  Yanked versions remain usable by locked applications, but not new resolutions.
+  A changed or missing published pin is an error, not a replacement release.
+
+If you used the pre-launch template, `spore update` may report `registry
+changed immutable release 'basic-cli@0.2.0'`. Compare `[packages.basic-cli]`
+with the [template lock](../../crates/spore/src/exec/template/spore.lock).
+Only if the old `rev` is `a458cd61eda934c94a3af021f3bfac7503d5f141` and
+all other fields match, replace just `rev` with the template's merged commit.
+Run `spore fetch --locked` and review the one-line diff. Do not discard other pins.
+
+Spore chooses one version per name across the graph. It tries package names in
+lexical order and compatible versions newest first, backtracking on conflicts
+and cycles. Resolution stops after 10,000 decisions. No solution, a source
+mismatch or a failed download leaves the previous lock intact. Review the
+manifest and lock as trusted inputs. They cannot grant access to files or
+processes, load a native library or change the installed provider.
+
+Use `{ path = "../library" }` for joint development or `{ git = "https://github.com/OWNER/REPO", rev = "FULL_COMMIT_ID" }`
+for an unpublished pin (40 lowercase hex digits). A local path stays live;
+commit its contents separately. A Git dependency cannot request local paths.
+Registry packages can only depend on registry versions. Git and path projects
+without registry dependencies need no lock. Keep pinned commits reachable;
+there is no fallback to a branch, tag or different source.
+
+For a project, only `add`, `fetch` and `update` may use Git. Spore reads regular Git blobs
+for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
+or build scripts. It verifies the registry digest and the source manifest's
+name, version and dependencies before accepting a release. `check`, `test`,
+`build` and `run` recheck local sources offline. Set `SPORE_HOME` to an absolute
+directory to isolate the default `~/.spore` cache: `git/` holds Git objects and
+pin snapshots; `registry/sha256/` holds source snapshots addressed by content.
+A checksum is not a signature. Run `spore fetch` to restore damaged snapshots.
+
+For compiler tests `mise run test` prepares the cache under `.artifacts/`;
+before invoking `cargo test` directly, run
+`cargo run --locked -p spore -- fetch --locked crates/spore/src/exec/template` once.
+
+## Registry tools
+
+`spore x`, `sporex` and `spx` share one parser. Use `spx ./app` for a local
+project or `spx script.sp` for a standalone script. A bare name never searches
+the working directory, its dependencies or `PATH`. The target ends runner
+options; one `--` immediately after it is optional. Later arguments belong
+to the program, even `--help`, `--fetch` and grant flags.
+
+With a trusted [Git registry](https://github.com/spore-lang/spore-registry)
+containing `tools/` records, these commands run the Unix examples:
+
+```sh
+spx --fetch semver compare 1.0.0-rc.1 1.0.0
+spx semver validate 1.0.0
+spx --fetch --allow-argv-read utf8check@0.1.0 README.md
+spx --allow-argv-read utf8check@0.1.0 README.md
+spx --fetch --allow-argv-exec '1,:::' sprout 5 /bin/echo hello
+```
+
+- `--fetch NAME` and `--fetch NAME@latest` ignore yanked releases and choose
+  the newest stable release, or the newest prerelease if no stable one is active.
+  A successful build sets the offline default for `spx NAME`.
+  Failed checks, incompatible hosts and build errors leave
+  the previous default intact. The tool's own exit status does not undo the selection.
+- `--fetch NAME@X.Y.Z` prepares that **exact** version without moving the
+  default. Explicit prereleases are allowed. There are no version ranges for
+  tools. `@latest` always requires `--fetch`.
+- Without `--fetch`, only prepared versions run, without contacting Git. An
+  already prepared release remains usable after a yank. Missing or damaged
+  sources are errors. Re-run with `--fetch` to consult the index and restore
+  an active release. Every `--fetch` invocation also **runs the tool**.
+
+A tool is an application with one default entry and a committed registry-only
+lock. The tool digest includes `spore.lock`. On fetch every pin must match an
+active package record from the same index tree. The runner stores version
+receipts under `$SPORE_HOME/tools/`, shares content-verified source snapshots
+and never modifies the caller's manifest or lock. Treat this cache and the
+index as trusted local inputs. Every invocation rechecks the sources and uses
+only the grants on this invocation. This is not an OS sandbox.
 
 ## Select and connect a platform
 
 1. The [application manifest](spore.toml) names one direct platform
    dependency and selects an entry file and binding. An entry may also
    be a record of callbacks. Every package supplies its name, version
-   and type. The resolver reads local or commit-pinned dependencies and flat
+   and type. The resolver reads local, Git or locked registry sources and flat
    `src/*.sp` modules. Local module names are ASCII identifiers.
 2. The [platform manifest](console/spore.toml) selects a target, the
    contract module and adapter, the private host module and the public
@@ -67,7 +162,7 @@ under `.artifacts/`; before invoking `cargo test` directly, run
    and specifies the public export fields it expects. Source identity,
    target, module, operation names, argument and result types, purity
    and both sets of names must agree before execution.
-5. Each instance owns its host state and interpreter. Instantiation runs
+5. Each instance owns its host state and runtime values. Instantiation runs
    the pure adapter once. Its closures can call runtime operations later.
    In the console project, only the exported `run` reads argv, invokes
    the application and translates its exit value.
@@ -125,7 +220,7 @@ Both instances can suspend before the host starts draining the queue.
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
   `native`. On Unix it also implements `spore-basic-cli-v1` for
-  `basic-cli` 0.2.0. Other targets use the Rust embedding API.
+  `basic-cli` 0.0.1-alpha.1 and the original 0.2.0. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations

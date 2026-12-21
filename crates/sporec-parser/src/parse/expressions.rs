@@ -89,7 +89,7 @@ impl Parser<'_> {
         let tail = if group { end + 1 } else { self.pos + 1 };
         if (group || single) && self.at(tail) == "=>" {
             let params = if implicit {
-                self.generics(false)?
+                self.generics(Binders::Function)?
             } else if group {
                 self.bump();
                 self.list(")", false, |p| p.param(false))?
@@ -105,7 +105,7 @@ impl Parser<'_> {
         }
         if group && self.arrow_at(tail) && (implicit || self.ahead(1) != ":") {
             let params = if implicit {
-                self.generics(false)?
+                self.generics(Binders::Function)?
             } else {
                 self.bump();
                 self.list(")", false, Self::arrow_param)?
@@ -262,7 +262,6 @@ impl Parser<'_> {
                 "{" if mode == Mode::Full => {
                     self.bump();
                     let fields = self.list("}", false, |p| {
-                        let _levels = p.level_params()?;
                         let name = p.name()?;
                         p.need(":")?;
                         Ok((name, p.full()?))

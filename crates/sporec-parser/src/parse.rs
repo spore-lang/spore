@@ -29,6 +29,12 @@ enum Scope {
     Type,
     Block,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Binders {
+    Type,
+    Function,
+    Judgment,
+}
 
 pub fn parse(source: &str) -> Result<Module> {
     parse_tokens(source, lex::scan(source, |_| {})?)
@@ -246,20 +252,20 @@ impl<'s> Parser<'s> {
             Ok(vec![])
         }
     }
-    fn generics(&mut self, ty: bool) -> Result<Vec<Param>> {
+    fn generics(&mut self, binders: Binders) -> Result<Vec<Param>> {
         if !self.eat("[") {
             return Ok(vec![]);
         }
         self.list("]", true, |p| {
             let start = p.span().start;
-            let variance = if ty && p.eat("+") {
+            let variance = if binders == Binders::Type && p.eat("+") {
                 1
-            } else if ty && p.eat("-") {
+            } else if binders == Binders::Type && p.eat("-") {
                 -1
             } else {
                 0
             };
-            let erased = !ty && p.erased();
+            let erased = binders == Binders::Function && p.erased();
             let mut param = Param::bare(p.name()?, None);
             param.variance = variance;
             param.erased = erased;
@@ -286,7 +292,7 @@ impl<'s> Parser<'s> {
         let mut param = Param::bare(self.param_name()?, None);
         param.erased = erased;
         if param.name.node != "_" {
-            param.generics = self.generics(false)?
+            param.generics = self.generics(Binders::Function)?
         }
         self.constraint(&mut param, required)?;
         param.name.span = self.since(start);

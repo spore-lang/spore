@@ -496,7 +496,7 @@ impl Image {
             }
         })
     }
-    pub(super) fn method(&self, head: &str, k: &str) -> Option<&str> {
+    pub fn method(&self, head: &str, k: &str) -> Option<&str> {
         std::iter::once(head)
             .chain(
                 self.parents
