@@ -45,14 +45,18 @@ with its own lock. An unversioned fetch prefers a stable release but can run
 an active prerelease if no stable one is available. Put grants before the target,
 never in application arguments.
 
-For [scripts with inline TOML](../../examples/scripts/argc.sp), pass `--script`
-to `fetch`, `check`, `test`, `run`, `build` and `update`. Keep `FILE.sp.lock`
-next to `FILE.sp` for registry dependencies. `spore run --script FILE.sp ARG...`
-interprets the file. Put grants before `FILE.sp`; even `--` after it is data.
+For [scripts with inline TOML](../../examples/scripts/argc.sp), `# /// script`
+headers are auto-detected by `fetch`, `check`, `test`, `run`, `build`, `update`,
+`why` and `spx`; pass `--script` explicitly in shebangs, to isolate a plain
+`.sp` file, or to forward every argument after `FILE.sp` (including `--`). Keep
+`FILE.sp.lock` next to `FILE.sp` for registry dependencies. Inline headers share
+`requires-spore`, `platform`, `entry`, `platform-packages` and `[dependencies]`
+with `spore.toml`.
 
-`spore build` and ordinary `spore run` compile to machine code using the installed
-CLI. For a differential check, run the same input
-with `spore run --interpret` and the same explicit grants. Report native
+`spore build` and `spore run` (including `--script`) compile to machine code
+using the installed CLI and share `SPORE_NATIVE_CACHE` when configured. For a
+differential check, run the same input with `spore run --interpret` (or
+`spore run --interpret --script`) and the same explicit grants. Report native
 build errors rather than switching modes to make a test pass. See
 [native limits](../../examples/applications.md#build-machine-code).
 
@@ -104,7 +108,10 @@ type = "application"
 
 [project]
 platform = "console"
-entry = "src/main.sp"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
 binding = "main"
 
 [dependencies]

@@ -34,6 +34,7 @@ impl std::fmt::Display for CheckFailure {
 pub struct CheckedFiles {
     image: Image,
     entry_module: Option<String>,
+    entry: Option<String>,
     pub sources: Vec<SourceFile>,
     pub warnings: Vec<Diagnostic>,
     pub signatures: BTreeMap<String, Type>,
@@ -41,11 +42,14 @@ pub struct CheckedFiles {
 
 impl CheckedFiles {
     pub fn check(paths: &[&str]) -> Result<Self, CheckFailure> {
-        Self::load(read_sources(paths)?, &mut Vec::new(), sibling)
+        Self::load(read_sources(paths)?, None, &mut Vec::new(), sibling)
     }
 
-    pub(crate) fn from_script(source: SourceFile) -> Result<Self, CheckFailure> {
-        Self::load(vec![source], &mut Vec::new(), sibling)
+    pub(crate) fn from_script(
+        source: SourceFile,
+        entry: Option<String>,
+    ) -> Result<Self, CheckFailure> {
+        Self::load(vec![source], entry, &mut Vec::new(), sibling)
     }
 
     /// Return the entry syntax even on type errors, so editor queries can reuse it.
@@ -54,9 +58,11 @@ impl CheckedFiles {
         overlay: impl Fn(&Path) -> Option<SourceFile>,
     ) -> (Option<Module>, Result<Self, CheckFailure>) {
         let mut modules = Vec::new();
-        let result = Self::load(vec![source], &mut modules, |path| match overlay(path) {
-            Some(source) => Ok(Some(source)),
-            None => sibling(path),
+        let result = Self::load(vec![source], None, &mut modules, |path| {
+            match overlay(path) {
+                Some(source) => Ok(Some(source)),
+                None => sibling(path),
+            }
         });
         (modules.into_iter().next(), result)
     }
@@ -64,11 +70,12 @@ impl CheckedFiles {
     /// In-memory callers supply their own complete source snapshot. No
     /// file is opened when resolving imports in this mode.
     pub fn from_sources(sources: Vec<SourceFile>) -> Result<Self, CheckFailure> {
-        Self::load(sources, &mut Vec::new(), |_| Ok(None))
+        Self::load(sources, None, &mut Vec::new(), |_| Ok(None))
     }
 
     fn load(
         mut sources: Vec<SourceFile>,
+        entry: Option<String>,
         modules: &mut Vec<Module>,
         resolve: impl Fn(&Path) -> Result<Option<SourceFile>, CheckFailure>,
     ) -> Result<Self, CheckFailure> {
@@ -130,6 +137,7 @@ impl CheckedFiles {
                     } else {
                         None
                     },
+                    entry,
                     warnings,
                     signatures: report.signatures,
                 })
@@ -169,6 +177,9 @@ impl CheckedFiles {
             .as_ref()
             .map(|n| format!("{n}."))
             .unwrap_or_default();
+        if let Some(binding) = &self.entry {
+            return format!("{prefix}{binding}");
+        }
         let mut entry = format!("{prefix}main");
         if !self.signatures.contains_key(&entry) {
             entry = format!("{prefix}answer");

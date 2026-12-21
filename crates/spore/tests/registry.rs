@@ -247,10 +247,13 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         read(&lock)["packages"]["console"]["version"].as_str(),
         Some(version.as_str())
     );
+    let cache = p.home.join("native-cache");
     let offline = |args: &[&str]| {
         p.command()
             .env("PATH", "")
             .env("SPORE_REGISTRY", "unused")
+            .env("SPORE_NATIVE_CACHE", &cache)
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
             .args(args)
             .output()
             .unwrap()
@@ -263,6 +266,7 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         "--allow-argv-exec=0,:::",
         "--fetch",
         "--script",
+        "--interpret",
         "--",
         "",
     ] {
@@ -270,6 +274,23 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         assert!(out.status.success(), "{out:?}");
         assert_eq!(out.stdout, arg.as_bytes());
     }
+    assert_eq!(
+        offline(&["run", "--interpret", "--script", script, "--interpret"]).stdout,
+        b"--interpret"
+    );
+    assert_eq!(offline(&["run", script, "--", "auto"]).stdout, b"auto");
+    assert!(offline(&["check", script]).status.success());
+    let why = offline(&["why", "--script", "console", script, "--json"]);
+    assert!(why.status.success(), "{why:?}");
+    let why_json: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+    assert_eq!(why_json["name"], "console");
+    assert_eq!(why_json["version"], version);
+    let add_err = offline(&["add", "console", script]);
+    assert!(!add_err.status.success());
+    assert!(
+        String::from_utf8_lossy(&add_err.stderr).contains("[dependencies]"),
+        "{add_err:?}"
+    );
     assert_eq!(
         offline(&["r", "--script", script, "--help"]).stdout,
         b"--help"
@@ -280,7 +301,7 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
             .status
             .success()
     );
-    let built = offline(&["build", "--script", script]);
+    let built = offline(&["build", script]);
     assert!(built.status.success(), "{built:?}");
     let out = Command::new(
         p.app

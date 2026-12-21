@@ -110,7 +110,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 ### Run a script
 
-`spore run --script examples/grow.sp` interprets the file without building a temporary executable. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
+`spore run --script examples/grow.sp` runs a standalone `.sp` file natively (sharing `SPORE_NATIVE_CACHE` when configured); pass `--interpret` to select the reference interpreter explicitly. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
 
 ```spore
 #!/usr/bin/env -S spore run --script
@@ -127,16 +127,19 @@ On Unix, with this checkout's CLI on `PATH`:
 
 ```sh
 spore fetch --locked --script examples/scripts/argc.sp
-spore check --script examples/scripts/argc.sp
-spore test --script examples/scripts/argc.sp
+spore check examples/scripts/argc.sp
+spore test examples/scripts/argc.sp
 spore run --script examples/scripts/argc.sp status --json  # 2
 ./examples/scripts/argc.sp --help                         # 1
-spore build --script examples/scripts/argc.sp -o target/argc
+spx examples/scripts/argc.sp --help                       # 1
+spore build examples/scripts/argc.sp -o target/argc
 ```
 
-`requires-spore` checks the installed version; it never installs another compiler. A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. For a new registry dependency, run `spore fetch --script FILE.sp` and commit `FILE.sp.lock`. Edit the header and use `spore update --script FILE.sp --dry-run` before updating the lock without `--dry-run`. Checking, testing, running and building stay offline.
+Files with a leading `# /// script` block are recognized automatically by `check`, `test`, `run`, `build`, `fetch`, `update`, `why` and `spx`; pass `--script` explicitly in shebangs, to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret` and `--allow-*`), or to isolate a plain `.sp` file.
 
-Put host grants **before** the script path. `run --script` passes every later argument, including `--`, `--fetch` and `--allow-*`, to the application. Metadata cannot grant permissions. Only execute a trusted shebang directly: the OS lets it choose the command and options.
+`requires-spore` checks the installed version in both `spore.toml` (`[package]`) and `# /// script`; it never installs another compiler. Inline script headers also support optional `entry` (default `main`) and `platform-packages`, matching `spore.toml` ([manifest schema](docs/schemas/spore-manifest.schema.json), [script schema](docs/schemas/spore-script.schema.json), [lockfile schema](docs/schemas/spore-lock.schema.json)). A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. For a new registry dependency, run `spore fetch --script FILE.sp` and commit `FILE.sp.lock`. Edit the header and use `spore update --script FILE.sp --dry-run` before updating the lock without `--dry-run`. Checking, testing, running and building stay offline.
+
+Put host grants **before** the script path. Metadata cannot grant permissions. Only execute a trusted shebang directly: the OS lets it choose the command and options.
 
 ### Create a Unix project
 

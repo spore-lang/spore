@@ -1,5 +1,5 @@
 use crate::{
-    target::{checked, project, resolve_sp_targets},
+    target::{checked, project, resolve_sp_targets, script_mode},
     util::fail_message,
 };
 use sporec_driver::{cli, platform::CheckedScript};
@@ -17,11 +17,12 @@ pub(crate) fn exec_check(
         [file] => Some(file.as_str()),
         _ => None,
     };
-    if script || single.and_then(project).is_some() {
+    let inline = single.is_some_and(|file| script_mode(file, script));
+    if script || inline || single.and_then(project).is_some() {
         let Some(file) = single else {
             return fail_message("expected one script path", json);
         };
-        let checked = match checked(file, script) {
+        let checked = match checked(file, inline) {
             Ok(CheckedScript::Application(app)) => app,
             Ok(CheckedScript::Standalone(plain)) => {
                 return cli::report_files(&plain, verbose, json, deny);

@@ -2,9 +2,10 @@
 mod lock;
 mod script;
 pub(super) use lock::tool;
-pub use script::{CheckedScript, preview_script, script_packages};
+pub use script::{CheckedScript, is_inline_script, preview_script, script_packages, why_script};
 
 use super::*;
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,12 +26,13 @@ struct Manifest {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Package {
     name: String,
     version: String,
     #[serde(rename = "type")]
     kind: Kind,
+    requires_spore: Option<VersionReq>,
 }
 
 #[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
@@ -227,6 +229,16 @@ fn visit_dependencies(
     Ok(())
 }
 
+fn check_requires_spore(req: Option<&VersionReq>, subject: &str) -> Result<(), String> {
+    if let Some(req) = req {
+        let current = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        if !req.matches(&current) {
+            return Err(format!("{subject} requires Spore {req}, running {current}"));
+        }
+    }
+    Ok(())
+}
+
 fn parse(root: &Path, contents: &str, expected: Option<&str>) -> Result<Manifest, String> {
     let path = root.join("spore.toml");
     let manifest: Manifest = toml::from_str(contents)
@@ -244,6 +256,10 @@ fn parse(root: &Path, contents: &str, expected: Option<&str>) -> Result<Manifest
             root.display()
         ));
     }
+    check_requires_spore(
+        manifest.package.requires_spore.as_ref(),
+        &format!("package '{name}'"),
+    )?;
     if (manifest.package.kind == Kind::Application) != expected.is_none()
         || (manifest.package.kind == Kind::Platform) != manifest.platform.is_some()
         || (manifest.platform.is_some() && manifest.project.is_some())
@@ -395,8 +411,17 @@ fn preview_graph(
 }
 
 pub fn why(root: &Path, name: &str) -> Result<Explanation, String> {
-    let (mut graph, app) = local(root, false)?;
-    let (pins, _) = lock::plan(&mut graph, &app, None, None)?;
+    let (graph, app) = local(root, false)?;
+    why_graph(graph, &app, name, None)
+}
+
+fn why_graph(
+    mut graph: Graph,
+    app: &str,
+    name: &str,
+    script: Option<&Path>,
+) -> Result<Explanation, String> {
+    let (pins, _) = lock::plan(&mut graph, app, None, script)?;
     let selected = graph
         .get(name)
         .map(|p| p.manifest.package.version.clone())

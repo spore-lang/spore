@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/spore-lang/spore/blob/main/docs/schemas/spore-lock.schema.json",
+  "title": "Spore Lockfile",
+  "description": "Structure of spore.lock and sidecar FILE.sp.lock files.",
+  "type": "object",
+  "required": ["format", "root", "packages"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {
+      "type": "integer",
+      "const": 1,
+      "description": "Lockfile format version."
+    },
+    "root": {
+      "$ref": "#/$defs/dependencies",
+      "description": "Direct dependency requirements of the locked application or script."
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/dependencies"
+      },
+      "description": "Dependency requirements of local and Git input packages."
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/release"
+      },
+      "description": "Resolved registry package releases pinned by version, commit, and SHA-256."
+    }
+  },
+  "$defs": {
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/dependency"
+      }
+    },
+    "dependency": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["git", "rev"],
+          "additionalProperties": false,
+          "properties": {
+            "git": {
+              "type": "string",
+              "minLength": 1
+            },
+            "rev": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        }
+      ]
+    },
+    "release": {
+      "type": "object",
+      "required": ["version", "git", "rev", "sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "git": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rev": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "directory": {
+          "type": "string"
+        },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "yanked": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

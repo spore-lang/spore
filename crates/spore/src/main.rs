@@ -11,7 +11,7 @@ use sporec_driver::platform::{self, Packages};
 use std::process::ExitCode;
 
 fn packages(file: &str, script: bool, command: Packages<'_>) -> ExitCode {
-    let result = if script {
+    let result = if target::script_mode(file, script) {
         platform::script_packages(file.as_ref(), command)
     } else if let Some(root) = target::project(file) {
         platform::packages(root, command)
@@ -25,7 +25,8 @@ fn packages(file: &str, script: bool, command: Packages<'_>) -> ExitCode {
 }
 
 fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitCode {
-    let root = if script {
+    let inline = target::script_mode(file, script);
+    let root = if inline {
         file.as_ref()
     } else if let Some(root) = target::project(file) {
         root
@@ -33,7 +34,12 @@ fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitC
         return util::fail_message("expected a project directory or spore.toml", json);
     };
     if let Some(name) = package {
-        let report = match platform::why(root, name) {
+        let explain = if inline {
+            platform::why_script
+        } else {
+            platform::why
+        };
+        let report = match explain(root, name) {
             Ok(report) => report,
             Err(e) => return util::fail_message(&e, json),
         };
@@ -46,7 +52,7 @@ fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitC
             }
         }
     } else {
-        let preview = if script {
+        let preview = if inline {
             platform::preview_script
         } else {
             platform::preview
@@ -60,7 +66,7 @@ fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitC
         } else if !plan.lock_changed {
             println!("No dependency changes");
         } else {
-            let lock = if script {
+            let lock = if inline {
                 format!("{file}.lock")
             } else {
                 "spore.lock".to_owned()
@@ -118,10 +124,11 @@ fn main() -> ExitCode {
             args,
         } => exec::run::tool(&target, fetch, permissions, args),
         Cmd::Why {
+            script,
             package,
             file,
             json,
-        } => inspect(&file, false, Some(&package), json),
+        } => inspect(&file, script, Some(&package), json),
         Cmd::Update {
             script,
             file,

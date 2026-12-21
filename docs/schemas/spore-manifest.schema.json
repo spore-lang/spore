@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/spore-lang/spore/blob/main/docs/schemas/spore-manifest.schema.json",
+  "title": "Spore Package Manifest",
+  "description": "Structure of spore.toml for Spore applications, packages, and platforms.",
+  "type": "object",
+  "required": ["package"],
+  "additionalProperties": false,
+  "properties": {
+    "package": {
+      "type": "object",
+      "required": ["name", "version", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]+$",
+          "description": "Package identifier."
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Package version string."
+        },
+        "type": {
+          "enum": ["application", "package", "platform"],
+          "description": "Package role in the module graph."
+        },
+        "requires-spore": {
+          "type": "string",
+          "minLength": 1,
+          "description": "SemVer requirement checked against the installed Spore toolchain version."
+        }
+      }
+    },
+    "project": {
+      "type": "object",
+      "required": ["platform"],
+      "additionalProperties": false,
+      "properties": {
+        "platform": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Direct dependency name of the selected platform."
+        },
+        "default-entry": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Key in [entries] used when building or running the application."
+        },
+        "platform-packages": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Platform-specific library dependencies explicitly granted access to the selected platform."
+        }
+      }
+    },
+    "platform": {
+      "type": "object",
+      "required": [
+        "contract-module",
+        "adapter-function",
+        "host-module",
+        "target",
+        "exposes"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "contract-module": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Module defining the platform adapter function."
+        },
+        "adapter-function": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Pure function connecting the application entry to host exports."
+        },
+        "host-module": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Private module declaring host-provided runtime operations."
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Host protocol target identifier."
+        },
+        "exposes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "description": "Public platform modules exposed to applications."
+        }
+      }
+    },
+    "entries": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["path", "binding"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.sp$",
+            "description": "Module file under src/ containing the entry binding."
+          },
+          "binding": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "description": "Top-level binding passed to the platform adapter."
+          }
+        }
+      }
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/dependency"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "package": {
+            "properties": { "type": { "const": "platform" } },
+            "required": ["type"]
+          }
+        }
+      },
+      "then": {
+        "required": ["platform"],
+        "not": { "required": ["project"] }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "package": {
+            "properties": { "type": { "const": "application" } },
+            "required": ["type"]
+          }
+        }
+      },
+      "then": {
+        "required": ["project", "entries"],
+        "not": { "required": ["platform"] }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "package": {
+            "properties": { "type": { "const": "package" } },
+            "required": ["type"]
+          }
+        }
+      },
+      "then": {
+        "not": { "required": ["platform"] }
+      }
+    }
+  ],
+  "$defs": {
+    "dependency": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registry SemVer version requirement."
+        },
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["git", "rev"],
+          "additionalProperties": false,
+          "properties": {
+            "git": {
+              "type": "string",
+              "minLength": 1
+            },
+            "rev": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -110,7 +110,7 @@ spc run examples/grow.sp        # 参考解释器
 
 ### 运行脚本
 
-`spore run --script examples/grow.sp` 直接解释执行，不编译临时可执行文件。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
+`spore run --script examples/grow.sp` 默认以原生编译（配置 `SPORE_NATIVE_CACHE` 时复用编译缓存）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
 
 ```spore
 #!/usr/bin/env -S spore run --script
@@ -127,16 +127,19 @@ spc run examples/grow.sp        # 参考解释器
 
 ```sh
 spore fetch --locked --script examples/scripts/argc.sp
-spore check --script examples/scripts/argc.sp
-spore test --script examples/scripts/argc.sp
+spore check examples/scripts/argc.sp
+spore test examples/scripts/argc.sp
 spore run --script examples/scripts/argc.sp status --json  # 输出 2
 ./examples/scripts/argc.sp --help                         # 输出 1
-spore build --script examples/scripts/argc.sp -o target/argc
+spx examples/scripts/argc.sp --help                       # 输出 1
+spore build examples/scripts/argc.sp -o target/argc
 ```
 
-`requires-spore` 只检查当前版本，不自动安装编译器。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。首次使用索引依赖时，运行 `spore fetch --script FILE.sp` 并提交 `FILE.sp.lock`。修改脚本头后，用 `spore update --script FILE.sp --dry-run` 预览，确认后去掉 `--dry-run` 更新锁。检查、测试、运行和构建都保持离线。
+带有前导 `# /// script` 块的单文件会被 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 和 `spx` 自动识别；在 shebang 中、需要把路径后的全部参数（含 `--`、`--fetch`、`--interpret` 和 `--allow-*`）原样交给应用时，或需要脱离外围项目运行普通 `.sp` 文件时，显式传入 `--script`。
 
-宿主授权写在脚本路径**之前**。`run --script` 把路径之后的每个参数原样交给应用，包括 `--`、`--fetch` 和 `--allow-*`。内联清单不能授权。只有信任脚本首行时才用 `./` 直接执行，因为操作系统允许它指定命令和选项。
+`requires-spore` 在 `spore.toml`（`[package]`）和 `# /// script` 中都只检查当前版本，不自动安装编译器。脚本头也支持可选的 `entry`（默认 `main`）和 `platform-packages`，与 `spore.toml` 保持一致（见[清单 Schema](docs/schemas/spore-manifest.schema.json)、[脚本元数据 Schema](docs/schemas/spore-script.schema.json) 与[锁文件 Schema](docs/schemas/spore-lock.schema.json)）。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。首次使用索引依赖时，运行 `spore fetch --script FILE.sp` 并提交 `FILE.sp.lock`。修改脚本头后，用 `spore update --script FILE.sp --dry-run` 预览，确认后去掉 `--dry-run` 更新锁。检查、测试、运行和构建都保持离线。
+
+宿主授权写在脚本路径**之前**。内联清单不能授权。只有信任脚本首行时才用 `./` 直接执行，因为操作系统允许它指定命令和选项。
 
 ### 创建 Unix 项目
 

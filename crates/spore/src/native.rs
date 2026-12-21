@@ -20,6 +20,7 @@ pub(crate) fn build(
     output: Option<PathBuf>,
     permissions: Permissions,
 ) -> ExitCode {
+    let inline = target::script_mode(file, inline);
     let (package, program) = match target::checked(file, inline) {
         Err(err) => return cli::report_failure(err, false),
         Ok(CheckedScript::Application(checked)) => {

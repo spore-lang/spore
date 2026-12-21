@@ -47,7 +47,9 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
-pub use manifest::{CheckedScript, preview, preview_script, script_packages, why};
+pub use manifest::{
+    CheckedScript, is_inline_script, preview, preview_script, script_packages, why, why_script,
+};
 pub use registry::Tool;
 
 #[derive(Default, serde::Serialize)]

@@ -30,20 +30,24 @@ pub(crate) fn tool(
         return exec_run(target, RunOptions::default(), permissions, args);
     }
     match Checked::tool(target, fetch) {
-        Ok((checked, tool)) => project(checked, Some(tool), permissions, args),
+        Ok((checked, tool)) => {
+            let name = checked.name().to_owned();
+            project(checked, &name, Some(tool), permissions, args)
+        }
         Err(err) => cli::report_failure(err, false),
     }
 }
 
 fn project(
     checked: Checked,
+    argv0: &str,
     tool: Option<Tool>,
     permissions: Permissions,
     args: Vec<OsString>,
 ) -> ExitCode {
     cli::report_warnings(&checked.sources, &checked.warnings, false);
     match console::compile(&checked, &permissions) {
-        Ok(program) => native::run(program, checked.name(), args, false, tool),
+        Ok(program) => native::run(program, argv0, args, false, tool),
         Err(message) => fail_message(&message, false),
     }
 }
@@ -60,11 +64,11 @@ pub(crate) fn exec_run(
         allow_file_read,
         interpret,
     } = options;
-    let target = match crate::target::checked(file, script) {
+    let inline = crate::target::script_mode(file, script);
+    let target = match crate::target::checked(file, inline) {
         Ok(checked) => checked,
         Err(err) => return cli::report_failure(err, json),
     };
-    let interpret = interpret || script;
     let checked = match target {
         CheckedScript::Standalone(checked) => checked,
         CheckedScript::Application(checked) => {
@@ -74,11 +78,11 @@ pub(crate) fn exec_run(
                     json,
                 );
             }
+            let argv0 = if inline { file } else { checked.name() }.to_owned();
             if !interpret {
-                return project(checked, None, permissions, args);
+                return project(checked, &argv0, None, permissions, args);
             }
             cli::report_warnings(&checked.sources, &checked.warnings, false);
-            let argv0 = if script { file } else { checked.name() }.to_owned();
             return match console::link(checked, &permissions) {
                 Ok(program) => program.run(argv0, args, &permissions),
                 Err(message) => fail_message(&message, false),

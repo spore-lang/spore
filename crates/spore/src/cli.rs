@@ -73,6 +73,7 @@ pub(crate) enum Cmd {
         json: bool,
     },
     Why {
+        script: bool,
         package: String,
         file: String,
         json: bool,
@@ -229,10 +230,12 @@ fn build_parser() -> OptionParser<Cmd> {
         .command("update")
     };
     let why_cmd = {
+        let script = script();
         let json = json_flag();
         let package = positional::<String>("NAME");
         let file = input();
         construct!(Cmd::Why {
+            script,
             json,
             package,
             file
@@ -280,7 +283,7 @@ fn build_parser() -> OptionParser<Cmd> {
     };
     let run_cmd = {
         let script = long("script")
-            .help("Interpret a .sp script; all options after its path are script arguments")
+            .help("Run a .sp script; all options after its path are script arguments")
             .switch();
         let json = json_flag();
         let interpret = long("interpret")

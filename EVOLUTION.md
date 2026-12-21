@@ -209,12 +209,12 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 触发
 
-仓库里的维护脚本需要接收参数、调用宿主并导入同目录模块。原来的单文件入口无法选择平台，改成项目又要为每个脚本单独建立目录。
+仓库里的维护脚本需要接收参数、调用宿主并导入同目录模块。原来的单文件入口无法选择平台，改成项目又要为每个脚本单独建立目录；同时项目清单、内联脚本头和锁文件需要统一的字段约束。
 
 ### 变化
 
-`spore run --script` 用解释器运行[单文件脚本](examples/scripts/argc.sp)。脚本可以在开头用 TOML 注释声明平台和依赖，用自己的 `.sp.lock` 固定索引来源。脚本路径之后的参数全部交给应用。需要独立程序时仍可用 `spore build --script` 编译。
+`spore run --script` 默认原生编译并复用编译缓存（`SPORE_NATIVE_CACHE`）运行[单文件脚本](examples/scripts/argc.sp)，`--interpret` 保持为正交的参考解释器开关。脚本可在前导 `# /// script` 注释块中声明 `requires-spore`、`platform`、`entry`、`platform-packages` 和 `[dependencies]`，并用旁路 `FILE.sp.lock` 固定索引来源；含该注释块的文件在 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 与 `spx` 中自动识别，显式 `--script` 把路径后的全部参数原样交给应用。同步在 `spore.toml` 的 `[package]` 中对齐 `requires-spore`，并补充 JSON Schema (Draft 2020-12) 校验清单、脚本元数据与锁文件。
 
 ### 理由
 
-短脚本不必每次启动都生成临时可执行文件。内联清单沿用项目的依赖解析、检查和宿主授权规则，既不借用外围项目的锁，也不把应用参数当作授权。
+`--script` 表达单文件自包含模式，`--interpret` 表达执行后端，两者解耦后热脚本可直接复用编译缓存，未来引入 JIT 或其他后端也不改变命令行与元数据协议。内联清单与 `spore.toml`、`FILE.sp.lock` 同构，既不借用外围项目的锁，也不把应用参数当作授权。

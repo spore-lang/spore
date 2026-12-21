@@ -27,19 +27,39 @@ fn each_example_has_passing_host_free_tests() {
 }
 
 #[test]
-fn scripts_interpret_offline_and_only_use_grants_before_the_path() {
+fn scripts_compile_with_cache_offline_and_only_use_grants_before_the_path() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let cli = Path::new(env!("CARGO_BIN_EXE_spore"));
+    let spx = Path::new(env!("CARGO_BIN_EXE_spx"));
     let script = examples.join("scripts/argc.sp");
-    let out = Command::new(script)
+    let out = Command::new(&script)
         .current_dir(root)
         .env("PATH", cli.parent().unwrap())
         .args(["--help", "", "--", "--json"])
         .output()
         .unwrap();
     assert_eq!(out.stdout, b"4\n", "{out:?}");
+    let via_spx = Command::new(spx)
+        .current_dir(root)
+        .env("PATH", "")
+        .arg(&script)
+        .args(["--help", "", "--", "--json"])
+        .output()
+        .unwrap();
+    assert!(via_spx.status.success(), "{via_spx:?}");
+    assert_eq!(via_spx.stdout, b"4\n");
+    let auto = Command::new(cli)
+        .current_dir(root)
+        .env("PATH", "")
+        .arg("run")
+        .arg(&script)
+        .args(["--", "--help", "", "--", "--json"])
+        .output()
+        .unwrap();
+    assert!(auto.status.success(), "{auto:?}");
+    assert_eq!(auto.stdout, b"4\n");
 
     let lock = examples.join("sprout/spore.lock");
     let pins: toml::Table = fs::read_to_string(&lock).unwrap().parse().unwrap();
@@ -50,25 +70,76 @@ fn scripts_interpret_offline_and_only_use_grants_before_the_path() {
     );
     fs::write(root.join("run.sp"), source).unwrap();
     fs::copy(lock, root.join("run.sp.lock")).unwrap();
-    let run = |options: &[&str]| {
+    let run = |cache: &str, options: &[&str]| {
         Command::new(cli)
             .current_dir(root)
             .env("PATH", "")
-            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE", root.join(cache))
             .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
             .args(["run", "--script"])
             .args(options)
             .args(["run.sp", "10", "/bin/echo", "--allow-argv-exec=1,:::"])
             .output()
             .unwrap()
     };
-    let denied = run(&[]);
+    let denied = run("cache", &[]);
     assert_eq!(denied.status.code(), Some(1), "{denied:?}");
-    assert_eq!(denied.stderr, b"[sprout 1] denied\n");
-    let granted = run(&["--allow-argv-exec", "1,:::"]);
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("miss project"),
+        "{denied:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).ends_with("[sprout 1] denied\n"),
+        "{denied:?}"
+    );
+    let denied_hit = run("cache", &[]);
+    assert_eq!(denied_hit.status.code(), Some(1), "{denied_hit:?}");
+    assert!(
+        String::from_utf8_lossy(&denied_hit.stderr).contains("hit project"),
+        "{denied_hit:?}"
+    );
+
+    let granted = run("cache", &["--allow-argv-exec", "1,:::"]);
     assert!(granted.status.success(), "{granted:?}");
     assert_eq!(granted.stdout, b"--allow-argv-exec=1,:::\n");
-    assert!(!root.join("cache").exists());
+    assert!(
+        String::from_utf8_lossy(&granted.stderr).contains("miss project"),
+        "{granted:?}"
+    );
+    let granted_hit = run("cache", &["--allow-argv-exec", "1,:::"]);
+    assert!(granted_hit.status.success(), "{granted_hit:?}");
+    assert_eq!(granted_hit.stdout, b"--allow-argv-exec=1,:::\n");
+    assert!(
+        String::from_utf8_lossy(&granted_hit.stderr).contains("hit project"),
+        "{granted_hit:?}"
+    );
+
+    let built = Command::new(cli)
+        .current_dir(root)
+        .env("PATH", "")
+        .env("SPORE_NATIVE_CACHE", root.join("cache"))
+        .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+        .env("SPORE_NATIVE_CACHE_REPORT", "1")
+        .env_remove("SPORE_NATIVE_CACHE_BYTES")
+        .args(["build", "--script", "--allow-argv-exec", "1,:::", "run.sp"])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("hit project"),
+        "{built:?}"
+    );
+
+    let interpreted = run(
+        "interp-cache",
+        &["--interpret", "--allow-argv-exec", "1,:::"],
+    );
+    assert!(interpreted.status.success(), "{interpreted:?}");
+    assert_eq!(interpreted.stdout, b"--allow-argv-exec=1,:::\n");
+    assert_eq!(interpreted.stderr, b"[sprout 1] status 0\n");
+    assert!(!root.join("interp-cache").exists());
 }
 
 #[test]

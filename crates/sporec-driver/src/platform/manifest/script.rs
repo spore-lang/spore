@@ -1,7 +1,6 @@
 //! An inline manifest owns one entry and its reachable siblings, not the directory.
 use super::*;
 use crate::{CheckedFiles, check::imported_modules};
-use semver::{Version, VersionReq};
 
 // File names need not be valid package names and can coincide with dependencies.
 pub(super) const APP: &str = "#script";
@@ -11,8 +10,29 @@ pub(super) const APP: &str = "#script";
 struct Metadata {
     requires_spore: Option<VersionReq>,
     platform: Option<String>,
+    entry: Option<String>,
+    #[serde(default)]
+    platform_packages: BTreeSet<String>,
     #[serde(default)]
     dependencies: BTreeMap<String, Dependency>,
+}
+
+pub fn is_inline_script(path: &Path) -> bool {
+    if path.extension().is_none_or(|ext| ext != "sp") || !path.is_file() || path.is_symlink() {
+        return false;
+    }
+    let Ok(source) = fs::read_to_string(path) else {
+        return false;
+    };
+    for line in source.lines().map(str::trim_end) {
+        if !line.is_empty() && !line.starts_with('#') {
+            break;
+        }
+        if line == "# /// script" {
+            return true;
+        }
+    }
+    false
 }
 
 fn metadata(source: &str) -> Result<Metadata, String> {
@@ -45,15 +65,18 @@ fn metadata(source: &str) -> Result<Metadata, String> {
     };
     let meta: Metadata =
         toml::from_str(&text).map_err(|e| format!("invalid script metadata: {e}"))?;
-    if let Some(req) = &meta.requires_spore {
-        let current = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
-        if !req.matches(&current) {
-            return Err(format!("script requires Spore {req}, running {current}"));
-        }
+    check_requires_spore(meta.requires_spore.as_ref(), "script")?;
+    if let Some(entry) = &meta.entry
+        && !identifier(entry)
+    {
+        return Err(format!("invalid script entry binding '{entry}'"));
     }
     match &meta.platform {
         None if !meta.dependencies.is_empty() => {
             return Err("script dependencies require a platform".into());
+        }
+        None if !meta.platform_packages.is_empty() => {
+            return Err("script platform-packages require a platform".into());
         }
         Some(name) if !meta.dependencies.contains_key(name) => {
             return Err(format!(
@@ -133,18 +156,19 @@ impl Script {
                 name: APP.into(),
                 kind: Kind::Application,
                 version: env!("CARGO_PKG_VERSION").into(),
+                requires_spore: self.meta.requires_spore,
             },
             project: Some(Project {
                 platform: self.meta.platform.unwrap(),
                 default_entry: Some("app".into()),
-                platform_packages: BTreeSet::new(),
+                platform_packages: self.meta.platform_packages,
             }),
             platform: None,
             entries: BTreeMap::from([(
                 "app".into(),
                 Entry {
                     path: format!("{entry}.sp"),
-                    binding: "main".into(),
+                    binding: self.meta.entry.unwrap_or_else(|| "main".into()),
                 },
             )]),
             dependencies: self.meta.dependencies,
@@ -178,11 +202,21 @@ impl CheckedScript {
     pub fn load(path: &Path) -> Result<Self, CheckFailure> {
         let script = Script::read(path).map_err(CheckFailure::Message)?;
         if script.meta.platform.is_none() {
-            return CheckedFiles::from_script(script.source).map(Self::Standalone);
+            return CheckedFiles::from_script(script.source, script.meta.entry)
+                .map(Self::Standalone);
         }
         let snapshot = script.resolve(None).map_err(CheckFailure::Message)?;
         Checked::check(snapshot).map(Self::Application)
     }
+}
+
+pub fn why_script(path: &Path, name: &str) -> Result<Explanation, String> {
+    let script = Script::read(path)?;
+    if script.meta.platform.is_none() {
+        return Err(format!("'{name}' is not a dependency of '{APP}'"));
+    }
+    let (graph, path) = script.graph(false)?;
+    why_graph(graph, APP, name, Some(&path))
 }
 
 pub fn preview_script(path: &Path) -> Result<UpdatePlan, String> {

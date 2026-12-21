@@ -17,8 +17,16 @@ pub(crate) fn project(file: &str) -> Option<&Path> {
     path.join("spore.toml").is_file().then_some(path)
 }
 
+pub(crate) fn is_inline_script(file: &str) -> bool {
+    sporec_driver::platform::is_inline_script(Path::new(file))
+}
+
+pub(crate) fn script_mode(file: &str, explicit: bool) -> bool {
+    explicit || is_inline_script(file)
+}
+
 pub(crate) fn checked(file: &str, script: bool) -> Result<CheckedScript, CheckFailure> {
-    if script {
+    if script_mode(file, script) {
         CheckedScript::load(Path::new(file))
     } else if let Some(root) = project(file) {
         Checked::load(root).map(CheckedScript::Application)

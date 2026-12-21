@@ -65,12 +65,36 @@ fn script_mode_accepts_plain_sources_but_rejects_invalid_metadata_before_running
         invoke(dir.path(), &["r", "--script", "answer.sp"]).stdout,
         b"42\n"
     );
+    assert_eq!(
+        invoke(dir.path(), &["run", "--interpret", "--script", "answer.sp"]).stdout,
+        b"42\n"
+    );
+    let custom = dir.path().join("custom.sp");
+    fs::write(
+        &custom,
+        format!(
+            "# /// script\n# requires-spore = '>={}'\n# entry = 'compute'\n# ///\nfn compute() -> Int {{ 99 }}\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .unwrap();
+    for args in [
+        &["run", "--script", "custom.sp"][..],
+        &["run", "custom.sp"][..],
+        &["run", "--interpret", "--script", "custom.sp"][..],
+    ] {
+        let out = invoke(dir.path(), args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        assert_eq!(out.stdout, b"99\n");
+    }
     for header in [
         "# /// script\n# platform = 'oops'\n",
         "# /// script\n# requires-spore = '>999.0.0'\n# ///\n",
         "# /// script\n# requires-spore = 'bad'\n# ///\n",
+        "# /// script\n# entry = 'bad-name'\n# ///\n",
         "# /// script\n# allow-argv-read = true\n# ///\n",
         "# /// script\n# [dependencies]\n# console = '*'\n# ///\n",
+        "# /// script\n# platform-packages = ['helper']\n# ///\n",
         "# /// script\n# platform = 'console'\n# ///\n",
         "# /// script\n# ///\n# /// script\n# ///\n",
         "# /// script\n# platform = [\n# ///\n",
@@ -82,6 +106,84 @@ fn script_mode_accepts_plain_sources_but_rejects_invalid_metadata_before_running
         );
     }
     assert!(!invoke(dir.path(), &["run", "--script"]).status.success());
+}
+
+#[test]
+fn manifest_requires_spore_and_script_platform_packages_with_custom_entry() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let console = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/platform/console");
+    fs::create_dir_all(root.join("console/src")).unwrap();
+    for file in ["spore.toml", "src/bridge.sp", "src/cli.sp", "src/native.sp"] {
+        fs::copy(console.join(file), root.join("console").join(file)).unwrap();
+    }
+    fs::create_dir_all(root.join("helper/src")).unwrap();
+    fs::write(
+        root.join("helper/spore.toml"),
+        format!(
+            "[package]\nname = 'helper'\nversion = '0.1.0'\ntype = 'package'\nrequires-spore = '>={}'\n\n[project]\nplatform = 'console'\n\n[dependencies]\nconsole = {{ path = '../console' }}\n",
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("helper/src/out.sp"),
+        "import cli;\npub fn say(text: Str) ~> cli.Exit { cli.print(text); cli.Exit.Success {} }\n",
+    )
+    .unwrap();
+    let script = root.join("greet.sp");
+    fs::write(
+        &script,
+        r#"# /// script
+# platform = "console"
+# entry = "start"
+# platform-packages = ["helper"]
+#
+# [dependencies]
+# console = { path = "console" }
+# helper = { path = "helper" }
+# ///
+import cli;
+import out;
+
+fn start(args: List[Str]) ~> cli.Exit {
+    out.say("hi")
+}
+"#,
+    )
+    .unwrap();
+    for args in [
+        &["check", "greet.sp"][..],
+        &["run", "--script", "greet.sp"][..],
+        &["run", "greet.sp"][..],
+        &["run", "--interpret", "--script", "greet.sp"][..],
+    ] {
+        let out = invoke(root, args);
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        if args[0] == "run" {
+            assert_eq!(out.stdout, b"hi");
+        }
+    }
+    let why = invoke(root, &["why", "--script", "console", "greet.sp", "--json"]);
+    assert!(why.status.success(), "{why:?}");
+    let report: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+    assert_eq!(report["name"], "console");
+    let why_auto = invoke(root, &["why", "console", "greet.sp", "--json"]);
+    assert!(why_auto.status.success(), "{why_auto:?}");
+    assert_eq!(why_auto.stdout, why.stdout);
+
+    // Unmet requires-spore in spore.toml is rejected cleanly.
+    fs::write(
+        root.join("helper/spore.toml"),
+        "[package]\nname = 'helper'\nversion = '0.1.0'\ntype = 'package'\nrequires-spore = '>999.0.0'\n\n[project]\nplatform = 'console'\n\n[dependencies]\nconsole = { path = '../console' }\n",
+    )
+    .unwrap();
+    let unmet = invoke(root, &["check", "--script", "greet.sp"]);
+    assert!(!unmet.status.success(), "{unmet:?}");
+    assert!(
+        String::from_utf8_lossy(&unmet.stderr).contains("requires Spore"),
+        "{unmet:?}"
+    );
 }
 
 #[test]
