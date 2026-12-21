@@ -1,19 +1,31 @@
 use crate::{
-    target::{project, resolve_sp_targets},
+    target::{checked, project, resolve_sp_targets},
     util::fail_message,
 };
-use sporec_driver::{CheckedFiles, cli, platform::Checked};
+use sporec_driver::{cli, platform::CheckedScript};
 use std::process::ExitCode;
 
-pub(crate) fn exec_check(files: &[String], verbose: bool, json: bool, deny: bool) -> ExitCode {
+pub(crate) fn exec_check(
+    files: &[String],
+    script: bool,
+    verbose: bool,
+    json: bool,
+    deny: bool,
+) -> ExitCode {
     let single = match files {
         [] => Some("."),
         [file] => Some(file.as_str()),
         _ => None,
     };
-    if let Some(root) = single.and_then(project) {
-        let checked = match Checked::load(root) {
-            Ok(checked) => checked,
+    if script || single.and_then(project).is_some() {
+        let Some(file) = single else {
+            return fail_message("expected one script path", json);
+        };
+        let checked = match checked(file, script) {
+            Ok(CheckedScript::Application(app)) => app,
+            Ok(CheckedScript::Standalone(plain)) => {
+                return cli::report_files(&plain, verbose, json, deny);
+            }
             Err(err) => return cli::report_failure(err, json),
         };
         if verbose && !json {
@@ -38,12 +50,11 @@ pub(crate) fn exec_check(files: &[String], verbose: bool, json: bool, deny: bool
     cli::check(&path_refs, verbose, json, deny)
 }
 
-pub(crate) fn exec_test(file: &str) -> ExitCode {
-    let result = if let Some(root) = project(file) {
-        Checked::load(root).map(|checked| checked.tests())
-    } else {
-        CheckedFiles::check(&[file]).map(|checked| checked.tests())
-    };
+pub(crate) fn exec_test(file: &str, script: bool) -> ExitCode {
+    let result = checked(file, script).map(|target| match target {
+        CheckedScript::Application(app) => app.tests(),
+        CheckedScript::Standalone(plain) => plain.tests(),
+    });
     let tests = match result {
         Ok(tests) if tests.is_empty() => return fail_message("no test_ functions found", false),
         Ok(tests) => tests,

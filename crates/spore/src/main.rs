@@ -10,18 +10,26 @@ use cli::Cmd;
 use sporec_driver::platform::{self, Packages};
 use std::process::ExitCode;
 
-fn packages(file: &str, command: Packages<'_>) -> ExitCode {
-    let Some(root) = target::project(file) else {
+fn packages(file: &str, script: bool, command: Packages<'_>) -> ExitCode {
+    let result = if script {
+        platform::script_packages(file.as_ref(), command)
+    } else if let Some(root) = target::project(file) {
+        platform::packages(root, command)
+    } else {
         return util::fail_message("expected a project directory or spore.toml", false);
     };
-    match platform::packages(root, command) {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => util::fail_message(&err, false),
     }
 }
 
-fn inspect(file: &str, package: Option<&str>, json: bool) -> ExitCode {
-    let Some(root) = target::project(file) else {
+fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitCode {
+    let root = if script {
+        file.as_ref()
+    } else if let Some(root) = target::project(file) {
+        root
+    } else {
         return util::fail_message("expected a project directory or spore.toml", json);
     };
     if let Some(name) = package {
@@ -38,7 +46,12 @@ fn inspect(file: &str, package: Option<&str>, json: bool) -> ExitCode {
             }
         }
     } else {
-        let plan = match platform::preview(root) {
+        let preview = if script {
+            platform::preview_script
+        } else {
+            platform::preview
+        };
+        let plan = match preview(root) {
             Ok(plan) => plan,
             Err(e) => return util::fail_message(&e, json),
         };
@@ -46,10 +59,17 @@ fn inspect(file: &str, package: Option<&str>, json: bool) -> ExitCode {
             sporec_diagnostics::print_json(&plan);
         } else if !plan.lock_changed {
             println!("No dependency changes");
-        } else if plan.changes.is_empty() {
-            println!("Would update spore.lock without changing registry versions");
         } else {
-            println!("Would update spore.lock:");
+            let lock = if script {
+                format!("{file}.lock")
+            } else {
+                "spore.lock".to_owned()
+            };
+            if plan.changes.is_empty() {
+                println!("Would update {lock} without changing registry versions");
+                return ExitCode::SUCCESS;
+            }
+            println!("Would update {lock}:");
             for change in plan.changes {
                 println!(
                     "  {}: {} -> {}",
@@ -68,25 +88,29 @@ fn main() -> ExitCode {
         Cmd::Cache(remove) => sporec_driver::build::inspect_cache(remove),
         Cmd::Doc(options) => exec::doc::exec(options),
         Cmd::Check {
+            script,
             files,
             verbose,
             json,
             deny_warnings,
-        } => exec::check::exec_check(&files, verbose, json, deny_warnings),
+        } => exec::check::exec_check(&files, script, verbose, json, deny_warnings),
         Cmd::Run {
+            options,
             file,
-            json,
-            allow_file_read,
-            interpret,
             permissions,
             args,
-        } => exec::run::exec_run(&file, json, allow_file_read, interpret, permissions, args),
+        } => exec::run::exec_run(&file, options, permissions, args),
         Cmd::Build {
+            script,
             file,
             output,
             permissions,
-        } => native::build(&file, output, permissions),
-        Cmd::Fetch { file, locked } => packages(&file, Packages::Fetch { locked }),
+        } => native::build(&file, script, output, permissions),
+        Cmd::Fetch {
+            script,
+            file,
+            locked,
+        } => packages(&file, script, Packages::Fetch { locked }),
         Cmd::Tool {
             target,
             fetch,
@@ -97,18 +121,19 @@ fn main() -> ExitCode {
             package,
             file,
             json,
-        } => inspect(&file, Some(&package), json),
+        } => inspect(&file, false, Some(&package), json),
         Cmd::Update {
+            script,
             file,
             dry_run: true,
             json,
-        } => inspect(&file, None, json),
+        } => inspect(&file, script, None, json),
         Cmd::Update { json: true, .. } => {
             util::fail_message("--json requires --dry-run for update", true)
         }
-        Cmd::Update { file, .. } => packages(&file, Packages::Update),
-        Cmd::Add { package, file } => packages(&file, Packages::Add(&package)),
-        Cmd::Test { file } => exec::check::exec_test(&file),
+        Cmd::Update { file, script, .. } => packages(&file, script, Packages::Update),
+        Cmd::Add { package, file } => packages(&file, false, Packages::Add(&package)),
+        Cmd::Test { file, script } => exec::check::exec_test(&file, script),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {
             files,

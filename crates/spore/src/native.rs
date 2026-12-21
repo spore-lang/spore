@@ -1,11 +1,11 @@
 //! The CLI lowers the checked snapshot in-process. The same native application
 //! is either published to the output directory or run from a private one.
-use crate::{cli::Permissions, exec::console, target::project, util::fail_message};
+use crate::{cli::Permissions, exec::console, target, util::fail_message};
 use sporec_driver::{
     CheckedFiles, Host,
     build::{self, Program},
     cli,
-    platform::{Checked, Tool},
+    platform::{CheckedScript, Tool},
 };
 use std::{
     env::consts::EXE_SUFFIX,
@@ -14,29 +14,37 @@ use std::{
     process::{Command, ExitCode},
 };
 
-pub(crate) fn build(file: &str, output: Option<PathBuf>, permissions: Permissions) -> ExitCode {
-    let (name, program) = if let Some(root) = project(file) {
-        let checked = match Checked::load(root) {
-            Ok(checked) => checked,
-            Err(err) => return cli::report_failure(err, false),
-        };
-        cli::report_warnings(&checked.sources, &checked.warnings, false);
-        (
-            checked.name().to_owned(),
-            console::compile(&checked, &permissions),
-        )
-    } else {
-        if permissions != Permissions::default() {
-            return fail_message("basic-cli permissions require a platform project", false);
+pub(crate) fn build(
+    file: &str,
+    inline: bool,
+    output: Option<PathBuf>,
+    permissions: Permissions,
+) -> ExitCode {
+    let (package, program) = match target::checked(file, inline) {
+        Err(err) => return cli::report_failure(err, false),
+        Ok(CheckedScript::Application(checked)) => {
+            cli::report_warnings(&checked.sources, &checked.warnings, false);
+            (
+                (!inline).then(|| checked.name().to_owned()),
+                console::compile(&checked, &permissions),
+            )
         }
-        let Some(name) = Path::new(file).file_stem() else {
-            return fail_message("missing script name", false);
-        };
-        let program = match script(file, Host::Pure, false) {
-            Ok(p) => p,
-            Err(code) => return code,
-        };
-        (name.to_string_lossy().into_owned(), Ok(program))
+        Ok(CheckedScript::Standalone(checked)) => {
+            if permissions != Permissions::default() {
+                return fail_message("basic-cli permissions require a platform project", false);
+            }
+            let program = match script(&checked, Host::Pure, false) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            (None, Ok(program))
+        }
+    };
+    let Some(name) = package
+        .as_deref()
+        .or_else(|| Path::new(file).file_stem()?.to_str())
+    else {
+        return fail_message("missing script name", false);
     };
     let path = output.unwrap_or_else(|| Path::new("target").join(format!("{name}{EXE_SUFFIX}")));
     let program = match program {
@@ -50,8 +58,7 @@ pub(crate) fn build(file: &str, output: Option<PathBuf>, permissions: Permission
     ExitCode::SUCCESS
 }
 
-pub(crate) fn script(file: &str, host: Host, json: bool) -> Result<Program, ExitCode> {
-    let checked = CheckedFiles::check(&[file]).map_err(|e| cli::report_failure(e, json))?;
+pub(crate) fn script(checked: &CheckedFiles, host: Host, json: bool) -> Result<Program, ExitCode> {
     cli::report_warnings(&checked.sources, &checked.warnings, json);
     checked.native(host).map_err(|msg| fail_message(&msg, json))
 }

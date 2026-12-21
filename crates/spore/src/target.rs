@@ -1,3 +1,7 @@
+use sporec_driver::{
+    CheckFailure, CheckedFiles,
+    platform::{Checked, CheckedScript},
+};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +15,16 @@ pub(crate) fn project(file: &str) -> Option<&Path> {
         );
     }
     path.join("spore.toml").is_file().then_some(path)
+}
+
+pub(crate) fn checked(file: &str, script: bool) -> Result<CheckedScript, CheckFailure> {
+    if script {
+        CheckedScript::load(Path::new(file))
+    } else if let Some(root) = project(file) {
+        Checked::load(root).map(CheckedScript::Application)
+    } else {
+        CheckedFiles::check(&[file]).map(CheckedScript::Standalone)
+    }
 }
 
 const SKIPPED_DIRS: &[&str] = &[

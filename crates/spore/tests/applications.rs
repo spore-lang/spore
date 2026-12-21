@@ -27,6 +27,51 @@ fn each_example_has_passing_host_free_tests() {
 }
 
 #[test]
+fn scripts_interpret_offline_and_only_use_grants_before_the_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let cli = Path::new(env!("CARGO_BIN_EXE_spore"));
+    let script = examples.join("scripts/argc.sp");
+    let out = Command::new(script)
+        .current_dir(root)
+        .env("PATH", cli.parent().unwrap())
+        .args(["--help", "", "--", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"4\n", "{out:?}");
+
+    let lock = examples.join("sprout/spore.lock");
+    let pins: toml::Table = fs::read_to_string(&lock).unwrap().parse().unwrap();
+    let req = pins["root"]["basic-cli"].as_str().unwrap();
+    let app = include_str!("../../../examples/sprout/src/main.sp");
+    let source = format!(
+        "# /// script\n# platform = 'basic-cli'\n# [dependencies]\n# basic-cli = '{req}'\n# ///\n{app}"
+    );
+    fs::write(root.join("run.sp"), source).unwrap();
+    fs::copy(lock, root.join("run.sp.lock")).unwrap();
+    let run = |options: &[&str]| {
+        Command::new(cli)
+            .current_dir(root)
+            .env("PATH", "")
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .args(["run", "--script"])
+            .args(options)
+            .args(["run.sp", "10", "/bin/echo", "--allow-argv-exec=1,:::"])
+            .output()
+            .unwrap()
+    };
+    let denied = run(&[]);
+    assert_eq!(denied.status.code(), Some(1), "{denied:?}");
+    assert_eq!(denied.stderr, b"[sprout 1] denied\n");
+    let granted = run(&["--allow-argv-exec", "1,:::"]);
+    assert!(granted.status.success(), "{granted:?}");
+    assert_eq!(granted.stdout, b"--allow-argv-exec=1,:::\n");
+    assert!(!root.join("cache").exists());
+}
+
+#[test]
 fn release_check_runs_all_three_products_with_no_tools_on_path() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

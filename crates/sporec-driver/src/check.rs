@@ -44,6 +44,10 @@ impl CheckedFiles {
         Self::load(read_sources(paths)?, &mut Vec::new(), sibling)
     }
 
+    pub(crate) fn from_script(source: SourceFile) -> Result<Self, CheckFailure> {
+        Self::load(vec![source], &mut Vec::new(), sibling)
+    }
+
     /// Return the entry syntax even on type errors, so editor queries can reuse it.
     pub fn check_document(
         source: SourceFile,
@@ -210,7 +214,7 @@ fn module_name(source: &SourceFile) -> String {
         .into_owned()
 }
 
-fn imported_modules<'a>(items: &'a [Item], names: &mut BTreeSet<&'a str>) {
+pub(crate) fn imported_modules<'a>(items: &'a [Item], names: &mut BTreeSet<&'a str>) {
     for item in items {
         if item.kind == Kind::Import {
             names.insert(&item.name.node);

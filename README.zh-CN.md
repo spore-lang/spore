@@ -108,6 +108,36 @@ spc run examples/grow.sp        # 参考解释器
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
 
+### 运行脚本
+
+`spore run --script examples/grow.sp` 直接解释执行，不编译临时可执行文件。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
+
+```spore
+#!/usr/bin/env -S spore run --script
+# /// script
+# requires-spore = ">=0.0.1-alpha.1"
+# platform = "basic-cli"
+#
+# [dependencies]
+# basic-cli = "=0.0.1-alpha.1"
+# ///
+```
+
+在 Unix 上，确保 `PATH` 中的 `spore` 来自当前版本：
+
+```sh
+spore fetch --locked --script examples/scripts/argc.sp
+spore check --script examples/scripts/argc.sp
+spore test --script examples/scripts/argc.sp
+spore run --script examples/scripts/argc.sp status --json  # 输出 2
+./examples/scripts/argc.sp --help                         # 输出 1
+spore build --script examples/scripts/argc.sp -o target/argc
+```
+
+`requires-spore` 只检查当前版本，不自动安装编译器。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。首次使用索引依赖时，运行 `spore fetch --script FILE.sp` 并提交 `FILE.sp.lock`。修改脚本头后，用 `spore update --script FILE.sp --dry-run` 预览，确认后去掉 `--dry-run` 更新锁。检查、测试、运行和构建都保持离线。
+
+宿主授权写在脚本路径**之前**。`run --script` 把路径之后的每个参数原样交给应用，包括 `--`、`--fetch` 和 `--allow-*`。内联清单不能授权。只有信任脚本首行时才用 `./` 直接执行，因为操作系统允许它指定命令和选项。
+
 ### 创建 Unix 项目
 
 项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
@@ -149,9 +179,9 @@ target/echo hello
 
 `spore build` 检查入口、证明和宿主接口，然后生成机器码，不执行应用。安装好的 `spore` 自带编译器和运行时。构建应用不需要另外安装 Rust 或链接器。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换能识别的 Spore 产物，不会覆盖无关文件。
 
-`spore run` 编译并运行临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
+`spore run` 默认编译并运行临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
 
-编译出的独立脚本不具备宿主能力。项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
+未选择平台的单文件编译后不具备宿主能力。平台脚本和项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
 
 ### 在工作树之间共享原生构建缓存
 

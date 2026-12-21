@@ -208,6 +208,130 @@ impl Project {
 }
 
 #[test]
+fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
+    let p = Project::new();
+    let version = read(&p.console())["version"].as_str().unwrap().to_owned();
+    commit(&p.registry);
+    let script = "scripts/echo.sp";
+    let dir = p.app.join("scripts");
+    fs::create_dir(&dir).unwrap();
+    let header = format!(
+        "#!/usr/bin/env -S spore run --script\n# /// script\n# requires-spore = '>={}'\n# platform = 'console'\n# [dependencies]\n# console = '={version}'\n# ///\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let source = format!(
+        "{header}{}",
+        include_str!("../../../examples/platform/src/main.sp")
+    );
+    fs::write(p.app.join(script), source.replace('\n', "\r\n")).unwrap();
+    fs::write(p.app.join("spore.lock"), "unrelated").unwrap();
+    let lock = dir.join("echo.sp.lock");
+    p.reject(&["run", "--script", script, "hello"], "echo.sp.lock");
+    p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
+    assert!(!lock.exists());
+    let preview = || {
+        let out = p
+            .command()
+            .args(["update", "--script", script, "--dry-run", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(preview()["changes"][0]["to"], version);
+    assert!(!lock.exists());
+    assert!(!p.home.join("registry").exists());
+    p.ok(&["fetch", "--script", script]);
+    let pins = fs::read(&lock).unwrap();
+    assert_eq!(
+        read(&lock)["packages"]["console"]["version"].as_str(),
+        Some(version.as_str())
+    );
+    let offline = |args: &[&str]| {
+        p.command()
+            .env("PATH", "")
+            .env("SPORE_REGISTRY", "unused")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for arg in [
+        "你好 world",
+        "--help",
+        "--json",
+        "--allow-argv-read",
+        "--allow-argv-exec=0,:::",
+        "--fetch",
+        "--script",
+        "--",
+        "",
+    ] {
+        let out = offline(&["run", "--script", script, arg]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, arg.as_bytes());
+    }
+    assert_eq!(
+        offline(&["r", "--script", script, "--help"]).stdout,
+        b"--help"
+    );
+    assert_eq!(offline(&["run", "--script", script]).status.code(), Some(2));
+    assert!(
+        !offline(&["run", script, "--script", "--", "hello"])
+            .status
+            .success()
+    );
+    let built = offline(&["build", "--script", script]);
+    assert!(built.status.success(), "{built:?}");
+    let out = Command::new(
+        p.app
+            .join(format!("target/echo{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .arg("native")
+    .output()
+    .unwrap();
+    assert_eq!(out.stdout, b"native");
+    fs::remove_dir_all(p.home.join("registry")).unwrap();
+    let out = offline(&["run", "--script", script, "hello"]);
+    assert!(!out.status.success());
+    assert!(!p.home.join("registry").exists());
+    let out = p
+        .command()
+        .env("SPORE_REGISTRY", "unused")
+        .args(["fetch", "--locked", "--script", script])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    fs::write(
+        p.app.join(script),
+        source.replace("console = '=", "console = '>="),
+    )
+    .unwrap();
+    p.reject(
+        &["run", "--script", script, "hello"],
+        "spore update --script",
+    );
+    p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
+    assert_eq!(preview()["lock_changed"], true);
+    assert_eq!(fs::read(&lock).unwrap(), pins);
+    p.ok(&["update", "--script", script]);
+    assert_eq!(
+        read(&lock)["root"]["console"].as_str().unwrap(),
+        format!(">={version}")
+    );
+    assert_eq!(
+        offline(&["run", "--script", script, "hello"]).stdout,
+        b"hello"
+    );
+    #[cfg(unix)]
+    {
+        fs::remove_file(&lock).unwrap();
+        std::os::unix::fs::symlink(p.app.join("spore.lock"), lock).unwrap();
+        p.reject(&["update", "--script", script], "regular file");
+    }
+    assert_eq!(fs::read(p.app.join("spore.lock")).unwrap(), b"unrelated");
+}
+
+#[test]
 fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     let p = Project::new();
     let platform = read(&p.console());

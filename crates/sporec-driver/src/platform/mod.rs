@@ -47,10 +47,10 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
-pub use manifest::{preview, why};
+pub use manifest::{CheckedScript, preview, preview_script, script_packages, why};
 pub use registry::Tool;
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 pub struct UpdatePlan {
     pub lock_changed: bool,
     pub changes: Vec<VersionChange>,

@@ -30,6 +30,15 @@ pub fn check(paths: &[&str], verbose: bool, json: bool, deny_warnings: bool) -> 
         Ok(checked) => checked,
         Err(err) => return report_failure(err, json),
     };
+    report_files(&checked, verbose, json, deny_warnings)
+}
+
+pub fn report_files(
+    checked: &CheckedFiles,
+    verbose: bool,
+    json: bool,
+    deny_warnings: bool,
+) -> ExitCode {
     if verbose && !json {
         for (name, ty) in &checked.signatures {
             println!("{name}: {ty}");
@@ -43,6 +52,10 @@ pub fn run(file: &str, allow_file_read: bool, json: bool) -> ExitCode {
         Ok(checked) => checked,
         Err(err) => return report_failure(err, json),
     };
+    run_checked(&checked, allow_file_read, json)
+}
+
+pub fn run_checked(checked: &CheckedFiles, allow_file_read: bool, json: bool) -> ExitCode {
     report_warnings(&checked.sources, &checked.warnings, json);
     let host = if allow_file_read {
         Host::FileRead

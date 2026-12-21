@@ -1,6 +1,8 @@
 //! Assemble a closed source graph. Package metadata never supplies native bindings.
 mod lock;
+mod script;
 pub(super) use lock::tool;
+pub use script::{CheckedScript, preview_script, script_packages};
 
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -184,19 +186,7 @@ fn visit(
         }
         return Ok(name);
     }
-    ancestry.push(name.clone());
-    for (dep, spec) in &manifest.dependencies {
-        if matches!(spec, Dependency::Registry(_)) {
-            continue;
-        }
-        if pinned.is_some() && matches!(spec, Dependency::Local { .. }) {
-            return Err(format!(
-                "Git package '{name}' cannot access local dependency '{dep}'"
-            ));
-        }
-        visit(graph, ancestry, &root, spec, Some(dep), fetch)?;
-    }
-    ancestry.pop();
+    visit_dependencies(graph, ancestry, &root, &manifest, pinned.is_some(), fetch)?;
     let modules = match pinned {
         Some(modules) => modules,
         None => sources(&root)?,
@@ -210,6 +200,31 @@ fn visit(
         },
     );
     Ok(name)
+}
+
+fn visit_dependencies(
+    graph: &mut Graph,
+    ancestry: &mut Vec<String>,
+    root: &Path,
+    manifest: &Manifest,
+    pinned: bool,
+    fetch: bool,
+) -> Result<(), String> {
+    let name = &manifest.package.name;
+    ancestry.push(name.clone());
+    for (dep, spec) in &manifest.dependencies {
+        if matches!(spec, Dependency::Registry(_)) {
+            continue;
+        }
+        if pinned && matches!(spec, Dependency::Local { .. }) {
+            return Err(format!(
+                "Git package '{name}' cannot access local dependency '{dep}'"
+            ));
+        }
+        visit(graph, ancestry, root, spec, Some(dep), fetch)?;
+    }
+    ancestry.pop();
+    Ok(())
 }
 
 fn parse(root: &Path, contents: &str, expected: Option<&str>) -> Result<Manifest, String> {
@@ -259,8 +274,12 @@ fn imports(
         }
         Ok(())
     };
+    // The script itself is not a sibling import: cli.sp can import the platform's cli.
+    let entry = (owner == script::APP).then(|| &manifest.entries["app"].path);
     for name in package.modules.keys() {
-        add(owner, name)?;
+        if entry.and_then(|path| path.strip_suffix(".sp")) != Some(name) {
+            add(owner, name)?;
+        }
     }
     for dep in manifest.dependencies.keys() {
         let dependency = &graph[dep];
@@ -314,10 +333,24 @@ fn local(root: &Path, fetch: bool) -> Result<(Graph, String), String> {
 }
 
 pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
+    let (graph, name) = local(root, command.is_some())?;
+    resolve_graph(graph, name, command, None)
+}
+
+fn resolve_graph(
+    mut graph: Graph,
+    name: String,
+    command: Option<Packages<'_>>,
+    script: Option<&Path>,
+) -> Result<Snapshot, String> {
     let fetch = command.is_some();
-    let (mut graph, name) = local(root, fetch)?;
-    let (pins, pending) = lock::plan(&mut graph, &name, command)?;
-    lock::install(&mut graph, &pins, fetch, "spore fetch")?;
+    let (pins, pending) = lock::plan(&mut graph, &name, command, script)?;
+    let restore = if script.is_some() {
+        "spore fetch --script FILE.sp"
+    } else {
+        "spore fetch"
+    };
+    lock::install(&mut graph, &pins, fetch, restore)?;
     let snapshot = assemble(graph, name)?;
     if let Some(edit) = pending {
         edit.publish()?;
@@ -326,13 +359,18 @@ pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snap
 }
 
 pub fn preview(root: &Path) -> Result<UpdatePlan, String> {
-    let (mut graph, name) = local(root, false)?;
-    let (after, edit) = lock::plan(&mut graph, &name, Some(Packages::Update))?;
+    let (graph, name) = local(root, false)?;
+    preview_graph(graph, &name, None)
+}
+
+fn preview_graph(
+    mut graph: Graph,
+    name: &str,
+    script: Option<&Path>,
+) -> Result<UpdatePlan, String> {
+    let (after, edit) = lock::plan(&mut graph, name, Some(Packages::Update), script)?;
     let Some(edit) = edit else {
-        return Ok(UpdatePlan {
-            lock_changed: false,
-            changes: vec![],
-        });
+        return Ok(UpdatePlan::default());
     };
     let before = edit.before;
     let changes = before
@@ -358,7 +396,7 @@ pub fn preview(root: &Path) -> Result<UpdatePlan, String> {
 
 pub fn why(root: &Path, name: &str) -> Result<Explanation, String> {
     let (mut graph, app) = local(root, false)?;
-    let (pins, _) = lock::plan(&mut graph, &app, None)?;
+    let (pins, _) = lock::plan(&mut graph, &app, None, None)?;
     let selected = graph
         .get(name)
         .map(|p| p.manifest.package.version.clone())

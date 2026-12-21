@@ -108,6 +108,36 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
+### Run a script
+
+`spore run --script examples/grow.sp` interprets the file without building a temporary executable. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
+
+```spore
+#!/usr/bin/env -S spore run --script
+# /// script
+# requires-spore = ">=0.0.1-alpha.1"
+# platform = "basic-cli"
+#
+# [dependencies]
+# basic-cli = "=0.0.1-alpha.1"
+# ///
+```
+
+On Unix, with this checkout's CLI on `PATH`:
+
+```sh
+spore fetch --locked --script examples/scripts/argc.sp
+spore check --script examples/scripts/argc.sp
+spore test --script examples/scripts/argc.sp
+spore run --script examples/scripts/argc.sp status --json  # 2
+./examples/scripts/argc.sp --help                         # 1
+spore build --script examples/scripts/argc.sp -o target/argc
+```
+
+`requires-spore` checks the installed version; it never installs another compiler. A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. For a new registry dependency, run `spore fetch --script FILE.sp` and commit `FILE.sp.lock`. Edit the header and use `spore update --script FILE.sp --dry-run` before updating the lock without `--dry-run`. Checking, testing, running and building stay offline.
+
+Put host grants **before** the script path. `run --script` passes every later argument, including `--`, `--fetch` and `--allow-*`, to the application. Metadata cannot grant permissions. Only execute a trusted shebang directly: the OS lets it choose the command and options.
+
 ### Create a Unix project
 
 The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
@@ -149,9 +179,9 @@ target/echo hello
 
 `spore build` checks the entry point, proofs and host interface, then compiles to machine code without running the application. The installed `spore` includes the compiler and runtime. You don't need Rust or a separate linker to build applications. Without `-o`, the output is `target/<name>`. A rebuild can replace a recognized Spore executable, not an unrelated file.
 
-`spore run` compiles and launches a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
+By default, `spore run` compiles and launches a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
 
-Built scripts have no host capabilities. Projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
+Built plain files have no host capabilities. Platform scripts and projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
 
 ### Sharing native builds across checkouts
 

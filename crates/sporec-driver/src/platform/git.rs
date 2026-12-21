@@ -140,7 +140,7 @@ pub(super) fn blob(root: &Path, object: &str, path: &str) -> Result<String, Stri
 pub(super) fn load(url: &str, rev: &str, download: bool) -> Result<Package, String> {
     if !download {
         return Package::read(cache(url, rev)?, url, rev).map_err(|e| {
-            format!("cannot read {url}@{rev}: {e}; run `spore fetch` for this project")
+            format!("cannot read {url}@{rev}: {e}; run `spore fetch` for a project or `spore fetch --script FILE.sp` for a script")
         });
     }
     let package = read_tree(url, rev, None)?;

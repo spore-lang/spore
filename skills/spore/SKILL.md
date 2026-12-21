@@ -45,7 +45,12 @@ with its own lock. An unversioned fetch prefers a stable release but can run
 an active prerelease if no stable one is available. Put grants before the target,
 never in application arguments.
 
-`spore build` and `spore run` compile to machine code using the installed
+For [scripts with inline TOML](../../examples/scripts/argc.sp), pass `--script`
+to `fetch`, `check`, `test`, `run`, `build` and `update`. Keep `FILE.sp.lock`
+next to `FILE.sp` for registry dependencies. `spore run --script FILE.sp ARG...`
+interprets the file. Put grants before `FILE.sp`; even `--` after it is data.
+
+`spore build` and ordinary `spore run` compile to machine code using the installed
 CLI. For a differential check, run the same input
 with `spore run --interpret` and the same explicit grants. Report native
 build errors rather than switching modes to make a test pass. See

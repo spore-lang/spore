@@ -70,13 +70,13 @@ pub(crate) fn link(checked: Checked, permissions: &Permissions) -> Result<Provid
 }
 
 impl Provider {
-    pub(crate) fn run(self, arguments: Vec<OsString>, permissions: &Permissions) -> ExitCode {
-        let package = match &self {
-            Self::Console(p) => &p.name,
-            #[cfg(unix)]
-            Self::Basic(p) => &p.name,
-        };
-        let mut args = vec![package.clone()];
+    pub(crate) fn run(
+        self,
+        argv0: String,
+        arguments: Vec<OsString>,
+        permissions: &Permissions,
+    ) -> ExitCode {
+        let mut args = vec![argv0];
         for arg in arguments {
             let Ok(text) = arg.into_string() else {
                 eprintln!("console arguments must be valid UTF-8");
