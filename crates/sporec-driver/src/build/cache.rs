@@ -3,7 +3,7 @@
 mod key;
 mod store;
 
-use super::{CheckedFiles, Object, Program, Result};
+use super::{APP, Artifact, CheckedFiles, Object, Program, Result};
 use blake3::Hash;
 use sporec_codegen::aot::CacheKvStore;
 use std::{
@@ -15,8 +15,20 @@ use std::{
 };
 use store::{Lookup, Store};
 
-fn report(kind: &str, status: &str, detail: impl std::fmt::Display) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Function,
+    Managed,
+    Project,
+}
+
+fn report(kind: Kind, status: &str, detail: impl std::fmt::Display) {
     if env::var_os("SPORE_NATIVE_CACHE_REPORT").is_some_and(|s| s == "1") {
+        let kind = match kind {
+            Kind::Function => "function",
+            Kind::Managed => "managed",
+            Kind::Project => "project",
+        };
         eprintln!("sporec cache: {status} {kind} {detail}");
     }
 }
@@ -33,14 +45,14 @@ impl CacheKvStore for Functions {
         // Cranelift owns the stencil key, including ISA, flags and signature.
         let key = blake3::keyed_hash(self.compiler.as_bytes(), stencil);
         self.pending.set(None);
-        match self.store.lookup(&key, "function") {
-            Ok(Lookup::Hit(bytes)) => Some(Cow::Owned(bytes)),
+        match self.store.lookup(&key, Kind::Function) {
+            Ok(Lookup::Hit(bytes, _)) => Some(Cow::Owned(bytes)),
             Ok(Lookup::Miss(lock)) => {
                 self.pending.set(lock);
                 None
             }
             Err(reason) => {
-                report("function", "bypass", reason);
+                report(Kind::Function, "bypass", reason);
                 None
             }
         }
@@ -51,9 +63,9 @@ impl CacheKvStore for Functions {
             return;
         };
         let key = blake3::keyed_hash(self.compiler.as_bytes(), stencil);
-        match self.store.save(&key, &bytes) {
-            Ok(()) => self.wrote = true,
-            Err(reason) => report("function", "skip-store", reason),
+        match self.store.save(&key, Kind::Function, &bytes) {
+            Ok(_) => self.wrote = true,
+            Err(reason) => report(Kind::Function, "skip-store", reason),
         }
     }
 }
@@ -70,7 +82,7 @@ pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
     let mut cache = match setup {
         Ok(cache) => cache,
         Err(reason) => {
-            report("function", "bypass", reason);
+            report(Kind::Function, "bypass", reason);
             return Ok(checked.native_object()?);
         }
     };
@@ -78,7 +90,7 @@ pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
     if cache.wrote
         && let Err(reason) = cache.store.collect(true)
     {
-        report("function", "gc", reason);
+        report(Kind::Function, "gc", reason);
     }
     Ok(result?)
 }
@@ -89,19 +101,15 @@ pub(super) fn write_app(dir: &Path, bytes: &[u8]) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o777);
     file.write(true)
         .create_new(true)
-        .open(dir.join("app"))?
+        .open(dir.join(APP))?
         .write_all(bytes)
 }
 
-pub(super) fn managed(
-    dir: &Path,
-    program: Program,
-    emit: impl FnOnce(Program) -> Result<()>,
-) -> Result<()> {
+pub(super) fn managed(program: Program, parent: &Path) -> Result<Artifact> {
     let kind = if program.is_project() {
-        "project"
+        Kind::Project
     } else {
-        "managed"
+        Kind::Managed
     };
     let lookup = || -> Result<_> {
         let store = Store::open(true)?;
@@ -113,25 +121,40 @@ pub(super) fn managed(
         let entry = store.lookup(&key, kind)?;
         Ok((store, key, entry))
     };
-    let (store, key, _lock) = match lookup() {
-        Ok((_, _, Lookup::Hit(bytes))) => return Ok(write_app(dir, &bytes)?),
-        Ok((_, _, Lookup::Miss(None))) => return emit(program),
-        Ok((store, key, Lookup::Miss(Some(lock)))) => (store, key, lock),
+    let pending = match lookup() {
+        Ok((store, key, Lookup::Hit(bytes, _lease))) => {
+            return Ok(Artifact::Cached {
+                path: store.app(&key),
+                bytes,
+                _lease,
+            });
+        }
+        Ok((_, _, Lookup::Miss(None))) => None,
+        Ok((store, key, Lookup::Miss(Some(lock)))) => Some((store, key, lock)),
         Err(reason) => {
             report(kind, "bypass", reason);
-            return emit(program);
+            None
         }
     };
-    emit(program)?;
-    let save = || -> io::Result<()> {
-        store.save(&key, &fs::read(dir.join("app"))?)?;
-        store.collect(true)?;
-        Ok(())
-    };
-    if let Err(reason) = save() {
-        report(kind, "skip-store", reason);
+    let dir = tempfile::tempdir_in(parent)?;
+    super::link(dir.path(), program)?;
+    if let Some((store, key, _lock)) = pending {
+        let save = || -> io::Result<_> {
+            let bytes = fs::read(dir.path().join(APP))?;
+            let _lease = store.save(&key, kind, &bytes)?;
+            store.collect(true)?;
+            Ok(Artifact::Cached {
+                path: store.app(&key),
+                bytes,
+                _lease,
+            })
+        };
+        match save() {
+            Ok(app) => return Ok(app),
+            Err(reason) => report(kind, "skip-store", reason),
+        }
     }
-    Ok(())
+    Ok(Artifact::Staged(dir))
 }
 
 pub(super) fn inspect(remove: bool) -> Result<()> {

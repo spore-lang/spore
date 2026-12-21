@@ -7,7 +7,10 @@ use rustix::{
 };
 use std::{
     io::{self, ErrorKind, Read, Write},
-    os::{fd::AsFd, unix::process::ExitStatusExt},
+    os::{
+        fd::{AsFd, OwnedFd},
+        unix::process::ExitStatusExt,
+    },
     process::{Child, Command, ExitStatus, Stdio},
     time::{Duration, Instant},
 };
@@ -67,6 +70,37 @@ impl Finished {
 fn nonblocking(fd: &impl AsFd) -> io::Result<()> {
     fcntl_setfl(fd, fcntl_getfl(fd)? | OFlags::NONBLOCK)?;
     Ok(())
+}
+
+// Exit readiness is a wakeup, not a substitute for reaping. If the kernel
+// lacks the facility (or the child already exited), keep the bounded recheck.
+#[cfg(target_os = "linux")]
+fn exit_event(child: &Child) -> io::Result<OwnedFd> {
+    use rustix::process::{Pid, PidfdFlags, pidfd_open};
+    Ok(pidfd_open(Pid::from_child(child), PidfdFlags::empty())?)
+}
+
+#[cfg(target_os = "macos")]
+fn exit_event(child: &Child) -> io::Result<OwnedFd> {
+    use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
+    use rustix::io::{FdFlags, fcntl_setfd};
+    let queue = Kqueue::new()?;
+    fcntl_setfd(&queue, FdFlags::CLOEXEC)?;
+    let exit = KEvent::new(
+        child.id() as usize,
+        EventFilter::EVFILT_PROC,
+        EvFlags::EV_ADD | EvFlags::EV_ONESHOT,
+        FilterFlag::NOTE_EXIT,
+        0,
+        0,
+    );
+    queue.kevent(&[exit], &mut [], None)?;
+    Ok(queue.into())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn exit_event(_: &Child) -> io::Result<OwnedFd> {
+    Err(ErrorKind::Unsupported.into())
 }
 
 struct OwnedChild(Child);
@@ -129,6 +163,7 @@ fn pump(
     let mut stdout = Output::default();
     let mut stderr = Output::default();
     let mut exited: Option<(ExitStatus, Instant)> = None;
+    let mut exit = exit_event(child).ok();
 
     loop {
         if cancelled() {
@@ -138,6 +173,7 @@ fn pump(
         if exited.is_none()
             && let Some(status) = child.try_wait()?
         {
+            exit = None;
             exited = Some((status, Instant::now()));
         }
         if input.is_empty() || exited.is_some() {
@@ -173,7 +209,10 @@ fn pump(
             }
         }
 
-        let mut fds = Vec::with_capacity(3);
+        let mut fds = Vec::with_capacity(4);
+        if let Some(fd) = &exit {
+            fds.push(PollFd::new(fd, PollFlags::IN));
+        }
         if let Some(w) = &writer {
             fds.push(PollFd::new(w, PollFlags::OUT));
         }
@@ -183,7 +222,6 @@ fn pump(
         if let Some(r) = &err {
             fds.push(PollFd::new(r, PollFlags::IN));
         }
-        // poll with no descriptors also bounds the wait for process exit.
         let wait = Timespec::try_from(timeout).expect("bounded poll interval");
         if let Err(e) = poll(&mut fds, Some(&wait))
             && e != rustix::io::Errno::INTR
@@ -191,6 +229,40 @@ fn pump(
             return Err(e.into());
         }
     }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn direct_exit_wakes_poll_without_any_pipe_traffic() {
+    let child = Command::new("/bin/sh")
+        .args(["-c", "read line; exit 23"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut owner = OwnedChild(child);
+    let event = match exit_event(&owner.0) {
+        Ok(fd) => fd,
+        // Older kernels and seccomp profiles can deny pidfd_open.
+        #[cfg(target_os = "linux")]
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::Unsupported | ErrorKind::PermissionDenied
+            ) =>
+        {
+            return;
+        }
+        Err(e) => panic!("cannot watch child exit: {e}"),
+    };
+    let mut fds = [PollFd::new(&event, PollFlags::IN)];
+    assert_eq!(poll(&mut fds, Some(&Timespec::default())).unwrap(), 0);
+    drop(owner.0.stdin.take());
+    let deadline = Timespec::try_from(Duration::from_secs(5)).unwrap();
+    assert_eq!(poll(&mut fds, Some(&deadline)).unwrap(), 1);
+    assert!(fds[0].revents().contains(PollFlags::IN));
+    assert_eq!(owner.0.wait().unwrap().code(), Some(23));
 }
 
 #[test]

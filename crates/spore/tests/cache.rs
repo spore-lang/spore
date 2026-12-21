@@ -84,6 +84,64 @@ fn entries(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn runs_reuse_the_verified_executable_but_builds_publish_independent_files() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = root.join("main.sp");
+    fs::write(&source, "static main = 42;").unwrap();
+    let spore = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.current_dir(root)
+            .env_clear()
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_REPORT", "1");
+        cmd
+    };
+    let invoke = |cmd: &mut Command| {
+        let out = run(cmd.args(["run", "--script", "main.sp"]));
+        assert_eq!(out.stdout, b"42\n");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let report = invoke(&mut spore());
+    assert!(report.contains("miss managed"));
+    let key = report.split_whitespace().last().unwrap();
+    let entry = root
+        .join("cache/spore-native-v1")
+        .join(format!("{key}.digest"));
+    let app = entry.with_extension("bin");
+    let original = app.metadata().unwrap();
+    assert_eq!(original.mode() & 0o7777, 0o500);
+    // A hit must not need even a writable temporary directory.
+    assert!(invoke(spore().env("TMPDIR", &source)).contains("hit managed"));
+    assert!(invoke(spore().env("SPORE_NATIVE_CACHE_MODE", "read-only")).contains("hit managed"));
+    assert_eq!(app.metadata().unwrap().ino(), original.ino());
+    run(spore().args(["build", "--script", "main.sp", "-o", "copy"]));
+    let copy = root.join("copy");
+    assert_ne!(copy.metadata().unwrap().ino(), original.ino());
+    assert_eq!(fs::read(&app).unwrap(), fs::read(&copy).unwrap());
+
+    fs::write(&copy, "#!/bin/sh\nexit 17\n").unwrap();
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::rename(&copy, &app).unwrap();
+    assert!(invoke(&mut spore()).contains("corrupt managed"));
+    fs::rename(&app, &copy).unwrap();
+    symlink(&copy, &app).unwrap();
+    assert!(invoke(&mut spore()).contains("miss managed"));
+    assert!(app.symlink_metadata().unwrap().is_file());
+    let stats = run(spore()
+        .env("SPORE_NATIVE_CACHE_BYTES", "0")
+        .args(["cache", "gc"]));
+    let stats: serde_json::Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(stats["entries"], 1);
+    assert_eq!(stats["removed"], stats["bytes"]);
+    assert!(stats["bytes"].as_u64().unwrap() >= original.len());
+    assert!(!entry.exists() && !app.exists() && copy.exists());
+    assert!(invoke(spore().env("SPORE_NATIVE_CACHE_BYTES", "0")).contains("skip-store"));
+    assert!(!entry.exists() && !app.exists());
+}
+
+#[test]
 fn corrupt_stencils_are_rebuilt_and_an_untrusted_store_is_bypassed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

@@ -280,13 +280,18 @@ impl<'a> Lower<'a> {
                 out.call(Api::Copy, d, i, 0);
             }
             Global(name, levels) => {
+                // Only replace the fold after its source definition has
+                // determined the demands on the step and its inputs.
                 if let Some(op) = self
                     .host
                     .and_then(|host| name.strip_prefix(host))
                     .and_then(|s| s.strip_prefix('.'))
                 {
                     out.call(Api::Import, d, self.string(op), 0);
-                } else if accelerated(name) || !self.image.definitions.contains_key(name) {
+                } else if accelerated(name)
+                    || name == "builtin.List.fold_left"
+                    || !self.image.definitions.contains_key(name)
+                {
                     if aot::primitive(name).is_none() {
                         return Err(format!("unsupported native primitive '{name}'"));
                     }

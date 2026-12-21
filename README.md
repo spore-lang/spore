@@ -182,7 +182,7 @@ target/echo hello
 
 `spore build` checks the entry point, proofs and host interface, then compiles to machine code without running the application. The installed `spore` includes the compiler and runtime. You don't need Rust or a separate linker to build applications. Without `-o`, the output is `target/<name>`. A rebuild can replace a recognized Spore executable, not an unrelated file.
 
-By default, `spore run` compiles and launches a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
+By default, `spore run` compiles and runs native code. Without a configured cache, it uses a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
 
 Built plain files have no host capabilities. Platform scripts and projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
 
@@ -199,11 +199,11 @@ spore cache stats
 spore cache gc --dry-run
 ```
 
-The compiler checks source, proofs, erasure and permissions on every invocation. It can reuse an executable for the same compiler (including its runtime), lowered program, provider and grants. Each output is a separate file. The cache never supplies a program result. It is independent of the package cache in `SPORE_HOME`.
+The compiler checks source, proofs, erasure and permissions on every invocation. It can reuse an executable for the same compiler (including its runtime), lowered program, provider and grants. `spore run` launches the verified file directly from the cache. `spore build` publishes a separate file. The cache never supplies a program result. It is independent of the package cache in `SPORE_HOME`.
 
 - `spore-native-v1/` must be private and owned by you. Checksums detect accidental corruption, not hostile writers. A failed lookup does not prevent compilation.
 - `SPORE_NATIVE_CACHE_MODE` defaults to `read-write`. `read-only` neither stores misses nor refreshes hits. `off` bypasses the cache. Change `SPORE_NATIVE_CACHE_SALT` to isolate builds.
-- `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
+- `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first, skipping executables in use. The cache can exceed its budget until a later collection. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
 
 ## Verification and open questions
 

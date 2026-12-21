@@ -11,7 +11,7 @@ use std::{
     env::consts::EXE_SUFFIX,
     ffi::OsString,
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, Stdio},
 };
 
 pub(crate) fn build(
@@ -81,23 +81,28 @@ fn execute(
     json: bool,
     tool: Option<Tool>,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join(format!("app{EXE_SUFFIX}"));
-    build::executable(program, &path)?;
+    let app = build::runnable(program)?;
     if let Some(tool) = tool {
         let source = tool
             .ready()
             .map_err(|e| format!("cannot save tool receipt: {e}"))?;
         eprintln!("running {source}");
     }
-    let mut cmd = Command::new(path);
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::arg0(&mut cmd, name);
-    #[cfg(not(unix))]
-    let _ = name;
-    cmd.args(args);
+    let output = app.run(|path| {
+        let mut cmd = Command::new(path);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::arg0(&mut cmd, name);
+        #[cfg(not(unix))]
+        let _ = name;
+        cmd.args(&args);
+        if json {
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+        }
+        cmd
+    })?;
     if json {
-        let output = cmd.output()?;
         if !output.status.success() {
             return Err(String::from_utf8(output.stderr)?.trim_end().into());
         }
@@ -106,7 +111,7 @@ fn execute(
         sporec_diagnostics::print_json(&serde_json::json!({ "status":"ok", "value":value }));
         return Ok(ExitCode::SUCCESS);
     }
-    let status = cmd.status()?;
+    let status = output.status;
     let Some(code) = status.code() else {
         return Err(format!("native program failed: {status}").into());
     };

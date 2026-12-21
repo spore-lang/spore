@@ -182,7 +182,7 @@ target/echo hello
 
 `spore build` 检查入口、证明和宿主接口，然后生成机器码，不执行应用。安装好的 `spore` 自带编译器和运行时。构建应用不需要另外安装 Rust 或链接器。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换能识别的 Spore 产物，不会覆盖无关文件。
 
-`spore run` 默认编译并运行临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
+`spore run` 默认编译并运行原生代码。未配置缓存时使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
 
 未选择平台的单文件编译后不具备宿主能力。平台脚本和项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
 
@@ -199,11 +199,11 @@ spore cache stats
 spore cache gc --dry-run
 ```
 
-每次调用都重新检查源码、证明、擦除和权限。编译器（含运行时）、降级后的程序、宿主和授权规则相同时，可以复用可执行文件。每份输出独立，执行结果不缓存。`SPORE_HOME` 下的包缓存与此无关。
+每次调用都重新检查源码、证明、擦除和权限。编译器（含运行时）、降级后的程序、宿主和授权规则相同时，可以复用可执行文件。`spore run` 直接启动缓存中通过校验的文件，`spore build` 输出独立文件。缓存不保存执行结果。`SPORE_HOME` 下的包缓存与此无关。
 
 - `spore-native-v1/` 必须归当前用户所有且仅本人可访问。校验和能检测意外损坏，不能防范恶意写入。查找失败时照常编译。
 - `SPORE_NATIVE_CACHE_MODE` 默认为 `read-write`。`read-only` 不写入也不刷新访问时间，`off` 绕过缓存。可用 `SPORE_NATIVE_CACHE_SALT` 隔离不同构建。
-- `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
+- `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目，跳过正在运行的程序，因此缓存可能暂时超出预算，留待下次回收。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
 
 ## 验证边界与开放问题
 

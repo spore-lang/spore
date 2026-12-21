@@ -222,6 +222,74 @@ fn native_run_and_build_share_code_without_sharing_grants_or_results() {
 }
 
 #[test]
+fn cache_gc_and_repair_skip_live_launches_until_the_last_reader_exits() {
+    use std::io::{BufRead, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.current_dir(root)
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .env_remove("SPORE_NATIVE_CACHE_REPORT");
+        cmd
+    };
+    let gc = || {
+        let out = cli()
+            .env("SPORE_NATIVE_CACHE_BYTES", "0")
+            .args(["cache", "gc"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    fs::write(root.join("bad"), [255]).unwrap();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/utf8check");
+    let start = |mode| {
+        let mut child = cli()
+            .env("SPORE_NATIVE_CACHE_MODE", mode)
+            .args(["run", "--allow-argv-read"])
+            .arg(&project)
+            .args(["--", "bad", "-"])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The first verdict proves the program has started; the second
+        // input keeps it running without timing the test against a sleep.
+        let mut line = String::new();
+        BufReader::new(child.stderr.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "bad: invalid UTF-8 at byte 0\n");
+        child
+    };
+    let mut first = start("read-write");
+    let mut second = start("read-only");
+    assert_eq!(gc()["removed"], 0);
+    assert_eq!(first.wait().unwrap().code(), Some(1));
+    let digest = fs::read_dir(root.join("cache/spore-native-v1"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|s| s == "digest"))
+        .unwrap();
+    fs::write(&digest, b"corrupt").unwrap();
+    let build = cli()
+        .args(["build", "--allow-argv-read"])
+        .arg(&project)
+        .args(["-o", "copy"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    assert_eq!(fs::read(digest).unwrap(), b"corrupt");
+    assert_eq!(gc()["removed"], 0);
+    assert_eq!(second.wait().unwrap().code(), Some(1));
+    assert!(gc()["removed"].as_u64().unwrap() > 0);
+    assert_eq!(gc()["entries"], 0);
+}
+
+#[test]
 fn no_grant_is_inferred_from_the_application_or_its_arguments() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

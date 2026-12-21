@@ -1,4 +1,4 @@
-use super::{Result, report};
+use super::{Kind, Result, report};
 use blake3::Hash;
 use std::{
     env,
@@ -19,7 +19,7 @@ pub(super) struct Store {
 }
 
 pub(super) enum Lookup {
-    Hit(Vec<u8>),
+    Hit(Vec<u8>, File),
     // Only the owner of the lock may publish. Read-only misses have no owner.
     Miss(Option<File>),
 }
@@ -80,11 +80,21 @@ impl Store {
         Ok(file)
     }
 
-    fn entry(&self, key: &Hash) -> PathBuf {
-        self.root.join(format!("{key}.entry"))
+    fn entry(&self, key: &Hash, kind: Kind) -> PathBuf {
+        // Older collectors may remove any .entry without taking a lease.
+        let ext = if kind == Kind::Function {
+            "entry"
+        } else {
+            "digest"
+        };
+        self.root.join(format!("{key}.{ext}"))
     }
 
-    pub(super) fn lookup(&self, key: &Hash, kind: &str) -> io::Result<Lookup> {
+    pub(super) fn app(&self, key: &Hash) -> PathBuf {
+        self.root.join(format!("{key}.bin"))
+    }
+
+    pub(super) fn lookup(&self, key: &Hash, kind: Kind) -> io::Result<Lookup> {
         // Bounded lock stripes survive eviction. A waiting builder rechecks
         // the entry after the producer has atomically published the bytes.
         let lock = if self.read_only {
@@ -92,17 +102,17 @@ impl Store {
         } else {
             Some(self.lock(&format!("{:02x}", key.as_bytes()[0]))?)
         };
-        if let Some(bytes) = self.read(key, kind)? {
+        if let Some((bytes, file)) = self.read(key, kind)? {
             report(kind, "hit", key);
-            Ok(Lookup::Hit(bytes))
+            Ok(Lookup::Hit(bytes, file))
         } else {
             report(kind, "miss", key);
             Ok(Lookup::Miss(lock))
         }
     }
 
-    fn read(&self, key: &Hash, kind: &str) -> io::Result<Option<Vec<u8>>> {
-        let path = self.entry(key);
+    fn read(&self, key: &Hash, kind: Kind) -> io::Result<Option<(Vec<u8>, File)>> {
+        let path = self.entry(key, kind);
         let meta = match fs::symlink_metadata(&path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => other?,
@@ -112,10 +122,36 @@ impl Store {
         }
         let mut file = File::open(path)?;
         let mut sum = [0; HEADER];
+        if meta.len() < HEADER as u64 || (kind != Kind::Function && meta.len() != HEADER as u64) {
+            report(kind, "corrupt", key);
+            return Ok(None);
+        }
+        file.read_exact(&mut sum)?;
         let mut bytes = vec![];
-        if meta.len() > HEADER as u64 {
-            file.read_exact(&mut sum)?;
+        if kind == Kind::Function {
             file.read_to_end(&mut bytes)?;
+        } else {
+            file.lock_shared()?;
+            let app = self.app(key);
+            let meta = match fs::symlink_metadata(&app) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                other => other?,
+            };
+            if !meta.is_file() || meta.len() > self.budget - HEADER as u64 {
+                return Ok(None);
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if file.metadata()?.nlink() != 1
+                    || meta.uid() != rustix::process::geteuid().as_raw()
+                    || meta.mode() & 0o7777 != 0o500
+                    || meta.nlink() != 1
+                {
+                    return Ok(None);
+                }
+            }
+            bytes = fs::read(app)?;
         }
         if bytes.is_empty() || sum != *blake3::keyed_hash(key.as_bytes(), &bytes).as_bytes() {
             report(kind, "corrupt", key);
@@ -124,20 +160,54 @@ impl Store {
         if !self.read_only {
             let _ = file.set_modified(SystemTime::now());
         }
-        Ok(Some(bytes))
+        Ok(Some((bytes, file)))
     }
 
-    pub(super) fn save(&self, key: &Hash, bytes: &[u8]) -> io::Result<()> {
+    pub(super) fn save(&self, key: &Hash, kind: Kind, bytes: &[u8]) -> io::Result<File> {
         if bytes.len() as u64 + HEADER as u64 > self.budget {
             return Err(io::Error::other("artifact exceeds budget"));
         }
         let mut temp = NamedTempFile::new_in(&self.root)?;
         temp.write_all(blake3::keyed_hash(key.as_bytes(), bytes).as_bytes())?;
-        temp.write_all(bytes)?;
+        // The loader needs the original, signed bytes at offset zero. Keep
+        // only the keyed digest in the entry for a runnable application.
+        let app = if kind != Kind::Function {
+            temp.as_file().lock_shared()?;
+            let mut app = NamedTempFile::new_in(&self.root)?;
+            app.write_all(bytes)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                app.as_file()
+                    .set_permissions(fs::Permissions::from_mode(0o500))?;
+            }
+            Some(app.into_temp_path())
+        } else {
+            temp.write_all(bytes)?;
+            None
+        };
         // GC must not remove a replacement based on the old entry's age.
         let _lock = self.lock("store")?;
-        temp.persist(self.entry(key))?;
-        Ok(())
+        let path = self.entry(key, kind);
+        let Some(app) = app else {
+            return Ok(temp.persist(path)?);
+        };
+        // Repair must respect the old readers, too. Unlink the old binary
+        // before a read-only lookup can lease its replacement's digest.
+        let old;
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() => {
+                old = File::open(&path)?;
+                old.try_lock()?;
+            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => (),
+        }
+        let binary = self.app(key);
+        remove_app(&binary)?;
+        let entry = temp.persist(path)?;
+        app.persist(binary)?;
+        Ok(entry)
     }
 
     pub(super) fn collect(&self, remove: bool) -> io::Result<serde_json::Value> {
@@ -154,29 +224,56 @@ impl Store {
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             let path = entry.path();
-            if path.extension().is_none_or(|s| s != "entry")
-                || path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .is_none_or(|s| Hash::from_hex(s).is_err())
+            let app = match path.extension().and_then(|s| s.to_str()) {
+                Some("entry") => None,
+                Some("digest") => Some(path.with_extension("bin")),
+                _ => continue,
+            };
+            if path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_none_or(|s| Hash::from_hex(s).is_err())
             {
                 continue;
             }
             let meta = entry.metadata()?;
             if meta.is_file() {
-                entries.push((meta.modified()?, path, meta.len()));
-                total += meta.len();
+                let mut size = meta.len();
+                if let Some(app) = &app {
+                    match app.symlink_metadata() {
+                        Ok(meta) if meta.is_file() => size += meta.len(),
+                        Ok(_) => continue,
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                        Err(e) => return Err(e),
+                    }
+                }
+                entries.push((meta.modified()?, path, size, app));
+                total += size;
             }
         }
         if total > self.budget {
             entries.sort_unstable();
         }
         let mut freed = 0;
-        for (_, path, bytes) in &entries {
+        for (_, path, bytes, app) in &entries {
             if total - freed <= self.budget {
                 break;
             }
+            // On macOS, unlinking even just after spawn can kill the child
+            // during startup. Skip live entries without blocking other GC.
+            let lease;
+            if app.is_some() {
+                lease = File::open(path)?;
+                match lease.try_lock() {
+                    Ok(()) => (),
+                    Err(fs::TryLockError::WouldBlock) => continue,
+                    Err(fs::TryLockError::Error(e)) => return Err(e),
+                }
+            }
             if remove {
+                if let Some(app) = app {
+                    remove_app(app)?;
+                }
                 fs::remove_file(path)?;
             }
             freed += bytes;
@@ -188,5 +285,12 @@ impl Store {
             "reclaimable": freed,
             "removed": if remove { freed } else { 0 },
         }))
+    }
+}
+
+fn remove_app(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }

@@ -16,9 +16,11 @@ path = "src/app/main.rs"
 spore-rt = { path = "../spore-rt" }
 sporec-driver = { path = "../sporec-driver", default-features = false }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { version = "0.31", features = ["event"] }
+
 [target."cfg(unix)".dependencies]
-rustix = { version = "1", features = ["event", "fs"] }
+rustix = { version = "1", features = ["event", "fs", "process"] }
 
 [target."cfg(unix)".dev-dependencies]
-rustix = { version = "1", features = ["process"] }
 tempfile = "3"
