@@ -228,3 +228,16 @@ pub(super) fn accelerated(name: &str) -> bool {
             | "builtin.Nat.same"
     )
 }
+
+#[test]
+fn host_byte_lists_reflect_the_builtin_byte_type() {
+    for bytes in [&[][..], &[0, 255]] {
+        let list = byte_list(bytes);
+        assert_eq!(raw_bytes(&list).unwrap(), bytes);
+        let term = list.reflect().unwrap();
+        let Record(tag, _) = &*term else {
+            panic!("expected a list constructor, got {term}");
+        };
+        assert_eq!(tag.args(), [T::global("builtin.Byte")]);
+    }
+}
