@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn subtype_propositions_are_fixed_operators() {
+    assert_eq!(
+        run("type Parent; type Child <: Parent; fn main() { Child <: Parent }"),
+        "(Child <: Parent)"
+    );
+    assert_eq!(
+        run("type A; type B <: A; fn main() { (A -> B) <: (B -> A) }"),
+        "((A -> B) <: (B -> A))"
+    );
+    reject(r#"infix:40 "<:" = Int.add;"#, "reserved_operator");
+    reject("static bad = 1 %% 2;", "unknown_operator");
+}
+
+#[test]
 fn parentheses_separate_conflicting_fixities_but_prefixes_do_not() {
     reject(
         r#"prefix:1 "-" = Int.negate; infixr:60 "^" = Int.multiply; static main = 2 + -3 ^ 4;"#,

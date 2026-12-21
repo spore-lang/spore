@@ -9,6 +9,17 @@ struct Conversion<'a> {
 }
 
 impl Checker {
+    pub(super) fn require_bound(&self, env: &Env, ty: &T, to: &T, span: Span) -> Result<()> {
+        if !self.compatible(env, ty, to) {
+            return Err(error(
+                span,
+                "invalid_bound",
+                format!("{ty} is outside the bound {to}"),
+            ));
+        }
+        Ok(())
+    }
+
     /// A bounded type parameter carries a proof-relevant conversion.
     /// The callee cannot guess how the caller represents the bound.
     pub(super) fn coercion_arguments(
@@ -22,13 +33,7 @@ impl Checker {
         let mut witnesses = Subst::new();
         for (p, ty) in ps.iter().zip(args).filter(|(p, _)| p.upper) {
             let to = p.ty.sub(&subst);
-            if !self.compatible(env, ty, &to) {
-                return Err(error(
-                    span,
-                    "invalid_bound",
-                    format!("{ty} is outside the bound {to}"),
-                ));
-            }
+            self.require_bound(env, ty, &to, span)?;
             let arg = Slot::new(self.key("input"), ty.clone());
             let v = Value::new(arg.term(), ty.clone());
             let body = self.restrict_view(env, &v, ty, &to, span)?;

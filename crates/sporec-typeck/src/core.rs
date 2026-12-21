@@ -13,6 +13,10 @@ pub use super::purity::Purity;
 pub type Alternatives = Vec<(Pat, T)>;
 pub type Subst = BTreeMap<String, T>;
 
+/// A fixed type constructor with two invariant indices. The reserved token
+/// cannot name a user declaration or provide a record constructor.
+pub(super) const SUBTYPE: &str = "<:";
+
 /// A universe level is the maximum of a constant and successor offsets on
 /// variables. Keep level variables separate from object-language locals.
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -623,6 +627,13 @@ impl fmt::Display for T {
                 }
                 f.write_str(">")
             }
+            Nominal(n, ts) if n == SUBTYPE && ts.len() == 2 => {
+                let operand = |t: &T| match &**t {
+                    Pi(..) | Forall(..) => format!("({t})"),
+                    _ => t.to_string(),
+                };
+                write!(f, "({} <: {})", operand(&ts[0]), operand(&ts[1]))
+            }
             Nominal(n, ts) if n == "#purity" => {
                 for (i, t) in ts.iter().enumerate() {
                     if i > 0 {
@@ -685,6 +696,7 @@ impl fmt::Display for T {
             Pi(xs, e, r) => {
                 let parens = xs.len() != 1
                     || matches!(&*xs[0].ty, Pi(..) | Forall(..) | Sigma(..))
+                    || xs[0].ty.is(SUBTYPE)
                     || xs[0].erased;
                 if parens {
                     f.write_str("(")?
@@ -695,6 +707,10 @@ impl fmt::Display for T {
                     }
                     if p.erased {
                         f.write_str("erased ")?
+                    }
+                    // A bare (A <: B) before an arrow binds A with an upper bound.
+                    if p.ty.is(SUBTYPE) {
+                        f.write_str("_: ")?;
                     }
                     write!(f, "{}", p.ty)?
                 }
