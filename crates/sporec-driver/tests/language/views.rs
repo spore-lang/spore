@@ -131,6 +131,49 @@ fn refinement_checks_contextual_inputs_but_never_uses_witness_defaults() {
 }
 
 #[test]
+fn derived_members_share_the_receiver_in_signatures_and_captured_bodies() {
+    assert_eq!(
+        run(r#"
+        type F {
+            pub field T: Type@<0>;
+            pub field value: T;
+            pub property get: () -> self.T = () => self.value;
+            as fn: () -> self.T = self.get;
+            as type: Type@<0> = self.T;
+        }
+        static f = F { T: Int, value: 21 };
+        static n: f = f();
+        static main = n + f.get();
+    "#),
+        "42"
+    );
+    assert_eq!(
+        run(r#"
+        type Tagged { pub field tag: Int; }
+        type Shape <: Tagged {
+            cases { case Circle; case Square; }
+            pub property tag: Int = match self { Shape.Circle {} => 0, Shape.Square {} => 1 };
+            as type: Type@<0> = match self { Shape.Circle {} => Int, Shape.Square {} => Str };
+        }
+        static circle: Shape = Shape.Circle {};
+        static square: Shape = Shape.Square {};
+        static n: circle = 41;
+        static s: square = "孢";
+        fn read(t: Tagged) -> Int { t.tag }
+        static main = n + read(square);
+    "#),
+        "42"
+    );
+    for item in [
+        "field x: Int = self;",
+        "static x = self;",
+        "fn x() { self }",
+    ] {
+        reject(&format!("type T {{ {item} }}"), "unknown_value");
+    }
+}
+
+#[test]
 fn self_specialization_reaches_nested_results_inputs_and_aliases() {
     let library = r#"
         type Base {

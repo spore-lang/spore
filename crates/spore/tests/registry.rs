@@ -1,0 +1,596 @@
+//! Real Git objects in an isolated package cache, without a network dependency.
+use sha2::{Digest, Sha256};
+use std::{
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=example@example.org",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.autocrlf=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+fn commit(dir: &Path) -> String {
+    git(dir, &["add", "."]);
+    git(dir, &["commit", "-qm", "fixture"]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn read(path: &Path) -> toml::Table {
+    fs::read_to_string(path).unwrap().parse().unwrap()
+}
+
+struct Project {
+    _dir: tempfile::TempDir,
+    app: PathBuf,
+    registry: PathBuf,
+    home: PathBuf,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let registry = dir.path().join("registry");
+        let home = dir.path().join("home");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/platform");
+        for file in [
+            "spore.toml",
+            "src/main.sp",
+            "console/spore.toml",
+            "console/src/bridge.sp",
+            "console/src/cli.sp",
+            "console/src/native.sp",
+        ] {
+            let path = app.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::copy(fixture.join(file), path).unwrap();
+        }
+        fs::create_dir(&registry).unwrap();
+        git(&registry, &["init", "--template=", "-q"]);
+        fs::write(registry.join("config.toml"), "format = 1").unwrap();
+        Self {
+            _dir: dir,
+            app,
+            registry,
+            home,
+        }
+    }
+
+    fn publish(&self, name: &str, version: &str, deps: &str, source: &str) -> PathBuf {
+        let manifest = format!(
+            "[package]\nname='{name}'\nversion='{version}'\ntype='package'\n[dependencies]\n{deps}\n"
+        );
+        let module = format!("src/{name}.sp");
+        self.record(None, &[("spore.toml", &manifest), (&module, source)])
+    }
+
+    fn record(&self, directory: Option<&str>, files: &[(&str, &str)]) -> PathBuf {
+        let package = tempfile::tempdir().unwrap();
+        let repo = package.path();
+        git(repo, &["init", "--template=", "-q"]);
+        let root = repo.join(directory.unwrap_or_default());
+        fs::create_dir_all(root.join("src")).unwrap();
+        let mut bytes = if directory.is_some() {
+            b"spore-tool-v1\0".to_vec()
+        } else {
+            b"spore-package-v1\0".to_vec()
+        };
+        for &(path, text) in files {
+            fs::write(root.join(path), text).unwrap();
+            for field in [path, text] {
+                bytes.extend((field.len() as u64).to_be_bytes());
+                bytes.extend(field.as_bytes());
+            }
+        }
+        let manifest = read(&root.join("spore.toml"));
+        let name = manifest["package"]["name"].as_str().unwrap();
+        let version = manifest["package"]["version"].as_str().unwrap();
+        let rev = commit(repo);
+        let cache = self.home.join("git/github.com/example").join(name);
+        fs::create_dir_all(&cache).unwrap();
+        git(
+            &cache,
+            &["clone", "--bare", "--local", repo.to_str().unwrap(), &rev],
+        );
+        let mut sha = String::new();
+        for b in Sha256::digest(bytes) {
+            write!(sha, "{b:02x}").unwrap();
+        }
+        let kind = if directory.is_some() {
+            "tools"
+        } else {
+            "packages"
+        };
+        let dir = self.registry.join(kind).join(name);
+        fs::create_dir_all(&dir).unwrap();
+        let record = dir.join(format!("{version}.toml"));
+        let mut metadata = toml::toml! {
+            version = (version)
+            git = (format!("https://github.com/example/{name}"))
+            rev = (rev)
+            sha256 = (sha)
+        };
+        if let Some(deps) = manifest.get("dependencies") {
+            metadata.insert("dependencies".into(), deps.clone());
+        }
+        if let Some(directory) = directory {
+            metadata.insert("directory".into(), directory.into());
+        }
+        fs::write(&record, toml::to_string(&metadata).unwrap()).unwrap();
+        record
+    }
+
+    fn console(&self) -> PathBuf {
+        self.record(
+            None,
+            &[
+                (
+                    "spore.toml",
+                    include_str!("../../../examples/platform/console/spore.toml"),
+                ),
+                (
+                    "src/bridge.sp",
+                    include_str!("../../../examples/platform/console/src/bridge.sp"),
+                ),
+                (
+                    "src/cli.sp",
+                    include_str!("../../../examples/platform/console/src/cli.sp"),
+                ),
+                (
+                    "src/native.sp",
+                    include_str!("../../../examples/platform/console/src/native.sp"),
+                ),
+            ],
+        )
+    }
+
+    fn tool(&self, version: &str, platform: &toml::Table, main: &str) -> PathBuf {
+        let lock = format!(
+            "format=1\n[root]\nconsole='0.1'\n[packages.console]\n{}",
+            toml::to_string(platform).unwrap()
+        );
+        let manifest = format!(
+            "[package]\nname='talk'\nversion='{version}'\ntype='application'\n[project]\nplatform='console'\ndefault-entry='app'\n[entries.app]\npath='main.sp'\nbinding='main'\n[dependencies]\nconsole='0.1'\n"
+        );
+        self.record(
+            Some("apps/talk"),
+            &[
+                ("spore.lock", &lock),
+                ("spore.toml", &manifest),
+                ("src/main.sp", main),
+            ],
+        )
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_spore"));
+        command
+            .current_dir(&self.app)
+            .env("SPORE_REGISTRY", &self.registry)
+            .env("SPORE_HOME", &self.home);
+        command
+    }
+
+    fn ok(&self, args: &[&str]) {
+        let out = self.command().args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+
+    fn reject(&self, args: &[&str], reason: &str) {
+        let files = || ["spore.toml", "spore.lock"].map(|f| fs::read(self.app.join(f)).ok());
+        let before = files();
+        let out = self.command().args(args).output().unwrap();
+        assert!(
+            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(reason),
+            "{args:?}: {out:?}"
+        );
+        assert_eq!(files(), before);
+    }
+}
+
+#[test]
+fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    let active = p.tool("0.1.10", &platform, echo);
+    p.tool(
+        "0.1.2",
+        &platform,
+        &echo.replace("=> echo(text)", "=> echo(\"older\")"),
+    );
+    p.tool("0.2.0-rc.1", &platform, "invalid");
+    commit(&p.registry);
+    p.reject(&["add", "talk"], "no compatible");
+    p.reject(&["x", "--fetch", "console"], "no active registry tool");
+    p.reject(&["x", "talk", "--fetch"], "no prepared tool");
+    p.reject(&["x", "talk@latest"], "requires --fetch");
+    p.reject(&["x", "--fetch", "talk@0.1"], "exact tool version");
+    let unrelated = p.app.join("spore.lock");
+    fs::write(&unrelated, "not the tool's lock").unwrap();
+    fs::create_dir(p.app.join("talk")).unwrap();
+    fs::write(p.app.join("talk/spore.toml"), "not the tool").unwrap();
+    let out = p
+        .command()
+        .args(["x", "--fetch", "talk@latest", "--allow-argv-read"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"--allow-argv-read");
+    let older = p
+        .command()
+        .args(["x", "--fetch", "talk@0.1.2", "hello"])
+        .output()
+        .unwrap();
+    assert!(older.status.success(), "{older:?}");
+    assert_eq!(older.stdout, b"older");
+    let offline = |name: &str| {
+        p.command()
+            .env("PATH", "")
+            .env("SPORE_REGISTRY", "unused")
+            .args(["x", name, "--help"])
+            .output()
+            .unwrap()
+    };
+    assert_eq!(offline("talk").stdout, b"--help");
+    assert_eq!(offline("talk@0.1.2").stdout, b"older");
+    assert_eq!(
+        p.command()
+            .args(["x", "talk"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(2)
+    );
+    let mut record = read(&active);
+    let snapshot = p
+        .home
+        .join("registry/sha256")
+        .join(record["sha256"].as_str().unwrap())
+        .join("sources");
+    let original = fs::read(&snapshot).unwrap();
+    let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    data["lock"] = "".into();
+    fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
+    p.reject(&["x", "talk", "--fetch"], "spore x --fetch talk@0.1.10");
+    p.ok(&["x", "--fetch", "talk", "--help"]);
+    assert_eq!(fs::read(&snapshot).unwrap(), original);
+    record.insert("yanked".into(), true.into());
+    fs::write(active, toml::to_string(&record).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["x", "--fetch", "talk@0.1.10"], "no active");
+    p.reject(
+        &[
+            "x",
+            "--fetch",
+            "--allow-argv-exec",
+            "1,:::",
+            "talk",
+            "updated",
+        ],
+        "no compatible provider",
+    );
+    assert_eq!(offline("talk").stdout, b"--help");
+    p.ok(&["x", "--fetch", "talk", "updated"]);
+    assert_eq!(offline("talk").stdout, b"older");
+    assert_eq!(
+        fs::read_to_string(unrelated).unwrap(),
+        "not the tool's lock"
+    );
+}
+
+#[test]
+fn tools_without_an_active_stable_release_remember_the_newest_prerelease() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    let stable = p.tool("1.0.0", &platform, echo);
+    let mut withdrawn = read(&stable);
+    withdrawn.insert("yanked".into(), true.into());
+    fs::write(stable, toml::to_string(&withdrawn).unwrap()).unwrap();
+    p.tool("0.0.1-alpha.2", &platform, echo);
+    p.tool("0.0.1-alpha.10", &platform, echo);
+    commit(&p.registry);
+
+    for target in ["talk", "talk@latest"] {
+        p.ok(&["x", "--fetch", target, "hello"]);
+        p.ok(&["x", "--fetch", "talk@0.0.1-alpha.2", "hello"]);
+        let out = p
+            .command()
+            .env("PATH", "")
+            .args(["x", "talk", "offline"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"offline");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("talk@0.0.1-alpha.10 "));
+    }
+}
+
+#[test]
+fn tool_fetch_rejects_unreviewed_pins_and_failed_checks_before_selecting_a_default() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    p.tool("1.0.0", &platform, echo);
+    commit(&p.registry);
+    p.ok(&["x", "--fetch", "talk", "ok"]);
+    p.tool("1.0.1", &platform, "fn main() -> Int { false }");
+    commit(&p.registry);
+    p.reject(&["x", "--fetch", "talk", "bad"], "apps/talk/src/main.sp");
+    p.reject(&["x", "talk@1.0.1"], "no prepared");
+    let mut wrong = platform.clone();
+    wrong["rev"] = "0".repeat(40).into();
+    let record = p.tool("1.0.2", &wrong, echo);
+    commit(&p.registry);
+    p.reject(
+        &["x", "--fetch", "talk", "bad"],
+        "not an active registry release",
+    );
+    let mut invalid = read(&record);
+    invalid["directory"] = "../local".into();
+    fs::write(record, toml::to_string(&invalid).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["x", "--fetch", "talk", "bad"], "invalid tool directory");
+    p.ok(&["x", "talk", "still works"]);
+    p.publish("answer", "1.2.0", "", "pub fn get() -> Int { 42 }");
+    commit(&p.registry);
+    p.ok(&["add", "answer"]);
+}
+
+#[test]
+fn add_locks_transitive_sources_and_only_update_moves_them() {
+    let p = Project::new();
+    let first = p.publish("number", "0.1.0", "", "pub fn get() -> Int { 42 }");
+    p.publish(
+        "answer",
+        "1.0.0",
+        "number='0.1'",
+        "import number; pub fn get() -> Int { number.get() }",
+    );
+    commit(&p.registry);
+    p.ok(&["add", "answer"]);
+    let file = p.app.join("spore.lock");
+    let lock = fs::read(&file).unwrap();
+    assert_eq!(
+        read(&file)["packages"]["number"]["version"].as_str(),
+        Some("0.1.0")
+    );
+    assert_eq!(
+        read(&p.app.join("spore.toml"))["dependencies"]["answer"].as_str(),
+        Some("1.0.0")
+    );
+    fs::write(
+        p.app.join("src/laws.sp"),
+        "import answer; fn test_value() -> Bool { answer.get() == 42 }",
+    )
+    .unwrap();
+    let mut record = read(&first);
+    record.insert("yanked".into(), true.into());
+    fs::write(&first, toml::to_string(&record).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["update"], "number");
+    p.publish("number", "0.1.2", "", "pub fn get() -> Int { 43 }");
+    p.publish("number", "0.1.10", "", "pub fn get() -> Int { 44 }");
+    p.publish("number", "0.1.11-alpha.1", "", "pub fn get() -> Int { 45 }");
+    commit(&p.registry);
+    let store = p.home.join("registry");
+    fs::rename(&store, p.home.join("old-store")).unwrap();
+    let preview = p
+        .command()
+        .args(["update", "--dry-run", "--json"])
+        .output()
+        .unwrap();
+    assert!(preview.status.success(), "{preview:?}");
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&preview.stdout).unwrap(),
+        serde_json::json!({"lock_changed": true,"changes":[{"name":"number", "from":"0.1.0", "to":"0.1.10"}]})
+    );
+    assert_eq!(fs::read(&file).unwrap(), lock);
+    assert!(!store.exists());
+    let mut locked = p.command();
+    let out = locked
+        .env("SPORE_REGISTRY", "must-not-read-index")
+        .args(["fetch", "--locked"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read(&file).unwrap(), lock);
+    for verb in ["check", "test", "build", "run"] {
+        let mut cmd = p.command();
+        cmd.env("PATH", "")
+            .env("SPORE_REGISTRY", "unused")
+            .arg(verb);
+        if verb == "run" {
+            cmd.args(["--", "offline"]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "{verb}: {out:?}");
+        if verb == "run" {
+            assert_eq!(out.stdout, b"offline");
+        }
+    }
+    let snapshot = store
+        .join("sha256")
+        .join(record["sha256"].as_str().unwrap())
+        .join("sources");
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
+    data["sources"][0][1] = "pub fn get() -> Int { 0 }".into();
+    fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
+    p.reject(&["check"], "corrupt");
+    p.ok(&["fetch"]);
+    p.ok(&["test"]);
+    p.ok(&["update"]);
+    assert_eq!(
+        read(&file)["packages"]["number"]["version"].as_str(),
+        Some("0.1.10")
+    );
+    p.reject(&["test"], "laws.test_value");
+    p.reject(&["add", "number@=0.2.0"], "no compatible");
+    p.reject(&["add", "console"], "already a direct dependency");
+}
+
+#[test]
+fn resolve_diamonds_and_reject_cycles_and_source_conflicts() {
+    let p = Project::new();
+    for v in ["1.0.0", "1.1.0"] {
+        p.publish("atom", v, "", "pub fn get() -> Int { 1 }");
+    }
+    p.publish("both", "1.0.0", "atom='1'\nright='1'", "");
+    p.publish("right", "1.0.0", "atom='=1.0.0'", "");
+    p.publish("left", "1.0.0", "both='1'\natom='=1.1.0'", "");
+    p.publish("cycle", "1.0.0", "other='1'", "");
+    p.publish("other", "1.0.0", "cycle='1'", "");
+    p.publish("collision", "1.0.0", "console='1'", "");
+    commit(&p.registry);
+    p.reject(&["add", "cycle"], "cyclic");
+    p.reject(&["add", "collision"], "conflicting sources");
+    p.reject(&["add", "left"], "no compatible");
+    p.ok(&["add", "both@1"]);
+    let lock = read(&p.app.join("spore.lock"));
+    assert_eq!(lock["packages"]["atom"]["version"].as_str(), Some("1.0.0"));
+    assert_eq!(lock["packages"].as_table().unwrap().len(), 3);
+    let why = p
+        .command()
+        .env("PATH", "")
+        .env("SPORE_HOME", p.app.join("empty"))
+        .args(["why", "atom", "--json"])
+        .output()
+        .unwrap();
+    assert!(why.status.success(), "{why:?}");
+    let report: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+    assert_eq!(report["version"], "1.0.0");
+    let edges = report["edges"].as_array().unwrap();
+    assert_eq!(edges.len(), 4);
+    for (from, to, requirement) in [
+        ("echo", "both", "1"),
+        ("both", "atom", "1"),
+        ("both", "right", "1"),
+        ("right", "atom", "=1.0.0"),
+    ] {
+        assert!(
+            edges.contains(&serde_json::json!({"from":from,"to":to,"requirement":requirement}))
+        );
+    }
+    p.reject(&["why", "left"], "not a dependency");
+}
+
+#[test]
+fn git_and_path_inputs_share_the_registry_graph_but_never_change_source_kind() {
+    let p = Project::new();
+    p.publish("item", "1.0.0", "", "pub fn value() -> Int { 7 }");
+    let wrapper = p.publish(
+        "wrapper",
+        "1.0.0",
+        "item='1'",
+        "import item; pub fn get() -> Int { item.value() }",
+    );
+    let mut git = read(&wrapper);
+    git.retain(|k, _| matches!(k, "git" | "rev"));
+    fs::remove_file(wrapper).unwrap();
+    commit(&p.registry);
+    let manifest = p.app.join("spore.toml");
+    let mut project = read(&manifest);
+    project["dependencies"]
+        .as_table_mut()
+        .unwrap()
+        .insert("wrapper".into(), git.into());
+    fs::write(&manifest, toml::to_string(&project).unwrap()).unwrap();
+    fs::write(
+        p.app.join("src/test.sp"),
+        "import wrapper; fn test_get() -> Bool { wrapper.get() == 7 }",
+    )
+    .unwrap();
+    p.ok(&["fetch"]);
+    let lock = read(&p.app.join("spore.lock"));
+    assert_eq!(lock["inputs"]["wrapper"]["item"].as_str(), Some("1"));
+    assert_eq!(lock["root"]["console"]["path"].as_str(), Some("console"));
+    let out = p.command().env("PATH", "").arg("test").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    p.reject(&["add", "item@1.0.0-01"], "invalid requirement");
+    let local = p.app.join("item");
+    fs::create_dir_all(local.join("src")).unwrap();
+    fs::write(
+        local.join("spore.toml"),
+        "[package]\nname='item'\nversion='1.0.0'\ntype='package'",
+    )
+    .unwrap();
+    project["dependencies"]
+        .as_table_mut()
+        .unwrap()
+        .insert("item".into(), toml::toml! {path = "item"}.into());
+    fs::write(manifest, toml::to_string(&project).unwrap()).unwrap();
+    p.reject(&["update"], "conflicting sources");
+}
+
+#[cfg(unix)]
+#[test]
+fn never_follow_project_or_index_links_when_updating() {
+    use std::os::unix::fs::symlink;
+    let p = Project::new();
+    let entry = p.publish("thing", "1.0.0", "", "");
+    let file = p.registry.join("regular");
+    fs::rename(&entry, &file).unwrap();
+    symlink("../../regular", &entry).unwrap();
+    commit(&p.registry);
+    p.reject(&["add", "thing"], "expected regular file");
+    symlink(&file, p.app.join("spore.lock")).unwrap();
+    p.reject(&["update"], "expected a regular file");
+}
+
+#[test]
+fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
+    let p = Project::new();
+    let path = p.publish("math", "1.0.0", "", "pub fn one() -> Int { 1 }");
+    let correct = read(&path);
+    let mut bad = correct.clone();
+    bad["sha256"] = "a".repeat(64).into();
+    fs::write(&path, toml::to_string(&bad).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["add", "math"], "SHA-256 mismatch");
+    let mut wrong = correct.clone();
+    wrong["dependencies"]
+        .as_table_mut()
+        .unwrap()
+        .insert("extra".into(), "1".into());
+    p.publish("extra", "1.0.0", "", "");
+    fs::write(&path, toml::to_string(&wrong).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["add", "math"], "metadata does not match");
+    fs::write(&path, toml::to_string(&correct).unwrap()).unwrap();
+    commit(&p.registry);
+    let manifest = p.app.join("spore.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    fs::write(&manifest, format!("{original}\nmath='1'\n")).unwrap();
+    p.reject(&["check"], "missing spore.lock");
+    p.reject(&["fetch", "--locked"], "missing spore.lock");
+    p.ok(&["fetch"]);
+    fs::write(&path, toml::to_string(&bad).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&["update"], "immutable");
+    fs::write(&manifest, format!("{original}\nmath='2'\n")).unwrap();
+    p.reject(&["fetch"], "invalid spore.lock");
+    let lock = p.app.join("spore.lock");
+    fs::write(&lock, "format=99\n[root]\n[packages]").unwrap();
+    p.reject(&["update"], "unsupported spore.lock");
+}

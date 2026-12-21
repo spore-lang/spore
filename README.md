@@ -91,6 +91,17 @@ spore doc List.fold_left_append
 spore doc -f html -o stdlib.html
 ```
 
+One install provides six commands. `sp` is `spore`, `spx` and `sporex` are `spore x`, and `spc` is [the compiler `sporec`](examples/applications.md#export-a-scalar-function-to-c). The shortcuts launch their installed companions, not shell aliases or programs found on `PATH`. Keep them together. To install **only** `spore`, add `--bin spore` to the install command. `spore x` works either way.
+
+```sh
+sp c examples/grow.sp         # check
+sp r examples/grow.sp         # run → 42
+sp t examples/exprc.sp        # test
+sp b examples/exprc.sp        # build
+spx ./examples/platform --help  # prints the literal argument --help
+spc run examples/grow.sp      # reference evaluator
+```
+
 This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
 
 **All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
@@ -99,7 +110,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 ### Create a Unix project
 
-The template pins [basic-cli](https://github.com/spore-lang/basic-cli) to a specific commit. The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` use the [local Git cache](examples/platform/README.md#package-sources) without downloading packages.
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.2.0` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app
@@ -111,6 +122,22 @@ spore build hello-app
 ./target/hello-app
 ```
 
+Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
+
+Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
+
+### Run a tool without adding a dependency
+
+`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. On Unix, with a [tool-aware index](examples/platform/README.md#registry-tools):
+
+```sh
+spx --fetch semver compare 1.0.0 2.0.0  # fetch and run → less
+spx semver validate 1.0.0               # offline → valid
+spx --fetch --allow-argv-read utf8check@0.1.0 README.md
+```
+
+Check the name and source before using `--fetch`: it runs code. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+
 ### Build for the current machine
 
 ```sh
@@ -120,11 +147,30 @@ spore build examples/platform -o target/echo
 target/echo hello
 ```
 
-`spore build` checks the entry point and host interface without running the program. By default, it bundles the checked program, interpreter and built-in providers in one executable. The interpreter still runs the application. Without `-o`, it writes `target/<name>`. Rebuilding can replace a previous bundle, not an unrelated file.
+`spore build` checks the entry point, proofs and host interface, then compiles to machine code without running the application. The installed `spore` includes the compiler and runtime. You don't need Rust or a separate linker to build applications. Without `-o`, the output is `target/<name>`. A rebuild can replace a recognized Spore executable, not an unrelated file.
 
-Standalone bundles have no host capabilities. Project bundles apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. The checksum detects corruption, not tampering. On macOS, `/usr/bin/codesign` signs and verifies a single-architecture 64-bit executable ad hoc; release signing and notarization remain separate.
+`spore run` compiles and launches a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
 
-For machine code, `spore build --native SDK` supports standalone scripts and Unix basic-cli projects. Choose a [trusted SDK and matching Rust toolchain](examples/applications.md#build-machine-code) yourself, not a path supplied by an application. Use a fresh output path. If native compilation fails, Spore does not fall back to a bundle.
+Built scripts have no host capabilities. Projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
+
+### Sharing native builds across checkouts
+
+On Unix, opt in with an absolute path to trusted local storage outside the checkout:
+
+```sh
+export SPORE_NATIVE_CACHE="$HOME/.cache/spore"
+export SPORE_NATIVE_CACHE_REPORT=1
+spore build examples/exprc.sp
+spore run examples/exprc.sp
+spore cache stats
+spore cache gc --dry-run
+```
+
+The compiler checks source, proofs, erasure and permissions on every invocation. It can reuse an executable for the same compiler (including its runtime), lowered program, provider and grants. Each output is a separate file. The cache never supplies a program result. It is independent of the package cache in `SPORE_HOME`.
+
+- `spore-native-v1/` must be private and owned by you. Checksums detect accidental corruption, not hostile writers. A failed lookup does not prevent compilation.
+- `SPORE_NATIVE_CACHE_MODE` defaults to `read-write`. `read-only` neither stores misses nor refreshes hits. `off` bypasses the cache. Change `SPORE_NATIVE_CACHE_SALT` to isolate builds.
+- `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
 
 ## Verification and open questions
 

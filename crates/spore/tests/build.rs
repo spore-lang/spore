@@ -7,7 +7,7 @@ fn spore(root: &Path) -> Command {
 }
 
 #[test]
-fn bundled_project_runs_after_all_sources_are_gone() {
+fn native_project_runs_after_all_sources_are_gone() {
     let dist = tempfile::tempdir().unwrap();
     let app = dist.path().join(format!("relocated{EXE_SUFFIX}"));
     {
@@ -60,7 +60,7 @@ fn bundled_project_runs_after_all_sources_are_gone() {
 }
 
 #[test]
-fn a_missing_sdk_never_falls_back_to_a_bundle() {
+fn the_builder_no_longer_accepts_an_external_compiler() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(root.join("main.sp"), "static main = 42;").unwrap();
@@ -70,6 +70,55 @@ fn a_missing_sdk_never_falls_back_to_a_bundle() {
         .unwrap();
     assert!(!output.status.success());
     assert!(!root.join("app").exists());
+}
+
+#[test]
+fn a_relocated_cli_builds_and_runs_offline_and_the_interpreter_is_explicit() {
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join(format!("spore{EXE_SUFFIX}"));
+    fs::copy(env!("CARGO_BIN_EXE_spore"), &cli).unwrap();
+    fs::write(
+        dir.path().join("main.sp"),
+        "static main = 18446744073709551616 + 1;",
+    )
+    .unwrap();
+    let invoke = |args: &[&str]| {
+        Command::new(&cli)
+            .current_dir(dir.path())
+            .env_clear()
+            .env("PATH", "")
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .env("SPORE_NATIVE_CACHE", dir.path().join("cache"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let build = invoke(&["build", "main.sp"]);
+    assert!(build.status.success(), "{build:?}");
+    let run = invoke(&["run", "main.sp", "--json"]);
+    let reference = invoke(&["run", "--interpret", "main.sp", "--json"]);
+    assert!(
+        run.status.success() && reference.status.success(),
+        "{run:?} {reference:?}"
+    );
+    assert_eq!(run.stdout, reference.stdout);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&run.stdout).unwrap()["value"],
+        "18446744073709551617"
+    );
+    #[cfg(unix)]
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("hit managed"),
+        "{run:?}"
+    );
+    assert!(reference.stderr.is_empty());
+    fs::remove_file(cli).unwrap();
+    fs::remove_file(dir.path().join("main.sp")).unwrap();
+    let app = Command::new(dir.path().join(format!("target/main{EXE_SUFFIX}")))
+        .env_clear()
+        .output()
+        .unwrap();
+    assert_eq!(app.stdout, b"18446744073709551617\n");
 }
 
 #[test]

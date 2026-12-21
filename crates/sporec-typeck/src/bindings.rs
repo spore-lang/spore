@@ -32,11 +32,8 @@ impl Checker {
         Ok(report)
     }
 
-    pub(super) fn assertion(&mut self, d: &Decl) -> Result<()> {
+    fn assertion(&mut self, d: &Decl) -> Result<()> {
         let mut env = self.enclosing(d).logic();
-        if d.item.generics.iter().any(|p| p.erased) {
-            return Err(d.error("erased_judgment", "assertions cannot erase a binder"));
-        }
         for n in &d.item.levels {
             env.levels.insert(n.clone(), Height::variable(n));
         }
@@ -231,7 +228,7 @@ impl Checker {
                     owner
                 };
                 let receiver = Value::new(T::local(&format!("{}#self", d.scope)), ty);
-                if item.kind == Kind::Method {
+                if item.kind != Kind::Field {
                     env.locals.insert("self".into(), receiver.clone());
                 }
                 env.receiver = Some(receiver);
@@ -275,6 +272,11 @@ impl Checker {
             .as_ref()
             .map(|t| self.type_term(&env, t))
             .transpose()?;
+        if item.source == Source::Axiom
+            && let Some(ty) = &result
+        {
+            self.check_axiom_result(d, ty)?;
+        }
         if matches!(item.kind, Kind::Type | Kind::Case) {
             if let Some(r) = &result
                 && !matches!(&**r, Universe(_))
@@ -307,6 +309,28 @@ impl Checker {
             purity,
             result,
         })
+    }
+
+    fn check_axiom_result(&self, d: &Decl, ty: &T) -> Result<()> {
+        // Only returned functions are supplied by the axiom, not its inputs.
+        let mut result = ty.clone();
+        // Recursive type computations have not yet passed termination checking.
+        for _ in 0..4096 {
+            match &*self.whnf(&result) {
+                Pi(_, p, _) if !p.is_pure() => {
+                    return Err(d.error(
+                        "E_AXIOM_PURITY",
+                        "an axiom cannot supply a non-pure callable",
+                    ));
+                }
+                Pi(_, _, out) | Forall(_, out) => result = out.clone(),
+                _ => return Ok(()),
+            }
+        }
+        Err(d.error(
+            "E_AXIOM_PURITY",
+            "cannot establish purity of the axiom result",
+        ))
     }
 
     pub(super) fn definition(&mut self, q: &str) -> Result<T> {

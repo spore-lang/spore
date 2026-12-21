@@ -5,6 +5,26 @@ use sporec_diagnostics::{
 };
 use std::process::ExitCode;
 
+#[cfg(feature = "native")]
+pub fn cache_command() -> impl bpaf::Parser<bool> {
+    use bpaf::*;
+    let stats = pure(false)
+        .to_options()
+        .descr("Show native cache usage as JSON")
+        .command("stats");
+    let gc = long("dry-run")
+        .help("Preview removal without writing")
+        .switch()
+        .map(|dry| !dry)
+        .to_options()
+        .descr("Trim the native cache to its byte budget")
+        .command("gc");
+    construct!([stats, gc])
+        .to_options()
+        .descr("Inspect the builder's SPORE_NATIVE_CACHE")
+        .command("cache")
+}
+
 pub fn check(paths: &[&str], verbose: bool, json: bool, deny_warnings: bool) -> ExitCode {
     let checked = match CheckedFiles::check(paths) {
         Ok(checked) => checked,

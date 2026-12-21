@@ -4,6 +4,7 @@ members = [
   "crates/spore",
   "crates/spore-batch",
   "crates/spore-lsp",
+  "crates/spore-rt",
   "crates/sporec-codegen",
   "crates/sporec-diagnostics",
   "crates/sporec-driver",
@@ -13,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.1-alpha.1"
 edition = "2024"
 rust-version = "1.95"
 repository = "https://github.com/spore-lang/spore"

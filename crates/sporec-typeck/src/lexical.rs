@@ -4,11 +4,6 @@
 //! never participates in source arity or implicit parameter inference.
 use super::*;
 
-pub(super) struct Block {
-    keys: Vec<String>,
-    assertions: Vec<Decl>,
-}
-
 impl Checker {
     fn frame(&self, mut scope: &str) -> Option<&Env> {
         while !scope.is_empty() {
@@ -39,7 +34,7 @@ impl Checker {
         &mut self,
         ctx: &mut Env,
         items: &[Statement],
-    ) -> Result<Option<Block>> {
+    ) -> Result<Vec<String>> {
         let declarations = items
             .iter()
             .filter_map(|item| match item {
@@ -48,48 +43,26 @@ impl Checker {
             })
             .collect::<Vec<_>>();
         if declarations.is_empty() {
-            return Ok(None);
+            return Ok(vec![]);
         }
         let scope = world::join(&ctx.scope, &self.key("#block"));
-        let count = self.world.assertions.len();
         self.world
             .collect_scope(&scope, &declarations, ctx.file, false)?;
-        let assertions = self.world.assertions.split_off(count);
-        let mut keys = vec![];
-        let mut pending = self.world.children_of(&scope).cloned().collect::<Vec<_>>();
-        while let Some(q) = pending.pop() {
-            self.world.validate(&q)?;
-            let d = &self.world.defs[&q];
-            if d.scope == scope {
-                let name = world::local_name(&d.item);
-                ctx.locals.remove(&name);
-                ctx.pending.remove(&name);
-            }
-            pending.extend(self.world.children_of(&q).cloned());
-            keys.push(q);
+        let keys = self.world.children_of(&scope).cloned().collect::<Vec<_>>();
+        for q in &keys {
+            self.world.validate(q)?;
+            let name = world::local_name(&self.world.defs[q].item);
+            ctx.locals.remove(&name);
+            ctx.pending.remove(&name);
         }
         ctx.scope = scope.clone();
         self.frames.insert(scope, ctx.clone());
-        Ok(Some(Block { keys, assertions }))
+        Ok(keys)
     }
 
     pub(super) fn declare_local(&mut self, ctx: &Env, item: &Item) {
-        if item.kind != Kind::Assertion {
-            let q = world::join(&ctx.scope, &world::local_name(item));
-            self.frames.insert(q, ctx.clone());
-        }
-    }
-
-    pub(super) fn finish_block(&mut self, ctx: &Env, block: Block) -> Result<()> {
-        self.declarations(block.keys)?;
-        for assertion in block.assertions {
-            let scope = assertion.scope.clone();
-            if scope == ctx.scope {
-                self.frames.insert(scope, ctx.clone());
-            }
-            self.assertion(&assertion)?;
-        }
-        Ok(())
+        let q = world::join(&ctx.scope, &world::local_name(item));
+        self.frames.insert(q, ctx.clone());
     }
 
     pub(super) fn capture_frame(&mut self, q: &str, d: &Decl) {

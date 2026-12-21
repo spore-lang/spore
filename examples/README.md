@@ -2,8 +2,9 @@
 
 Start with the [applications and their guarantees](applications.md) to
 run a release check, validate raw input or try the verified stack compiler.
-Those applications need only the Spore toolchain and Git for development;
-the built executables require neither tool.
+Use `spore fetch` with Git to obtain pinned packages. After that, `spore`
+alone can build and run the examples. The executables require neither tool.
+Use `spore run --interpret` for a reference result instead of native execution.
 
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications
@@ -20,6 +21,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 
 | File | Expected value | What to inspect |
 | --- | --- | --- |
+| [calendar.sp](calendar.sp) | `146097` | Days in a Gregorian cycle and the [scalar C interface](applications.md#export-a-scalar-function-to-c) |
 | [grow.sp](grow.sp) | `42` | A proof that the result is one greater than the input for every integer |
 | [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
 | [products.sp](products.sp) | `(1, 12, 12)` | Short-circuit matching, strict construction and reuse across arms |
@@ -128,9 +130,9 @@ through the embedded library's private UTF-8 encoder.
 - Each import binds one private module name. For example, `import service;`
   looks up `service.sp` next to the caller. Write `service.read()` to call its
   public function. Member paths, aliases and visibility modifiers in imports
-  are syntax errors. The prototype checks the assembled source snapshot. The
-  in-memory driver requires callers to supply all files. It has no external
-  package registry or separately compiled interface format for this edition.
+  are syntax errors. Projects assemble a snapshot from [locked registry,
+  Git and local packages](platform/README.md#package-sources). The in-memory
+  driver requires all source files, not separately compiled interfaces.
 - Non-cumulative universes use arbitrary-precision offsets and finite maxima.
   `Task.bind` currently keeps input and result in the same universe.
   Higher-order inference and conversion are
