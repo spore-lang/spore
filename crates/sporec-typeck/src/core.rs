@@ -80,6 +80,10 @@ impl Slot {
     }
 }
 
+pub(super) fn dimension_slots(ps: &[Slot]) -> bool {
+    !ps.is_empty() && ps.iter().all(|p| p.ty.is("#dimension"))
+}
+
 /// Only a lexical binder introduces a local. Names are freshened before
 /// substitution so that reusing a source spelling cannot capture an index.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -753,7 +757,7 @@ impl fmt::Display for T {
                 f.write_str(")")
             }
             Lambda(ps, b) => {
-                if !ps.is_empty() && ps.iter().all(|p| p.ty.is("#dimension")) {
+                if dimension_slots(ps) {
                     f.write_str("@")?
                 }
                 f.write_str("(")?;

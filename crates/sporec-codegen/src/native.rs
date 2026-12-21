@@ -118,7 +118,7 @@ impl Machine<'_> {
             ("builtin.Str.same", [a, b]) => atom(Bool(text(a)? == text(b)?)),
             ("builtin.Int.of_nat", [n]) => atom(Integer(nat(n)?.clone())),
             ("builtin.Int.neg_succ", [n]) => atom(Integer(-nat(n)? - 1)),
-            ("builtin.Int.inductor", [_, yes, no, n]) => {
+            ("builtin.Int.induct", [_, yes, no, n]) => {
                 let x = integer(n)?;
                 let (step, k) = if x.sign() == Sign::Minus {
                     (no, -x - 1)
@@ -131,9 +131,9 @@ impl Machine<'_> {
                 sporec_typeck::arithmetic(name, &integer(a)?, &integer(b)?)
                     .ok_or("primitive outside its input domain")?,
             ),
-            ("builtin.Id.inductor" | "builtin.Path.inductor", [_, v, _]) => v.clone(),
-            ("builtin.path_transport", [_, _, v]) => v.clone(),
-            ("builtin.Nat.inductor", [m, z, step, v]) => {
+            ("builtin.Id.induct" | "builtin.Path.induct", [_, v, _]) => v.clone(),
+            ("builtin.Path.transport", [_, _, v]) => v.clone(),
+            ("builtin.Nat.induct", [m, z, step, v]) => {
                 let n = nat(v)?;
                 if n.sign() == Sign::NoSign {
                     z.clone()
@@ -146,7 +146,7 @@ impl Machine<'_> {
                     return Ok(recur(vec![m.clone(), z.clone(), step.clone(), child]));
                 }
             }
-            ("builtin.List.inductor", [m, z, step, v]) => {
+            ("builtin.List.induct", [m, z, step, v]) => {
                 if v.tag() == Some("builtin.List.Empty") {
                     z.clone()
                 } else {
@@ -159,7 +159,7 @@ impl Machine<'_> {
                     return Ok(recur(vec![m.clone(), z.clone(), step.clone(), tail]));
                 }
             }
-            ("builtin.W.inductor", [m, step, v]) => {
+            ("builtin.WellFoundedTree.induct", [m, step, v]) => {
                 let children = v.field("children").ok_or("invalid tree")?;
                 let hypothesis = Data::Induction {
                     motive: m.clone(),
@@ -187,7 +187,7 @@ impl Machine<'_> {
                     atom(result)
                 }
             }
-            ("builtin.path_transport_refl" | "builtin.Path.inductor_refl", [_, v]) => {
+            ("builtin.Path.transport_refl" | "builtin.Path.induct_refl", [_, v]) => {
                 Data::Line(v.clone(), v.clone()).into()
             }
             ("builtin.Id.refl", [_]) => Value::unit(),
@@ -206,9 +206,9 @@ impl Machine<'_> {
 pub(super) fn accelerated(name: &str) -> bool {
     matches!(
         name,
-        "builtin.Nat.inductor"
-            | "builtin.List.inductor"
-            | "builtin.W.inductor"
+        "builtin.Nat.induct"
+            | "builtin.List.induct"
+            | "builtin.WellFoundedTree.induct"
             | "builtin.Int.add"
             | "builtin.Int.negate"
             | "builtin.Int.is_nonzero"

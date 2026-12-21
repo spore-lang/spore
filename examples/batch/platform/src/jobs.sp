@@ -109,7 +109,7 @@ type Entry { pub field key: Int; pub field ticket: Ticket; }
 
 fn remove(table: Ref[List[Entry]], key: Int) ~> Unit {
     let entries = Ref.get(table);
-    let keep = List.inductor[Entry](_ => List[Entry], [], (e, _, rest) =>
+    let keep = List.induct[Entry](_ => List[Entry], [], (e, _, rest) =>
         if e.key == key { rest } else { List[Entry].Item { value: e, rest: rest } },
         entries
     );
@@ -119,7 +119,7 @@ fn remove(table: Ref[List[Entry]], key: Int) ~> Unit {
 fn wait(table: Ref[List[Entry]]) ~> Answer {
     let key = native.wait_any();
     let entries = Ref.get(table);
-    let found = List.inductor[Entry](_ => List[Ticket], [], (e, _, rest) =>
+    let found = List.induct[Entry](_ => List[Ticket], [], (e, _, rest) =>
         if e.key == key { [e.ticket] } else { rest },
         entries
     );
@@ -149,7 +149,7 @@ fn driver() ~> task.Driver[Request, Reply] {
         wait_any: () => wait(table),
         cancel: t => {
             let entries = Ref.get(table);
-            let key = List.inductor[Entry](_ => Int, 0, (e, _, rest) =>
+            let key = List.induct[Entry](_ => Int, 0, (e, _, rest) =>
                 if e.ticket.same(t) { e.key } else { rest },
                 entries
             );

@@ -111,7 +111,7 @@ def text_sample(binary: Path, text: str) -> tuple[str, str]:
     source = f"""
         import os;
         fn bytes(s: Str) -> List[Int] {{
-            List.inductor[os.Byte](_ => List[Int], [],
+            List.induct[os.Byte](_ => List[Int], [],
                 (b, _, rest) => List[Int].Item {{ value: b.value, rest: rest }},
                 os.Path.from_text(s).bytes)
         }}

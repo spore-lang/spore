@@ -53,6 +53,7 @@ impl Checker {
                     .map(|p| witnesses[&p.coercion_key()].clone()),
             );
         }
+        self.kan_call(env, target, true, ps, &args, span);
         self.quantity_inputs(env, ps, &mut args, span)?;
         Ok(target.instantiate(args))
     }
@@ -196,9 +197,9 @@ impl Conversion<'_> {
                     .translate(c, &p.term(), &xs[0], &ys[0], false)?
                     .lambda(&[p]);
                 let name = if n == "builtin.Id" {
-                    "builtin.congr_arg"
+                    "builtin.Id.map"
                 } else {
-                    "builtin.path_congr_arg"
+                    "builtin.Path.map"
                 };
                 c.definition(name)?;
                 T::global(name)

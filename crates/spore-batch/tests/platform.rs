@@ -52,7 +52,7 @@ fn program(body: &str) -> Program<Host> {
                 jobs.Outcome.Finished { status: jobs.Termination.Exited { code: let status },
                     written: let written, stdout: let out, stderr: let err } =>
                         if written, out.eof, err.eof {
-                            let n = List.inductor[os.Byte](_ => Int, 0, (b, _, x) => b.value + x, out.bytes);
+                            let n = List.induct[os.Byte](_ => Int, 0, (b, _, x) => b.value + x, out.bytes);
                             if out.truncated { 1000 + n } else { n + status }
                         } else { 94 },
             }
@@ -201,7 +201,7 @@ fn the_spore_reply_preserves_nonzero_exit_stderr_and_signals() {
                     status: jobs.Termination.Exited { code: let n },
                     stderr: let err, stdout: let out, ...
                 } => if err.eof, err.truncated, out.eof {
-                    let kept = List.inductor[os.Byte](_ => Int, 0, (b, _, sum) => b.value + sum, err.bytes);
+                    let kept = List.induct[os.Byte](_ => Int, 0, (b, _, sum) => b.value + sum, err.bytes);
                     n * 1000000 + kept * 1000 + value(signal)
                 } else { 0 },
                 _ => 0,
@@ -232,7 +232,7 @@ fn all_restores_input_order_and_identical_requests_have_separate_tickets() {
             let denied = process.capture(process.command("other", [], []));
             let group = task.Task.all[Q, P, jobs.Outcome]([good, denied, good]);
             let values = jobs.execute[List[jobs.Outcome]](group);
-            List.inductor[jobs.Outcome](_ => Int, 0, (v, _, rest) => value(v) + 1000 * rest, values)
+            List.induct[jobs.Outcome](_ => Int, 0, (v, _, rest) => value(v) + 1000 * rest, values)
         }
     "#,
     );

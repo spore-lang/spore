@@ -319,13 +319,13 @@ impl Checker {
                         | "builtin.Either"
                         | "builtin.Id"
                         | "builtin.Path"
-                        | "builtin.W"
+                        | "builtin.WellFoundedTree"
                 ) {
                     let count = if q == "builtin.Either" { 2 } else { 1 };
                     for a in args.iter().take(count) {
                         h = h.join(self.height_in(env, a, seen));
                     }
-                    if matches!(q.as_str(), "builtin.Refined" | "builtin.W")
+                    if matches!(q.as_str(), "builtin.Refined" | "builtin.WellFoundedTree")
                         && let Some(f) = args.get(1)
                     {
                         h = h.join(self.height_in(env, &f.call(vec![T::local("#index")]), seen));

@@ -10,7 +10,7 @@
       "D-builtin-mltt",
       "S-eq-refl"
     ],
-    "source": "import builtin;\n\nfn@<u, v> apply_pi[A: Type@<u>, B: A -> Type@<v>](f: (x: A) -> B(x), a: A) -> B(a) { f(a) }\n\nfn@<u, v> rebuild_pair[A: Type@<u>, B: A -> Type@<v>](\n    s: (x: A, : B(x))\n) -> builtin.Id[(x: A, : B(x)), (s.0, s.1), s] {\n    builtin.Id.refl[(x: A, : B(x))](s)\n}\n\nfn@<v> from_empty[C: builtin.Empty -> Type@<v>](e: builtin.Empty) -> C(e) {\n    builtin.Empty.inductor(C, e)\n}\n\nfn@<u, v> fold_list[A: Type@<u>, B: Type@<v>](\n    empty: B, item: (A, B) -> B, xs: builtin.List[A]\n) -> B {\n    builtin.List.inductor@<u, v>[A](_ => B, empty, (x, tail, result) => item(x, result), xs)\n}\n\nstatic one: builtin.Nat = builtin.Nat.Succ { previous: builtin.Nat.Zero {} };\nstatic rebuilt: builtin.Nat = builtin.Nat.inductor(\n    n => builtin.Nat, builtin.Nat.Zero {}, (n, k) => builtin.Nat.Succ { previous: k }, one\n);\nstatic succ_beta: builtin.Id[builtin.Nat, rebuilt, one] = builtin.refl(one);\n\nfn@<k> identity_type[T: Type@<k>](x: T, y: T) -> Type@<k> { Id[T, x, y] }\n\nfn@<u, v> apply_id_inductor[A: Type@<u>, a: A, b: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a)), p: builtin.Id[A, a, b]\n) -> C(p) { builtin.Id.inductor(C, base, p) }\n\nfn@<u, v> id_inductor_at_refl[A: Type@<u>, a: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a))\n) -> builtin.Id[C(builtin.refl(a)), builtin.Id.inductor[A, a, a](C, base, builtin.refl(a)), base] {\n    refl(base)\n}\n\nfn@<u, v> transport_at_refl[A: Type@<u>, a: A](F: A -> Type@<v>, v: F(a)) -> (\n    builtin.transport[A, a, a](F, builtin.refl(a), v) ~= v\n) { builtin.refl(v) }\n\nfn@<u> squash_ids[A: Type@<u>, a: A, b: A](\n    unique_a: builtin.UniqueId[A], p: a ~= b, q: a ~= b\n) -> (p ~= q) {\n    builtin.squash[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional_id[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (f ~= g) {\n    builtin.funext[A, B, f, g](h)\n}\n",
+    "source": "import builtin;\n\nfn@<u, v> apply_pi[A: Type@<u>, B: A -> Type@<v>](f: (x: A) -> B(x), a: A) -> B(a) { f(a) }\n\nfn@<u, v> rebuild_pair[A: Type@<u>, B: A -> Type@<v>](\n    s: (x: A, : B(x))\n) -> builtin.Id[(x: A, : B(x)), (s.0, s.1), s] {\n    builtin.Id.refl[(x: A, : B(x))](s)\n}\n\nfn@<v> from_empty[C: builtin.Empty -> Type@<v>](e: builtin.Empty) -> C(e) {\n    builtin.Empty.induct(C, e)\n}\n\nfn@<u, v> fold_list[A: Type@<u>, B: Type@<v>](\n    empty: B, item: (A, B) -> B, xs: builtin.List[A]\n) -> B {\n    builtin.List.induct@<u, v>[A](_ => B, empty, (x, tail, result) => item(x, result), xs)\n}\n\nstatic one: builtin.Nat = builtin.Nat.Succ { previous: builtin.Nat.Zero {} };\nstatic rebuilt: builtin.Nat = builtin.Nat.induct(\n    n => builtin.Nat, builtin.Nat.Zero {}, (n, k) => builtin.Nat.Succ { previous: k }, one\n);\nstatic succ_beta: builtin.Id[builtin.Nat, rebuilt, one] = builtin.refl(one);\n\nfn@<k> identity_type[T: Type@<k>](x: T, y: T) -> Type@<k> { Id[T, x, y] }\n\nfn@<u, v> apply_id_induct[A: Type@<u>, a: A, b: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a)), p: builtin.Id[A, a, b]\n) -> C(p) { builtin.Id.induct(C, base, p) }\n\nfn@<u, v> id_induct_at_refl[A: Type@<u>, a: A](\n    C[x: A]: (q: builtin.Id[A, a, x]) -> Type@<v>,\n    base: C(builtin.refl(a))\n) -> builtin.Id[C(builtin.refl(a)), builtin.Id.induct[A, a, a](C, base, builtin.refl(a)), base] {\n    refl(base)\n}\n\nfn@<u, v> transport_at_refl[A: Type@<u>, a: A](F: A -> Type@<v>, v: F(a)) -> (\n    builtin.Id.transport[A, a, a](F, builtin.refl(a), v) ~= v\n) { builtin.refl(v) }\n\nfn@<u> merge_ids[A: Type@<u>, a: A, b: A](\n    unique_a: builtin.Id.is_set(A), p: a ~= b, q: a ~= b\n) -> (p ~= q) {\n    builtin.Id.by_uniqueness[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional_id[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (f ~= g) {\n    builtin.Id.funext[A, B, f, g](h)\n}\n",
     "stop": "static/accept"
   },
   "builtin-mltt-computation": {
@@ -78,7 +78,7 @@
       "S-id",
       "D-builtin-mltt"
     ],
-    "source": "import builtin;\n\nfn pair_diff(s: (x: Int, : Int)) -> Int { s.0 - s.1 }\nstatic from_unit: Int = builtin.Unit.inductor(u => Int, 7, ());\nstatic from_unit_record: Int = builtin.Unit.inductor(u => Int, 11, builtin.Unit {});\nstatic from_id: Int = builtin.Id.inductor[Int, 0, 0]([x] => p => Int, 9, builtin.refl(0));\nstatic from_pair: Int = pair_diff((9, 5));\nstatic from_false: Int = builtin.Bool.inductor(b => Int, 3, 8, builtin.false);\nstatic from_true: Int = builtin.Bool.inductor(b => Int, 3, 8, builtin.true);\nstatic from_left: Int = builtin.Either.inductor[Int, Int](\n    s => Int, x => x + 2, y => y, builtin.Either[Int, Int].Left { value: 10 }\n);\nstatic from_right: Int = builtin.Either.inductor[Int, Int](\n    s => Int, x => x, y => y + 1, builtin.Either[Int, Int].Right { value: 10 }\n);\n\nstatic two: builtin.Nat = builtin.Nat.Succ {\n    previous: builtin.Nat.Succ { previous: builtin.Nat.Zero {} }\n};\nstatic from_nat: Int = builtin.Nat.inductor(n => Int, 2, (n, ih) => ih + 3, two);\n\nfn Arity(label: builtin.Bool) -> Type@<0> {\n    builtin.Bool.inductor(b => Type@<0>, builtin.Empty, builtin.Unit, label)\n}\nstatic leaf: builtin.W[builtin.Bool, Arity] = builtin.W[builtin.Bool, Arity].Sup {\n    label: builtin.false, children: e => match e {}\n};\nstatic root: builtin.W[builtin.Bool, Arity] = builtin.W[builtin.Bool, Arity].Sup {\n    label: builtin.true, children: u => leaf\n};\nfn count_step(\n    label: builtin.Bool, children: Arity(label) -> builtin.W[builtin.Bool, Arity],\n    ih: Arity(label) -> Int\n) -> Int {\n    builtin.Bool.inductor(b => (Arity(b) -> Int) -> Int, f => 1, f => 1 + f(()), label)(ih)\n}\nstatic from_tree: Int = builtin.W.inductor[builtin.Bool, Arity](t => Int, count_step, root);\n\nfn digits(xs: List[Int]) -> Int {\n    List.inductor[Int](ys => Int, 0, (x, tail, ih) => x + 10 * ih, xs)\n}\nstatic from_empty_list: Int = digits([]);\nstatic from_items: Int = digits([1, 2, 3]);\n\nfn HeadResult(xs: List[Int]) -> Type@<0> {\n    match xs { List[Int].Empty {} => Unit, List[Int].Item { ... } => Int }\n}\nfn head_or_unit(xs: List[Int]) -> HeadResult(xs) {\n    List.inductor[Int](HeadResult, (), (x, tail, ih) => x, xs)\n}\nstatic empty_head: Unit = head_or_unit([]);\nstatic first_head: Int = head_or_unit([7, 8]);\n",
+    "source": "import builtin;\n\nfn pair_diff(s: (x: Int, : Int)) -> Int { s.0 - s.1 }\nstatic from_unit: Int = builtin.Unit.induct(u => Int, 7, ());\nstatic from_unit_record: Int = builtin.Unit.induct(u => Int, 11, builtin.Unit {});\nstatic from_id: Int = builtin.Id.induct[Int, 0, 0]([x] => p => Int, 9, builtin.refl(0));\nstatic from_pair: Int = pair_diff((9, 5));\nstatic from_false: Int = builtin.Bool.induct(b => Int, 3, 8, builtin.false);\nstatic from_true: Int = builtin.Bool.induct(b => Int, 3, 8, builtin.true);\nstatic from_left: Int = builtin.Either.induct[Int, Int](\n    s => Int, x => x + 2, y => y, builtin.Either[Int, Int].Left { value: 10 }\n);\nstatic from_right: Int = builtin.Either.induct[Int, Int](\n    s => Int, x => x, y => y + 1, builtin.Either[Int, Int].Right { value: 10 }\n);\n\nstatic two: builtin.Nat = builtin.Nat.Succ {\n    previous: builtin.Nat.Succ { previous: builtin.Nat.Zero {} }\n};\nstatic from_nat: Int = builtin.Nat.induct(n => Int, 2, (n, ih) => ih + 3, two);\n\nfn Arity(label: builtin.Bool) -> Type@<0> {\n    builtin.Bool.induct(b => Type@<0>, builtin.Empty, builtin.Unit, label)\n}\nstatic leaf: builtin.WellFoundedTree[builtin.Bool, Arity] = builtin.WellFoundedTree[builtin.Bool, Arity].Node {\n    label: builtin.false, children: e => match e {}\n};\nstatic root: builtin.WellFoundedTree[builtin.Bool, Arity] = builtin.WellFoundedTree[builtin.Bool, Arity].Node {\n    label: builtin.true, children: u => leaf\n};\nfn count_step(\n    label: builtin.Bool, children: Arity(label) -> builtin.WellFoundedTree[builtin.Bool, Arity],\n    ih: Arity(label) -> Int\n) -> Int {\n    builtin.Bool.induct(b => (Arity(b) -> Int) -> Int, f => 1, f => 1 + f(()), label)(ih)\n}\nstatic from_tree: Int = builtin.WellFoundedTree.induct[builtin.Bool, Arity](t => Int, count_step, root);\n\nfn digits(xs: List[Int]) -> Int {\n    List.induct[Int](ys => Int, 0, (x, tail, ih) => x + 10 * ih, xs)\n}\nstatic from_empty_list: Int = digits([]);\nstatic from_items: Int = digits([1, 2, 3]);\n\nfn HeadResult(xs: List[Int]) -> Type@<0> {\n    match xs { List[Int].Empty {} => Unit, List[Int].Item { ... } => Int }\n}\nfn head_or_unit(xs: List[Int]) -> HeadResult(xs) {\n    List.induct[Int](HeadResult, (), (x, tail, ih) => x, xs)\n}\nstatic empty_head: Unit = head_or_unit([]);\nstatic first_head: Int = head_or_unit([7, 8]);\n",
     "stop": "dynamic/ok"
   },
   "builtin-path-computation": {
@@ -86,6 +86,10 @@
       "applied": {
         "type": "Int",
         "value": "4"
+      },
+      "at_input": {
+        "type": "Int",
+        "value": "8"
       },
       "end": {
         "type": "Int",
@@ -106,7 +110,7 @@
       "D-dimension",
       "D-app"
     ],
-    "source": "fn increment(n: Int) -> Int { n + 1 }\n\nstatic start: Int = id_to_path(refl(7))@0;\nstatic end: Int = path_congr_arg(increment, Path.refl(7))@1;\nstatic applied: Int = function_path_from_pointwise[Int, _ => Int, increment, increment](\n    x => Path.refl(increment(x))\n)@0(3);\n",
+    "source": "fn increment(n: Int) -> Int { n + 1 }\n\nstatic start: Int = Id.to_path(refl(7))@0;\nstatic end: Int = Path.map(increment, Path.refl(7))@1;\nstatic path = Path.funext[Int, _ => Int, increment, increment](\n    x => Path.refl(increment(x))\n);\nstatic applied: Int = path@0(3);\nstatic at_input: Int = Path.pointwise(path)(7)@1;\n",
     "stop": "dynamic/ok"
   },
   "builtin-preloaded-names": {
@@ -118,7 +122,7 @@
       "S-id",
       "S-path"
     ],
-    "source": "static witness = refl(1);\nstatic same: Id[Int, 1, 1] = witness;\nstatic constant: Path[Int, 1, 1] = Path.refl(1);\nstatic path: (1 ~~ 1) = id_to_path(same);\nstatic proof: (1 ~= 1) = path_to_id(path);\nstatic flag: Bool = true;\nstatic zero: Nat = Nat.Zero {};\nstatic unit_value: Unit = ();\n\nfn@<u> reverse_id[A: Type@<u>, a: A, b: A](p: Id[A, a, b]) -> Id[A, b, a] {\n    symm(p)\n}\n\nfn@<u> join_ids[A: Type@<u>, a: A, b: A, c: A](\n    p: Id[A, a, b], q: Id[A, b, c]\n) -> Id[A, a, c] {\n    compose(p, q)\n}\n\nfn@<u> merge_ids[A: Type@<u>, a: A, b: A](\n    unique_a: UniqueId[A], p: a ~= b, q: a ~= b\n) -> (p ~= q) {\n    squash(unique_a, p, q)\n}\n\nfn@<u, v> extensional[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (f ~= g) {\n    funext(h)\n}\n",
+    "source": "static witness = refl(1);\nstatic same: Id[Int, 1, 1] = witness;\nstatic constant: Path[Int, 1, 1] = Path.refl(1);\nstatic path: (1 ~~ 1) = Id.to_path(same);\nstatic proof: (1 ~= 1) = Path.to_id(path);\nstatic flag: Bool = true;\nstatic zero: Nat = Nat.Zero {};\nstatic unit_value: Unit = ();\n\nfn@<u> reverse_id[A: Type@<u>, a: A, b: A](p: Id[A, a, b]) -> Id[A, b, a] {\n    Id.reverse(p)\n}\n\nfn@<u> join_ids[A: Type@<u>, a: A, b: A, c: A](\n    p: Id[A, a, b], q: Id[A, b, c]\n) -> Id[A, a, c] {\n    Id.compose(p, q)\n}\n\nfn@<u> merge_ids[A: Type@<u>, a: A, b: A](\n    unique_a: Id.is_set(A), p: a ~= b, q: a ~= b\n) -> (p ~= q) {\n    Id.by_uniqueness(unique_a, p, q)\n}\n\nfn@<u, v> extensional[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (f ~= g) {\n    funext(h)\n}\n",
     "stop": "static/accept"
   },
   "byte-successor": {
@@ -164,6 +168,20 @@
     "source": "fn wrong() -> (1 ~= 2) { refl(1) }\n",
     "stop": "static/reject"
   },
+  "funext-pointwise": {
+    "bindings": {},
+    "file": "spec/conformance/cases/static/accept/funext-pointwise.sp",
+    "rules": [
+      "S-equality",
+      "S-eq-refl",
+      "S-id",
+      "S-path",
+      "D-builtin-mltt",
+      "D-dimension"
+    ],
+    "source": "fn@<u, v> at_refl[A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x)](x: A) -> (\n    Id.pointwise(refl(f))(x) ~= refl(f(x))\n) { refl(refl(f(x))) }\n\nfn@<u, v> at_inputs[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~~ g(x))) -> (\n    Path.pointwise(Path.funext[A, B, f, g](h)) ~= h\n) { refl(h) }\n\nfn@<u, v> reassemble[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](p: f ~~ g) -> (\n    Path.funext[A, B, f, g](Path.pointwise(p)) ~= p\n) { refl(p) }\n",
+    "stop": "static/accept"
+  },
   "funext-unfolds": {
     "bindings": {},
     "file": "spec/conformance/cases/static/accept/funext-unfolds.sp",
@@ -172,7 +190,18 @@
       "S-path",
       "S-eq-refl"
     ],
-    "source": "fn@<u, v> unfold_funext[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (\n    funext[A, B, f, g](h) ~= path_to_id[(x: A) -> B(x), f, g](\n        function_path_from_pointwise[A, B, f, g](x => id_to_path[B(x), f(x), g(x)](h(x)))\n    )\n) {\n    refl(funext[A, B, f, g](h))\n}\n",
+    "source": "fn@<u, v> unfold_funext[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> (f(x) ~= g(x))) -> (\n    funext[A, B, f, g](h) ~= Path.to_id[(x: A) -> B(x), f, g](\n        Path.funext[A, B, f, g](x => Id.to_path[B(x), f(x), g(x)](h(x)))\n    )\n) {\n    refl(Id.funext[A, B, f, g](h))\n}\n",
+    "stop": "static/accept"
+  },
+  "homotopy-levels": {
+    "bindings": {},
+    "file": "spec/conformance/cases/static/accept/homotopy-levels.sp",
+    "rules": [
+      "S-builtin-mltt",
+      "S-id",
+      "S-path"
+    ],
+    "source": "fn@<u> contract[A: Type@<u>](h: is_contr(A), x: A) -> (h.0 ~~ x) {\n    h.1(x)\n}\n\nfn@<u> prop_from_center[A: Type@<u>](h: is_contr(A)) -> is_prop(A) {\n    (x, y) => Path.compose(Path.reverse(h.1(x)), h.1(y))\n}\n\nfn@<u> paths[A: Type@<u>](h: is_set(A), a: A, b: A) -> is_prop(a ~~ b) {\n    h[a, b]\n}\n\nfn@<u> proofs[A: Type@<u>](h: Id.is_set(A), a: A, b: A) -> Id.is_prop(a ~= b) {\n    h[a, b]\n}\n",
     "stop": "static/accept"
   },
   "id-fixed-endpoint-motive": {
@@ -181,7 +210,7 @@
     "rules": [
       "S-id"
     ],
-    "source": "fn@<u, v> wrong[A: Type@<u>, a: A](\n    C: (q: a ~= a) -> Type@<v>, d: C(refl(a)), p: a ~= a\n) -> C(p) {\n    Id.inductor[A, a, a]([x] => q => C(q), d, p)\n}\n",
+    "source": "fn@<u, v> wrong[A: Type@<u>, a: A](\n    C: (q: a ~= a) -> Type@<v>, d: C(refl(a)), p: a ~= a\n) -> C(p) {\n    Id.induct[A, a, a]([x] => q => C(q), d, p)\n}\n",
     "stop": "static/reject"
   },
   "id-record-construction": {
@@ -205,6 +234,16 @@
     "source": "fn@<u> wrong[A: Type@<u>, a: A, b: A](p: a ~= b) -> (a ~~ b) { p }\n",
     "stop": "static/reject"
   },
+  "id-uniqueness-as-path": {
+    "bindings": {},
+    "file": "spec/conformance/cases/static/reject/id-uniqueness-as-path.sp",
+    "rules": [
+      "S-id",
+      "S-path"
+    ],
+    "source": "fn@<u> wrong[A: Type@<u>, a: A, b: A](\n    h: Id.is_set(A), p: a ~~ b, q: a ~~ b\n) -> (p ~~ q) {\n    Path.by_uniqueness[A, a, b](h, p, q)\n}\n",
+    "stop": "static/reject"
+  },
   "identity-path-bridges": {
     "bindings": {},
     "file": "spec/conformance/cases/static/accept/identity-path-bridges.sp",
@@ -213,7 +252,7 @@
       "S-path",
       "S-eq-refl"
     ],
-    "source": "fn@<u, v> id_beta[A: Type@<u>, a: A](\n    C[x: A]: (q: Id[A, a, x]) -> Type@<v>, d: C(refl(a))\n) -> Id[C(refl(a)), Id.inductor(C, d, refl(a)), d] {\n    refl(d)\n}\n\nfn@<u> constant_image[A: Type@<u>](x: A) -> (id_to_path(refl(x)) ~= Path.refl(x)) {\n    refl(Path.refl(x))\n}\n\nfn@<u> id_roundtrip[A: Type@<u>, a: A, b: A](p: Id[A, a, b]) -> (\n    path_to_id(id_to_path(p)) ~~ p\n) {\n    Id.inductor[A, a, b](\n        [x] => q => path_to_id[A, a, x](id_to_path[A, a, x](q)) ~~ q,\n        path_transport_refl[A, a](x => Id[A, a, x], refl(a)),\n        p\n    )\n}\n\nfn@<u> path_roundtrip[A: Type@<u>, a: A, b: A](p: a ~~ b) -> (\n    id_to_path(path_to_id(p)) ~~ p\n) {\n    Path.inductor[A, a, b](\n        [x] => q => id_to_path[A, a, x](path_to_id[A, a, x](q)) ~~ q,\n        path_congr_arg(\n            (q: Id[A, a, a]) => id_to_path[A, a, a](q),\n            id_roundtrip[A, a, a](refl(a))\n        ),\n        p\n    )\n}\n\nfn@<u, v> funext_theorem[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> Id[B(x), f(x), g(x)]) -> Id[(x: A) -> B(x), f, g] {\n    funext[A, B, f, g](h)\n}\n",
+    "source": "fn@<u, v> id_beta[A: Type@<u>, a: A](\n    C[x: A]: (q: Id[A, a, x]) -> Type@<v>, d: C(refl(a))\n) -> Id[C(refl(a)), Id.induct(C, d, refl(a)), d] {\n    refl(d)\n}\n\nfn@<u> constant_image[A: Type@<u>](x: A) -> (Id.to_path(refl(x)) ~= Path.refl(x)) {\n    refl(Path.refl(x))\n}\n\nfn@<u> id_roundtrip[A: Type@<u>, a: A, b: A](p: Id[A, a, b]) -> (\n    Path.to_id(Id.to_path(p)) ~~ p\n) {\n    Id.induct[A, a, b](\n        [x] => q => Path.to_id[A, a, x](Id.to_path[A, a, x](q)) ~~ q,\n        Path.transport_refl[A, a](x => Id[A, a, x], refl(a)),\n        p\n    )\n}\n\nfn@<u> path_roundtrip[A: Type@<u>, a: A, b: A](p: a ~~ b) -> (\n    Id.to_path(Path.to_id(p)) ~~ p\n) {\n    Path.induct[A, a, b](\n        [x] => q => Id.to_path[A, a, x](Path.to_id[A, a, x](q)) ~~ q,\n        Path.map(\n            (q: Id[A, a, a]) => Id.to_path[A, a, a](q),\n            id_roundtrip[A, a, a](refl(a))\n        ),\n        p\n    )\n}\n\nfn@<u, v> funext_theorem[\n    A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)\n](h: (x: A) -> Id[B(x), f(x), g(x)]) -> Id[(x: A) -> B(x), f, g] {\n    funext[A, B, f, g](h)\n}\n",
     "stop": "static/accept"
   },
   "integer-division": {
@@ -330,7 +369,7 @@
       "D-lit",
       "D-app"
     ],
-    "source": "static positive = Int.of_nat(Nat.Succ { previous: Nat.Zero {} });\nstatic negative = Int.neg_succ(Nat.Zero {});\nstatic negative_branch = Int.inductor(_ => Int, Int.of_nat, Int.of_nat, -7);\nstatic cross_zero = Int.add(negative, 1);\nstatic negative_order = Int.le(-7, -3);\nstatic strict_order = Int.lt(-1, 0);\nstatic nonnegative = Int.ge(0, 0);\nstatic greater = Int.gt(-3, -3);\nstatic cancel = 10000000000000000000000000000000000000000 + (-10000000000000000000000000000000000000000);\nstatic surplus = -18446744073709551617 + 18446744073709551616;\nstatic two_negatives = -7 + (-4);\nstatic mixed = 4 + (-7);\nstatic large = 18446744073709551615 + 1;\n",
+    "source": "static positive = Int.of_nat(Nat.Succ { previous: Nat.Zero {} });\nstatic negative = Int.neg_succ(Nat.Zero {});\nstatic negative_branch = Int.induct(_ => Int, Int.of_nat, Int.of_nat, -7);\nstatic cross_zero = Int.add(negative, 1);\nstatic negative_order = Int.le(-7, -3);\nstatic strict_order = Int.lt(-1, 0);\nstatic nonnegative = Int.ge(0, 0);\nstatic greater = Int.gt(-3, -3);\nstatic cancel = 10000000000000000000000000000000000000000 + (-10000000000000000000000000000000000000000);\nstatic surplus = -18446744073709551617 + 18446744073709551616;\nstatic two_negatives = -7 + (-4);\nstatic mixed = 4 + (-7);\nstatic large = 18446744073709551615 + 1;\n",
     "stop": "dynamic/ok"
   },
   "list-literal-unconstrained": {
@@ -490,7 +529,7 @@
       "D-builtin-mltt",
       "D-nat-match"
     ],
-    "source": "import os;\n\nfn path(bytes: List[os.Byte]) -> os.Path { os.Path { bytes: bytes } }\nfn joined(base: os.Path, relative: os.Path) -> List[Int] {\n    List.inductor[os.Byte](\n        xs => List[Int], [], (byte, tail, ints) => List[Int].Item { value: byte.value, rest: ints },\n        os.Path.join(base, relative).bytes\n    )\n}\n\nstatic root = joined(path([47]), path([97]));\nstatic missing_slash = joined(path([47, 97]), path([98]));\nstatic empty_relative = joined(path([47, 97]), path([]));\nstatic raw = joined(path([47, 255, 47, 47]), path([46, 46, 47, 0]));\nstatic empty_absolute: Bool = path([]).is_absolute();\nstatic slash_absolute: Bool = path([47, 255]).is_absolute();\nstatic byte_relative: Bool = path([255]).is_absolute();\n",
+    "source": "import os;\n\nfn path(bytes: List[os.Byte]) -> os.Path { os.Path { bytes: bytes } }\nfn joined(base: os.Path, relative: os.Path) -> List[Int] {\n    List.induct[os.Byte](\n        xs => List[Int], [], (byte, tail, ints) => List[Int].Item { value: byte.value, rest: ints },\n        os.Path.join(base, relative).bytes\n    )\n}\n\nstatic root = joined(path([47]), path([97]));\nstatic missing_slash = joined(path([47, 97]), path([98]));\nstatic empty_relative = joined(path([47, 97]), path([]));\nstatic raw = joined(path([47, 255, 47, 47]), path([46, 46, 47, 0]));\nstatic empty_absolute: Bool = path([]).is_absolute();\nstatic slash_absolute: Bool = path([47, 255]).is_absolute();\nstatic byte_relative: Bool = path([255]).is_absolute();\n",
     "stop": "dynamic/ok"
   },
   "os-result-branches": {
@@ -584,7 +623,7 @@
       "S-path",
       "S-eq-refl"
     ],
-    "source": "fn@<u, v> wrong[A: Type@<u>, a: A](\n    C[x: A]: (q: a ~~ x) -> Type@<v>, d: C(Path.refl(a))\n) -> (Path.inductor[A, a, a](C, d, Path.refl(a)) ~~ d) {\n    Path.refl(d)\n}\n",
+    "source": "fn@<u, v> wrong[A: Type@<u>, a: A](\n    C[x: A]: (q: a ~~ x) -> Type@<v>, d: C(Path.refl(a))\n) -> (Path.induct[A, a, a](C, d, Path.refl(a)) ~~ d) {\n    Path.refl(d)\n}\n",
     "stop": "static/reject"
   },
   "path-isset": {
@@ -594,7 +633,7 @@
       "S-path",
       "S-primitive"
     ],
-    "source": "fn@<u> reverse[A: Type@<u>, a: A, b: A](p: Path[A, a, b]) -> Path[A, b, a] {\n    path_symm[A, a, b](p)\n}\n\nfn@<u> paths_equal[A: Type@<u>, a: A, b: A](\n    unique_a: UniquePath[A], p: Path[A, a, b], q: Path[A, a, b]\n) -> (p ~~ q) {\n    path_squash[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional[A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)](\n    h: (x: A) -> (f(x) ~~ g(x))\n) -> (f ~~ g) {\n    function_path_from_pointwise[A, B, f, g](h)\n}\n\nfn@<u, v> carry[A: Type@<u>, a: A, b: A](\n    F: A -> Type@<v>, p: Path[A, a, b], value: F(a)\n) -> F(b) {\n    path_transport[A, a, b](F, p, value)\n}\n\nfn@<u, v> transport_at_constant[A: Type@<u>, a: A](F: A -> Type@<v>, x: F(a)) -> (\n    path_transport[A, a, a](F, Path.refl(a), x) ~~ x\n) { path_transport_refl[A, a](F, x) }\n\nfn@<u, v> induction_at_constant[A: Type@<u>, a: A](\n    C[x: A]: (q: a ~~ x) -> Type@<v>, d: C(Path.refl(a))\n) -> (Path.inductor[A, a, a](C, d, Path.refl(a)) ~~ d) {\n    Path.inductor_refl[A, a](C, d)\n}\n",
+    "source": "fn@<u> reverse[A: Type@<u>, a: A, b: A](p: Path[A, a, b]) -> Path[A, b, a] {\n    Path.reverse[A, a, b](p)\n}\n\nfn@<u> paths_equal[A: Type@<u>, a: A, b: A](\n    unique_a: is_set(A), p: Path[A, a, b], q: Path[A, a, b]\n) -> (p ~~ q) {\n    Path.by_uniqueness[A, a, b](unique_a, p, q)\n}\n\nfn@<u, v> extensional[A: Type@<u>, B: A -> Type@<v>, f: (x: A) -> B(x), g: (x: A) -> B(x)](\n    h: (x: A) -> (f(x) ~~ g(x))\n) -> (f ~~ g) {\n    Path.funext[A, B, f, g](h)\n}\n\nfn@<u, v> carry[A: Type@<u>, a: A, b: A](\n    F: A -> Type@<v>, p: Path[A, a, b], value: F(a)\n) -> F(b) {\n    Path.transport[A, a, b](F, p, value)\n}\n\nfn@<u, v> transport_at_constant[A: Type@<u>, a: A](F: A -> Type@<v>, x: F(a)) -> (\n    Path.transport[A, a, a](F, Path.refl(a), x) ~~ x\n) { Path.transport_refl[A, a](F, x) }\n\nfn@<u, v> induction_at_constant[A: Type@<u>, a: A](\n    C[x: A]: (q: a ~~ x) -> Type@<v>, d: C(Path.refl(a))\n) -> (Path.induct[A, a, a](C, d, Path.refl(a)) ~~ d) {\n    Path.induct_refl[A, a](C, d)\n}\n",
     "stop": "static/accept"
   },
   "path-record-construction": {
@@ -625,7 +664,7 @@
       "S-path",
       "S-eq-refl"
     ],
-    "source": "fn@<u, v> wrong[A: Type@<u>, a: A](F: A -> Type@<v>, x: F(a)) -> (\n    path_transport[A, a, a](F, Path.refl(a), x) ~~ x\n) { Path.refl(x) }\n",
+    "source": "fn@<u, v> wrong[A: Type@<u>, a: A](F: A -> Type@<v>, x: F(a)) -> (\n    Path.transport[A, a, a](F, Path.refl(a), x) ~~ x\n) { Path.refl(x) }\n",
     "stop": "static/reject"
   },
   "ref-basic": {
@@ -671,7 +710,7 @@
       "D-lit",
       "D-app"
     ],
-    "source": "import os;\n\nstatic codes: Str.scalars(\"A\\0中🪴\") ~= [65, 0, 20013, 129716] = refl([65, 0, 20013, 129716]);\nstatic encoded: os.Path.from_text(\"中\").bytes ~= [228, 184, 173] = refl([228, 184, 173]);\n\nstatic middle = List.inductor[Int](_ => Int, 0, (x, _, _) => x, Str.scalars(\"中\"));\nstatic utf8 = List.inductor[os.Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, os.Path.from_text(\"中\").bytes);\nstatic verbatim = List.inductor[os.Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, [0, 255, 65]);\n",
+    "source": "import os;\n\nstatic codes: Str.scalars(\"A\\0中🪴\") ~= [65, 0, 20013, 129716] = refl([65, 0, 20013, 129716]);\nstatic encoded: os.Path.from_text(\"中\").bytes ~= [228, 184, 173] = refl([228, 184, 173]);\n\nstatic middle = List.induct[Int](_ => Int, 0, (x, _, _) => x, Str.scalars(\"中\"));\nstatic utf8 = List.induct[os.Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, os.Path.from_text(\"中\").bytes);\nstatic verbatim = List.induct[os.Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, [0, 255, 65]);\n",
     "stop": "dynamic/ok"
   },
   "task-fresh-ticket": {
@@ -732,7 +771,7 @@
       "D-machine",
       "D-app"
     ],
-    "source": "import task;\n\ntype DemoReq {\n    cases {\n        case Read { pub field key: Int; }\n        case Close { pub field key: Int; }\n    }\n}\n\nfn DemoReply(req: DemoReq) -> Type {\n    match req {\n        DemoReq.Read { ... } => Int,\n        DemoReq.Close { ... } => Unit,\n    }\n}\n\nfn first_tag[A: Type](t: task.Task[DemoReq, DemoReply, A]) -> Int {\n    match t {\n        task.Task[DemoReq, DemoReply, A].Done { ... } => 1,\n        task.Task[DemoReq, DemoReply, A].Suspend { ... } => 2,\n        task.Task[DemoReq, DemoReply, A].Bracket { ... } => 3,\n        task.Task[DemoReq, DemoReply, A].Race { ... } => 4,\n        task.Task[DemoReq, DemoReply, A].All { ... } => 5,\n    }\n}\n\nfn cleanup_len(c: task.Cleanup[DemoReq, DemoReply]) -> Int {\n    match c {\n        task.Cleanup[DemoReq, DemoReply].Done {} => 0,\n        task.Cleanup[DemoReq, DemoReply].Step { request: let r, next: let k } =>\n            match r {\n                DemoReq.Read { ... } => 1 + cleanup_len(k(0)),\n                DemoReq.Close { ... } => 1 + cleanup_len(k(())),\n            },\n    }\n}\n\nstatic mapped: Int = match task.Task.map[DemoReq, DemoReply, Int, Int](\n    task.Task.done[DemoReq, DemoReply, Int](20),\n    x => x + 1,\n) {\n    task.Task[DemoReq, DemoReply, Int].Done { value: let n } => n,\n    _ => 0,\n};\n\nstatic chained: Int = first_tag[Int](\n    task.Task.bind[DemoReq, DemoReply, Int, Int](\n        task.Task.request[DemoReq, DemoReply](DemoReq.Read { key: 1 }),\n        x => task.Task.done[DemoReq, DemoReply, Int](x + 1),\n    ),\n);\n\nstatic scoped: Int = first_tag[Int](\n    task.Task.with_resource[DemoReq, DemoReply, Int](\n        DemoReq.Read { key: 1 },\n        fd => task.Task.done[DemoReq, DemoReply, Int](fd),\n        fd => task.Cleanup.request[DemoReq, DemoReply](DemoReq.Close { key: fd }),\n    ),\n);\n\nstatic raced: Int = first_tag[Either[Int, Int]](\n    task.Task.race[DemoReq, DemoReply, Int, Int](\n        task.Task.done[DemoReq, DemoReply, Int](1),\n        task.Task.done[DemoReq, DemoReply, Int](2),\n    ),\n);\n\nstatic all_items: Int = first_tag[List[Int]](\n    task.Task.all[DemoReq, DemoReply, Int]([\n        task.Task.done[DemoReq, DemoReply, Int](1),\n        task.Task.done[DemoReq, DemoReply, Int](2),\n    ]),\n);\n\nstatic sequenced: Int = match task.Task.sequence[DemoReq, DemoReply, Int]([\n    task.Task.done[DemoReq, DemoReply, Int](10),\n    task.Task.done[DemoReq, DemoReply, Int](20),\n]) {\n    task.Task[DemoReq, DemoReply, List[Int]].Done { value: let xs } =>\n        List.inductor[Int](_ => Int, 0, (x, _, acc) => x + acc, xs),\n    _ => 0,\n};\n\nstatic cleanup_seq: Int = cleanup_len(\n    task.Cleanup.then[DemoReq, DemoReply](\n        task.Cleanup.request[DemoReq, DemoReply](DemoReq.Close { key: 1 }),\n        task.Cleanup.request[DemoReq, DemoReply](DemoReq.Close { key: 2 }),\n    ),\n);\n\nstatic counter: task.Machine[Int, Int, Unit] = task.Machine[Int, Int, Unit] {\n    initial: 10,\n    update: (state, delta) => (state + delta, []),\n};\n\nstatic machine_state: Int = task.Machine.simulate[Int, Int, Unit](counter, [1, 2, 3]);\n",
+    "source": "import task;\n\ntype DemoReq {\n    cases {\n        case Read { pub field key: Int; }\n        case Close { pub field key: Int; }\n    }\n}\n\nfn DemoReply(req: DemoReq) -> Type {\n    match req {\n        DemoReq.Read { ... } => Int,\n        DemoReq.Close { ... } => Unit,\n    }\n}\n\nfn first_tag[A: Type](t: task.Task[DemoReq, DemoReply, A]) -> Int {\n    match t {\n        task.Task[DemoReq, DemoReply, A].Done { ... } => 1,\n        task.Task[DemoReq, DemoReply, A].Suspend { ... } => 2,\n        task.Task[DemoReq, DemoReply, A].Bracket { ... } => 3,\n        task.Task[DemoReq, DemoReply, A].Race { ... } => 4,\n        task.Task[DemoReq, DemoReply, A].All { ... } => 5,\n    }\n}\n\nfn cleanup_len(c: task.Cleanup[DemoReq, DemoReply]) -> Int {\n    match c {\n        task.Cleanup[DemoReq, DemoReply].Done {} => 0,\n        task.Cleanup[DemoReq, DemoReply].Step { request: let r, next: let k } =>\n            match r {\n                DemoReq.Read { ... } => 1 + cleanup_len(k(0)),\n                DemoReq.Close { ... } => 1 + cleanup_len(k(())),\n            },\n    }\n}\n\nstatic mapped: Int = match task.Task.map[DemoReq, DemoReply, Int, Int](\n    task.Task.done[DemoReq, DemoReply, Int](20),\n    x => x + 1,\n) {\n    task.Task[DemoReq, DemoReply, Int].Done { value: let n } => n,\n    _ => 0,\n};\n\nstatic chained: Int = first_tag[Int](\n    task.Task.bind[DemoReq, DemoReply, Int, Int](\n        task.Task.request[DemoReq, DemoReply](DemoReq.Read { key: 1 }),\n        x => task.Task.done[DemoReq, DemoReply, Int](x + 1),\n    ),\n);\n\nstatic scoped: Int = first_tag[Int](\n    task.Task.with_resource[DemoReq, DemoReply, Int](\n        DemoReq.Read { key: 1 },\n        fd => task.Task.done[DemoReq, DemoReply, Int](fd),\n        fd => task.Cleanup.request[DemoReq, DemoReply](DemoReq.Close { key: fd }),\n    ),\n);\n\nstatic raced: Int = first_tag[Either[Int, Int]](\n    task.Task.race[DemoReq, DemoReply, Int, Int](\n        task.Task.done[DemoReq, DemoReply, Int](1),\n        task.Task.done[DemoReq, DemoReply, Int](2),\n    ),\n);\n\nstatic all_items: Int = first_tag[List[Int]](\n    task.Task.all[DemoReq, DemoReply, Int]([\n        task.Task.done[DemoReq, DemoReply, Int](1),\n        task.Task.done[DemoReq, DemoReply, Int](2),\n    ]),\n);\n\nstatic sequenced: Int = match task.Task.sequence[DemoReq, DemoReply, Int]([\n    task.Task.done[DemoReq, DemoReply, Int](10),\n    task.Task.done[DemoReq, DemoReply, Int](20),\n]) {\n    task.Task[DemoReq, DemoReply, List[Int]].Done { value: let xs } =>\n        List.induct[Int](_ => Int, 0, (x, _, acc) => x + acc, xs),\n    _ => 0,\n};\n\nstatic cleanup_seq: Int = cleanup_len(\n    task.Cleanup.then[DemoReq, DemoReply](\n        task.Cleanup.request[DemoReq, DemoReply](DemoReq.Close { key: 1 }),\n        task.Cleanup.request[DemoReq, DemoReply](DemoReq.Close { key: 2 }),\n    ),\n);\n\nstatic counter: task.Machine[Int, Int, Unit] = task.Machine[Int, Int, Unit] {\n    initial: 10,\n    update: (state, delta) => (state + delta, []),\n};\n\nstatic machine_state: Int = task.Machine.simulate[Int, Int, Unit](counter, [1, 2, 3]);\n",
     "stop": "dynamic/ok"
   },
   "task-race-order": {
@@ -768,7 +807,7 @@
       "D-ref",
       "S-task"
     ],
-    "source": "import task;\n\nfn Reply(n: Int) -> Type { Int }\nstatic Job = task.Task[Int, Reply, Int];\n\nstatic Ticket = task.Ticket[Int, Reply];\n# The script assigns distinct numbers to operations. Only the original\n# tickets can be returned, even if the same request is issued again.\nfn find(ts: List[Ticket], n: Int) -> task.Poll[Int, Reply] {\n    List.inductor[Ticket](_ => task.Poll[Int, Reply], task.Poll[Int, Reply].Pending {},\n        (t, _, rest) => if t.request == n {\n            task.Poll[Int, Reply].Ready {\n                completed: task.Completed[Int, Reply] { ticket: t, reply: n },\n            }\n        } else { rest }, ts)\n}\n\nfn completed(ready: Ref[List[Int]], issued: Ref[List[Ticket]]) ~> task.Poll[Int, Reply] {\n    let n = match Ref.get(ready) {\n        List.Empty {} => 0,\n        List.Item { value: let x, rest: let tail } => { Ref.set(ready, tail); x },\n    };\n    find(Ref.get(issued), n)\n}\n\n# Digits are submissions (1, 2), release (7), the outcome of a cancel\n# (8 for a committed acquisition, 9 for a stop), then the winner's value.\nfn observe(left: Job, right: Job, replies: List[Int], acquired: Bool) ~> Int {\n    let log = Ref.new(0);\n    let ready = Ref.new(replies);\n    let issued = Ref.new[List[Ticket]]([]);\n    let send = (t: Ticket) => {\n        Ref.set(log, Ref.get(log) * 10 + t.request);\n        Ref.set(issued, List[Ticket].Item { value: t, rest: Ref.get(issued) })\n    };\n    let driver = task.Driver[Int, Reply] {\n        submit: send,\n        submit_cleanup: send,\n        poll: () => task.Poll[Int, Reply].Pending {},\n        wait_any: () => completed(ready, issued),\n        cancel: t => {\n            if acquired {\n                Ref.set(log, Ref.get(log) * 10 + 8);\n                task.CancelOutcome[Int, Reply, t.request].AlreadyCompleted { reply: t.request }\n            } else {\n                Ref.set(log, Ref.get(log) * 10 + 9);\n                task.CancelOutcome[Int, Reply, t.request].Cancelled {}\n            }\n        },\n    };\n    let result = task.run(driver, task.Task.race[Int, Reply, Int, Int](left, right));\n    let winner = match result {\n        Either.Left { value: let x } => x,\n        Either.Right { value: let y } => y,\n    };\n    Ref.get(log) * 10 + winner\n}\n\nstatic one = task.Task.done[Int, Reply, Int](1);\nstatic timer = task.Task.request[Int, Reply](2);\nstatic tool = task.Task.with_resource[Int, Reply, Int](\n    1, _ => one, _ => task.Cleanup.request[Int, Reply](7),\n);\n\nfn no_submit() ~> Int { observe(one, timer, [], false) }\nfn stop_first() ~> Int { observe(timer, one, [], false) }\nfn buffered() ~> Int { observe(tool, timer, [1, 2, 7], false) }\nfn tool_first() ~> Int { observe(tool, timer, [1, 7], false) }\nfn timer_first() ~> Int { observe(tool, timer, [2], false) }\nfn already_acquired() ~> Int { observe(tool, timer, [2, 7], true) }\n",
+    "source": "import task;\n\nfn Reply(n: Int) -> Type { Int }\nstatic Job = task.Task[Int, Reply, Int];\n\nstatic Ticket = task.Ticket[Int, Reply];\n# The script assigns distinct numbers to operations. Only the original\n# tickets can be returned, even if the same request is issued again.\nfn find(ts: List[Ticket], n: Int) -> task.Poll[Int, Reply] {\n    List.induct[Ticket](_ => task.Poll[Int, Reply], task.Poll[Int, Reply].Pending {},\n        (t, _, rest) => if t.request == n {\n            task.Poll[Int, Reply].Ready {\n                completed: task.Completed[Int, Reply] { ticket: t, reply: n },\n            }\n        } else { rest }, ts)\n}\n\nfn completed(ready: Ref[List[Int]], issued: Ref[List[Ticket]]) ~> task.Poll[Int, Reply] {\n    let n = match Ref.get(ready) {\n        List.Empty {} => 0,\n        List.Item { value: let x, rest: let tail } => { Ref.set(ready, tail); x },\n    };\n    find(Ref.get(issued), n)\n}\n\n# Digits are submissions (1, 2), release (7), the outcome of a cancel\n# (8 for a committed acquisition, 9 for a stop), then the winner's value.\nfn observe(left: Job, right: Job, replies: List[Int], acquired: Bool) ~> Int {\n    let log = Ref.new(0);\n    let ready = Ref.new(replies);\n    let issued = Ref.new[List[Ticket]]([]);\n    let send = (t: Ticket) => {\n        Ref.set(log, Ref.get(log) * 10 + t.request);\n        Ref.set(issued, List[Ticket].Item { value: t, rest: Ref.get(issued) })\n    };\n    let driver = task.Driver[Int, Reply] {\n        submit: send,\n        submit_cleanup: send,\n        poll: () => task.Poll[Int, Reply].Pending {},\n        wait_any: () => completed(ready, issued),\n        cancel: t => {\n            if acquired {\n                Ref.set(log, Ref.get(log) * 10 + 8);\n                task.CancelOutcome[Int, Reply, t.request].AlreadyCompleted { reply: t.request }\n            } else {\n                Ref.set(log, Ref.get(log) * 10 + 9);\n                task.CancelOutcome[Int, Reply, t.request].Cancelled {}\n            }\n        },\n    };\n    let result = task.run(driver, task.Task.race[Int, Reply, Int, Int](left, right));\n    let winner = match result {\n        Either.Left { value: let x } => x,\n        Either.Right { value: let y } => y,\n    };\n    Ref.get(log) * 10 + winner\n}\n\nstatic one = task.Task.done[Int, Reply, Int](1);\nstatic timer = task.Task.request[Int, Reply](2);\nstatic tool = task.Task.with_resource[Int, Reply, Int](\n    1, _ => one, _ => task.Cleanup.request[Int, Reply](7),\n);\n\nfn no_submit() ~> Int { observe(one, timer, [], false) }\nfn stop_first() ~> Int { observe(timer, one, [], false) }\nfn buffered() ~> Int { observe(tool, timer, [1, 2, 7], false) }\nfn tool_first() ~> Int { observe(tool, timer, [1, 7], false) }\nfn timer_first() ~> Int { observe(tool, timer, [2], false) }\nfn already_acquired() ~> Int { observe(tool, timer, [2, 7], true) }\n",
     "stop": "dynamic/ok"
   },
   "task-request-then": {

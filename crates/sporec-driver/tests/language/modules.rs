@@ -108,6 +108,15 @@ fn imports_bind_only_the_named_module_and_stay_private() {
 }
 
 #[test]
+fn a_single_letter_tree_name_belongs_to_the_user() {
+    reject(
+        "fn inspect(tree: W[Bool, _ => Unit]) -> Unit { () }",
+        "unknown_type",
+    );
+    check("type W { pub field size: Int; } static tree = W { size: 3 };");
+}
+
+#[test]
 fn preloaded_reflexivity_is_a_transparent_polymorphic_binding() {
     check(
         r#"
@@ -128,16 +137,16 @@ fn induction_reduces_through_transparent_aliases_but_not_a_shadowing_axiom() {
         static@<u> proof = witness@<u>;
         fn@<u, v> beta[A: Type@<u>, a: A](
             C[x: A]: (q: Id[A, a, x]) -> Type@<v>, d: C(refl(a))
-        ) -> (Id.inductor(C, d, proof[A](a)) ~= d) { refl(d) }
+        ) -> (Id.induct(C, d, proof[A](a)) ~= d) { refl(d) }
 
         static at_int = Id.refl[Int];
-        static concrete: Id.inductor[Int,1,1]([x] => q => Int, 42, at_int(1)) ~= 42 = refl(42);
+        static concrete: Id.induct[Int,1,1]([x] => q => Int, 42, at_int(1)) ~= 42 = refl(42);
     "#,
     );
     reject(
         r#"
         axiom fn refl(a: Int) -> Id[Int,a,a];
-        static forged: Id.inductor[Int,1,1]([x] => q => Int, 42, refl(1)) ~= 42 = Id.refl(42);
+        static forged: Id.induct[Int,1,1]([x] => q => Int, 42, refl(1)) ~= 42 = Id.refl(42);
     "#,
         "type_mismatch",
     );

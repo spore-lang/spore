@@ -71,7 +71,7 @@ fn write(v: value.Value, sort: Bool, tail: Chars) -> Chars {
         value.Value.Object { members: let xs } => {
             let entries = fields(xs, sort);
             let items = if sort { ordered.sorted[Chars](entries) } else { entries };
-            text.push(123, List.inductor[Field](_ => Chars, text.push(125, tail), (item, rest, after) =>
+            text.push(123, List.induct[Field](_ => Chars, text.push(125, tail), (item, rest, after) =>
                 quote(item.key, text.push(58, List.append[Int](item.value, comma[Field](rest, after)))), items))
         },
     }

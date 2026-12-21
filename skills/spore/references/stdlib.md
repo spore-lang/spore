@@ -6,7 +6,7 @@ Spore provides three built-in core standard library modules:
 - **`os`** — opt-in via `import os;`.
 - **`task`** — opt-in via `import task;`.
 
-Use `spore doc Id.inductor` to check a declaration and its examples, `spore doc -f json` for the installed public index, or `spore doc -l zh-Hans -f html -o stdlib.html` for a searchable offline manual. Expected results are not implementation observations.
+Use `spore doc Id.induct` to check a declaration and its examples, `spore doc -f json` for the installed public index, or `spore doc -l zh-Hans -f html -o stdlib.html` for a searchable offline manual. Expected results are not implementation observations.
 
 ## `builtin` (Preloaded)
 
@@ -14,32 +14,37 @@ Use `spore doc Id.inductor` to check a declaration and its examples, `spore doc 
 
 - `Int` — arbitrary-precision mathematical integers.
   - Introductions: integer literals (`0`, `42`, `-7`), `Int.of_nat(n: Nat)`, `Int.neg_succ(n: Nat)` (`-(n + 1)`).
-  - Eliminator: `Int.inductor(C, nonnegative, negative, x)`.
+  - Eliminator: `Int.induct(C, nonnegative, negative, x)`.
   - Arithmetic & order: `+`, `-`, `*`, `==`, `!=`, `<`, `<=`, `>`, `>=` (bound to `Int.add`, `Int.subtract`, `Int.multiply`, `Int.same`, `Int.lt`, `Int.le`, `Int.gt`, `Int.ge`, prefix `-` to `Int.negate`).
   - Safe Euclidean division: `Int.is_nonzero(x: Int) -> Bool`, `Int.NonZero = Int when Int.is_nonzero(self)`, `x / y` (`Int.divide`), `x % y` (`Int.remainder` — always nonnegative, `0 <= r < abs(y)`).
   - Constructive bound lemmas: `Int.succ_nonneg`, `Int.succ_lt_succ`, `Int.add_one_le_of_lt`.
 - `Nat` — unary natural numbers (`Nat.Zero {}`, `Nat.Succ { previous: n }`).
-  - Eliminator: `Nat.inductor(C, zero, step, n)`.
+  - Eliminator: `Nat.induct(C, zero, step, n)`.
   - Operations: `Nat.plus`, `Nat.multiply`, `Nat.le`, `Nat.lt`, `Nat.ge`, `Nat.gt`, `Nat.same` (also overloaded on `+`, `*`, `==`, `!=`, `<`, `<=`, `>`, `>=`).
 
 ### Core Data Types
 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
-- `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.inductor`).
+- `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.induct`).
 - `Byte` — an `Int` refined to `0..=255`. Host channels carry `List[Byte]` without text conversion.
 - `Str` — Unicode scalar sequences (`Str.same`, `Str.scalars(text: Str) -> List[Int]`).
-- `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.inductor`.
+- `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.induct`.
   - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.
   - `List.fold_left[A, S](step, initial, xs)` takes a pure `(S, A) -> S` step. `List.fold_right[A, S]` takes `(A, S) -> S`.
   - `List.fold_left_append[A, S](step, initial, xs, ys)` proves that folding over `List.append[A](xs, ys)` equals carrying the state from `xs` into `ys`.
-- `Either[A, B]` — `Either[A, B].Left { value: a }`, `Either[A, B].Right { value: b }`, `Either.inductor`.
-- `W[A, B]` — well-founded trees `W[A, B].Sup { label: a, children: f }`, `W.inductor`.
+- `Either[A, B]` — `Either[A, B].Left { value: a }`, `Either[A, B].Right { value: b }`, `Either.induct`.
+- `WellFoundedTree[A, B]` — well-founded trees `WellFoundedTree[A, B].Node { label: a, children: f }`, `WellFoundedTree.induct`.
+
+Use `match` directly for custom inductive types. The standard library supplies `induct` per family, not a universal function: `Nat.induct` passes the result for the predecessor, while `WellFoundedTree.induct` passes a function returning a result for each child index.
 
 ### Refinements, Identity, and Cubical Paths
 
 - `Refined[A, P]` — underlying record for `A when cond`. Its `refines value;` rule projects to `A` and permits construction from `A` when the checker can supply the erased evidence. For projection alone use `as super = value;`. A witness default only applies to explicit construction.
-- `Id[A, x, y]` (infix `x ~= y`) — `Id.refl(x)` (alias `refl`), `Id.inductor`, `symm`, `trans`, `cong`.
-- `Path[A, x, y]` (infix `x ~~ y`) — `@i => expr`, endpoint projection `p@0` / `p@1` / `p@i`, `Path.refl`, `Path.inductor`, `path_transport`, `id_to_path`, `path_to_id`, `function_path_from_pointwise`, `funext`.
+- `Id[A, x, y]` (infix `x ~= y`) — `Id.refl(x)` (alias `refl`), `Id.induct`, `Id.transport`, `Id.reverse`, `Id.compose`, `Id.map`, `Id.by_uniqueness`, `Id.to_path`.
+- `Path[A, x, y]` (infix `x ~~ y`) — `@i => expr`, projection `p@i`, `Path.refl`, `Path.induct`, `Path.transport`, `Path.reverse`, `Path.compose`, `Path.map`, `Path.by_uniqueness`, `Path.to_id`.
+- `Id.induct` and `Id.transport` reduce on reflexivity. Use `Path.induct_refl` and `Path.transport_refl` for the corresponding path witnesses.
+- `is_contr(A)`, `is_prop(A)` and `is_set(A)` use paths. `Id.is_prop(A)` and `Id.is_set(A)` use identity proofs; neither kind of uniqueness is implicit.
+- `Id.funext` (also `funext`) and `Path.funext` turn pointwise identities and paths into equality of pure functions. `Id.pointwise(p)(x)` and `Path.pointwise(p)(x)` go the other way at input `x`.
 
 ### Mutable State and Host Handles
 

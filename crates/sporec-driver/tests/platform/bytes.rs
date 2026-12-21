@@ -25,7 +25,7 @@ type Exports {
 }
 fn connect(app: Bytes ~> Bytes) -> Exports {
     Exports { transfer: app, encode: s => os.Path.from_text(s).bytes,
-        sum: xs => List.inductor[os.Byte](_ => Int, 0, (b,_,tail) => b.value + tail, xs),
+        sum: xs => List.induct[os.Byte](_ => Int, 0, (b,_,tail) => b.value + tail, xs),
         replace_head: xs => match xs {
             List[os.Byte].Empty {} => [],
             List[os.Byte].Item { value: let b, rest: let tail } =>

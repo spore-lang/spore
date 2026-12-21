@@ -30,7 +30,7 @@ fn discarding_a_deep_parser_stack_preserves_its_shared_base() {
             match f { Frame.Open { mark: let n, ... } => n, _ => 0 }
         }
         fn inspect(base: Frame) -> Int {
-            let frames = List.inductor[Int](_ => Frame, base,
+            let frames = List.induct[Int](_ => Frame, base,
                 (c, _, parent) => Frame.Open { mark: c, parent: parent }, Str.scalars("INPUT"));
             match frames { Frame.Open { parent: let p, ... } => top(p), _ => 0 }
         }
@@ -97,7 +97,7 @@ fn evaluates_pure_structured_task_and_driver() {
                     task.Task.request[Ask, Reply](Ask { number: 2 }),
                     task.Task.done[Ask, Reply, Int](3),
                 ]);
-                List.inductor[Int](_ => Int, 0, (n, _, k) => n + 10 * k, xs)
+                List.induct[Int](_ => Int, 0, (n, _, k) => n + 10 * k, xs)
             };
             let pending = Ref.new[task.Poll[Ask, Reply]](task.Poll[Ask, Reply].Pending {});
             let send = (ticket: task.Ticket[Ask, Reply]) => Ref.set(pending,

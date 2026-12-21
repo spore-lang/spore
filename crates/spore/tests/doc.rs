@@ -59,7 +59,7 @@ fn bundled_and_local_indexes_agree_on_public_sources_and_examples() {
         assert_eq!(entry["line"], 1 + source[..start].matches('\n').count());
         assert!(entry.get("tokens").is_none());
     }
-    let selected = data(&["Id.inductor", "-f", "json"]);
+    let selected = data(&["Id.induct", "-f", "json"]);
     assert_eq!(selected["entries"].as_object().unwrap().len(), 1);
     let e = &selected["examples"]["builtin-mltt-computation#from_id"];
     assert_eq!(e["type"], "Int");
@@ -130,7 +130,7 @@ fn the_index_covers_the_public_names_of_every_shipped_module() {
 
 #[test]
 fn requested_languages_preserve_original_entries_and_do_not_cross_scripts() {
-    let key = "builtin.symm";
+    let key = "builtin.Id.reverse";
     let original = data(&[key, "-f", "json"]);
     let translated = data(&[
         key, "-f", "json", "-l", "zh-TW", "-l", "zh-Hans", "--ui", "en",

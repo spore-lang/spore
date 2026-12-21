@@ -158,6 +158,14 @@ impl Checker {
                                 ctx.local_levels.insert(key.clone(), levels.clone());
                             }
                             if v.flow.is_pure() {
+                                // A closure can expose a captured family only after
+                                // its caller supplies the remaining coordinates.
+                                self.kan_arguments(
+                                    &scope,
+                                    std::slice::from_ref(&slot),
+                                    std::slice::from_ref(&v.term),
+                                    e.span,
+                                );
                                 ctx.facts.push((T::local(&key), v.term.clone()));
                             }
                             key

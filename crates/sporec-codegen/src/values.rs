@@ -321,7 +321,7 @@ impl Machine<'_> {
                 step,
                 children,
             } => {
-                let inductor = Data::Native("builtin.W.inductor".into(), vec![]).into();
+                let inductor = Data::Native("builtin.WellFoundedTree.induct".into(), vec![]).into();
                 self.stack.push(Frame::Subtree {
                     inductor,
                     motive: motive.clone(),

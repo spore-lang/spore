@@ -382,6 +382,7 @@ impl Checker {
         let term = if decl.item.kind == Kind::Field {
             obj.term.select(n)
         } else {
+            self.kan_member(env, &key, owner.args(), Some(&complete), span);
             self.bind_member(env, &key, &owner, &obj.term, &complete)?
         };
         if decl.item.erased {

@@ -27,7 +27,7 @@ pub fn@<u, v, w> fold[R: Type@<u>, P: R -> Type@<v>, S: Type@<w>, A: Type@<w>, B
     source: Stream[R, P, S, A], n: Nat, initial: B, combine: (B, A) -> B,
 ) -> task.Task[R, P, B] {
     let start = Cursor[S, B].Open { total: initial, state: source.initial };
-    let plan = Nat.inductor(
+    let plan = Nat.induct(
         _ => task.Task[R, P, Cursor[S, B]],
         task.Task.done[R, P, Cursor[S, B]](start),
         (_, previous) => task.Task.bind[R, P, Cursor[S, B], Cursor[S, B]](

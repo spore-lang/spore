@@ -596,7 +596,7 @@ impl Routine<'_> {
                         _ => f,
                     };
                     let induction = self.checker.direct_name(target_def).is_some_and(|n| {
-                        matches!(n, "builtin.List.inductor" | "builtin.Nat.inductor")
+                        matches!(n, "builtin.List.induct" | "builtin.Nat.induct")
                             && self.checker.world.defs[n].trusted
                     });
                     let actuals: Vec<_> = args
