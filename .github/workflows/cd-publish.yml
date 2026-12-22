@@ -201,4 +201,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/*.whl dist/*.tar.gz --generate-notes
+        shell: bash
+        run: |
+          flags=()
+          if [[ "${TAG%%+*}" == *-* ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" dist/*.whl dist/*.tar.gz --generate-notes "${flags[@]}"

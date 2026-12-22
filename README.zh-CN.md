@@ -104,13 +104,13 @@ spc run examples/grow.sp        # 参考解释器
 
 当前版本随编译器提供三个[标准库](stdlib/)模块。`builtin` 自动加载。用 `import os;` 处理字节路径和目录，用 `import task;` 组合任务和清理操作。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。`basic-cli` 是独立的平台包。
 
-**三个模块都处于实验阶段。** 公开名称和签名可能改变，不保证先经过弃用期。请把编译器和随附的标准库固定在同一提交。`spore doc -f json` 离线列出公开 API 和已有的弃用说明，添加 `-l zh-Hans` 可查阅简体中文手册。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 早于当前语言版本。
+**三个模块都处于实验阶段。** 公开名称和签名可能改变，不保证先经过弃用期。请把编译器和随附的标准库固定在同一提交。`spore doc -f json` 离线列出公开 API 和已有的弃用说明，添加 `-l zh-Hans` 可查阅简体中文手册。新工具链从 `0.0.1-alpha.1` 开始，Python 包版本写作 `0.0.1a1`。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 虽然版本号更高，却是旧实现。
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
 
 ### 创建 Unix 项目
 
-项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.2.0`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
+项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 
 ```sh
 spore new hello-app
@@ -133,10 +133,10 @@ spore build hello-app
 ```sh
 spx --fetch semver compare 1.0.0 2.0.0  # 获取并运行，输出 less
 spx semver validate 1.0.0               # 离线运行，输出 valid
-spx --fetch --allow-argv-read utf8check@0.1.0 README.md
+spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
 ```
 
-`--fetch` 会运行代码，请先确认工具名称和来源。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
+`--fetch` 会运行代码，请先确认工具名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
 ### 为当前机器构建程序
 

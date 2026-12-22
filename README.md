@@ -104,13 +104,13 @@ spc run examples/grow.sp      # reference evaluator
 
 This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
 
-**All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) predates this language revision.
+**All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. The new toolchain starts at `0.0.1-alpha.1` (`0.0.1a1` in Python packages). [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) is an older implementation despite the higher version number.
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
 ### Create a Unix project
 
-The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.2.0` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app
@@ -133,10 +133,10 @@ Before changing versions, run `sp why basic-cli hello-app` to see who requires i
 ```sh
 spx --fetch semver compare 1.0.0 2.0.0  # fetch and run → less
 spx semver validate 1.0.0               # offline → valid
-spx --fetch --allow-argv-read utf8check@0.1.0 README.md
+spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
 ```
 
-Check the name and source before using `--fetch`: it runs code. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+Check the name and source before using `--fetch`: it runs code. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 
