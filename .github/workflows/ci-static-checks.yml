@@ -57,6 +57,7 @@ jobs:
           online: "false"
 
   codeql:
+    if: github.event_name != 'merge_group'
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
