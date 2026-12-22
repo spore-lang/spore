@@ -220,6 +220,7 @@ struct Checker {
     defaults: BTreeMap<String, Pat>,
     bases: BTreeMap<String, Vec<T>>,
     projections: BTreeMap<String, (String, T)>,
+    layout_bounds: Option<Vec<(Env, T, T, Span)>>,
     rebuilding: BTreeSet<String>,
     constructing: Vec<T>,
     processing: BTreeSet<String>,

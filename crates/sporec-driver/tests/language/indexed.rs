@@ -28,6 +28,22 @@ fn a_declared_injection_refines_the_motive_and_removes_impossible_cases() {
 }
 
 #[test]
+fn subtype_propositions_distinguish_case_indices() {
+    assert_eq!(
+        run("type A; type B <: A; type C <: A;
+             type Tag[R: Type@<0>] {
+                 cases {
+                     case First <: Tag[(B <: A)];
+                     case Second <: Tag[(C <: A)];
+                 }
+             }
+             fn read(t: Tag[(B <: A)]) -> Int { match t { Tag.First {} => 1 } }
+             fn main() -> Int { read(Tag.First {}) }"),
+        "1"
+    );
+}
+
+#[test]
 fn a_pattern_cannot_specialize_a_rigid_parameter_even_through_an_alias() {
     for bad in [
         "fn bad[A](xs: List[A]) -> Int { match xs { List[Int].Item { value: let v, ... } => v, _ => 0 } }",
