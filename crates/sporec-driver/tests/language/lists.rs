@@ -34,6 +34,29 @@ fn split_input_carries_state_across_chunks_in_only_one_order() {
 }
 
 #[test]
+fn induction_aliases_compute_one_step_and_agree_on_an_unknown_tail() {
+    let program = r#"
+        fn count(xs: List[Int]) -> Int {
+            List.inductor[Int](_ => Int, 0, (_, _, n) => 1 + n, xs)
+        }
+        fn step(xs: List[Int]) -> (
+            count(List[Int].Item { value: 7, rest: xs }) ~= 1 + count(xs)
+        ) { refl(1 + count(xs)) }
+
+        static on_ints = List.induct[Int];
+        fn same(xs: List[Int]) -> (
+            on_ints(_ => Int, 0, (_, _, n) => 1 + n, xs) ~=
+            List.induct[Int](_ => Int, 0, (_, _, n) => 1 + n, xs)
+        ) { refl(count(xs)) }
+    "#;
+    check(program);
+    reject(
+        &program.replace("1 + count(xs)", "2 + count(xs)"),
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn length_counts_elements_and_every_stops_at_the_first_failure() {
     check(
         r#"

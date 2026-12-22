@@ -151,19 +151,19 @@ impl Image {
                 {
                     return t.clone();
                 }
-                if matches!(&**t, Call(..)) {
-                    let base = if let Instantiate(x, _) = &**f { x } else { f };
-                    if let Global(n, _) = &**base
-                        && n.starts_with("builtin.")
+                let base = if let Instantiate(x, _) = &**f { x } else { f };
+                if let Global(n, _) = &**base
+                    && n.starts_with("builtin.")
+                {
+                    if matches!(&**t, Call(..))
+                        && let Some(v) = self.intrinsic(n, f, args, budget)
                     {
-                        if let Some(v) = self.intrinsic(n, f, args, budget) {
-                            return go(&v);
-                        }
-                        // An eliminator stuck on a neutral input must remain
-                        // folded, even when a source implementation exists.
-                        if n.ends_with(".induct") || !self.definitions.contains_key(n) {
-                            return t.clone();
-                        }
+                        return go(&v);
+                    }
+                    // Keep the eliminator folded even during instantiation:
+                    // an alias must reach the same head before its input is known.
+                    if n.ends_with(".induct") || !self.definitions.contains_key(n) {
+                        return t.clone();
                     }
                 }
                 let mut target = go(f);
