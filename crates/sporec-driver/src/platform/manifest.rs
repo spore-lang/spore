@@ -76,7 +76,7 @@ struct Platform {
 struct PackageFiles {
     root: PathBuf,
     manifest: Manifest,
-    contents: String,
+    inputs: Vec<String>,
     modules: BTreeMap<String, SourceFile>,
 }
 
@@ -207,7 +207,7 @@ fn visit(
         PackageFiles {
             root,
             manifest,
-            contents,
+            inputs: vec![contents],
             modules,
         },
     );
@@ -487,6 +487,6 @@ fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
             snapshot.assembly.imports.push(visible.clone());
         }
     }
-    snapshot.manifests = graph.into_values().map(|p| p.contents).collect();
+    snapshot.manifests = graph.into_values().flat_map(|p| p.inputs).collect();
     Ok(snapshot)
 }

@@ -24,7 +24,7 @@ The CLI location is `diagnostics[i].primary_span` (file and one-based line/colum
 | Field | JSON type | Meaning |
 | --- | --- | --- |
 | `schema_version` | integer | `1`. Reject unknown versions; ignore additional fields within v1. |
-| `id` | string | Opaque ID bound to this hole's file and offset, ordered source names and contents, and resolved project manifests. |
+| `id` | string | Opaque ID bound to this hole's file and offset, ordered source names and contents, resolved project manifests and the project lockfile, if present. |
 | `byte_start`, `byte_end` | integers | Zero-based half-open UTF-8 byte range of the exact `@{}` token in that file. |
 | `definition` | string or null | Unqualified name of the enclosing module or type member for a supported body, otherwise null. Not an edit permission. |
 | `expected_type` | string or null | Displayed goal supplied by the checker. Null if the expression must synthesize a type. |
@@ -51,4 +51,4 @@ The CLI locks the regular target file, stages the edit next to it, checks the sn
 
 ## Editor actions
 
-Hover over the reported token to see the goal, bindings, evidence and signature hints. `textDocument/codeAction` can offer a `quickfix` when a single non-erased local has the displayed goal type. For a goal `p ~= q` between local identity proofs (or `p ~~ q` between local paths), a single matching local `UniqueId` (or `UniquePath`) can instead yield an explicit `squash(u, p, q)` (or `path_squash(u, p, q)`) suggestion. No proof is merged implicitly. Matching text alone is insufficient: the proposed replacement must pass a fresh check with the open sibling buffers. The edit targets the reported UTF-16 range and document version; it is never applied automatically. For `grow`, substituting `n` breaks the law, so no such fix is offered. The editor checks a document and its sibling imports, not the platform project.
+Hover over the reported token to see the goal, bindings, evidence and signature hints. `textDocument/codeAction` can offer a `quickfix` when a single non-erased local has the displayed goal type. For a goal `p ~= q` between local identity proofs (or `p ~~ q` between local paths), a single matching local `Id.is_set` (or `is_set`) proof can instead yield an explicit `Id.by_uniqueness(u, p, q)` (or `Path.by_uniqueness(u, p, q)`) suggestion. No proof is merged implicitly. Matching text alone is insufficient: the proposed replacement must pass a fresh check with the open sibling buffers. The edit targets the reported UTF-16 range and document version; it is never applied automatically. For `grow`, substituting `n` breaks the law, so no such fix is offered. The editor checks a document and its sibling imports, not the platform project.

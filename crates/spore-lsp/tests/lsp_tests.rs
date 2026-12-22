@@ -283,14 +283,14 @@ fn hole_hover_and_versioned_action_follow_the_open_utf16_document() {
 #[test]
 fn explicit_equality_fills_require_unambiguous_local_uniqueness() {
     for (op, unique, call) in [
-        ("~=", "UniqueId", "squash"),
-        ("~~", "UniquePath", "path_squash"),
+        ("~=", "Id.is_set", "Id.by_uniqueness"),
+        ("~~", "is_set", "Path.by_uniqueness"),
     ] {
         for (params, offer) in [
-            (format!("u:{unique}[Int],"), true),
+            (format!("u:{unique}(Int),"), true),
             (String::new(), false),
-            (format!("u:{unique}[Int], v:{unique}[Int],"), false),
-            (format!("u:{unique}[Bool],"), false),
+            (format!("u:{unique}(Int), v:{unique}(Int),"), false),
+            (format!("u:{unique}(Bool),"), false),
         ] {
             let mut server = Server::new();
             let uri = "file:///workspace/equality.sp";

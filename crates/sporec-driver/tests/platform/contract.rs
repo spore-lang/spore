@@ -17,6 +17,17 @@ fn a_fill_checks_the_project_snapshot_without_editing_its_dependencies() {
     assert_eq!(fs::read_to_string(edit.file).unwrap(), draft);
     project.write("spore.toml", &format!("{APP}\n# changed"));
     assert!(Checked::check_fill(root, &id, "api.print(text)").is_err());
+    let locked = r#"format = 1
+[root]
+device = { path = "third-party" }
+[inputs.device]
+[packages]
+"#;
+    project.write("spore.lock", locked);
+    let id = report();
+    project.write("spore.lock", &format!("{locked}# changed"));
+    assert!(Checked::check_fill(root, &id, "api.print(text)").is_err());
+    Checked::check_fill(root, &report(), "api.print(text)").unwrap();
     project.write("src/main.sp", MAIN);
     project.write(
         "third-party/src/api.sp",

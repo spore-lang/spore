@@ -247,13 +247,17 @@ impl Checker {
     }
     fn equality_candidate(&self, env: &Env, goal: &T) -> Option<String> {
         let [ty, p, q] = goal.args() else { return None };
-        let (evidence, function) = match (goal.head()?, ty.head()?) {
-            ("builtin.Id", "builtin.Id") => ("builtin.UniqueId", "squash"),
-            ("builtin.Path", "builtin.Path") => ("builtin.UniquePath", "path_squash"),
+        let (owner, evidence) = match (goal.head()?, ty.head()?) {
+            ("builtin.Id", "builtin.Id") => ("Id", "builtin.Id.is_set"),
+            ("builtin.Path", "builtin.Path") => ("Path", "builtin.is_set"),
             _ => return None,
         };
-        if env.locals.contains_key(function)
-            || self.world.resolve(&env.scope, function)? != format!("builtin.{function}")
+        if env.locals.contains_key(owner)
+            || self.world.resolve(&env.scope, owner)? != format!("builtin.{owner}")
+            || !self
+                .world
+                .defs
+                .contains_key(&format!("builtin.{owner}.by_uniqueness"))
         {
             return None;
         }
@@ -264,14 +268,24 @@ impl Checker {
                 .find(|(_, v)| v.term == *term)
                 .map(|(name, _)| name)
         };
-        let mut proofs = env.locals.iter().filter(|(_, v)| {
-            matches!(&*v.ty, Instantiate(head, args) if head.head() == Some(evidence) && args.first() == Some(carrier))
-        });
+        let expected = T::from(Global(
+            evidence.to_owned(),
+            vec![Universe(self.height(env, carrier)).into()],
+        ))
+        .call(vec![carrier.clone()]);
+        let mut proofs = env
+            .locals
+            .iter()
+            .filter(|(_, v)| self.equal(env, &v.ty, &expected));
         let (name, _) = proofs.next()?;
         if proofs.next().is_some() {
             return None;
         }
-        Some(format!("{function}({name}, {}, {})", local(p)?, local(q)?))
+        Some(format!(
+            "{owner}.by_uniqueness({name}, {}, {})",
+            local(p)?,
+            local(q)?
+        ))
     }
 
     pub(super) fn path(&self, env: &Env, x: &Expr) -> Option<String> {
