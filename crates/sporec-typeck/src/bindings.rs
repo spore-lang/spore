@@ -238,7 +238,7 @@ impl Checker {
                     owner
                 };
                 let receiver = Value::new(T::local(&format!("{}#self", d.scope)), ty);
-                if item.kind == Kind::Method {
+                if item.kind != Kind::Field {
                     env.locals.insert("self".into(), receiver.clone());
                 }
                 env.receiver = Some(receiver);
