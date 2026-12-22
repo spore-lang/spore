@@ -205,10 +205,9 @@ impl Checker {
         }
         let ty = self.resolve_levels(&self.whnf(&result.sub(&instantiated).solved(&solved)));
         flow.merge(purity.sub(&instantiated).sub(&solved));
-        let term = self
-            .instantiate(env, &target.term, implicit, inputs, x.span)?
-            .call(completed);
-        Ok(Value::new(term, ty).with(flow))
+        let callee = self.instantiate(env, &target.term, implicit, inputs, x.span)?;
+        self.kan_call(env, &callee, false, slots, &completed, x.span);
+        Ok(Value::new(callee.call(completed), ty).with(flow))
     }
 
     pub(super) fn operator(
@@ -219,6 +218,19 @@ impl Checker {
         args: &[Expr],
         want: Option<&T>,
     ) -> Result<Value> {
+        if let (core::SUBTYPE, [source, target]) = (op, args) {
+            let from = self.type_term(env, source)?;
+            let to = self.type_term(env, target)?;
+            self.unify_levels(env, &from, &to, x.span)?;
+            if let Some(bounds) = &mut self.layout_bounds {
+                bounds.push((env.clone(), from.clone(), to.clone(), x.span));
+            } else {
+                self.require_bound(env, &from, &to, x.span)?;
+            }
+            let relation = T::from(Nominal(op.into(), vec![from, to]));
+            let h = self.height(env, &relation);
+            return Ok(Value::new(relation, Universe(h)));
+        }
         if matches!(op, "~=" | "~~") && args.len() == 2 {
             let a = self.infer(&env.logic(), &args[0], None)?;
             let b = self.infer(&env.logic(), &args[1], Some(&a.ty))?;
@@ -228,6 +240,7 @@ impl Checker {
             let name = if op == "~=" {
                 "builtin.Id"
             } else {
+                self.require_kan(env, &a.ty, x.span);
                 "builtin.Path"
             };
             return Ok(Value::new(
@@ -424,27 +437,23 @@ impl Checker {
             };
             site.principal.push(v);
         }
+        let mut targets = set.targets;
         let mut matches = vec![];
-        for v in set.targets {
-            let (xs, _, _) = v.ty.function().unwrap();
-            if xs.len() != args.len() {
-                continue;
+        // Select on whole input groups. Only apply() may ask for evidence.
+        for accepts in [Self::equal, Self::compatible, Self::accepts_base] {
+            for (i, v) in targets.iter().enumerate() {
+                let (xs, _, _) = v.ty.function().unwrap();
+                if xs.len() == args.len()
+                    && xs
+                        .iter()
+                        .zip(&site.principal)
+                        .all(|(p, a)| accepts(self, env, &a.ty, &p.ty))
+                {
+                    matches.push(i);
+                }
             }
-            if xs
-                .iter()
-                .zip(&site.principal)
-                .all(|(x, y)| self.equal(env, &x.ty, &y.ty))
-            {
-                matches.clear();
-                matches.push(v);
+            if !matches.is_empty() {
                 break;
-            }
-            if xs
-                .iter()
-                .zip(&site.principal)
-                .all(|(x, y)| self.compatible(env, &y.ty, &x.ty))
-            {
-                matches.push(v);
             }
         }
         if matches.len() != 1 {
@@ -461,7 +470,7 @@ impl Checker {
                 ),
             ));
         }
-        let chosen = matches.pop().unwrap();
+        let chosen = targets.swap_remove(matches[0]);
         let (params, _, _) = chosen.ty.function().unwrap();
         for (i, e) in needs_erasure {
             if !params[i].erased {

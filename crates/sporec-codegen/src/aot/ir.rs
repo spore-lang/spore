@@ -21,11 +21,16 @@ pub(super) struct Block {
     pub result: Reg,
 }
 
+pub(super) struct Arm {
+    pub tests: Vec<(Block, i64)>,
+    pub body: Block,
+}
+
 pub(super) enum Op {
     Constant(i64),
     Binary(Binary, Reg, Reg),
     Call(usize, Vec<Reg>),
-    Match(Reg, Vec<(Option<i64>, Block)>),
+    Match(Vec<Arm>),
 }
 
 #[derive(Clone, Copy)]
@@ -153,20 +158,44 @@ impl<'a> Lower<'a> {
 
     fn branches(&mut self, arms: &'a Alternatives, subject: Reg, base: usize) -> Result<Op> {
         let mut branches = vec![];
-        for (pat, body) in arms {
-            let key = match pat {
-                Pat::Integer(n) => Some(literal(n)?),
-                Pat::Bool(b) => Some(i64::from(*b)),
-                Pat::Any => None,
-                Pat::Bind(k) => {
-                    self.locals.insert(k, subject);
-                    None
-                }
-                _ => return Err("unsupported native pattern".into()),
-            };
-            branches.push((key, self.block(body, base)?));
+        for (arm, body) in arms {
+            let mut tests = vec![];
+            let mut ops = vec![];
+            let mut offset = base;
+            for (pat, value) in std::iter::once((&arm.pattern, None))
+                .chain(arm.guards.iter().map(|(pat, test)| (pat, Some(test))))
+            {
+                let result = match value {
+                    None => subject,
+                    Some(test) => self.term(test, offset, &mut ops)?,
+                };
+                let key = match pat {
+                    Pat::Integer(n) => literal(n)?,
+                    Pat::Bool(b) => i64::from(*b),
+                    Pat::Any => continue,
+                    Pat::Bind(k) => {
+                        self.locals.insert(k, result);
+                        continue;
+                    }
+                    _ => return Err("unsupported native pattern".into()),
+                };
+                // Bindings from a successful test remain live in the rest of this arm.
+                offset += ops.len();
+                tests.push((
+                    Block {
+                        ops: std::mem::take(&mut ops),
+                        result,
+                    },
+                    key,
+                ));
+            }
+            let result = self.term(body, offset, &mut ops)?;
+            branches.push(Arm {
+                tests,
+                body: Block { ops, result },
+            });
         }
-        Ok(Op::Match(subject, branches))
+        Ok(Op::Match(branches))
     }
 
     fn term(&mut self, t: &'a T, base: usize, ops: &mut Vec<Op>) -> Result<Reg> {

@@ -11,8 +11,8 @@ text = "实验阶段。Unix 字节路径和只读目录访问。显式 `import o
 [[entry]]
 kind = "static"
 name = "os.Byte"
-based_on = "v1:sha256:0a3268509225ea9a18d1d4010932ff9cf45c118e59eaf2a8be741eda71d36203"
-text = "取值为 0 到 255 的整数，含两个端点。字节列表可直接跨越宿主边界，无需转换为文本。"
+based_on = "v1:sha256:56e9f8b311a9451a71077379828c9ba1d9b782421069c90bd20e1fc159f2b54b"
+text = "为兼容已有代码保留的预加载类型 `Byte` 的别名。"
 
 [[entry]]
 kind = "type"
@@ -35,13 +35,13 @@ text = "将文本按 UTF-8 编码为路径，保留空串和 NUL。"
 [[entry]]
 kind = "method"
 name = "os.Path.is_absolute"
-based_on = "v1:sha256:78f4a7ee1e8107ed7a737e8eed8f0bfe626c33894e932ffcd0752d1b5888a584"
+based_on = "v1:sha256:d04c7fb4a72b5f0453903de36a25fa6c92bcefd90458b88397be69e31d5f1291"
 text = "首字节为斜杠（47）时返回 `true`，空路径返回 `false`。"
 
 [[entry]]
 kind = "fn"
 name = "os.Path.join"
-based_on = "v1:sha256:cd5459811cf01bb80ed8114bc4ab820e572aee11743f0833a0d3d44ff280fbd3"
+based_on = "v1:sha256:3c716660299c8867cde5d400be4b0a7a491b904956926ed623b161bde9e58500"
 text = '''
 在绝对基路径后拼接相对路径。相对路径为空时返回基路径。
 

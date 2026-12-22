@@ -109,7 +109,7 @@ impl Checker {
                         {
                             ctx.shadowed.insert(k.clone(), old);
                         }
-                        if declarations.is_some() {
+                        if !declarations.is_empty() {
                             self.frames.insert(ctx.scope.clone(), ctx.clone());
                         }
                         continue;
@@ -137,7 +137,7 @@ impl Checker {
                         ty = Some(expected);
                     }
                     let mut inherited = false;
-                    let v = match self.infer(&scope, e, ty.as_ref()) {
+                    let mut v = match self.infer(&scope, e, ty.as_ref()) {
                         Err(p)
                             if p.code == "erased_read" && matches!(&e.node, Term::Member(..)) =>
                         {
@@ -150,14 +150,23 @@ impl Checker {
                     };
                     let key = match p {
                         Pattern::Bind(n) => {
+                            self.local_binder_levels(&ctx, &mut v, &mut variables);
                             let key = self.key(n);
                             let mut slot = Slot::new(key.clone(), v.ty);
                             slot.erased = inherited;
                             ctx.insert(n, &slot);
-                            if !levels.is_empty() {
-                                ctx.local_levels.insert(key.clone(), levels.clone());
+                            if !variables.is_empty() {
+                                ctx.local_levels.insert(key.clone(), variables);
                             }
                             if v.flow.is_pure() {
+                                // A closure can expose a captured family only after
+                                // its caller supplies the remaining coordinates.
+                                self.kan_arguments(
+                                    &scope,
+                                    std::slice::from_ref(&slot),
+                                    std::slice::from_ref(&v.term),
+                                    e.span,
+                                );
                                 ctx.facts.push((T::local(&key), v.term.clone()));
                             }
                             key
@@ -195,7 +204,7 @@ impl Checker {
                                 self.let_bindings.insert(k, T::local("#out-of-scope"));
                             }
                             ctx = inner;
-                            if declarations.is_some() {
+                            if !declarations.is_empty() {
                                 self.frames.insert(ctx.scope.clone(), ctx.clone());
                             }
                             steps.push(Step::Pattern {
@@ -211,7 +220,7 @@ impl Checker {
                     if key != "_" {
                         self.let_bindings
                             .insert(key.clone(), T::local("#out-of-scope"));
-                        if declarations.is_some() {
+                        if !declarations.is_empty() {
                             self.frames.insert(ctx.scope.clone(), ctx.clone());
                         }
                     }
@@ -232,9 +241,7 @@ impl Checker {
                 format!("missing initializer for '{n}'"),
             ));
         }
-        if let Some(block) = declarations {
-            self.finish_block(&ctx, block)?;
-        }
+        self.declarations(declarations)?;
         let mut v = if let Some(x) = last {
             self.infer(&ctx, x, want)?
         } else {
@@ -280,7 +287,7 @@ impl Checker {
                             "a pattern witness escapes the block",
                         ));
                     }
-                    let mut arms = vec![(pattern, v.term)];
+                    let mut arms = vec![plain_arm(pattern, v.term)];
                     self.close_coverage(&mut arms, support);
                     Match(subject, arms)
                 }

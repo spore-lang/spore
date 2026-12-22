@@ -24,6 +24,7 @@ impl Checker {
             self.assertion(&d).map_err(|e| e.at(d.file))?;
         }
         self.analyze()?;
+        self.check_carriers()?;
         self.quantities()?;
         self.implicit_warnings();
         self.report.warnings.sort_by_key(|p| (p.file, p.span.start));
@@ -32,11 +33,8 @@ impl Checker {
         Ok(report)
     }
 
-    pub(super) fn assertion(&mut self, d: &Decl) -> Result<()> {
+    fn assertion(&mut self, d: &Decl) -> Result<()> {
         let mut env = self.enclosing(d).logic();
-        if d.item.generics.iter().any(|p| p.erased) {
-            return Err(d.error("erased_judgment", "assertions cannot erase a binder"));
-        }
         for n in &d.item.levels {
             env.levels.insert(n.clone(), Height::variable(n));
         }
@@ -59,6 +57,10 @@ impl Checker {
         });
         // Check data before consumers. Forward references use the same table
         // and trigger lazy header formation, never a placeholder definition.
+        // A header may query a later type's parents or projections. Nested
+        // declarations share the queue until the outer layouts are ready.
+        let outermost = self.layout_bounds.is_none();
+        self.layout_bounds.get_or_insert_default();
         for q in &keys {
             let d = &self.world.defs[q];
             if matches!(d.item.kind, Kind::Type | Kind::Case) {
@@ -72,6 +74,12 @@ impl Checker {
             if matches!(d.item.kind, Kind::Type | Kind::Case) {
                 let file = d.file;
                 self.layout(q).map_err(|e| e.at(file))?;
+            }
+        }
+        if outermost && let Some(bounds) = self.layout_bounds.take() {
+            for (env, from, to, span) in bounds {
+                self.require_bound(&env, &from, &to, span)
+                    .map_err(|e| e.at(env.file))?;
             }
         }
         for q in &keys {
@@ -213,6 +221,13 @@ impl Checker {
             env = parent.env;
             env.scope = d.scope.clone();
             env.file = d.file;
+            if !matches!(item.kind, Kind::Case | Kind::Field | Kind::Type) {
+                // A member can use a path without requiring it of every instance of its owner.
+                for p in &parent.generics {
+                    env.kan_binders
+                        .insert(p.key.clone(), T::local(&self.key("kan")));
+                }
+            }
             if item.kind == Kind::Case {
                 generics = parent.generics;
             } else if instance(item.kind) {
@@ -221,6 +236,8 @@ impl Checker {
                 // A constructor for the bound cannot manufacture a subtype.
                 let ty = if matches!(item.kind, Kind::Property | Kind::Method) {
                     let key = format!("{}#Self", d.scope);
+                    env.kan_binders
+                        .insert(key.clone(), T::local(&self.key("kan")));
                     let level = self.height(&env, &owner);
                     env.bounds.insert(key.clone(), owner);
                     let ty = T::local(&key);
@@ -231,7 +248,7 @@ impl Checker {
                     owner
                 };
                 let receiver = Value::new(T::local(&format!("{}#self", d.scope)), ty);
-                if item.kind == Kind::Method {
+                if item.kind != Kind::Field {
                     env.locals.insert("self".into(), receiver.clone());
                 }
                 env.receiver = Some(receiver);
@@ -275,6 +292,11 @@ impl Checker {
             .as_ref()
             .map(|t| self.type_term(&env, t))
             .transpose()?;
+        if item.source == Source::Axiom
+            && let Some(ty) = &result
+        {
+            self.check_axiom_result(d, ty)?;
+        }
         if matches!(item.kind, Kind::Type | Kind::Case) {
             if let Some(r) = &result
                 && !matches!(&**r, Universe(_))
@@ -307,6 +329,28 @@ impl Checker {
             purity,
             result,
         })
+    }
+
+    fn check_axiom_result(&self, d: &Decl, ty: &T) -> Result<()> {
+        // Only returned functions are supplied by the axiom, not its inputs.
+        let mut result = ty.clone();
+        // Recursive type computations have not yet passed termination checking.
+        for _ in 0..4096 {
+            match &*self.whnf(&result) {
+                Pi(_, p, _) if !p.is_pure() => {
+                    return Err(d.error(
+                        "E_AXIOM_PURITY",
+                        "an axiom cannot supply a non-pure callable",
+                    ));
+                }
+                Pi(_, _, out) | Forall(_, out) => result = out.clone(),
+                _ => return Ok(()),
+            }
+        }
+        Err(d.error(
+            "E_AXIOM_PURITY",
+            "cannot establish purity of the axiom result",
+        ))
     }
 
     pub(super) fn definition(&mut self, q: &str) -> Result<T> {
@@ -371,8 +415,14 @@ impl Checker {
         self.processing.remove(q);
         let mut v = v.map_err(|e| e.at(d.file))?;
         v.flow.merge(predicted);
-        if h.generics.iter().any(|p| p.ty.open()) {
+        let inferred_signature = d.item.kind == Kind::Static
+            && h.result.is_none()
+            && matches!(&*v.ty, Pi(..) | Forall(..));
+        if inferred_signature || h.generics.iter().any(|p| p.ty.open()) {
             h.generics = sub_slots(&h.generics, &self.input_kinds);
+            if inferred_signature {
+                h.result = Some(v.ty.clone());
+            }
             self.headers.insert(q.into(), h.clone());
         }
         let mut ty = if callable {
@@ -417,7 +467,9 @@ impl Checker {
             core::Definition {
                 levels: self.level_parameters(q, &h),
                 ty: ty.clone(),
-                body,
+                // Conversion can instantiate this body before close_levels.
+                // Expose inferred references to the definition's level binders first.
+                body: self.resolve_levels(&body),
             },
         );
         Ok(ty)
@@ -487,7 +539,7 @@ fn result_constraint(x: &Expr) -> Option<T> {
         Term::Number(_) => Some(T::builtin("Int")),
         Term::Str(_) => Some(T::builtin("Str")),
         Term::If(_, _, a, b) => result_constraint(a).or_else(|| result_constraint(b)),
-        Term::Match(_, arms) => arms.iter().find_map(|(_, body)| result_constraint(body)),
+        Term::Match(_, arms) => arms.iter().find_map(|arm| result_constraint(&arm.body)),
         _ => None,
     }
 }

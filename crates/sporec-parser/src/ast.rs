@@ -202,7 +202,12 @@ pub struct Test {
     pub pattern: Pattern,
     pub subject: Expr,
 }
-pub type Branch = (Pattern, Expr);
+#[derive(Clone, Debug, PartialEq)]
+pub struct Branch {
+    pub pattern: Pattern,
+    pub guard: Option<Test>,
+    pub body: Expr,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pattern {
     /// Omitted only at a test position, including inside a tuple.

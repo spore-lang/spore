@@ -43,7 +43,8 @@ fn local_declarations_share_header_formation_recursion_and_static_reduction() {
         "static main={ fn id[A: Type](x: A) -> A; id(1) };",
         "missing_definition",
     );
-    reject("static main={ 1: Bool; 3 };", "type_mismatch");
+    reject("static main={ 1: Bool; 3 };", "parse-error");
+    reject("1: Bool;", "type_mismatch");
 }
 
 #[test]
@@ -63,18 +64,16 @@ fn closures_use_the_definition_scope_including_nested_receivers() {
     );
     assert_eq!(
         run(r#"
-        fn f(n: Int) -> Int {
-            module Inner { pub fn add(v: Int) -> Int { v + n } }
-            type Box {
-                pub field x: Int=n;
-                pub method get() -> Int {
-                    fn apply(k: Int) -> Int { Inner.add(x + k) }
+        module Inner {
+            pub type Box {
+                pub field x: Int;
+                pub method get(n: Int) -> Int {
+                    fn apply(k: Int) -> Int { x + k + n }
                     apply(3)
                 }
             }
-            Box {}.get()
         }
-        static main=f(5);
+        static main=Inner.Box { x: 4 }.get(6);
     "#),
         "13"
     );
@@ -96,8 +95,8 @@ fn closures_use_the_definition_scope_including_nested_receivers() {
 fn local_names_do_not_leak_and_unused_declarations_still_check() {
     assert_eq!(
         run(r#"
+        type Read {pub field get: () -> Int;}
         fn f(n:Int) -> Int {
-            type Read {pub field get: () -> Int;}
             let reader = Read {get: () => n};
             reader.get()
         }
@@ -115,7 +114,7 @@ fn local_names_do_not_leak_and_unused_declarations_still_check() {
     );
     reject(
         "static main={primitive fn hidden(x:Int)->Int;1};",
-        "unknown_primitive",
+        "parse-error",
     );
     assert_eq!(
         run("fn f(n:Int)->Int{axiom static x:Int; n}static main=f(4);"),

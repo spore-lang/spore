@@ -367,6 +367,11 @@ impl Checker {
                         )?;
                         self.nominal(&q, args, &sub)
                     };
+                    if q == "builtin.Path" {
+                        self.require_kan(env, &t.args()[0], x.span);
+                    } else if !d.trusted {
+                        self.kan_arguments(env, &h.generics, t.args(), x.span);
+                    }
                     let sub = self.member_subst(&q, &t);
                     let ty = h
                         .result
@@ -400,6 +405,7 @@ impl Checker {
                                 .collect();
                             let values =
                                 self.static_args(env, &parameters, outer_args, x.span, true)?;
+                            self.kan_member(env, &q, &values, None, x.span);
                             sub.extend(bind(&parameters, &values));
                             sub.extend(self.coercion_arguments(
                                 env,
@@ -414,6 +420,9 @@ impl Checker {
                                     .sub(&level_sub)
                                     .sub(&sub);
                             }
+                        } else if env.scope == owner_name && !owner.generics.is_empty() {
+                            let args = owner.generics.iter().map(Slot::term).collect::<Vec<_>>();
+                            self.kan_member(env, &q, &args, None, x.span);
                         } else if (!owner.generics.is_empty() || !owner_levels.is_empty())
                             && env.scope != owner_name
                             && self.owner_dependency(
@@ -557,6 +566,9 @@ impl Checker {
                 .filter(|t| !t.any(&|e| matches!(e, Meta(_)))),
         )?;
         let ps = sub_slots(&ps, &self.input_kinds);
+        self.kan
+            .lambda_inputs
+            .extend(ps.iter().filter(|p| p.key != "_").map(|p| p.key.clone()));
         let ty = if implicit {
             v.flow.pure(body.span)?;
             if output.is_none() {

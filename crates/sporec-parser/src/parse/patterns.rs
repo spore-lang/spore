@@ -49,9 +49,17 @@ impl Parser<'_> {
         })
     }
     pub(super) fn branch(&mut self) -> Result<Branch> {
-        let p = self.pattern()?;
+        let pattern = self.pattern()?;
+        let guard = self
+            .eat("when")
+            .then(|| self.refinement(Mode::Full))
+            .transpose()?;
         self.need("=>")?;
-        Ok((p, self.full()?))
+        Ok(Branch {
+            pattern,
+            guard,
+            body: self.full()?,
+        })
     }
     fn matching(&mut self) -> Result<Pattern> {
         let p = self.pattern()?;
@@ -177,27 +185,11 @@ impl Parser<'_> {
                     stmts.push(p.binding()?);
                     continue;
                 }
-                if matches!(
-                    p.text(),
-                    "pub"
-                        | "type"
-                        | "module"
-                        | "cases"
-                        | "fn"
-                        | "static"
-                        | "axiom"
-                        | "primitive"
-                        | "prefix"
-                        | "infix"
-                        | "infixl"
-                        | "infixr"
-                ) || (p.text() == "overload" && lex::ident(p.ahead(1)))
+                if matches!(p.text(), "fn" | "axiom")
+                    || fixity(p.text()).is_some()
+                    || (p.text() == "overload" && lex::ident(p.ahead(1)))
                 {
                     stmts.push(Statement::Decl(Box::new(p.item(Scope::Block)?)));
-                    continue;
-                }
-                if let Some(item) = p.attempt(|p| p.item(Scope::Block)) {
-                    stmts.push(Statement::Decl(Box::new(item)));
                     continue;
                 }
                 let value = p.full()?;

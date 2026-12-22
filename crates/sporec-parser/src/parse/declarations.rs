@@ -87,14 +87,18 @@ impl Parser<'_> {
         Ok(name)
     }
     fn binder(&mut self, d: &mut Item) -> Result<()> {
-        d.levels = self.level_params()?;
+        if d.kind != Kind::Field {
+            d.levels = self.level_params()?;
+        }
         d.name = Located {
             span: self.span(),
             node: self.name()?,
         };
-        if matches!(d.kind, Kind::Type | Kind::Case | Kind::Fn | Kind::Method) {
-            d.generics = self.generics(matches!(d.kind, Kind::Type | Kind::Case))?;
-        }
+        d.generics = match d.kind {
+            Kind::Type | Kind::Case => self.generics(Binders::Type)?,
+            Kind::Fn | Kind::Method => self.generics(Binders::Function)?,
+            _ => vec![],
+        };
         Ok(())
     }
     fn relation(&mut self) -> Result<(bool, Expr)> {
@@ -138,6 +142,9 @@ impl Parser<'_> {
     fn callable(&mut self, d: &mut Item) -> Result<()> {
         self.binder(d)?;
         d.params = self.params()?;
+        if d.source == Source::Axiom && self.text() != "->" {
+            return Err(self.error("an axiom function requires '->'"));
+        }
         if let Some(purity) = self.arrow()? {
             d.purity = purity;
             if d.kind != Kind::Method
@@ -256,6 +263,7 @@ impl Parser<'_> {
             });
         }
         let contract = self.pos;
+        let decorated = start != contract;
         if member && self.text() == "erased" && self.ahead(1) == "field" {
             self.bump();
             d.erased = true;
@@ -272,7 +280,7 @@ impl Parser<'_> {
             return Err(self.error("invalid source modifier"));
         }
         match self.text() {
-            "module" => {
+            "module" if scope == Scope::Module => {
                 self.bump();
                 d.kind = Kind::Module;
                 d.name = Located {
@@ -289,7 +297,7 @@ impl Parser<'_> {
                 d.kind = Kind::Type;
                 self.type_decl(&mut d)?;
             }
-            "cases" => {
+            "cases" if member && !decorated => {
                 self.bump();
                 d.kind = Kind::Cases;
                 self.need("{")?;
@@ -329,7 +337,7 @@ impl Parser<'_> {
                 };
                 d.candidates = self.overload()?;
             }
-            f if fixity(f).is_some() => {
+            f if !decorated && fixity(f).is_some() => {
                 self.bump();
                 d.kind = Kind::Operator;
                 self.need(":")?;
@@ -353,10 +361,15 @@ impl Parser<'_> {
                 }
                 self.need(";")?;
             }
+            _ if decorated => {
+                return Err(
+                    self.error("expected a declaration that accepts attributes or visibility")
+                );
+            }
             _ => {
                 d.levels = self.level_params()?;
                 if self.text() == "[" && self.at(self.mate[self.pos] + 1) != ":" {
-                    d.generics = self.generics(false)?;
+                    d.generics = self.generics(Binders::Judgment)?;
                 }
                 d.body = Some(self.trailed(Mode::Header)?);
                 self.need(":")?;

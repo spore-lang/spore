@@ -103,25 +103,65 @@ impl Checker {
 
     pub(super) fn level_parameters(&self, q: &str, header: &Header) -> Vec<String> {
         let mut names = self.world.defs[q].item.levels.clone();
-        let mut collect = |p: &Slot| {
-            let ty = self.resolve_levels(&p.ty.solved(&self.input_kinds));
-            flexible_names(&ty, &mut names);
-        };
         for p in header.generics.iter().chain(&header.params) {
-            collect(p);
+            self.input_levels(&p.ty, &mut names);
         }
-        // A static signature may spell the same binders as a function
-        // declaration, including an outer implicit group.
-        if self.world.defs[q].item.kind == Kind::Static {
-            let mut result = header.result.as_deref();
-            while let Some(Pi(ps, _, rest) | Forall(ps, rest)) = result {
-                for p in ps {
-                    collect(p);
-                }
-                result = Some(rest);
-            }
+        if self.world.defs[q].item.kind == Kind::Static
+            && let Some(ty) = &header.result
+        {
+            self.binder_levels(ty, &mut names);
         }
         names
+    }
+
+    fn input_levels(&self, ty: &T, names: &mut Vec<String>) {
+        flexible_names(&self.resolve_levels(&ty.solved(&self.input_kinds)), names);
+    }
+
+    // A first-class signature exposes its input groups, not arbitrary
+    // unresolved levels from the result or the initializer.
+    fn binder_levels(&self, ty: &T, names: &mut Vec<String>) {
+        let mut group = ty;
+        while let Pi(ps, _, rest) | Forall(ps, rest) = &**group {
+            for p in ps {
+                self.input_levels(&p.ty, names);
+            }
+            group = rest;
+        }
+    }
+
+    pub(super) fn local_binder_levels(
+        &mut self,
+        env: &Env,
+        v: &mut Value,
+        names: &mut Vec<String>,
+    ) {
+        let mut inferred = vec![];
+        self.binder_levels(&v.ty, &mut inferred);
+        if inferred.is_empty() {
+            return;
+        }
+        // An alias of a captured monomorphic argument cannot abstract
+        // over the level already shared with the enclosing function.
+        let mut outer = vec![];
+        for value in env
+            .locals
+            .values()
+            .chain(env.shadowed.values())
+            .chain(&env.receiver)
+        {
+            self.input_levels(&value.ty, &mut outer);
+        }
+        let mut sub = Subst::new();
+        for level in inferred {
+            if !outer.contains(&level) {
+                let name = self.key("level");
+                sub.insert(level, Universe(Height::variable(&name)).into());
+                names.push(name);
+            }
+        }
+        v.ty = self.resolve_levels(&v.ty).sub(&sub);
+        v.term = self.resolve_levels(&v.term).sub(&sub);
     }
 
     pub(super) fn instantiate_levels(
@@ -297,6 +337,11 @@ impl Checker {
         let ty = self.whnf(t);
         match &*ty {
             Universe(h) => h.clone().shift(&1u32.into()),
+            Nominal(q, args) if q == core::SUBTYPE => {
+                args.iter().fold(Height::default(), |h, arg| {
+                    h.join(self.height_in(env, arg, seen))
+                })
+            }
             Pi(xs, ..) | Forall(xs, _) | Sigma(xs) => {
                 let mut scope = env.clone();
                 let mut h = Height::default();
@@ -319,13 +364,13 @@ impl Checker {
                         | "builtin.Either"
                         | "builtin.Id"
                         | "builtin.Path"
-                        | "builtin.W"
+                        | "builtin.WellFoundedTree"
                 ) {
                     let count = if q == "builtin.Either" { 2 } else { 1 };
                     for a in args.iter().take(count) {
                         h = h.join(self.height_in(env, a, seen));
                     }
-                    if matches!(q.as_str(), "builtin.Refined" | "builtin.W")
+                    if matches!(q.as_str(), "builtin.Refined" | "builtin.WellFoundedTree")
                         && let Some(f) = args.get(1)
                     {
                         h = h.join(self.height_in(env, &f.call(vec![T::local("#index")]), seen));

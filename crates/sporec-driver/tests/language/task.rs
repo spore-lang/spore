@@ -14,7 +14,7 @@ const DRIVER: &str = r#"
         # The script selects the newest matching submission, including for
         # negative tests that intentionally select an already consumed one.
         let ts = Ref.get(issued);
-        List.inductor[T](_ => Event, task.Poll[Int,Reply].Pending {},
+        List.induct[T](_ => Event, task.Poll[Int,Reply].Pending {},
             (t,_,other) => if t.request == id {
                 task.Poll[Int,Reply].Ready { completed: task.Completed[Int,Reply] {ticket:t,reply:id} }
             } else {other}, ts)
@@ -89,6 +89,26 @@ fn sequence_submits_and_collects_tasks_in_input_order() {
 fn sequential_and_conditional_awaits_respect_the_selected_path() {
     for (body, replies, expected) in [
         (
+            "task { match (await ask(1), await ask(2)) { (1,let n) when n > 2 => await ask(4), _ => await ask(3) } }",
+            "[1,2,3]",
+            "(123, 3)",
+        ),
+        (
+            "task { match (await ask(1),await ask(2)) { (2,_) => 0, _ when true => await ask(3), _ => 4 } }",
+            "[1,3]",
+            "(13, 3)",
+        ),
+        (
+            "task { match (await ask(1),await ask(2)) { _ when false => 0, (let a, let b) => a+b } }",
+            "[1,2]",
+            "(12, 3)",
+        ),
+        (
+            "task { match (await ask(1),await ask(2)) { _ when true => await ask(3), _ => 4 } }",
+            "[3]",
+            "(3, 3)",
+        ),
+        (
             "task { await ask(1) * 10 + await ask(2) }",
             "[1,2]",
             "(12, 12)",
@@ -143,7 +163,7 @@ fn runtime_brackets_clean_up_before_the_outer_continuation() {
 fn all_overlaps_submissions_and_collects_values_in_input_order() {
     let body = r#"task {
         let results=await task.Task.all[Int,Reply,Int]([ask(1),ask(2)]);
-        List.inductor[Int](_ => Int, 0, (n,_,k) => n + 10*k, results)
+        List.induct[Int](_ => Int, 0, (n,_,k) => n + 10*k, results)
     }"#;
     assert_eq!(scenario(DRIVER, body, "[2,1]"), "(12, 21)");
     let poll = DRIVER
@@ -175,7 +195,7 @@ fn a_cancelled_acquisition_releases_only_if_it_committed() {
 fn cleanup_queues_other_completions_and_consumes_committed_acquisitions_once() {
     let all = r#"task {
         let xs=await task.Task.all[Int,Reply,Int]([scoped(1,ask(3),7),ask(2)]);
-        List.inductor[Int](_ => Int, 0, (n,_,k) => n + 10*k, xs)
+        List.induct[Int](_ => Int, 0, (n,_,k) => n + 10*k, xs)
     }"#;
     assert_eq!(scenario(DRIVER, all, "[1,3,2,7]"), "(1237, 23)");
     let race = r#"task {
@@ -225,7 +245,7 @@ fn main() ~> Int {
     };
     let read = task.Task.request[Int,Reply](1);
     let values = task.run(driver, task.Task.all[Int,Reply,Int]([read, read]));
-    List.inductor[Int](_ => Int, 0, (x,_,rest) => x + 100*rest, values)
+    List.induct[Int](_ => Int, 0, (x,_,rest) => x + 100*rest, values)
 }"#;
     assert_eq!(run(source), "2010");
 }

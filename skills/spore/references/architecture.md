@@ -21,7 +21,7 @@ type NonEmpty[A: Type@<0>] {
     pub field tail: List[A];
 
     pub method length() -> Int {
-        1 + List.inductor[A](_ => Int, 0, (_, _, acc) => 1 + acc, self.tail)
+        1 + List.induct[A](_ => Int, 0, (_, _, acc) => 1 + acc, self.tail)
     }
 }
 

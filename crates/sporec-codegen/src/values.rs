@@ -39,7 +39,7 @@ pub(super) enum Data {
     },
     Reference(usize),
     Handle(platform::Handle),
-    // A compact List[os.Byte] spine for arbitrarily long host buffers.
+    // A compact List[Byte] spine for arbitrarily long host buffers.
     Bytes(Rc<[u8]>, usize),
     // Keep the original index even when the request closes over functions.
     Ticket {
@@ -321,7 +321,7 @@ impl Machine<'_> {
                 step,
                 children,
             } => {
-                let inductor = Data::Native("builtin.W.inductor".into(), vec![]).into();
+                let inductor = Data::Native("builtin.WellFoundedTree.induct".into(), vec![]).into();
                 self.stack.push(Frame::Subtree {
                     inductor,
                     motive: motive.clone(),

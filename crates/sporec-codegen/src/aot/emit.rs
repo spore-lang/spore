@@ -1,4 +1,4 @@
-use super::ir::{Binary, Block, Function, Op};
+use super::ir::{Arm, Binary, Block, Function, Op};
 use cranelift_codegen::{
     ir::{
         AbiParam, InstBuilder, MemFlagsData, Value,
@@ -89,7 +89,6 @@ struct Emitter<'a> {
 
 impl Emitter<'_> {
     fn block(&mut self, b: &mut FunctionBuilder, regs: &mut Vec<Value>, block: &Block) -> Value {
-        let base = regs.len();
         for op in &block.ops {
             let v = match op {
                 Op::Constant(n) => b.ins().iconst(I64, *n),
@@ -104,35 +103,31 @@ impl Emitter<'_> {
                     guard(b, b.inst_results(call)[0]);
                     b.ins().load(I64, MemFlagsData::new(), self.out, 0)
                 }
-                Op::Match(subject, arms) => self.branches(b, regs, regs[*subject], arms),
+                Op::Match(arms) => self.branches(b, regs, arms),
             };
             regs.push(v);
         }
-        let value = regs[block.result];
-        regs.truncate(base);
-        value
+        regs[block.result]
     }
 
-    fn branches(
-        &mut self,
-        b: &mut FunctionBuilder,
-        regs: &mut Vec<Value>,
-        subject: Value,
-        arms: &[(Option<i64>, Block)],
-    ) -> Value {
+    fn branches(&mut self, b: &mut FunctionBuilder, regs: &mut Vec<Value>, arms: &[Arm]) -> Value {
         let join = b.create_block();
         let result = b.append_block_param(join, I64);
-        for (i, (key, arm)) in arms.iter().enumerate() {
-            // Coverage checking makes the last remaining arm unconditional.
-            let next = key.filter(|_| i + 1 < arms.len()).map(|n| {
-                let yes = b.create_block();
-                let next = b.create_block();
-                let equal = b.ins().icmp_imm_s(IntCC::Equal, subject, n);
-                b.ins().brif(equal, yes, &[], next, &[]);
-                b.switch_to_block(yes);
-                next
-            });
-            let value = self.block(b, regs, arm);
+        let base = regs.len();
+        for (i, arm) in arms.iter().enumerate() {
+            // The last reachable arm cannot fail: unguarded patterns cover the input.
+            let next = (!arm.tests.is_empty() && i + 1 < arms.len()).then(|| b.create_block());
+            for (test, key) in &arm.tests {
+                let value = self.block(b, regs, test);
+                if let Some(next) = next {
+                    let yes = b.create_block();
+                    let equal = b.ins().icmp_imm_s(IntCC::Equal, value, *key);
+                    b.ins().brif(equal, yes, &[], next, &[]);
+                    b.switch_to_block(yes);
+                }
+            }
+            let value = self.block(b, regs, &arm.body);
+            regs.truncate(base);
             b.ins().jump(join, &[value.into()]);
             let Some(next) = next else { break };
             b.switch_to_block(next);

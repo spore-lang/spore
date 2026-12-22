@@ -96,7 +96,9 @@ impl Image {
                     let Some(d) = self.definitions.get(n) else {
                         return t.clone();
                     };
-                    if remaining == 0 || matches!(&*d.body, Lambda(..)) {
+                    if remaining == 0
+                        || matches!(&*d.body, Lambda(ps, _) if !core::dimension_slots(ps))
+                    {
                         return t.clone();
                     }
                     remaining -= 1;
@@ -159,7 +161,7 @@ impl Image {
                         }
                         // An eliminator stuck on a neutral input must remain
                         // folded, even when a source implementation exists.
-                        if n.ends_with(".inductor") || !self.definitions.contains_key(n) {
+                        if n.ends_with(".induct") || !self.definitions.contains_key(n) {
                             return t.clone();
                         }
                     }
@@ -237,13 +239,22 @@ impl Image {
             }
             Match(x, arms) => {
                 let value = go(x);
-                for (pat, body) in arms {
+                'arms: for (arm, body) in arms {
                     let mut subst = Subst::new();
-                    match self.match_known(&value, pat, &mut subst, budget) {
-                        Some(true) => return go(&body.sub(&subst)),
+                    match self.match_known(&value, &arm.pattern, &mut subst, budget) {
+                        Some(true) => {}
                         Some(false) => continue,
                         None => break,
                     }
+                    for (pat, test) in &arm.guards {
+                        let v = go(&test.sub(&subst));
+                        match self.match_known(&v, pat, &mut subst, budget) {
+                            Some(true) => {}
+                            Some(false) => continue 'arms,
+                            None => break 'arms,
+                        }
+                    }
+                    return go(&body.sub(&subst));
                 }
                 return t.clone();
             }
@@ -282,6 +293,7 @@ impl Image {
                             .collect();
                         b.sub(&sub)
                     }
+                    _ if &path != p => return At(path, coords.clone(), view.clone()).into(),
                     _ => return t.clone(),
                 }
             }
@@ -360,7 +372,7 @@ impl Image {
                     );
                 }
             }
-            ("builtin.Int.inductor", [_, pos, neg, x]) => {
+            ("builtin.Int.induct", [_, pos, neg, x]) => {
                 let v = go(x);
                 if let Integer(a) = &*v {
                     let (branch, k) = if a.sign() == Sign::Minus {
@@ -380,13 +392,13 @@ impl Image {
                     };
                 }
             }
-            ("builtin.Unit.inductor", [_, u, _]) => return Some(u.clone()),
-            ("builtin.Bool.inductor", [_, no, yes, b]) => {
+            ("builtin.Unit.induct", [_, u, _]) => return Some(u.clone()),
+            ("builtin.Bool.induct", [_, no, yes, b]) => {
                 if let Bool(v) = &*go(b) {
                     return Some(if *v { yes } else { no }.clone());
                 }
             }
-            ("builtin.Nat.inductor", [m, z, step, x]) => {
+            ("builtin.Nat.induct", [m, z, step, x]) => {
                 let x = go(x);
                 if let Record(tag, fs) = &*nat_spine(&x).unwrap_or(x) {
                     if tag.is("builtin.Nat.Zero") {
@@ -400,7 +412,7 @@ impl Image {
                     }
                 }
             }
-            ("builtin.List.inductor", [m, z, step, x]) => {
+            ("builtin.List.induct", [m, z, step, x]) => {
                 if let Record(tag, fs) = &*go(x) {
                     if tag.is("builtin.List.Empty") {
                         return Some(z.clone());
@@ -414,9 +426,9 @@ impl Image {
                     }
                 }
             }
-            ("builtin.W.inductor", [m, step, x]) => {
+            ("builtin.WellFoundedTree.induct", [m, step, x]) => {
                 if let Record(tag, fs) = &*go(x)
-                    && tag.is("builtin.W.Sup")
+                    && tag.is("builtin.WellFoundedTree.Node")
                 {
                     let label = fs.iter().find(|(k, _)| k == "label")?.1.clone();
                     let children = fs.iter().find(|(k, _)| k == "children")?.1.clone();
@@ -428,7 +440,7 @@ impl Image {
                     return Some(step.call(vec![label, children, ih]));
                 }
             }
-            ("builtin.Either.inductor", [_, l, r, x]) => {
+            ("builtin.Either.induct", [_, l, r, x]) => {
                 if let Record(tag, fs) = &*go(x) {
                     return Some(
                         if tag.is("builtin.Either.Left") { l } else { r }
@@ -436,7 +448,7 @@ impl Image {
                     );
                 }
             }
-            ("builtin.Id.inductor", [_, base, proof]) if is_refl(&go(proof), "builtin.Id.refl") => {
+            ("builtin.Id.induct", [_, base, proof]) if is_refl(&go(proof), "builtin.Id.refl") => {
                 return Some(base.clone());
             }
             (_, [a, b]) if n.starts_with("builtin.Int.") => {
@@ -540,7 +552,9 @@ impl Checker {
         self.whnf(&value)
     }
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
-        self.conv(env, x, y, 48)
+        // Equal recursive calls may contain different holes solved to the same
+        // level. Compare their instances before unfolding either body.
+        x == y || self.conv(env, &self.resolve_levels(x), &self.resolve_levels(y), 48)
     }
     fn conv(&self, env: &Env, x: &T, y: &T, n: usize) -> bool {
         if x == y {
@@ -576,6 +590,18 @@ impl Checker {
                 xs.iter().zip(ys).all(|(x, y)| {
                     x.erased == y.erased && x.upper == y.upper && same(&x.ty.sub(&renaming), &y.ty)
                 }) && same(&r.sub(&renaming), s)
+            }
+            // Contract a dimension eta expansion only for comparison.
+            // Its projection may retain faces absent from the inferred type.
+            (Lambda(ps, body), _) | (_, Lambda(ps, body)) if core::dimension_slots(ps) => {
+                let other = if matches!(&*a, Lambda(..)) { &b } else { &a };
+                let projects = |t: &T| {
+                    matches!(&**t, At(p, coords, _)
+                        if coords.iter().eq(ps.iter().map(|x| &x.key))
+                            && !coords.iter().any(|i| p.contains(i))
+                            && same(p, other))
+                };
+                projects(body) || projects(&self.reduce(env, body))
             }
             (Lambda(ps, body), _) if matches!(&**body,Call(f,xs) if xs==&ps.iter().map(Slot::term).collect::<Vec<_>>()&&eta(f)&&same(f,&b)) => {
                 true
@@ -620,9 +646,14 @@ impl Checker {
             (Match(x, xs), Match(y, ys)) => {
                 same(x, y)
                     && xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|((p, a), (q, b))| {
+                    && xs.iter().zip(ys).all(|((a, left), (b, right))| {
                         let mut rename = Subst::new();
-                        align_patterns(p, q, &mut rename) && same(&a.sub(&rename), b)
+                        align_patterns(&a.pattern, &b.pattern, &mut rename)
+                            && a.guards.len() == b.guards.len()
+                            && a.guards.iter().zip(&b.guards).all(|((p, x), (q, y))| {
+                                same(&x.sub(&rename), y) && align_patterns(p, q, &mut rename)
+                            })
+                            && same(&left.sub(&rename), right)
                     })
             }
             (At(p, is, _), At(q, js, _)) => is == js && same(p, q),

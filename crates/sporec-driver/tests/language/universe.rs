@@ -21,6 +21,51 @@ fn implicit_and_explicit_arguments_obey_the_same_universe_equations() {
 }
 
 #[test]
+fn inferred_binders_generalize_at_the_definition_not_the_first_use() {
+    let defs = "fn identity[A: Type](x: A) -> A { x }
+                static copy: [A] -> A -> A = identity;
+                static alias = copy;
+                static Pair = [A: Type, B: Type] => (: A, : B);";
+    assert_eq!(
+        run(&format!(
+            "{defs}
+        static lo: Pair@<0, 1>[Int, Type@<0>] = (alias(4), alias(Int));
+        static hi: Pair@<1, 0>[Type@<0>, Int] = (alias(Int), alias(5));
+        static main = (lo, hi);"
+        )),
+        "((4, Int), (Int, 5))"
+    );
+    reject(
+        &format!("{defs} static bad = alias@<0>[Type@<0>](Int);"),
+        "universe_mismatch",
+    );
+    reject(
+        &format!("{defs} static bad = Pair@<0>[Int, Bool];"),
+        "level_arity",
+    );
+}
+
+#[test]
+fn local_first_class_functions_get_fresh_levels_per_use() {
+    assert_eq!(
+        run("fn identity[A: Type](x: A) -> A { x }
+        static main = {
+            let copy = identity;
+            (copy[Int](4), copy[Type@<0>](Int))
+        };"),
+        "(4, Int)"
+    );
+    reject(
+        "fn bad(f: Type -> Int) -> Int { let copy = f; copy(Int) + copy(Type@<0>) }",
+        "universe_mismatch",
+    );
+    reject(
+        "fn@<u> choose(x:Int) -> Int {x} static wrong = (x:Int) => choose(x);",
+        "ambiguous_level",
+    );
+}
+
+#[test]
 fn levels_specialize_dependent_fields_and_identify_nominal_instances() {
     check("type@<u> Box {pub field ty: Type@<u>;} static small: Box@<0> = Box@<0>{ty:Int};");
     reject(
@@ -106,6 +151,20 @@ fn nested_level_equations_share_a_single_solution_across_the_telescope() {
         "fn retain(a: Type) -> Type {a}
            static first: Type@<0> -> Type@<0> = retain;
            static other: Type@<3> -> Type@<3> = retain;",
+    );
+}
+
+#[test]
+fn unfolding_specializes_inferred_levels_inside_polymorphic_bodies() {
+    let witness = "fn@<k> witness[T: Type@<k>](x: T) -> (x ~= x) { Id.refl(x) }";
+    check(&format!(
+        "{witness}
+         static low: witness(0) ~= refl(0) = refl(refl(0));
+         static high: witness(Int) ~= refl(Int) = refl(refl(Int));"
+    ));
+    reject(
+        &format!("{witness} static wrong = witness@<1>(0);"),
+        "universe_mismatch",
     );
 }
 

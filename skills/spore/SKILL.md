@@ -127,9 +127,10 @@ console = { path = "console" }
    - `A -[p]-> B` with `[p: Purity]`: polymorphic over purity; callers automatically solve the minimal purity (`Pure` if pure callbacks, `Runtime` if any runtime call).
 2. **Whole-module imports only.**
    - Write `import task;`, `import os;`, or `import helper;` and qualify members at use sites (`task.Task`, `os.Path`, `helper.fn_name`).
-   - `builtin` is preloaded automatically (`Int`, `Nat`, `Bool`, `Str`, `Unit`, `Empty`, `List`, `Either`, `W`, `Id`, `Path`, `Ref`, `HostHandle`, `HandleResult`, `true`, `false`, `refl`, `symm`, `trans`, `cong`, `funext`).
+   - `builtin` is preloaded automatically (`Int`, `Nat`, `Bool`, `Str`, `Unit`, `Empty`, `List`, `Either`, `WellFoundedTree`, `Id`, `Path`, `Ref`, `HostHandle`, `HandleResult`, `true`, `false`, `refl`, `Id.reverse`, `Id.compose`, `Id.map`, `funext`).
 3. **Total elimination and no runtime failures.**
    - Integer `/` and `%` require `Int.NonZero` (`Int when Int.is_nonzero(self)`). Guard with `if Int.is_nonzero(y) { x / y } else { ... }` or pass `erased ok: when (Int.is_nonzero(y))`.
+   - On the development compiler, `match d { let x when Int.is_nonzero(x) => n / x, _ => 0 }` tries the next arm if the guard fails. Use `when`, not `if`. Only unguarded patterns count for coverage; only successful guards supply evidence.
    - `let P = e;` requires an exhaustive pattern; use `if P = e { ... } else { ... }` or `match e { ... }` for fallible patterns.
    - Pattern bindings always introduce new variables with `let`: `Option.Some { value: let x } => x`.
 4. **Short-circuit tuple matching vs. strict tuple values.**
@@ -152,9 +153,9 @@ console = { path = "console" }
 | `(Int, Int)` or `()` as a tuple **type** | Tuple types use colons: `(:)` for unit, `(: Int,)` for 1-tuple, `(: Int, : Str)` for pair. |
 | `x / y` on a bare `y: Int` | Guard with `if Int.is_nonzero(y) { x / y } else { ... }` or pass `Int.NonZero`. |
 | Calling `Ref.new` or `task.run` inside `->` | Change the signature arrow to `~>` (or `-[p]->` when delegating to a callback). |
-| Non-structural recursion inside `->` | Provide an explicit `decreases expr` measure, use `Nat.inductor` / `List.inductor` / `Int.inductor`, or move to `~>`. |
+| Non-structural recursion inside `->` | Provide an explicit `decreases expr` measure, use `Nat.induct` / `List.induct` / `Int.induct`, or move to `~>`. |
 | `if a == b` expecting `x ~= y` evidence | `==` returns `Bool`; use `if 0 = x` for pattern evidence or `Id` / `Path` proofs for `~=` / `~~`. |
-| Expecting `x + 0 ~= x` by `refl(x)` | Open integer addition only reduces on known signs; prove by `Int.inductor` + `Nat.inductor`. |
+| Expecting `x + 0 ~= x` by `refl(x)` | Open integer addition only reduces on known signs; prove by `Int.induct` + `Nat.induct`. |
 | Using legacy v0 `uses [Effect]`, `perform`, `I64`, `?hole` | Current Spore uses `->`/`~>`/`-[p]->`, `Int`, `@{}` explicit holes, and Platform records / `task.Task`. |
 
 ## What to Copy

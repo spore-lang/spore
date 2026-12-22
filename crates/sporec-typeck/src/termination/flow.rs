@@ -596,7 +596,7 @@ impl Routine<'_> {
                         _ => f,
                     };
                     let induction = self.checker.direct_name(target_def).is_some_and(|n| {
-                        matches!(n, "builtin.List.inductor" | "builtin.Nat.inductor")
+                        matches!(n, "builtin.List.induct" | "builtin.Nat.induct")
                             && self.checker.world.defs[n].trusted
                     });
                     let actuals: Vec<_> = args
@@ -689,20 +689,24 @@ impl Routine<'_> {
                         g.premises.push((value, self.owner.to_owned()));
                     }
                     g.contributes.push((value, out));
-                    for (pat, b) in arms {
+                    for (arm, body) in arms {
                         let outer = g.locals.clone();
                         let mut scope = env.clone();
-                        pattern_origins(
-                            self.checker,
-                            pat,
-                            origin(self.checker, x, env),
-                            &mut scope,
-                        );
-                        if self.checker.measures.contains_key(&self.name) {
-                            scope.facts.refine(self.checker, x, pat);
+                        for (pat, tested, input) in std::iter::once((&arm.pattern, x, Some(value)))
+                            .chain(arm.guards.iter().map(|(pat, t)| (pat, t, None)))
+                        {
+                            let source = input.unwrap_or_else(|| self.walk(g, tested, &scope));
+                            let from = origin(self.checker, tested, &scope);
+                            pattern_origins(self.checker, pat, from, &mut scope);
+                            if self.checker.measures.contains_key(&self.name) {
+                                scope.facts.refine(self.checker, tested, pat);
+                            }
+                            g.pattern(source, pat);
+                            if input.is_none() {
+                                g.contributes.push((source, out));
+                            }
                         }
-                        g.pattern(value, pat);
-                        let r = self.walk(g, b, &scope);
+                        let r = self.walk(g, body, &scope);
                         g.locals = outer;
                         g.link(r, out);
                     }

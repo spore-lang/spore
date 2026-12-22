@@ -19,6 +19,7 @@ mod evidence;
 mod indices;
 mod infer;
 mod inferability;
+mod kan;
 mod normalize;
 pub use core::T as Type;
 pub use normalize::{arithmetic, divide, nat_arithmetic};
@@ -35,7 +36,9 @@ mod variance;
 mod views;
 mod world;
 
-use core::{Form::*, Height, Image, Pat, Purity, Slot, Subst, T, bind, sub_slots};
+use core::{
+    ArmHead, Form::*, Height, Image, Pat, Purity, Slot, Subst, T, bind, plain_arm, sub_slots,
+};
 use sporec_parser::{self as ast, Expr, Item, Kind, Param, Pattern, Source, Span, Statement, Term};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -114,6 +117,7 @@ struct Env {
     shadowed: BTreeMap<String, Value>,
     pending: BTreeSet<String>,
     local_levels: BTreeMap<String, Vec<String>>,
+    kan_binders: Subst,
     levels: BTreeMap<String, Height>,
     dimensions: BTreeMap<String, String>,
     bounds: Subst,
@@ -218,6 +222,7 @@ struct Checker {
     defaults: BTreeMap<String, Pat>,
     bases: BTreeMap<String, Vec<T>>,
     projections: BTreeMap<String, (String, T)>,
+    layout_bounds: Option<Vec<(Env, T, T, Span)>>,
     rebuilding: BTreeSet<String>,
     constructing: Vec<T>,
     processing: BTreeSet<String>,
@@ -232,6 +237,7 @@ struct Checker {
     inferred: BTreeMap<String, (Vec<Slot>, Purity)>,
     recheck: bool,
     sites: Vec<inferability::Site>,
+    kan: kan::Obligations,
     input_kinds: Subst,
     level_solutions: Subst,
     fresh: usize,

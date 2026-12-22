@@ -9,8 +9,30 @@ use std::{
 };
 
 pub use super::purity::Purity;
-pub type Alternatives = Vec<(Pat, T)>;
+pub type Arm = (ArmHead, T);
+pub type Alternatives = Vec<Arm>;
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ArmHead {
+    pub pattern: Pat,
+    pub guards: Vec<(Pat, T)>,
+}
+
+pub(super) fn plain_arm(pattern: Pat, body: T) -> Arm {
+    (
+        ArmHead {
+            pattern,
+            guards: vec![],
+        },
+        body,
+    )
+}
+
 pub type Subst = BTreeMap<String, T>;
+
+/// A fixed type constructor with two invariant indices. The reserved token
+/// cannot name a user declaration or provide a record constructor.
+pub(super) const SUBTYPE: &str = "<:";
 
 /// A universe level is the maximum of a constant and successor offsets on
 /// variables. Keep level variables separate from object-language locals.
@@ -78,6 +100,10 @@ impl Slot {
         );
         Self::new(self.coercion_key(), ty.into())
     }
+}
+
+pub(super) fn dimension_slots(ps: &[Slot]) -> bool {
+    !ps.is_empty() && ps.iter().all(|p| p.ty.is("#dimension"))
 }
 
 /// Only a lexical binder introduces a local. Names are freshened before
@@ -370,15 +396,7 @@ impl T {
                     .map(|(k, v)| (k.clone(), v.sub(subst)))
                     .collect(),
             ),
-            Predicate(cs) => {
-                let mut inner = subst.clone();
-                let mut tests = vec![];
-                for (pat, x) in cs {
-                    tests.push((pat.clone(), x.sub(&inner)));
-                    pat.shadow(&mut inner);
-                }
-                Predicate(tests).into()
-            }
+            Predicate(cs) => Predicate(sub_tests(cs, &mut subst.clone())).into(),
             // β-reduction of an eliminator reinserts its step inside
             // itself. The inner copy binds the same keys again.
             Lambda(ps, body) | Forall(ps, body) => {
@@ -487,7 +505,24 @@ impl T {
                 body: f(body),
                 value: f(value),
             },
-            Match(t, arms) => Match(f(t), arms.iter().map(|(p, x)| (p.clone(), f(x))).collect()),
+            Match(t, arms) => Match(
+                f(t),
+                arms.iter()
+                    .map(|(head, body)| {
+                        (
+                            ArmHead {
+                                pattern: head.pattern.clone(),
+                                guards: head
+                                    .guards
+                                    .iter()
+                                    .map(|(p, x)| (p.clone(), f(x)))
+                                    .collect(),
+                            },
+                            f(body),
+                        )
+                    })
+                    .collect(),
+            ),
             Let(n, x, y) => Let(n.clone(), f(x), f(y)),
             Block(t) => Block(f(t)),
             AtLevels(t, levels) => AtLevels(
@@ -543,12 +578,30 @@ fn telescope(xs: &[Slot], scope: &mut Subst) -> Vec<Slot> {
         .collect()
 }
 
-fn sub_branches(arms: &[(Pat, T)], subst: &Subst) -> Alternatives {
+fn sub_tests(tests: &[(Pat, T)], subst: &mut Subst) -> Vec<(Pat, T)> {
+    tests
+        .iter()
+        .map(|(pat, x)| {
+            let value = x.sub(subst);
+            pat.shadow(subst);
+            (pat.clone(), value)
+        })
+        .collect()
+}
+
+fn sub_branches(arms: &[Arm], subst: &Subst) -> Alternatives {
     arms.iter()
-        .map(|(p, b)| {
+        .map(|(head, body)| {
             let mut inner = subst.clone();
-            p.shadow(&mut inner);
-            (p.clone(), b.sub(&inner))
+            head.pattern.shadow(&mut inner);
+            let guards = sub_tests(&head.guards, &mut inner);
+            (
+                ArmHead {
+                    pattern: head.pattern.clone(),
+                    guards,
+                },
+                body.sub(&inner),
+            )
         })
         .collect()
 }
@@ -622,6 +675,13 @@ impl fmt::Display for T {
                 }
                 f.write_str(">")
             }
+            Nominal(n, ts) if n == SUBTYPE && ts.len() == 2 => {
+                let operand = |t: &T| match &**t {
+                    Pi(..) | Forall(..) => format!("({t})"),
+                    _ => t.to_string(),
+                };
+                write!(f, "({} <: {})", operand(&ts[0]), operand(&ts[1]))
+            }
             Nominal(n, ts) if n == "#purity" => {
                 for (i, t) in ts.iter().enumerate() {
                     if i > 0 {
@@ -684,6 +744,7 @@ impl fmt::Display for T {
             Pi(xs, e, r) => {
                 let parens = xs.len() != 1
                     || matches!(&*xs[0].ty, Pi(..) | Forall(..) | Sigma(..))
+                    || xs[0].ty.is(SUBTYPE)
                     || xs[0].erased;
                 if parens {
                     f.write_str("(")?
@@ -694,6 +755,10 @@ impl fmt::Display for T {
                     }
                     if p.erased {
                         f.write_str("erased ")?
+                    }
+                    // A bare (A <: B) before an arrow binds A with an upper bound.
+                    if p.ty.is(SUBTYPE) {
+                        f.write_str("_: ")?;
                     }
                     write!(f, "{}", p.ty)?
                 }
@@ -753,7 +818,7 @@ impl fmt::Display for T {
                 f.write_str(")")
             }
             Lambda(ps, b) => {
-                if !ps.is_empty() && ps.iter().all(|p| p.ty.is("#dimension")) {
+                if dimension_slots(ps) {
                     f.write_str("@")?
                 }
                 f.write_str("(")?;

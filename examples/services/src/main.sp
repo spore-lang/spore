@@ -26,7 +26,7 @@ fn verify(old: HostHandle, current: HostHandle) -> Job {
                     task.Task.map[Q, P, Read, Int](service.read(current), first),
                     service.tick(),
                 ]);
-                List.inductor[Int](_ => Int, 0, (n, _, rest) => n + 100 * rest, values)
+                List.induct[Int](_ => Int, 0, (n, _, rest) => n + 100 * rest, values)
             },
             _ => 0,
         }

@@ -131,6 +131,49 @@ fn refinement_checks_contextual_inputs_but_never_uses_witness_defaults() {
 }
 
 #[test]
+fn derived_members_share_the_receiver_in_signatures_and_captured_bodies() {
+    assert_eq!(
+        run(r#"
+        type F {
+            pub field T: Type@<0>;
+            pub field value: T;
+            pub property get: () -> self.T = () => self.value;
+            as fn: () -> self.T = self.get;
+            as type: Type@<0> = self.T;
+        }
+        static f = F { T: Int, value: 21 };
+        static n: f = f();
+        static main = n + f.get();
+    "#),
+        "42"
+    );
+    assert_eq!(
+        run(r#"
+        type Tagged { pub field tag: Int; }
+        type Shape <: Tagged {
+            cases { case Circle; case Square; }
+            pub property tag: Int = match self { Shape.Circle {} => 0, Shape.Square {} => 1 };
+            as type: Type@<0> = match self { Shape.Circle {} => Int, Shape.Square {} => Str };
+        }
+        static circle: Shape = Shape.Circle {};
+        static square: Shape = Shape.Square {};
+        static n: circle = 41;
+        static s: square = "孢";
+        fn read(t: Tagged) -> Int { t.tag }
+        static main = n + read(square);
+    "#),
+        "42"
+    );
+    for item in [
+        "field x: Int = self;",
+        "static x = self;",
+        "fn x() { self }",
+    ] {
+        reject(&format!("type T {{ {item} }}"), "unknown_value");
+    }
+}
+
+#[test]
 fn self_specialization_reaches_nested_results_inputs_and_aliases() {
     let library = r#"
         type Base {
@@ -308,6 +351,86 @@ fn projection_paths_are_well_founded_and_agree_at_shared_targets() {
         };
     "#),
         "Cov[Int] { value: 3 }"
+    );
+}
+
+#[test]
+fn subtype_propositions_keep_both_endpoints_in_evidence_types() {
+    let program = check(
+        r#"
+        type Display { pub field render: () -> Str; }
+        type Label <: Display { pub method render() -> Str { "ready" } }
+        fn claim(_: (Label <: Display)) -> Int { 1 }
+        fn forward[T <: Display](p: (T <: Display)) -> (T <: Display) { p }
+        fn use(p: (Label <: Display)) -> Int { claim(forward(p)) }
+        static Relation = Label <: Display;
+        fn keep(p: Relation) -> (Label <: Display) { p }
+        "#,
+    );
+    assert_eq!(
+        program.signatures["claim"].to_string(),
+        "(_: (Label <: Display)) -> Int"
+    );
+    assert_eq!(program.signatures["Relation"].to_string(), "Type@<0>");
+    reject(
+        "type A; type B <: A; type C <: A; fn bad(p: (B <: A)) -> (C <: A) { p }",
+        "type_mismatch",
+    );
+    reject(
+        "type A; type B <: A; fn bad(p: (B <: A)) -> (B <: B) { p }",
+        "type_mismatch",
+    );
+    reject(
+        "type A; type B <: A; fn bad() -> (B <: A) { () }",
+        "type_mismatch",
+    );
+}
+
+#[test]
+fn subtype_propositions_check_existing_relations_in_scope() {
+    check(
+        "type A; type B <: A; type C <: B;
+         fn transitive(_: (C <: A)) -> Int { 1 }
+         fn bounded[T <: B](_: (T <: A)) -> Int { 2 }
+         fn explicit[B <: A](C <: B, _: (B <: A), x: B) -> B { x }
+         type Packed { pub field value: C; as super = value; }
+         fn projected(_: (Packed <: A)) -> Int { 3 }",
+    );
+    reject(
+        "type A; type B <: A; fn bad(_: (A <: B)) -> Int { 1 }",
+        "invalid_bound",
+    );
+    reject(
+        "type A; type B; fn bad(_: (B <: A), x: B) -> A { x }",
+        "invalid_bound",
+    );
+    reject("type A; type B; static Bad = B <: A;", "invalid_bound");
+    reject("static Bad = 1 <: Int;", "unknown_type");
+    reject("static Bad = Int <: 1;", "unknown_type");
+}
+
+#[test]
+fn subtype_propositions_in_headers_can_refer_to_later_declarations() {
+    check(
+        "type Proof[p] where p: (Child <: Parent);
+         type Evidence { pub field relation: () -> (Child <: Parent); }
+         type Child <: Parent;
+         type Parent;",
+    );
+    reject(
+        "type Proof[p: (Child <: Parent)]; type Child; type Parent;",
+        "invalid_bound",
+    );
+}
+
+#[test]
+fn subtype_propositions_preserve_universe_levels() {
+    check("fn@<u> law[A: Type@<u>]() -> Type@<u> { A <: A }");
+    let program = check("static Law = Type@<0> <: Type@<0>;");
+    assert_eq!(program.signatures["Law"].to_string(), "Type@<1>");
+    reject(
+        "static Bad: Type@<0> = Type@<0> <: Type@<0>;",
+        "universe_mismatch",
     );
 }
 

@@ -9,6 +9,17 @@ struct Conversion<'a> {
 }
 
 impl Checker {
+    pub(super) fn require_bound(&self, env: &Env, ty: &T, to: &T, span: Span) -> Result<()> {
+        if !self.compatible(env, ty, to) {
+            return Err(error(
+                span,
+                "invalid_bound",
+                format!("{ty} is outside the bound {to}"),
+            ));
+        }
+        Ok(())
+    }
+
     /// A bounded type parameter carries a proof-relevant conversion.
     /// The callee cannot guess how the caller represents the bound.
     pub(super) fn coercion_arguments(
@@ -22,13 +33,7 @@ impl Checker {
         let mut witnesses = Subst::new();
         for (p, ty) in ps.iter().zip(args).filter(|(p, _)| p.upper) {
             let to = p.ty.sub(&subst);
-            if !self.compatible(env, ty, &to) {
-                return Err(error(
-                    span,
-                    "invalid_bound",
-                    format!("{ty} is outside the bound {to}"),
-                ));
-            }
+            self.require_bound(env, ty, &to, span)?;
             let arg = Slot::new(self.key("input"), ty.clone());
             let v = Value::new(arg.term(), ty.clone());
             let body = self.restrict_view(env, &v, ty, &to, span)?;
@@ -53,6 +58,7 @@ impl Checker {
                     .map(|p| witnesses[&p.coercion_key()].clone()),
             );
         }
+        self.kan_call(env, target, true, ps, &args, span);
         self.quantity_inputs(env, ps, &mut args, span)?;
         Ok(target.instantiate(args))
     }
@@ -196,9 +202,9 @@ impl Conversion<'_> {
                     .translate(c, &p.term(), &xs[0], &ys[0], false)?
                     .lambda(&[p]);
                 let name = if n == "builtin.Id" {
-                    "builtin.congr_arg"
+                    "builtin.Id.map"
                 } else {
-                    "builtin.path_congr_arg"
+                    "builtin.Path.map"
                 };
                 c.definition(name)?;
                 T::global(name)
@@ -251,7 +257,7 @@ impl Conversion<'_> {
                     let input = instance(&a);
                     let output = if n == m { instance(&b) } else { b.clone() };
                     let v = self.translate(c, &local, &input, &output, false)?;
-                    arms.push((Pat::Record(q, pattern), v));
+                    arms.push(plain_arm(Pat::Record(q, pattern), v));
                 }
                 self.maps.remove(&(a, b));
                 return Ok(Rebuild {

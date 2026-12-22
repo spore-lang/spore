@@ -28,6 +28,26 @@ fn standalone_results_agree_with_the_evaluator_without_sources_or_tools() {
         ),
         ("static main = if 3 != 4 { false } else { true };", "false"),
         (
+            "fn choose(x: Int) -> Int {
+                match x {
+                    0 when false => 99,
+                    let n when (Int.is_nonzero(n), let q = 12 / n, q > 2) => q,
+                    let n when n > 0 => n + 1,
+                    _ => 0
+                }
+             }
+             static main = choose(0) + choose(3) * 10 + choose(6);",
+            "47",
+        ),
+        (
+            "static main = match 1 {
+                0 when 9223372036854775807 + 1 > 0 => 0,
+                _ when (false, 9223372036854775807 + 1 > 0) => 1,
+                _ => 2
+            };",
+            "2",
+        ),
+        (
             "fn f(x: Int, erased h: when (Int.is_nonzero(x))) -> Int { -7 / x }
           static main = f(3, ()) + f(-3, ());",
             "0",

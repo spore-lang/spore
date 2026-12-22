@@ -30,11 +30,11 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
 
 - **Common causes:**
   - Expected `Int.NonZero` (for `/` or `%`) when given a bare `Int` without evidence in scope.
-  - Expected a definitional equality `refl(...)` that does not reduce on open variables (e.g., `x + 0 ~= x`, `Int.is_nonzero(Int.neg_succ(x)) ~= true`, or `Int.inductor(_ => Int, Int.of_nat, Int.neg_succ, x) ~= x`).
+  - Expected a definitional equality `refl(...)` that does not reduce on open variables (e.g., `x + 0 ~= x`, `Int.is_nonzero(Int.neg_succ(x)) ~= true`, or `Int.induct(_ => Int, Int.of_nat, Int.neg_succ, x) ~= x`).
   - Passing a tuple value `(Int, Int)` where a tuple type `(: Int, : Int)` is required.
 - **Fixes:**
   - For division: wrap with `if Int.is_nonzero(d) { x / d } else { fallback }` or accept `erased h: when (Int.is_nonzero(d))`.
-  - For open arithmetic equalities: prove propositionally with `Int.inductor` / `Nat.inductor` instead of bare `refl`.
+  - For open arithmetic equalities: prove propositionally with `Int.induct` / `Nat.induct` instead of bare `refl`.
   - Keep `when` / `if` subjects stable (bind to a `let` once before testing and using) so evidence attaches to the same value.
 
 ### `cyclic_inference` / `missing_type`
@@ -57,7 +57,7 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
   - Writing a recursive function in `->` without a proved decreasing measure.
 - **Fixes:**
   - Change `->` to `~>` for runtime/effectful functions, or abstract over `[p: Purity]` with `-[p]->` for higher-order combinators.
-  - For pure recursion, recurse structurally on an inductive parameter (or use `Nat.inductor` / `List.inductor` / `W.inductor`), or add `decreases measure_expr`.
+  - For pure recursion, recurse structurally on an inductive parameter (or use `Nat.induct` / `List.induct` / `WellFoundedTree.induct`), or add `decreases measure_expr`.
 
 ### `expected_task`
 
@@ -82,6 +82,11 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
 - **Fix:** Mark exported fields, functions, and methods `pub`.
 
 ## Dimensions and Platforms
+
+### `non_kan_carrier`
+
+- **Cause:** The checker cannot establish Kan structure for a path or dimension carrier or for a path eliminator's target. Check stored fields and nested arrows for `Ref`, `HostHandle`, `~>` or unresolved purity. An opaque type or a recursive family with changing indices can also prevent a structural check.
+- **Fix:** Use ordinary identity (`~=`, `refl`, `Id.induct`) for these types. If you need a path, take it between pure results instead.
 
 ### `not_cube` / `dimension_arity` / `duplicate_dimension`
 

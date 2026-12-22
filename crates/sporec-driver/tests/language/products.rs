@@ -78,6 +78,107 @@ fn failed_arms_reuse_evaluations_but_discard_bindings() {
 }
 
 #[test]
+fn guards_resume_with_the_same_inputs_and_fresh_bindings() {
+    trace(
+        "match mark(log,2) {
+        Bool.False {} when mark(log,3) => 0,
+        let b when (b, mark(log,1), mark(log,4)) => 1,
+        Bool.True {} when mark(log,5) => 2,
+        _ when mark(log,6) => 3,
+        _ => 4
+    }",
+        "215",
+    );
+    trace(
+        "match (mark(log,1), mark(log,2)) {
+        (Bool.True {}, _) => 0,
+        _ when mark(log,3) => 1,
+        (_,_) => 2
+    }",
+        "13",
+    );
+    trace(
+        "match (mark(log,2), mark(log,3)) {
+        (let a, let b) when mark(log,1) => 0,
+        (let a, let b) when (a, b) => 1,
+        _ => 2
+    }",
+        "231",
+    );
+}
+
+#[test]
+fn guards_contribute_evidence_but_never_coverage_or_pattern_refutations() {
+    assert_eq!(
+        run(r#"
+        fn divide(x: Int, y: Int) -> Int {
+            match y {
+                let d when (Int.is_nonzero(d), let q = x / d, q > 0) => q,
+                _ => 0
+            }
+        }
+        static proof: divide(7,2) ~= 3 = refl(3);
+        static main = (divide(7,2),divide(7,0),divide(7,-2));
+    "#),
+        "(3, 0, 0)"
+    );
+    reject(
+        "fn f(x:Int)->Int {match x {let n when n>0 => 1, let n when n<=0 => 0}}",
+        "non_exhaustive",
+    );
+    reject(
+        "fn f(x:Int)->Int {match x {_ when Int.is_nonzero(x) => 1, _ => 7/x}}",
+        "missing_evidence",
+    );
+    reject(
+        "fn f(x:Int)->Int {match x {let n when n>0 => n, _ => n}}",
+        "unknown_value",
+    );
+    reject(
+        "fn f(x:Int)->Int {match x {0 when false => 0, _ => 7/x}}",
+        "missing_evidence",
+    );
+    reject(
+        "fn f(erased b:Bool)->Int {match 1 {_ when b => 1, _ => 2}}",
+        "erased_read",
+    );
+    reject(
+        "fn f(x:Bool)->Int {match x {_ when x => 1, _ => 2}} static bad: f(false) ~= 1 = refl(1);",
+        "type_mismatch",
+    );
+}
+
+#[test]
+fn guarded_conditions_do_not_turn_into_unconditional_arithmetic_rules() {
+    assert_eq!(
+        run(r#"
+        fn ratio(n: Int, d: Int) -> Int {
+            match d {
+                let x when x > 0 => {
+                    let nz = Int.nonzero_of_pos(x, _);
+                    n / x
+                },
+                _ => 0
+            }
+        }
+        static main = (ratio(6, 2), ratio(6, 0));
+    "#),
+        "(3, 0)"
+    );
+    reject(
+        r#"
+        fn skip(x: Int) -> Bool { match x { 0 when false => false, _ => true } }
+        fn bad(x: Int) -> Int { if skip(x) { 1 / x } else { 0 } }
+    "#,
+        "missing_evidence",
+    );
+    reject(
+        "fn loop() -> Bool { match 0 { _ when loop() => true, _ => false } }",
+        "purity_mismatch",
+    );
+}
+
+#[test]
 fn products_supply_evidence_only_on_success() {
     assert_eq!(
         run(r#"
