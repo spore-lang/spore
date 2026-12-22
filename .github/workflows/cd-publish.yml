@@ -281,7 +281,7 @@ jobs:
             --artifact-only
 
       - name: Smoke-test setup-spore action against assembled bundle
-        uses: ./actions/setup-spore
+        uses: spore-lang/setup-spore@dc6c4d64b1d7d76cf42ba12478fe8db28f09eef5
         with:
           version: ${{ needs.prepare.outputs.version }}
           base-url: file://${{ github.workspace }}/dist/release
@@ -465,7 +465,7 @@ jobs:
           fi
 
       - name: Smoke-test setup-spore action against published GitHub Release
-        uses: ./actions/setup-spore
+        uses: spore-lang/setup-spore@dc6c4d64b1d7d76cf42ba12478fe8db28f09eef5
         with:
           version: ${{ needs.prepare.outputs.version }}
           repository: ${{ github.repository }}

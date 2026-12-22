@@ -449,54 +449,6 @@ class ReleaseTests(unittest.TestCase):
             finally:
                 os.environ.update(old_git)
 
-    def test_setup_spore_action_installer(self) -> None:
-        action_dir = SCRIPTS_DIR.parent / "actions" / "setup-spore"
-        if str(action_dir) not in sys.path:
-            sys.path.insert(0, str(action_dir))
-        import install as setup_install
-
-        target = release.host_target()
-        if target is None:
-            self.skipTest("unsupported host platform")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            dist_dir, _ = build_assembled_release(root, version="0.0.1-alpha.1")
-            cache_dir = root / "tool-cache"
-            gh_path = root / "github_path"
-            gh_out = root / "github_output"
-            env = {
-                "INPUT_VERSION": "v0.0.1-alpha.1",
-                "INPUT_BASE_URL": f"file://{dist_dir.resolve()}",
-                "RUNNER_TOOL_CACHE": str(cache_dir),
-                "GITHUB_PATH": str(gh_path),
-                "GITHUB_OUTPUT": str(gh_out),
-            }
-            version, bin_dir = setup_install.install_spore(env)
-            self.assertEqual(version, "0.0.1-alpha.1")
-            self.assertEqual(gh_path.read_text(encoding="utf-8").strip(), str(bin_dir))
-            self.assertIn("version=0.0.1-alpha.1\n", gh_out.read_text(encoding="utf-8"))
-            for name in release.BINARIES:
-                self.assertTrue((bin_dir / name).is_file())
-
-            # Tampered archive must fail checksum validation before unpacking.
-            bad_cache = root / "bad-cache"
-            bad_dist = root / "bad-dist"
-            bad_dist.mkdir()
-            archive = release.native_archive_name("0.0.1-alpha.1", target)
-            (bad_dist / archive).write_bytes(b"tampered")
-            (bad_dist / "SHA256SUMS").write_text(
-                (dist_dir / "SHA256SUMS").read_text(encoding="utf-8"), encoding="utf-8"
-            )
-            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                setup_install.install_spore(
-                    {
-                        "INPUT_VERSION": "0.0.1-alpha.1",
-                        "INPUT_BASE_URL": f"file://{bad_dist.resolve()}",
-                        "RUNNER_TOOL_CACHE": str(bad_cache),
-                    }
-                )
-
 
 if __name__ == "__main__":
     unittest.main()

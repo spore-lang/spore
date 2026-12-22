@@ -57,10 +57,10 @@ Windows builds are intentionally excluded for now.
 
 - **`install.sh`** (pinned version + SHA-256 verification):
   `curl -fsSL https://github.com/spore-lang/spore/releases/download/v<ver>/install.sh | sh`
-- **GitHub Actions** ([`actions/setup-spore`](../actions/setup-spore/action.yml)):
-  `uses: spore-lang/spore/actions/setup-spore@v<ver>` (downloads, checks
-  `SHA256SUMS`, caches in tool cache, adds all 7 binaries including `spore-lsp`
-  to `PATH`).
+- **GitHub Actions** ([`spore-lang/setup-spore`](https://github.com/spore-lang/setup-spore)):
+  `uses: spore-lang/setup-spore@v0` with `version: <ver>` (downloads, verifies
+  `SHA256SUMS`, caches in `RUNNER_TOOL_CACHE`, and adds all 7 binaries including
+  `spore-lsp` to `PATH`).
 - **`mise` / `ubi`**: native archives follow Rust target-triple naming
   (`spore-<ver>-<target>.tar.gz` with a `bin/` directory), compatible with
   `mise use github:spore-lang/spore`.
