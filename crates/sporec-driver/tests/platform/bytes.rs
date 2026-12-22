@@ -11,7 +11,7 @@ pub fn exchange(data: List[os.Byte]) ~> List[os.Byte] { native.echo(data) }"#,
     );
     p.write(
         "third-party/src/native.sp",
-        "import os; pub fn echo(data: List[os.Byte]) ~> List[os.Byte];",
+        "pub fn echo(data: List[Byte]) ~> List[Byte];",
     );
     p.write(
         "third-party/src/bridge.sp",

@@ -19,7 +19,7 @@ pub enum Abi {
     Int,
     Str,
     Strings,
-    /// A contiguous, length-delimited encoding of the standard List[os.Byte].
+    /// A contiguous, length-delimited encoding of the standard List[Byte].
     Bytes,
     Handle,
     HandleResult(Box<Abi>),
@@ -267,7 +267,7 @@ impl Checker {
                 let element = self.whnf(&args[0]);
                 if element == T::builtin("Str") {
                     Ok(Abi::Strings)
-                } else if element == self.whnf(&T::global("os.Byte")) {
+                } else if element == self.whnf(&T::global("builtin.Byte")) {
                     Ok(Abi::Bytes)
                 } else {
                     Err(unsupported())

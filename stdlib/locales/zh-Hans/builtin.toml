@@ -129,6 +129,12 @@ based_on = "v1:sha256:a8ef27b4b9cb94931522501c835248280fdce9786c6089a5a418d06a54
 text = "返回 `x` 除以 `y` 的欧几里得余数，取值从零开始，小于 `y` 的绝对值。"
 
 [[entry]]
+kind = "static"
+name = "builtin.Byte"
+based_on = "v1:sha256:fec9d15843f11b7f3fb1fa0846fed82909526c73160b6769c67c82082db06450"
+text = "取值为 0 到 255 的字节，含两个端点。宿主字节通道传递 `List[Byte]`。"
+
+[[entry]]
 kind = "type"
 name = "builtin.Str"
 based_on = "v1:sha256:e9984485560fa71d485e673897f5b73777564ae629243ca1fa1b6f4e100e85a1"

@@ -247,6 +247,9 @@ pub primitive type Int {
     pub primitive fn remainder(x: Int, y: Int.NonZero) -> Int;
 }
 
+## A byte value from zero up to but excluding 256. Host byte channels carry `List[Byte]`.
+pub static Byte: Type@<0> = Int when (Int.le(0, self), Int.lt(self, 256));
+
 ## Unicode strings.
 pub primitive type Str {
     ## Tests equality of Unicode scalar sequences without normalization.
