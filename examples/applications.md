@@ -63,8 +63,11 @@ application contains machine code and constants, not checked core. The header,
 code and constants must fit a fixed 4 MiB text reservation, even for a small
 application. Overflow or unsupported code fails the build. There is no
 interpreter fallback. The [optional native cache](../README.md#sharing-native-builds-across-checkouts)
-can reuse that executable across checkouts. `spore run` keeps the verified
-cache entry in use until the child exits. `spore build` always writes an
+can reuse a warning-free build across checkouts before type checking. Spore
+fingerprints the toolchain at build time. Each invocation still reads the
+resolved inputs, including proofs, and checks the provider and grant rules
+against the cache key. `spore run` keeps the verified entry in use until the
+child exits. `spore build` always writes an
 independent file, so editing the output cannot change a later run.
 
 ### Export a scalar function to C

@@ -1,4 +1,5 @@
 use super::{Kind, Result, report};
+use crate::build::{CAPACITY, OFFSET};
 use blake3::Hash;
 use std::{
     env,
@@ -11,6 +12,26 @@ use tempfile::NamedTempFile;
 
 const HEADER: usize = blake3::OUT_LEN;
 const DEFAULT_BYTES: u64 = 512 * 1024 * 1024;
+
+fn digest(key: &Hash, kind: Kind, bytes: &[u8]) -> Hash {
+    if kind == Kind::Function {
+        return blake3::keyed_hash(key.as_bytes(), bytes);
+    }
+    // Most of the fixed text reservation is zero. Compare every padding
+    // block, hashing its exact length instead of hashing megabytes of zeros.
+    // Derive the split from the bytes, never from an untrusted code length.
+    let (mut prefix, suffix) = bytes.split_at(bytes.len().min(OFFSET + CAPACITY));
+    const ZERO: &[u8] = &[0; 16 * 1024];
+    while prefix.len() >= OFFSET + ZERO.len() && prefix.ends_with(ZERO) {
+        prefix = &prefix[..prefix.len() - ZERO.len()];
+    }
+    blake3::Hasher::new_keyed(key.as_bytes())
+        .update(&(bytes.len() as u64).to_le_bytes())
+        .update(&(prefix.len() as u64).to_le_bytes())
+        .update(prefix)
+        .update(suffix)
+        .finalize()
+}
 
 pub(super) struct Store {
     root: PathBuf,
@@ -106,7 +127,6 @@ impl Store {
             report(kind, "hit", key);
             Ok(Lookup::Hit(bytes, file))
         } else {
-            report(kind, "miss", key);
             Ok(Lookup::Miss(lock))
         }
     }
@@ -153,7 +173,7 @@ impl Store {
             }
             bytes = fs::read(app)?;
         }
-        if bytes.is_empty() || sum != *blake3::keyed_hash(key.as_bytes(), &bytes).as_bytes() {
+        if bytes.is_empty() || sum != *digest(key, kind, &bytes).as_bytes() {
             report(kind, "corrupt", key);
             return Ok(None);
         }
@@ -168,7 +188,7 @@ impl Store {
             return Err(io::Error::other("artifact exceeds budget"));
         }
         let mut temp = NamedTempFile::new_in(&self.root)?;
-        temp.write_all(blake3::keyed_hash(key.as_bytes(), bytes).as_bytes())?;
+        temp.write_all(digest(key, kind, bytes).as_bytes())?;
         // The loader needs the original, signed bytes at offset zero. Keep
         // only the keyed digest in the entry for a runnable application.
         let app = if kind != Kind::Function {

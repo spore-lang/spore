@@ -311,6 +311,11 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
     .output()
     .unwrap();
     assert_eq!(out.stdout, b"native");
+    fs::write(&lock, "format = 999").unwrap();
+    let broken = offline(&["run", "--script", script, "hello"]);
+    assert!(!broken.status.success() && broken.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("echo.sp.lock"));
+    fs::write(&lock, &pins).unwrap();
     fs::remove_dir_all(p.home.join("registry")).unwrap();
     let out = offline(&["run", "--script", script, "hello"]);
     assert!(!out.status.success());
@@ -392,11 +397,19 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
         p.command()
             .env("PATH", "")
             .env("SPORE_REGISTRY", "unused")
+            .env("SPORE_NATIVE_CACHE", p.home.join("native-cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
             .args(["x", name, "--help"])
             .output()
             .unwrap()
     };
     assert_eq!(offline("talk").stdout, b"--help");
+    let pinned = offline("talk@0.1.10");
+    assert_eq!(pinned.stdout, b"--help", "{pinned:?}");
+    #[cfg(unix)]
+    assert!(String::from_utf8_lossy(&pinned.stderr).contains("hit project"));
     assert_eq!(offline("talk@0.1.2").stdout, b"older");
     assert_eq!(
         p.command()
@@ -417,6 +430,9 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
     data["lock"] = "".into();
     fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
+    let damaged = offline("talk");
+    assert!(!damaged.status.success() && damaged.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&damaged.stderr).contains("spore x --fetch talk@0.1.10"));
     p.reject(&["x", "talk", "--fetch"], "spore x --fetch talk@0.1.10");
     p.ok(&["x", "--fetch", "talk", "--help"]);
     assert_eq!(fs::read(&snapshot).unwrap(), original);

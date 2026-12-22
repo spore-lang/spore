@@ -3,7 +3,7 @@
 use super::{Release, Version, git, index, validate_name};
 use crate::{
     CheckFailure,
-    platform::{Checked, manifest},
+    platform::{Snapshot, manifest},
 };
 use std::{
     fs,
@@ -48,7 +48,7 @@ impl Tool {
     }
 }
 
-pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Checked, Tool), CheckFailure> {
+pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Snapshot, Tool), CheckFailure> {
     let (name, version) = target
         .split_once('@')
         .map_or((target, None), |(n, v)| (n, Some(v)));
@@ -109,12 +109,11 @@ pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Checked, Tool
     };
     let snapshot = manifest::tool(name, &pin, packages.as_ref())
         .map_err(|e| CheckFailure::Message(format!("{name}@{}: {e}", pin.version)))?;
-    let checked = Checked::check(snapshot)?;
     let tool = Tool {
         source: format!("{name}@{} ({})", pin.version, pin.source()),
         receipt: fetch.then(|| receipt(&pin.version)),
         current: requested.is_none().then_some(current),
         pin,
     };
-    Ok((checked, tool))
+    Ok((snapshot, tool))
 }

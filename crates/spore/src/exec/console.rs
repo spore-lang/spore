@@ -1,9 +1,10 @@
 //! Closed provider selection. The manifest never selects a native library to load.
 use crate::{cli::Permissions, util::fail_message};
 use sporec_driver::{
-    build::{self, Entry},
+    CheckFailure,
+    build::{Entry, Prepared},
     platform::{
-        Bindings, Checked, DataValue, Program,
+        Bindings, Checked, DataValue, Origin, Program, Snapshot,
         console::{self, Console},
     },
 };
@@ -15,8 +16,7 @@ enum Selected {
     Basic(Bindings<spore_batch::Host>),
 }
 
-fn select(checked: &Checked, permissions: &Permissions) -> Result<Selected, String> {
-    let origin = checked.origin();
+fn select(origin: &Origin, permissions: &Permissions) -> Result<Selected, String> {
     match (origin.target.as_str(), origin.module.as_str()) {
         ("spore-console-v1", "native") if permissions == &Permissions::default() => {
             console::bindings().map(Selected::Console)
@@ -36,13 +36,14 @@ fn select(checked: &Checked, permissions: &Permissions) -> Result<Selected, Stri
 }
 
 pub(crate) fn compile(
-    checked: &Checked,
+    snapshot: Snapshot,
     permissions: &Permissions,
-) -> Result<build::Program, String> {
-    match select(checked, permissions)? {
-        Selected::Console(bindings) => checked.native(&bindings, Entry::Console),
+) -> Result<Prepared, CheckFailure> {
+    match select(snapshot.origin(), permissions).map_err(CheckFailure::Message)? {
+        Selected::Console(bindings) => Prepared::project(snapshot, &bindings, Entry::Console),
         #[cfg(unix)]
-        Selected::Basic(bindings) => checked.native(
+        Selected::Basic(bindings) => Prepared::project(
+            snapshot,
             &bindings,
             Entry::Basic {
                 read: permissions.read_argv,
@@ -61,7 +62,7 @@ pub(crate) enum Provider {
 
 pub(crate) fn link(checked: Checked, permissions: &Permissions) -> Result<Provider, String> {
     let origin = checked.origin().clone();
-    match select(&checked, permissions)? {
+    match select(&origin, permissions)? {
         Selected::Console(bindings) => checked.link(&origin, bindings).map(Provider::Console),
         #[cfg(unix)]
         Selected::Basic(bindings) => checked.link(&origin, bindings).map(Provider::Basic),

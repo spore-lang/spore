@@ -199,7 +199,9 @@ spore cache stats
 spore cache gc --dry-run
 ```
 
-The compiler checks source, proofs, erasure and permissions on every invocation. It can reuse an executable for the same compiler (including its runtime), lowered program, provider and grants. `spore run` launches the verified file directly from the cache. `spore build` publishes a separate file. The cache never supplies a program result. It is independent of the package cache in `SPORE_HOME`.
+For native `run`, `build` and `x`, Spore first reads the source graph, verifies locked dependencies and selects the provider using this invocation’s permissions. If the toolchain, module names and contents, manifests, pins, provider interface and grant rules match a warning-free build, Spore verifies its executable and skips type checking, proof checking and lowering. Even an edit to an erased proof invalidates that hit. A miss or damaged entry goes through the full compiler.
+
+`check`, `test` and `run --interpret` always check the sources. Programs with warnings are rechecked so diagnostics use the current paths. `run` launches the verified file directly; `build` publishes an independent file. The cache never supplies runtime permissions or results. It is separate from `SPORE_HOME`.
 
 - `spore-native-v1/` must be private and owned by you. Checksums detect accidental corruption, not hostile writers. A failed lookup does not prevent compilation.
 - `SPORE_NATIVE_CACHE_MODE` defaults to `read-write`. `read-only` neither stores misses nor refreshes hits. `off` bypasses the cache. Change `SPORE_NATIVE_CACHE_SALT` to isolate builds.

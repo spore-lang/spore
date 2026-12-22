@@ -228,8 +228,55 @@ fn main(args: List[Str]) ~> cli.Exit {
         let out = invoke(root, &[cmd, "--script", script]);
         assert!(out.status.success(), "{out:?}");
     }
-    let out = invoke(root, &["run", "--script", script]);
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_spore"))
+            .current_dir(root)
+            .env_clear()
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .args(["run", "--script", script])
+            .output()
+            .unwrap()
+    };
+    let out = run();
     assert_eq!(out.stdout, b"hello", "{out:?}");
+    let out = run();
+    assert_eq!(out.stdout, b"hello", "{out:?}");
+    #[cfg(unix)]
+    assert!(String::from_utf8_lossy(&out.stderr).contains("hit project"));
+    let sibling = root.join("scripts/main.sp");
+    let original = fs::read_to_string(&sibling).unwrap();
+    fs::write(&sibling, original.replace("hello", "world")).unwrap();
+    assert_eq!(run().stdout, b"world");
+    fs::write(&sibling, format!("{original} static invalid = 1 / 0;")).unwrap();
+    let invalid = run();
+    assert!(!invalid.status.success() && invalid.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("missing_evidence"));
+    fs::write(sibling, original).unwrap();
+    let manifest = root.join("scripts/console/spore.toml");
+    let config = fs::read_to_string(&manifest).unwrap();
+    let mut hidden_cli: toml::Table = config.parse().unwrap();
+    hidden_cli["platform"]["exposes"] = toml::Value::Array(vec![]);
+    fs::write(&manifest, toml::to_string(&hidden_cli).unwrap()).unwrap();
+    let hidden = run();
+    assert!(
+        String::from_utf8_lossy(&hidden.stderr).contains("invalid_import"),
+        "{hidden:?}"
+    );
+    assert!(
+        !hidden.status.success() && hidden.stdout.is_empty(),
+        "{hidden:?}"
+    );
+    fs::write(
+        &manifest,
+        config.replace("spore-console-v1", "unknown-host"),
+    )
+    .unwrap();
+    let unknown = run();
+    assert!(!unknown.status.success() && unknown.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("no compatible provider"));
+    fs::write(manifest, config).unwrap();
+    assert_eq!(run().stdout, b"hello");
     assert!(!root.join("scripts/spore.toml").exists());
     assert!(!root.join("scripts/console.sp.lock").exists());
     fs::rename(root.join(script), root.join("scripts/cli.sp")).unwrap();

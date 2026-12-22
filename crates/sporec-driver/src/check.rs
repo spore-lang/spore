@@ -40,45 +40,50 @@ pub struct CheckedFiles {
     pub signatures: BTreeMap<String, Type>,
 }
 
-impl CheckedFiles {
-    pub fn check(paths: &[&str]) -> Result<Self, CheckFailure> {
-        Self::load(read_sources(paths)?, None, &mut Vec::new(), sibling)
+/// Parsing discovers imports. The checker and native cache use these same bytes.
+pub struct ParsedFiles {
+    pub(crate) names: Vec<String>,
+    pub(crate) sources: Vec<SourceFile>,
+    pub(crate) entry: Option<String>,
+    modules: Vec<Module>,
+}
+
+impl ParsedFiles {
+    pub fn read(paths: &[&str]) -> Result<Self, CheckFailure> {
+        Self::load(read_sources(paths)?, None, sibling)
     }
 
     pub(crate) fn from_script(
         source: SourceFile,
         entry: Option<String>,
     ) -> Result<Self, CheckFailure> {
-        Self::load(vec![source], entry, &mut Vec::new(), sibling)
-    }
-
-    /// Return the entry syntax even on type errors, so editor queries can reuse it.
-    pub fn check_document(
-        source: SourceFile,
-        overlay: impl Fn(&Path) -> Option<SourceFile>,
-    ) -> (Option<Module>, Result<Self, CheckFailure>) {
-        let mut modules = Vec::new();
-        let result = Self::load(vec![source], None, &mut modules, |path| {
-            match overlay(path) {
-                Some(source) => Ok(Some(source)),
-                None => sibling(path),
-            }
-        });
-        (modules.into_iter().next(), result)
-    }
-
-    /// In-memory callers supply their own complete source snapshot. No
-    /// file is opened when resolving imports in this mode.
-    pub fn from_sources(sources: Vec<SourceFile>) -> Result<Self, CheckFailure> {
-        Self::load(sources, None, &mut Vec::new(), |_| Ok(None))
+        Self::load(vec![source], entry, sibling)
     }
 
     fn load(
-        mut sources: Vec<SourceFile>,
+        sources: Vec<SourceFile>,
         entry: Option<String>,
-        modules: &mut Vec<Module>,
         resolve: impl Fn(&Path) -> Result<Option<SourceFile>, CheckFailure>,
     ) -> Result<Self, CheckFailure> {
+        let mut modules = Vec::new();
+        let (names, sources) = Self::parse(sources, &mut modules, resolve)?;
+        Ok(Self {
+            names,
+            sources,
+            entry,
+            modules,
+        })
+    }
+
+    pub fn check(self) -> Result<CheckedFiles, CheckFailure> {
+        CheckedFiles::elaborate(&self.names, &self.modules, self.sources, self.entry)
+    }
+
+    fn parse(
+        mut sources: Vec<SourceFile>,
+        modules: &mut Vec<Module>,
+        resolve: impl Fn(&Path) -> Result<Option<SourceFile>, CheckFailure>,
+    ) -> Result<(Vec<String>, Vec<SourceFile>), CheckFailure> {
         let mut diagnostics = vec![];
         let mut names = sources.iter().map(module_name).collect::<Vec<_>>();
         let mut known = names.iter().cloned().collect::<BTreeSet<_>>();
@@ -115,14 +120,46 @@ impl CheckedFiles {
                 diagnostics,
             });
         }
-        match sporec_typeck::check_package(&names, modules) {
-            Err(problem) => {
-                diagnostics.push(problem_diagnostic(&sources, problem, Severity::Error));
-                Err(CheckFailure::Diagnostics {
-                    sources,
-                    diagnostics,
-                })
-            }
+        Ok((names, sources))
+    }
+}
+
+impl CheckedFiles {
+    pub fn check(paths: &[&str]) -> Result<Self, CheckFailure> {
+        ParsedFiles::read(paths)?.check()
+    }
+
+    /// Return the entry syntax even on type errors, so editor queries can reuse it.
+    pub fn check_document(
+        source: SourceFile,
+        overlay: impl Fn(&Path) -> Option<SourceFile>,
+    ) -> (Option<Module>, Result<Self, CheckFailure>) {
+        let mut modules = Vec::new();
+        let result = ParsedFiles::parse(vec![source], &mut modules, |path| match overlay(path) {
+            Some(source) => Ok(Some(source)),
+            None => sibling(path),
+        })
+        .and_then(|(names, sources)| Self::elaborate(&names, &modules, sources, None));
+        (modules.into_iter().next(), result)
+    }
+
+    /// In-memory callers supply their own complete source snapshot. No
+    /// file is opened when resolving imports in this mode.
+    pub fn from_sources(sources: Vec<SourceFile>) -> Result<Self, CheckFailure> {
+        ParsedFiles::load(sources, None, |_| Ok(None))?.check()
+    }
+
+    fn elaborate(
+        names: &[String],
+        modules: &[Module],
+        sources: Vec<SourceFile>,
+        entry: Option<String>,
+    ) -> Result<Self, CheckFailure> {
+        match sporec_typeck::check_package(names, modules) {
+            Err(problem) => Err(CheckFailure::Diagnostics {
+                diagnostics: vec![problem_diagnostic(&sources, problem, Severity::Error)],
+                sources,
+            }),
             Ok(report) => {
                 let warnings = report
                     .warnings

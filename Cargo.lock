@@ -1204,6 +1204,7 @@ name = "sporec-typeck"
 version = "0.0.1-alpha.1"
 dependencies = [
  "num-bigint",
+ "serde",
  "sporec-parser",
  "sporec-stdlib",
  "stacker",

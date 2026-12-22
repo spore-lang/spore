@@ -1,6 +1,9 @@
 //! An inline manifest owns one entry and its reachable siblings, not the directory.
 use super::*;
-use crate::{CheckedFiles, check::imported_modules};
+use crate::{
+    CheckedFiles,
+    check::{ParsedFiles, imported_modules},
+};
 
 // File names need not be valid package names and can coincide with dependencies.
 pub(super) const APP: &str = "#script";
@@ -193,6 +196,32 @@ impl Script {
     }
 }
 
+pub enum ResolvedScript {
+    Standalone(ParsedFiles),
+    Application(Snapshot),
+}
+
+impl ResolvedScript {
+    pub fn load(path: &Path) -> Result<Self, CheckFailure> {
+        let script = Script::read(path).map_err(CheckFailure::Message)?;
+        if script.meta.platform.is_none() {
+            return ParsedFiles::from_script(script.source, script.meta.entry)
+                .map(Self::Standalone);
+        }
+        script
+            .resolve(None)
+            .map(Self::Application)
+            .map_err(CheckFailure::Message)
+    }
+
+    pub fn check(self) -> Result<CheckedScript, CheckFailure> {
+        match self {
+            Self::Standalone(files) => files.check().map(CheckedScript::Standalone),
+            Self::Application(snapshot) => snapshot.check().map(CheckedScript::Application),
+        }
+    }
+}
+
 pub enum CheckedScript {
     Standalone(CheckedFiles),
     Application(Checked),
@@ -200,13 +229,7 @@ pub enum CheckedScript {
 
 impl CheckedScript {
     pub fn load(path: &Path) -> Result<Self, CheckFailure> {
-        let script = Script::read(path).map_err(CheckFailure::Message)?;
-        if script.meta.platform.is_none() {
-            return CheckedFiles::from_script(script.source, script.meta.entry)
-                .map(Self::Standalone);
-        }
-        let snapshot = script.resolve(None).map_err(CheckFailure::Message)?;
-        Checked::check(snapshot).map(Self::Application)
+        ResolvedScript::load(path)?.check()
     }
 }
 

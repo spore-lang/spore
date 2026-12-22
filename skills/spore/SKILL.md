@@ -54,8 +54,9 @@ headers are auto-detected by `fetch`, `check`, `test`, `run`, `build`, `update`,
 with `spore.toml`.
 
 `spore build` and `spore run` (including `--script`) compile to machine code
-using the installed CLI and share `SPORE_NATIVE_CACHE` when configured. For a
-differential check, run the same input with `spore run --interpret` (or
+using the installed CLI and share `SPORE_NATIVE_CACHE` when configured. An exact
+hit on a warning-free build skips elaboration. Use `spore check` to recheck
+proofs unconditionally. For a differential check, run the same input with `spore run --interpret` (or
 `spore run --interpret --script`) and the same explicit grants. Report native
 build errors rather than switching modes to make a test pass. See
 [native limits](../../examples/applications.md#build-machine-code).

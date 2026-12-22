@@ -2,6 +2,7 @@
 //! one distribution unit. A project cannot supply a linker, library or grant.
 mod cache;
 use crate::{CheckedFiles, Host, cli};
+pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
 use spore_rt::aot::text::{self, CAPACITY};
 pub use sporec_codegen::aot::Program;
@@ -47,7 +48,7 @@ pub fn inspect_cache(remove: bool) -> ExitCode {
     report(cache::inspect(remove))
 }
 
-pub fn executable(program: Program, output: &Path) -> Result<()> {
+pub fn executable(program: impl Into<Prepared>, output: &Path) -> Result<()> {
     publish(output, true, |dir| stage(dir, program))
 }
 
@@ -60,8 +61,8 @@ enum Artifact {
     Staged(tempfile::TempDir),
 }
 
-fn stage(dir: &Path, program: Program) -> Result<&'static str> {
-    match cache::managed(program, dir)? {
+fn stage(dir: &Path, program: impl Into<Prepared>) -> Result<&'static str> {
+    match program.into().finish(dir)? {
         Artifact::Cached { bytes, .. } => cache::write_app(dir, &bytes)?,
         Artifact::Staged(temp) => fs::rename(temp.path().join(APP), dir.join(APP))?,
     }
@@ -70,8 +71,8 @@ fn stage(dir: &Path, program: Program) -> Result<&'static str> {
 
 pub struct Runnable(Artifact);
 
-pub fn runnable(program: Program) -> Result<Runnable> {
-    cache::managed(program, &std::env::temp_dir()).map(Runnable)
+pub fn runnable(program: impl Into<Prepared>) -> Result<Runnable> {
+    program.into().finish(&std::env::temp_dir()).map(Runnable)
 }
 
 impl Runnable {

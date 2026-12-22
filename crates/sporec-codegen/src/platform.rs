@@ -149,6 +149,14 @@ impl<S> Bindings<S> {
         self.operations.get(name).map(|(sig, _)| sig)
     }
 
+    /// Exactly the two signature tables compared by `validate`, not the
+    /// process-local function pointers of their implementations.
+    #[cfg(feature = "native")]
+    pub fn interface(&self) -> impl serde::Serialize + '_ {
+        let operations: BTreeMap<_, _> = self.operations.iter().map(|(k, (s, _))| (k, s)).collect();
+        (operations, &self.exports)
+    }
+
     pub fn validate(&self, checked: &CheckedImage) -> Result<()> {
         check_table(
             "host operation",

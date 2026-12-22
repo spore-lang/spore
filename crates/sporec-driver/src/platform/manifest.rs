@@ -2,7 +2,9 @@
 mod lock;
 mod script;
 pub(super) use lock::tool;
-pub use script::{CheckedScript, is_inline_script, preview_script, script_packages, why_script};
+pub use script::{
+    CheckedScript, ResolvedScript, is_inline_script, preview_script, script_packages, why_script,
+};
 
 use super::*;
 use semver::{Version, VersionReq};
@@ -13,7 +15,7 @@ use std::{
     rc::Rc,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     package: Package,
@@ -25,7 +27,7 @@ struct Manifest {
     entries: BTreeMap<String, Entry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Package {
     name: String,
@@ -35,7 +37,7 @@ struct Package {
     requires_spore: Option<VersionReq>,
 }
 
-#[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
+#[derive(Deserialize, Serialize, PartialEq, Eq, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Application,
@@ -43,7 +45,7 @@ enum Kind {
     Platform,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Project {
     platform: String,
@@ -52,7 +54,7 @@ struct Project {
     platform_packages: BTreeSet<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
     path: String,
@@ -67,7 +69,7 @@ enum Dependency {
     Registry(String),
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Platform {
     contract_module: String,
@@ -367,7 +369,7 @@ fn resolve_graph(
         "spore fetch"
     };
     lock::install(&mut graph, &pins, fetch, restore)?;
-    let snapshot = assemble(graph, name)?;
+    let snapshot = assemble(graph, name, &pins)?;
     if let Some(edit) = pending {
         edit.publish()?;
     }
@@ -464,7 +466,7 @@ fn why_graph(
     })
 }
 
-fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
+fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Snapshot, String> {
     let app = &graph[&name];
     let project = app
         .manifest
@@ -513,8 +515,21 @@ fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
         .strip_suffix(".sp")
         .filter(|n| app.modules.contains_key(*n) && identifier(&entry.binding))
         .ok_or("expected an application entry file under src and a binding name")?;
+    // These are the inputs to imports(), entry selection and provider resolution.
+    // Exclude checkout paths, but not the selected sources in the lock.
+    #[cfg(feature = "native")]
+    let manifests = {
+        let packages: Vec<_> = graph.values().map(|p| &p.manifest).collect();
+        let mut hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut hash, &(&name, packages, pins)).map_err(|e| e.to_string())?;
+        hash.finalize()
+    };
+    #[cfg(not(feature = "native"))]
+    let _ = pins;
     let mut snapshot = Snapshot {
         name,
+        #[cfg(feature = "native")]
+        manifests,
         origin: Origin {
             root: platform.root.clone(),
             package: dep.clone(),
@@ -524,7 +539,7 @@ fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
         },
         names: vec![],
         sources: vec![],
-        assembly: Assembly {
+        assembly: Box::new(Assembly {
             entry: format!(
                 "{}.{}",
                 qualified(&app.manifest.package.name, stem),
@@ -537,7 +552,7 @@ fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
             ),
             host: qualified(dep, &config.host_module),
             imports: vec![],
-        },
+        }),
     };
     for (owner, package) in &graph {
         let visible = Rc::new(imports(&graph, package, project)?);

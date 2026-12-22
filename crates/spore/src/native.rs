@@ -1,11 +1,11 @@
-//! The CLI lowers the checked snapshot in-process. The same native application
-//! is either published to the output directory or run from a private one.
+//! A prepared native application is either published as an independent file
+//! or run under a lease on its verified executable.
 use crate::{cli::Permissions, exec::console, target, util::fail_message};
 use sporec_driver::{
-    CheckedFiles, Host,
-    build::{self, Program},
+    Host,
+    build::{self, Prepared},
     cli,
-    platform::{CheckedScript, Tool},
+    platform::{ResolvedScript, Tool},
 };
 use std::{
     env::consts::EXE_SUFFIX,
@@ -21,24 +21,17 @@ pub(crate) fn build(
     permissions: Permissions,
 ) -> ExitCode {
     let inline = target::script_mode(file, inline);
-    let (package, program) = match target::checked(file, inline) {
+    let (package, program) = match target::resolve(file, inline) {
         Err(err) => return cli::report_failure(err, false),
-        Ok(CheckedScript::Application(checked)) => {
-            cli::report_warnings(&checked.sources, &checked.warnings, false);
-            (
-                (!inline).then(|| checked.name().to_owned()),
-                console::compile(&checked, &permissions),
-            )
-        }
-        Ok(CheckedScript::Standalone(checked)) => {
+        Ok(ResolvedScript::Application(snapshot)) => (
+            (!inline).then(|| snapshot.name().to_owned()),
+            console::compile(snapshot, &permissions),
+        ),
+        Ok(ResolvedScript::Standalone(files)) => {
             if permissions != Permissions::default() {
                 return fail_message("basic-cli permissions require a platform project", false);
             }
-            let program = match script(&checked, Host::Pure, false) {
-                Ok(p) => p,
-                Err(code) => return code,
-            };
-            (None, Ok(program))
+            (None, Prepared::standalone(files, Host::Pure, false))
         }
     };
     let Some(name) = package
@@ -50,7 +43,7 @@ pub(crate) fn build(
     let path = output.unwrap_or_else(|| Path::new("target").join(format!("{name}{EXE_SUFFIX}")));
     let program = match program {
         Ok(p) => p,
-        Err(msg) => return fail_message(&msg, false),
+        Err(err) => return cli::report_failure(err, false),
     };
     if let Err(error) = build::executable(program, &path) {
         return fail_message(&error.to_string(), false);
@@ -59,13 +52,8 @@ pub(crate) fn build(
     ExitCode::SUCCESS
 }
 
-pub(crate) fn script(checked: &CheckedFiles, host: Host, json: bool) -> Result<Program, ExitCode> {
-    cli::report_warnings(&checked.sources, &checked.warnings, json);
-    checked.native(host).map_err(|msg| fail_message(&msg, json))
-}
-
 pub(crate) fn run(
-    program: Program,
+    program: Prepared,
     name: &str,
     args: Vec<OsString>,
     json: bool,
@@ -75,7 +63,7 @@ pub(crate) fn run(
 }
 
 fn execute(
-    program: Program,
+    program: Prepared,
     name: &str,
     args: Vec<OsString>,
     json: bool,

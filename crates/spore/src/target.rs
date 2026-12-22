@@ -1,6 +1,7 @@
 use sporec_driver::{
-    CheckFailure, CheckedFiles,
-    platform::{Checked, CheckedScript},
+    CheckFailure,
+    check::ParsedFiles,
+    platform::{CheckedScript, ResolvedScript, Snapshot},
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -25,14 +26,18 @@ pub(crate) fn script_mode(file: &str, explicit: bool) -> bool {
     explicit || is_inline_script(file)
 }
 
-pub(crate) fn checked(file: &str, script: bool) -> Result<CheckedScript, CheckFailure> {
-    if script_mode(file, script) {
-        CheckedScript::load(Path::new(file))
+pub(crate) fn resolve(file: &str, inline: bool) -> Result<ResolvedScript, CheckFailure> {
+    if inline {
+        ResolvedScript::load(Path::new(file))
     } else if let Some(root) = project(file) {
-        Checked::load(root).map(CheckedScript::Application)
+        Snapshot::load(root).map(ResolvedScript::Application)
     } else {
-        CheckedFiles::check(&[file]).map(CheckedScript::Standalone)
+        ParsedFiles::read(&[file]).map(ResolvedScript::Standalone)
     }
+}
+
+pub(crate) fn checked(file: &str, script: bool) -> Result<CheckedScript, CheckFailure> {
+    resolve(file, script_mode(file, script))?.check()
 }
 
 const SKIPPED_DIRS: &[&str] = &[

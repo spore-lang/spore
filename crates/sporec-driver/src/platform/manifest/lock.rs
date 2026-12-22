@@ -89,7 +89,7 @@ pub(in super::super) fn tool(
         .iter()
         .map(|(dep, req)| Ok((dep.clone(), vec![registry::requirement(dep, req)?])))
         .collect::<Result<_, String>>()?;
-    let pins = registry::locked(
+    let mut pins = registry::locked(
         &needs,
         &BTreeSet::from([name]),
         &lock.packages,
@@ -110,7 +110,8 @@ pub(in super::super) fn tool(
     }
     let mut graph = Graph::from([(name.to_owned(), app)]);
     install(&mut graph, &pins, index.is_some(), &restore)?;
-    assemble(graph, name.to_owned())
+    pins.insert(name.to_owned(), pin.clone());
+    assemble(graph, name.to_owned(), &pins)
 }
 
 pub(super) fn plan(

@@ -24,12 +24,16 @@ pub struct Origin {
     pub target: String,
 }
 
-struct Snapshot {
+/// A closed, offline-validated graph, before elaboration. Only the resolver
+/// can construct one, so an import map cannot be detached from its sources.
+pub struct Snapshot {
     name: String,
     origin: Origin,
-    names: Vec<String>,
-    sources: Vec<SourceFile>,
-    assembly: Assembly,
+    pub(crate) names: Vec<String>,
+    pub(crate) sources: Vec<SourceFile>,
+    #[cfg(feature = "native")]
+    pub(crate) manifests: blake3::Hash,
+    assembly: Box<Assembly>,
 }
 
 pub struct Checked {
@@ -48,7 +52,8 @@ pub struct Program<S> {
 }
 
 pub use manifest::{
-    CheckedScript, is_inline_script, preview, preview_script, script_packages, why, why_script,
+    CheckedScript, ResolvedScript, is_inline_script, preview, preview_script, script_packages, why,
+    why_script,
 };
 pub use registry::Tool;
 
@@ -90,11 +95,9 @@ pub fn packages(root: &Path, command: Packages<'_>) -> Result<(), String> {
     manifest::resolve(root, Some(command)).map(|_| ())
 }
 
-impl Checked {
-    /// Checking parses and elaborates every module, including the private
-    /// host declarations. Neither checking nor linking executes host code.
+impl Snapshot {
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
-        Self::check(manifest::resolve(root, None).map_err(CheckFailure::Message)?)
+        manifest::resolve(root, None).map_err(CheckFailure::Message)
     }
 
     /// Resolve a standalone tool without consulting the invoking project.
@@ -102,24 +105,25 @@ impl Checked {
         registry::tool(target, fetch)
     }
 
-    #[cfg(feature = "native")]
-    pub fn native<S>(
-        &self,
-        bindings: &Bindings<S>,
-        entry: spore_rt::aot::Entry,
-    ) -> Result<sporec_codegen::aot::Program, String> {
-        bindings.validate(&self.checked)?;
-        sporec_codegen::aot::project(&self.checked, entry)
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
-    fn check(snapshot: Snapshot) -> Result<Self, CheckFailure> {
+    pub fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
+    /// Checking parses and elaborates every module, including the private
+    /// host declarations. Neither checking nor linking executes host code.
+    pub fn check(self) -> Result<Checked, CheckFailure> {
         let Snapshot {
             name,
             origin,
             names,
             sources,
             assembly,
-        } = snapshot;
+            ..
+        } = self;
         let mut modules = vec![];
         let mut diagnostics = vec![];
         for source in &sources {
@@ -134,7 +138,7 @@ impl Checked {
                 diagnostics,
             });
         }
-        let (checked, warnings) = match platform::check(&names, &modules, assembly) {
+        let (checked, warnings) = match platform::check(&names, &modules, *assembly) {
             Ok(result) => result,
             Err(problem) => {
                 diagnostics.push(problem_diagnostic(&sources, problem, Severity::Error));
@@ -148,13 +152,34 @@ impl Checked {
             .into_iter()
             .map(|p| problem_diagnostic(&sources, p, Severity::Warning))
             .collect();
-        Ok(Self {
+        Ok(Checked {
             name,
             origin,
             sources,
             checked,
             warnings,
         })
+    }
+}
+
+impl Checked {
+    pub fn load(root: &Path) -> Result<Self, CheckFailure> {
+        Snapshot::load(root)?.check()
+    }
+
+    pub fn tool(target: &str, fetch: bool) -> Result<(Self, Tool), CheckFailure> {
+        let (snapshot, tool) = Snapshot::tool(target, fetch)?;
+        Ok((snapshot.check()?, tool))
+    }
+
+    #[cfg(feature = "native")]
+    pub fn native<S>(
+        &self,
+        bindings: &Bindings<S>,
+        entry: spore_rt::aot::Entry,
+    ) -> Result<sporec_codegen::aot::Program, String> {
+        bindings.validate(&self.checked)?;
+        sporec_codegen::aot::project(&self.checked, entry)
     }
 
     pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {

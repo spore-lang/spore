@@ -5,8 +5,10 @@ use crate::{
     util::fail_message,
 };
 use sporec_driver::{
-    Host, cli,
-    platform::{Checked, CheckedScript, Tool},
+    Host,
+    build::Prepared,
+    cli,
+    platform::{ResolvedScript, Snapshot, Tool},
 };
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -29,26 +31,25 @@ pub(crate) fn tool(
         }
         return exec_run(target, RunOptions::default(), permissions, args);
     }
-    match Checked::tool(target, fetch) {
-        Ok((checked, tool)) => {
-            let name = checked.name().to_owned();
-            project(checked, &name, Some(tool), permissions, args)
+    match Snapshot::tool(target, fetch) {
+        Ok((snapshot, tool)) => {
+            let name = snapshot.name().to_owned();
+            project(snapshot, &name, Some(tool), permissions, args)
         }
         Err(err) => cli::report_failure(err, false),
     }
 }
 
 fn project(
-    checked: Checked,
+    snapshot: Snapshot,
     argv0: &str,
     tool: Option<Tool>,
     permissions: Permissions,
     args: Vec<OsString>,
 ) -> ExitCode {
-    cli::report_warnings(&checked.sources, &checked.warnings, false);
-    match console::compile(&checked, &permissions) {
+    match console::compile(snapshot, &permissions) {
         Ok(program) => native::run(program, argv0, args, false, tool),
-        Err(message) => fail_message(&message, false),
+        Err(err) => cli::report_failure(err, false),
     }
 }
 
@@ -65,23 +66,24 @@ pub(crate) fn exec_run(
         interpret,
     } = options;
     let inline = crate::target::script_mode(file, script);
-    let target = match crate::target::checked(file, inline) {
-        Ok(checked) => checked,
+    let files = match crate::target::resolve(file, inline) {
         Err(err) => return cli::report_failure(err, json),
-    };
-    let checked = match target {
-        CheckedScript::Standalone(checked) => checked,
-        CheckedScript::Application(checked) => {
+        Ok(ResolvedScript::Standalone(files)) => files,
+        Ok(ResolvedScript::Application(snapshot)) => {
             if allow_file_read || json {
                 return fail_message(
                     "platform projects do not accept --json or --allow-file-read",
                     json,
                 );
             }
-            let argv0 = if inline { file } else { checked.name() }.to_owned();
+            let argv0 = if inline { file } else { snapshot.name() }.to_owned();
             if !interpret {
-                return project(checked, &argv0, None, permissions, args);
+                return project(snapshot, &argv0, None, permissions, args);
             }
+            let checked = match snapshot.check() {
+                Ok(checked) => checked,
+                Err(err) => return cli::report_failure(err, false),
+            };
             cli::report_warnings(&checked.sources, &checked.warnings, false);
             return match console::link(checked, &permissions) {
                 Ok(program) => program.run(argv0, args, &permissions),
@@ -99,15 +101,18 @@ pub(crate) fn exec_run(
         );
     }
     if interpret {
-        return cli::run_checked(&checked, allow_file_read, json);
+        return match files.check() {
+            Ok(checked) => cli::run_checked(&checked, allow_file_read, json),
+            Err(err) => cli::report_failure(err, json),
+        };
     }
     let host = if allow_file_read {
         Host::FileRead
     } else {
         Host::Pure
     };
-    match native::script(&checked, host, json) {
+    match Prepared::standalone(files, host, json) {
         Ok(program) => native::run(program, file, args, json, None),
-        Err(code) => code,
+        Err(err) => cli::report_failure(err, json),
     }
 }
