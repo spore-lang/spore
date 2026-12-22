@@ -26,9 +26,7 @@ jobs:
     timeout-minutes: 25
     outputs:
       version: ${{ steps.meta.outputs.version }}
-      pep440: ${{ steps.meta.outputs.pep440 }}
       tag: ${{ steps.meta.outputs.tag }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
       commit: ${{ steps.meta.outputs.commit }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
     steps:
@@ -289,6 +287,7 @@ jobs:
           base-url: file://${{ github.workspace }}/dist/release
 
       - name: Verify setup-spore installed binaries on PATH
+        shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -472,6 +471,7 @@ jobs:
           repository: ${{ github.repository }}
 
       - name: Verify setup-spore binaries from published release
+        shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
