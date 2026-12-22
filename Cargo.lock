@@ -1150,7 +1150,7 @@ dependencies = [
  "num-bigint",
  "serde",
  "spore-rt",
- "sporec-parser",
+ "sporec-exec",
  "sporec-typeck",
  "target-lexicon",
 ]
@@ -1180,11 +1180,34 @@ dependencies = [
  "spore-rt",
  "sporec-codegen",
  "sporec-diagnostics",
+ "sporec-exec",
+ "sporec-interp",
  "sporec-parser",
  "sporec-typeck",
  "tempfile",
  "toml",
  "toml_edit",
+]
+
+[[package]]
+name = "sporec-exec"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "num-bigint",
+ "serde",
+ "spore-rt",
+ "sporec-typeck",
+]
+
+[[package]]
+name = "sporec-interp"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "num-bigint",
+ "spore-rt",
+ "sporec-exec",
+ "sporec-parser",
+ "sporec-typeck",
 ]
 
 [[package]]

@@ -1,0 +1,17 @@
+[package]
+name = "sporec-interp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Rust interpreter for checked Spore Core and resumable platform instances"
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+spore-rt = { path = "../spore-rt" }
+sporec-exec = { path = "../sporec-exec" }
+sporec-typeck = { path = "../sporec-typeck" }
+
+[dev-dependencies]
+sporec-parser = { path = "../sporec-parser" }

@@ -23,8 +23,10 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2.workspace = true
 spore-rt = { path = "../spore-rt" }
-sporec-codegen = { path = "../sporec-codegen" }
+sporec-codegen = { path = "../sporec-codegen", optional = true }
 sporec-diagnostics = { path = "../sporec-diagnostics" }
+sporec-exec = { path = "../sporec-exec" }
+sporec-interp = { path = "../sporec-interp" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-typeck = { path = "../sporec-typeck" }
 tempfile = "3"
@@ -39,4 +41,4 @@ rustix = { version = "1", features = ["process"], optional = true }
 
 [features]
 default = ["native"]
-native = ["dep:rustix", "sporec-codegen/native"]
+native = ["dep:rustix", "dep:sporec-codegen"]

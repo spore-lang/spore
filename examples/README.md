@@ -73,7 +73,7 @@ the executor checks and buffers the reply until the cleanup finishes.
 A buffered acquisition still needs release when its branch loses.
 `All` submits the initial requests in input order before polling and
 returns the results in input order. A host can suspend while waiting
-for a cancellation acknowledgement or a release. The [same executor](../crates/sporec-codegen/src/task.rs)
+for a cancellation acknowledgement or a release. The [same executor](../crates/spore-rt/src/task.rs)
 also handles a blocking driver.
 
 ## Cancel an acquisition

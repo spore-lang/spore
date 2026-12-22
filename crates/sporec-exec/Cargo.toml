@@ -1,0 +1,14 @@
+[package]
+name = "sporec-exec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Execution contracts for checked Spore programs and platform providers"
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+serde.workspace = true
+spore-rt = { path = "../spore-rt" }
+sporec-typeck = { path = "../sporec-typeck" }

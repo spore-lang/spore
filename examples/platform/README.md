@@ -240,7 +240,7 @@ Both instances can suspend before the host starts draining the queue.
   exposes public callable fields. Spore callbacks, records and proofs
   stay on the Spore side. A checked signature cannot guarantee that a
   host wrote the promised bytes or observed its cancellation contract.
-- An [instance](../../crates/sporec-codegen/src/platform.rs)
+- An [instance](../../crates/sporec-interp/src/platform.rs)
   accepts one active export call at a time. `start` runs until return or
   a pending operation. A callback can return `Poll::Ready` or save its
   `Wake`, queue the event and return `Poll::Pending`. Call `resume` with
@@ -323,7 +323,7 @@ The host remains responsible for the truth of the payload.
 
 ### Admit an operation on a handle
 
-Keep a fresh [`Resources<T>`](../../crates/sporec-codegen/src/platform/resources.rs)
+Keep a fresh [`Resources<T>`](../../crates/sporec-exec/src/platform/resources.rs)
 in each instance's host state. Use separate tables for services with
 different authorities. `insert` returns an opaque `Handle`. A native
 operation taking `HostHandle` must return `HandleResult[A]`, encoded by

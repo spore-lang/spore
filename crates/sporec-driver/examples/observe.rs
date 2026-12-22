@@ -1,5 +1,5 @@
 mod observation;
 
 fn main() -> std::io::Result<()> {
-    observation::run(sporec_codegen::run)
+    observation::run(sporec_interp::run)
 }

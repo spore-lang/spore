@@ -2,7 +2,8 @@
 //! erased at every call along the way. Do not evaluate an argument, a field
 //! initializer or a request again to recover the type of a constructor.
 use super::*;
-use sporec_typeck::core::{bind, is_index};
+use sporec_exec::constructor;
+use sporec_typeck::core::is_index;
 
 enum Part<'a> {
     Value(&'a Value, Option<T>),
@@ -75,47 +76,4 @@ impl Value {
         }
         Ok(out)
     }
-}
-
-pub(super) fn constructor(image: &Image, tag: &T, hint: Option<&T>) -> (String, Subst) {
-    let Nominal(q, _) = &**tag else {
-        return (tag.to_string(), Subst::new());
-    };
-    let mut args = image.constructor_arguments(tag, hint);
-    // Logical indices may have no runtime slot. Do not print a
-    // callee's open binder (or a synthetic pattern variable) as a
-    // closed entry result. Substitution keeps locally bound names.
-    let mut unknown = Subst::new();
-    for arg in &args {
-        collect_indices(arg, &mut unknown);
-    }
-    for arg in &mut args {
-        *arg = arg.sub(&unknown);
-    }
-    let sub = image
-        .types
-        .get(q)
-        .map_or_else(Subst::new, |ps| bind(ps, &args));
-    let name = if let Some(owner) = image.case_families.get(q)
-        && let Some((_, branch)) = q.rsplit_once('.')
-    {
-        let count = image.types[owner].len().min(args.len());
-        let own = args.split_off(count);
-        let family = T::from(Nominal(owner.clone(), args));
-        let case = T::from(Nominal(branch.into(), own));
-        format!("{family}.{case}")
-    } else {
-        T::from(Nominal(q.clone(), args)).to_string()
-    };
-    (name, sub)
-}
-
-fn collect_indices(t: &T, names: &mut Subst) {
-    if let Local(k) = &**t {
-        names.insert(k.clone(), T::local("_"));
-    }
-    t.map(&mut |v| {
-        collect_indices(v, names);
-        v.clone()
-    });
 }

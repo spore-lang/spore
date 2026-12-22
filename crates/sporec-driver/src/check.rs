@@ -1,7 +1,7 @@
 use crate::diagnostics::diagnostics_for_parse_errors;
 use crate::files::{read_source, read_sources};
-pub use sporec_codegen::Host;
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
+pub use sporec_exec::Host;
 use sporec_parser::{Item, Kind, Module};
 use sporec_typeck::{Problem, Type, core::Image};
 use std::{
@@ -187,7 +187,7 @@ impl CheckedFiles {
     }
 
     pub fn run_with(&self, host: Host) -> Result<String, String> {
-        sporec_codegen::run_with(&self.image, &self.entry(), host)
+        sporec_interp::run_with(&self.image, &self.entry(), host)
     }
 
     #[cfg(feature = "native")]
@@ -230,7 +230,7 @@ impl CheckedFiles {
     }
 
     pub fn run_binding(&self, entry: &str) -> Result<String, String> {
-        sporec_codegen::run(&self.image, entry)
+        sporec_interp::run(&self.image, entry)
     }
 }
 
@@ -243,7 +243,7 @@ pub(crate) fn tests(image: &Image, prefix: &str) -> Vec<(String, Result<bool, St
             let function = name.rsplit('.').next()?;
             function
                 .starts_with("test_")
-                .then(|| (name.to_string(), sporec_codegen::run_test(image, entry)))
+                .then(|| (name.to_string(), sporec_interp::run_test(image, entry)))
         })
         .collect()
 }

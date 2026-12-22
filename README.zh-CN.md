@@ -222,7 +222,7 @@ spore cache gc --dry-run
 
 ## 参与开发
 
-本仓库包含[编译器](crates/sporec-driver)、[命令行工具](crates/spore)、[语言服务器](crates/spore-lsp)和[标准库](stdlib/)。[语言规范](https://github.com/spore-lang/spore-spec)独立维护。最初的引导编译器保存在 `archive/bootstrap-v0` 标签下。
+[编译器](crates/sporec-driver)的[原生后端](crates/sporec-codegen)和 [Rust 解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。本仓库还包含[命令行工具](crates/spore)、[语言服务器](crates/spore-lsp)和[标准库](stdlib/)。[语言规范](https://github.com/spore-lang/spore-spec)独立维护。最初的引导编译器保存在 `archive/bootstrap-v0` 标签下。
 
 ```sh
 mise install

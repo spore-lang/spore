@@ -1,11 +1,10 @@
-use sporec_codegen as codegen;
 use sporec_parser as parser;
 use sporec_typeck as typeck;
 
 fn run_entry(source: &str, name: &str) -> String {
     let module = parser::parse(source).expect("source should parse");
     let checked = typeck::check(&[module]).expect("source should type-check");
-    codegen::run(&checked.image, name).expect("entry should evaluate cleanly")
+    sporec_interp::run(&checked.image, name).expect("entry should evaluate cleanly")
 }
 
 #[test]

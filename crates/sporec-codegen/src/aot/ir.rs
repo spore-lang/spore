@@ -1,7 +1,7 @@
 //! First-order runtime IR. Registers name parameters followed by instruction
 //! results. Each match arm extends the enclosing register file independently.
 use super::{Result, Scalar};
-use crate::{Convention, native::accelerated};
+use sporec_exec::{Convention, accelerated};
 use sporec_typeck::{
     Layout,
     core::{Alternatives, Form::*, Image, Pat, Slot, T},
