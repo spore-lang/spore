@@ -32,6 +32,12 @@ build-backend = "maturin"
 
 [tool.maturin]
 bindings = "bin"
-include = ["stdlib/**/*.sp", "stdlib/**/*.toml", "stdlib/examples.json"]
+include = [
+  "stdlib/**/*.sp",
+  "stdlib/**/*.toml",
+  "stdlib/examples.json",
+  { path = "bootstrap/interp/src/*.sp", format = "sdist" },
+  { path = "bootstrap/interp/spore.toml", format = "sdist" },
+]
 manifest-path = "crates/spore/Cargo.toml"
 strip = true

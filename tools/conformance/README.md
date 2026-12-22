@@ -52,6 +52,15 @@ below to check compiled observations with Agda. The optional Platform and
 batch examples are separate Rust executables, not compiled by the observer.
 A passing run checks these finite observations, not all possible programs.
 
+## Compare the bootstrap interpreter
+
+The [bootstrap instructions](../../bootstrap/README.md) run the same request
+through `native`, `interp-rust` and `interp-spore`. To measure partial coverage,
+pass `--observer target/debug/examples/observe_spore` to the conformance runner.
+For a binding listed in `unsupported`, the observation is `unknown` and the
+verdict is `uncovered`, not a pass. The full runner exits nonzero on incomplete
+coverage. Syntax and static results still come from the shared Rust frontend.
+
 ## Run Agda observation replay
 
 With Agda 2.9.0 on `PATH` and a local `spore-spec` checkout containing `spec/`
