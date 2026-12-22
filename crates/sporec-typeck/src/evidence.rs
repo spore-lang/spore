@@ -5,6 +5,14 @@ use super::*;
 
 type Proofs = Vec<(T, T)>;
 
+// A failed guard does not refute its pattern.
+fn plain_pair(arms: &[core::Arm]) -> Option<[(&Pat, &T); 2]> {
+    let [(a, yes), (b, no)] = arms else {
+        return None;
+    };
+    (a.guards.is_empty() && b.guards.is_empty()).then_some([(&a.pattern, yes), (&b.pattern, no)])
+}
+
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Part {
     Type(T),
@@ -44,10 +52,11 @@ impl Checker {
                             stack.extend(independent.into_iter().rev());
                             continue;
                         }
-                        Match(x, arms)
-                            if arms.len() == 2 && self.whnf(&arms[1].1).is("builtin.Empty") =>
-                        {
-                            let (p, body) = &arms[0];
+                        Match(x, arms) => {
+                            let [(p, body), (_, other)] = plain_pair(arms)?;
+                            if !self.whnf(other).is("builtin.Empty") {
+                                return None;
+                            }
                             let mut bound = vec![];
                             p.binders(&mut bound);
                             if bound.iter().any(|k| body.free(k)) {
@@ -64,10 +73,9 @@ impl Checker {
             };
             if pat == Pat::Bool(true)
                 && let Match(subject, arms) = &*x
-                && arms.len() == 2
-                && matches!(&*self.whnf(&arms[1].1), Bool(false))
+                && let Some([(p, body), (_, other)]) = plain_pair(arms)
+                && matches!(&*self.whnf(other), Bool(false))
             {
-                let (p, body) = &arms[0];
                 let mut bound = vec![];
                 p.binders(&mut bound);
                 if !bound.iter().any(|k| body.free(k)) {
@@ -152,7 +160,7 @@ impl Checker {
         let mut node = &tree;
         let mut group = vec![];
         while let Match(subject, arms) = &**node {
-            let [(pat, yes), (Pat::Any, no)] = arms.as_slice() else {
+            let [(pat, yes), (Pat::Any, no)] = plain_pair(arms)? else {
                 return None;
             };
             if !matches!(&*self.whnf(no), Bool(true)) {

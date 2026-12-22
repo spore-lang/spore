@@ -37,7 +37,7 @@ fn suspends(x: &Expr) -> bool {
         Term::Tuple(xs) | Term::List(xs) | Term::Operator(_, xs) => xs.iter().any(suspends),
         Term::Record(_, fields) => fields.iter().any(|(_, v)| suspends(v)),
         Term::If(n, t, a, b) => (n.is_none() && suspends(&t.subject)) || suspends(a) || suspends(b),
-        Term::Match(v, arms) => suspends(v) || arms.iter().any(|(_, b)| suspends(b)),
+        Term::Match(v, arms) => suspends(v) || arms.iter().any(|arm| suspends(&arm.body)),
         Term::Block(items, tail) => {
             tail.as_ref().is_some_and(suspends)
                 || items.iter().any(|item| match item {
@@ -180,13 +180,16 @@ impl Lower {
             Term::Match(v, arms) => {
                 let arms: Vec<_> = arms
                     .iter()
-                    .map(|(p, b)| (p.clone(), self.tail(b)))
+                    .map(|arm| ast::Branch {
+                        body: self.tail(&arm.body),
+                        ..arm.clone()
+                    })
                     .collect();
                 if matches!(&v.node, Term::Tuple(_))
                     && suspends(v)
-                    && let Some(end) = arms.iter().position(|(p, _)| matches!(p, Pattern::Any))
+                    && arms.iter().any(|arm| matches!(arm.pattern, Pattern::Any))
                 {
-                    return self.product(v, &arms, end);
+                    return self.product(v, &arms);
                 }
                 let subject = self.lift(v, &mut binds);
                 expr(Term::Match(subject, arms), span)
@@ -210,11 +213,10 @@ fn save(name: String, value: Expr, body: Expr) -> Expr {
 
 // A successful tuple arm has reached every component, including '_'
 // fields. Only a whole-arm wildcard can finish with an incomplete prefix.
-// Before each suspension, test whether any earlier arm can still match.
-// All prefix probes use stable locals. Only the final full match binds
-// user variables or selects a non-fallback arm.
+// Before a suspension, try the reachable wildcards in order. Prefix
+// probes may repeat a pure guard, never the request or a branch body.
 impl Lower {
-    fn product(&mut self, value: &Expr, arms: &[ast::Branch], end: usize) -> Expr {
+    fn product(&mut self, value: &Expr, arms: &[ast::Branch]) -> Expr {
         fn flatten(lower: &mut Lower, v: &Expr, leaves: &mut Vec<(String, Expr)>) -> Expr {
             if let Term::Tuple(xs) = &v.node
                 && !xs.is_empty()
@@ -245,11 +247,14 @@ impl Lower {
         }
         let mut leaves = vec![];
         let stable = flatten(self, value, &mut leaves);
-        let rows: Vec<_> = arms[..end]
+        let end = arms
             .iter()
-            .map(|(p, _)| {
+            .position(|arm| matches!(arm.pattern, Pattern::Any) && arm.guard.is_none());
+        let rows: Vec<_> = arms[..end.unwrap_or(arms.len())]
+            .iter()
+            .map(|arm| {
                 let mut row = vec![];
-                parts(value, p, &mut row);
+                parts(value, &arm.pattern, &mut row);
                 row
             })
             .collect();
@@ -257,7 +262,7 @@ impl Lower {
         for (i, (name, v)) in leaves.iter().enumerate().rev() {
             let mut binds = vec![];
             let term = self.lift(v, &mut binds);
-            let guard = !binds.is_empty() && (i > 0 || end == 0);
+            let guard = !binds.is_empty() && (i > 0 || matches!(arms[0].pattern, Pattern::Any));
             result = wrap(binds, save(name.clone(), term, result));
             if !guard {
                 continue;
@@ -267,21 +272,41 @@ impl Lower {
                 .map(|(k, x)| variable(k, x.span))
                 .collect();
             let probe = expr(Term::Tuple(prefix), value.span);
-            let yes = expr(Term::Number("1".into()), value.span);
-            let no = expr(Term::Number("0".into()), value.span);
+            let next = self.fresh("resume");
+            let resume = expr(Term::Apply(variable(&next, value.span), vec![]), value.span);
             let mut viable: Vec<_> = rows
                 .iter()
-                .map(|r| (Pattern::Tuple(r[..i].to_vec()), yes.clone()))
+                .zip(arms)
+                .map(|(row, arm)| {
+                    if matches!(arm.pattern, Pattern::Any) {
+                        arm.clone()
+                    } else {
+                        ast::Branch {
+                            pattern: if i == 0 {
+                                Pattern::Any
+                            } else {
+                                Pattern::Tuple(row[..i].to_vec())
+                            },
+                            guard: None,
+                            body: resume.clone(),
+                        }
+                    }
+                })
                 .collect();
-            viable.push((Pattern::Any, no));
-            let test = Test {
-                pattern: Pattern::Number("1".into()),
-                subject: expr(Term::Match(probe, viable), value.span),
-            };
-            result = expr(
-                Term::If(None, test, result, arms[end].1.clone()),
+            viable.push(ast::Branch {
+                pattern: Pattern::Any,
+                guard: None,
+                body: end.map_or(resume, |j| arms[j].body.clone()),
+            });
+            let delayed = expr(
+                Term::Lambda {
+                    implicit: false,
+                    params: vec![],
+                    body: result,
+                },
                 value.span,
             );
+            result = save(next, delayed, expr(Term::Match(probe, viable), value.span));
         }
         result
     }

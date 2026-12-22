@@ -117,6 +117,7 @@ console = { path = "console" }
    - `builtin` is preloaded automatically (`Int`, `Nat`, `Bool`, `Str`, `Unit`, `Empty`, `List`, `Either`, `WellFoundedTree`, `Id`, `Path`, `Ref`, `HostHandle`, `HandleResult`, `true`, `false`, `refl`, `Id.reverse`, `Id.compose`, `Id.map`, `funext`).
 3. **Total elimination and no runtime failures.**
    - Integer `/` and `%` require `Int.NonZero` (`Int when Int.is_nonzero(self)`). Guard with `if Int.is_nonzero(y) { x / y } else { ... }` or pass `erased ok: when (Int.is_nonzero(y))`.
+   - On the development compiler, `match d { let x when Int.is_nonzero(x) => n / x, _ => 0 }` tries the next arm if the guard fails. Use `when`, not `if`. Only unguarded patterns count for coverage; only successful guards supply evidence.
    - `let P = e;` requires an exhaustive pattern; use `if P = e { ... } else { ... }` or `match e { ... }` for fallible patterns.
    - Pattern bindings always introduce new variables with `let`: `Option.Some { value: let x } => x`.
 4. **Short-circuit tuple matching vs. strict tuple values.**

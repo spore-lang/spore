@@ -287,7 +287,7 @@ impl Checker {
                             "a pattern witness escapes the block",
                         ));
                     }
-                    let mut arms = vec![(pattern, v.term)];
+                    let mut arms = vec![plain_arm(pattern, v.term)];
                     self.close_coverage(&mut arms, support);
                     Match(subject, arms)
                 }

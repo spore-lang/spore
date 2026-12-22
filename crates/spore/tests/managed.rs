@@ -142,6 +142,36 @@ fn recursive_views_erase_only_the_forgotten_field() {
 }
 
 #[test]
+fn native_guards_keep_observations_but_discard_failed_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn read(log: Ref[Int], n: Int) ~> Int {
+            Ref.set(log, Ref.get(log) * 10 + n);
+            n
+        }
+        fn main() ~> (: Int, : Int, : Int) {
+            let log = Ref.new(0);
+            let x = match read(log, 1) {
+                0 when read(log, 9) > 0 => 0,
+                let n when (let k = read(log, 2), k < n, read(log, 8) > 0) => k,
+                let n when (let k = read(log, 3), k > n) => n + k,
+                _ => 0
+            };
+            let y = match (read(log, 4), read(log, 5)) {
+                (0, _) => 0,
+                _ when read(log, 6) > 0 => 1,
+                _ => 2
+            };
+            (x, y, Ref.get(log))
+        }
+        "#,
+    );
+    assert_eq!(output, "(4, 1, 12346)\n");
+}
+
+#[test]
 fn native_driver_releases_before_continuing_and_matches_product_prefixes_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

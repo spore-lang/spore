@@ -107,6 +107,15 @@ pub fn id(x: Int) -> Int { x }
 }
 
 #[test]
+fn only_when_introduces_a_match_guard() {
+    let source = "fn f(n:Int)->Int{match n{let x when x>0=>x,_=>0}}";
+    let formatted = format(source).unwrap();
+    assert_eq!(parse(&formatted).unwrap(), parse(source).unwrap());
+    assert_eq!(format(&formatted).unwrap(), formatted);
+    assert!(parse(&source.replace("when", "if")).is_err());
+}
+
+#[test]
 fn keeps_prefix_tokens_and_literal_whitespace_distinct() {
     for raw in [
         "static\u{a0}main = - -1;",

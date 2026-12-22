@@ -446,7 +446,8 @@ impl<'a> Lower<'a> {
             Subject::Stored(self.value(subject, scope, out)?)
         };
         let done = out.label();
-        for (pat, body) in arms {
+        for (arm, body) in arms {
+            let pat = &arm.pattern;
             let mut inner = scope.clone();
             let fail = out.label();
             if !matches!(pat, Pat::Any) {
@@ -456,6 +457,10 @@ impl<'a> Lower<'a> {
                     }
                     Subject::Stored(i) => self.pattern(*i, pat, &mut inner, out, fail),
                 }
+            }
+            for (pattern, test) in &arm.guards {
+                let value = self.value(test, &mut inner, out)?;
+                self.pattern(value, pattern, &mut inner, out, fail);
             }
             self.term(body, &mut inner, out, dest)?;
             out.body.push(Inst::Jump(done));

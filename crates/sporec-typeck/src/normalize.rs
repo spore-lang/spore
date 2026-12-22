@@ -239,13 +239,22 @@ impl Image {
             }
             Match(x, arms) => {
                 let value = go(x);
-                for (pat, body) in arms {
+                'arms: for (arm, body) in arms {
                     let mut subst = Subst::new();
-                    match self.match_known(&value, pat, &mut subst, budget) {
-                        Some(true) => return go(&body.sub(&subst)),
+                    match self.match_known(&value, &arm.pattern, &mut subst, budget) {
+                        Some(true) => {}
                         Some(false) => continue,
                         None => break,
                     }
+                    for (pat, test) in &arm.guards {
+                        let v = go(&test.sub(&subst));
+                        match self.match_known(&v, pat, &mut subst, budget) {
+                            Some(true) => {}
+                            Some(false) => continue 'arms,
+                            None => break 'arms,
+                        }
+                    }
+                    return go(&body.sub(&subst));
                 }
                 return t.clone();
             }
@@ -637,9 +646,14 @@ impl Checker {
             (Match(x, xs), Match(y, ys)) => {
                 same(x, y)
                     && xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|((p, a), (q, b))| {
+                    && xs.iter().zip(ys).all(|((a, left), (b, right))| {
                         let mut rename = Subst::new();
-                        align_patterns(p, q, &mut rename) && same(&a.sub(&rename), b)
+                        align_patterns(&a.pattern, &b.pattern, &mut rename)
+                            && a.guards.len() == b.guards.len()
+                            && a.guards.iter().zip(&b.guards).all(|((p, x), (q, y))| {
+                                same(&x.sub(&rename), y) && align_patterns(p, q, &mut rename)
+                            })
+                            && same(&left.sub(&rename), right)
                     })
             }
             (At(p, is, _), At(q, js, _)) => is == js && same(p, q),
