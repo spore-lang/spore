@@ -8,6 +8,9 @@ on:
 permissions:
   contents: read
 
+env:
+  RUSTUP_MAX_RETRIES: 10
+
 concurrency:
   group: ce-quality-${{ github.ref }}
   cancel-in-progress: true
@@ -95,14 +98,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read Rust toolchain channel
-        id: rust-toolchain
-        shell: bash
-        run: printf 'channel=%s\n' "$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')" >> "$GITHUB_OUTPUT"
-
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: ${{ steps.rust-toolchain.outputs.channel }}
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
         with:
