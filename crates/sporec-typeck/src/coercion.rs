@@ -53,6 +53,7 @@ impl Checker {
                     .map(|p| witnesses[&p.coercion_key()].clone()),
             );
         }
+        self.kan_call(env, target, true, ps, &args, span);
         self.quantity_inputs(env, ps, &mut args, span)?;
         Ok(target.instantiate(args))
     }

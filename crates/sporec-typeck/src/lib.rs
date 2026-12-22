@@ -19,6 +19,7 @@ mod evidence;
 mod indices;
 mod infer;
 mod inferability;
+mod kan;
 mod normalize;
 pub use core::T as Type;
 pub use normalize::{arithmetic, divide, nat_arithmetic};
@@ -114,6 +115,7 @@ struct Env {
     shadowed: BTreeMap<String, Value>,
     pending: BTreeSet<String>,
     local_levels: BTreeMap<String, Vec<String>>,
+    kan_binders: Subst,
     levels: BTreeMap<String, Height>,
     dimensions: BTreeMap<String, String>,
     bounds: Subst,
@@ -232,6 +234,7 @@ struct Checker {
     inferred: BTreeMap<String, (Vec<Slot>, Purity)>,
     recheck: bool,
     sites: Vec<inferability::Site>,
+    kan: kan::Obligations,
     input_kinds: Subst,
     level_solutions: Subst,
     fresh: usize,

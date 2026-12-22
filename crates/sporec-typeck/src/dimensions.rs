@@ -173,6 +173,7 @@ impl Checker {
             .filter(|(n, _)| n != "_")
             .collect();
         let output = self.type_term(&scope, body)?;
+        self.require_kan(&scope, &output, body.span);
         let mut walls: Vec<(Subst, T)> = vec![];
         for (f, b) in boundary {
             let clauses = Face::from_source(f, &block, span)?.cover();
@@ -259,6 +260,7 @@ impl Checker {
         };
         let v = self.infer(&scope, b, out.as_ref())?;
         v.flow.pure(b.span)?;
+        self.require_kan(&scope, &v.ty, b.span);
         let ty = if let Some(Cube(vars, result, faces)) = expected.as_deref() {
             let candidate = v.term.sub(&dim_sub(&names, vars));
             for (f, boundary) in faces {
@@ -281,12 +283,6 @@ impl Checker {
         } else {
             Cube(names.clone(), v.ty, vec![]).into()
         };
-        if let At(p, is, _) = &*v.term
-            && *is == names
-            && !names.iter().any(|n| p.contains(n))
-        {
-            return Ok(Value::new(p.clone(), ty));
-        }
         Ok(Value::new(abstract_dims(&names, v.term), ty))
     }
 
@@ -355,6 +351,24 @@ impl Checker {
         Ok(Value::new(term, out).with(value.flow))
     }
 
+    // Restrict the actual coordinates, not the formal block. On a diagonal
+    // the two endpoint tests may collapse to one or contradict each other.
+    pub(super) fn boundary_cases(view: &T, coords: &[String]) -> impl Iterator<Item = Subst> {
+        let Cube(vars, _, faces) = &**view else {
+            unreachable!()
+        };
+        let sub = dim_sub(vars, coords);
+        faces.iter().flat_map(move |(f, _)| {
+            f.rename(&|x, b| match sub[x].head().unwrap() {
+                "0" if !b => Face::One,
+                "1" if b => Face::One,
+                "0" | "1" => Face::Zero,
+                name => Face::End(name.into(), b),
+            })
+            .cover()
+        })
+    }
+
     pub(super) fn boundary(view: &T, coords: &[String]) -> Option<T> {
         let Cube(vars, _, faces) = &**view else {
             return None;
@@ -383,7 +397,7 @@ impl Checker {
         let (Some(left), Some(right)) = (cube_view(a), cube_view(b)) else {
             return Ok(None);
         };
-        let (Cube(xs, t, _), Cube(ys, u, faces)) = (&*left, &*right) else {
+        let (Cube(xs, t, source_faces), Cube(ys, u, faces)) = (&*left, &*right) else {
             return Ok(None);
         };
         if xs.len() != ys.len() {
@@ -394,6 +408,7 @@ impl Checker {
             return Ok(None);
         }
         let saved = self.key("cube");
+        let unbounded = source_faces.is_empty();
         let applied = Value::new(At(T::local(&saved), ys.clone(), left), src.clone());
         let body = self.restrict_view(env, &applied, &src, u, span)?;
         let candidate = body.sub(&Subst::from([(saved.clone(), v.term.clone())]));
@@ -404,7 +419,9 @@ impl Checker {
                 }
             }
         }
-        if body == applied.term {
+        // Weakening forgets faces in the type, not in the computation of a
+        // later projection. Keep the source view on the eta-expanded body.
+        if body == applied.term && unbounded {
             return Ok(Some(v.term.clone()));
         }
         Ok(Some(

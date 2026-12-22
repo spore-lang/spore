@@ -111,11 +111,18 @@ impl Checker {
                 let ps = self.params(&mut scope, params, *implicit)?;
                 let purity = self.purity(&scope, purity)?;
                 let b = self.type_term(&scope, result)?;
-                let ps = sub_slots(&ps, &self.input_kinds);
+                let mut ps = sub_slots(&ps, &self.input_kinds);
                 if *implicit && purity.is_pure() {
                     self.telescope(&scope, params, &ps, &b, None);
                     Forall(ps, b).into()
                 } else {
+                    // An anonymous input can inherit a carrier obligation from
+                    // an ascribed function. It must not share it with other `_`s.
+                    for p in &mut ps {
+                        if p.key == "_" && self.kan_input(p) {
+                            p.key = self.key("#_");
+                        }
+                    }
                     Pi(ps, purity, b).into()
                 }
             }
@@ -273,6 +280,7 @@ impl Checker {
         self.unify_levels(env, &actual, &expected, x.span)?;
         if self.compatible(env, &actual, &expected) {
             let term = self.restrict_view(env, &value, &actual, &expected, x.span)?;
+            self.kan_alias(env, &actual, &expected, x.span);
             return Ok(Value {
                 term,
                 ty: want.clone(),

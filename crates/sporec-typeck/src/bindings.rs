@@ -24,6 +24,7 @@ impl Checker {
             self.assertion(&d).map_err(|e| e.at(d.file))?;
         }
         self.analyze()?;
+        self.check_carriers()?;
         self.quantities()?;
         self.implicit_warnings();
         self.report.warnings.sort_by_key(|p| (p.file, p.span.start));
@@ -213,6 +214,13 @@ impl Checker {
             env = parent.env;
             env.scope = d.scope.clone();
             env.file = d.file;
+            if !matches!(item.kind, Kind::Case | Kind::Field | Kind::Type) {
+                // A member can use a path without requiring it of every instance of its owner.
+                for p in &parent.generics {
+                    env.kan_binders
+                        .insert(p.key.clone(), T::local(&self.key("kan")));
+                }
+            }
             if item.kind == Kind::Case {
                 generics = parent.generics;
             } else if instance(item.kind) {
@@ -221,6 +229,8 @@ impl Checker {
                 // A constructor for the bound cannot manufacture a subtype.
                 let ty = if matches!(item.kind, Kind::Property | Kind::Method) {
                     let key = format!("{}#Self", d.scope);
+                    env.kan_binders
+                        .insert(key.clone(), T::local(&self.key("kan")));
                     let level = self.height(&env, &owner);
                     env.bounds.insert(key.clone(), owner);
                     let ty = T::local(&key);
