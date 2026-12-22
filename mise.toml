@@ -26,7 +26,6 @@ extends = "no-args"
 run = [
   "mise tasks validate",
   "prek validate-config prek.toml",
-  "prek validate-manifest .pre-commit-hooks.yaml",
   "prek run --all-files",
 ]
 
