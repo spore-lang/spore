@@ -109,7 +109,7 @@ impl Checker {
                         {
                             ctx.shadowed.insert(k.clone(), old);
                         }
-                        if declarations.is_some() {
+                        if !declarations.is_empty() {
                             self.frames.insert(ctx.scope.clone(), ctx.clone());
                         }
                         continue;
@@ -203,7 +203,7 @@ impl Checker {
                                 self.let_bindings.insert(k, T::local("#out-of-scope"));
                             }
                             ctx = inner;
-                            if declarations.is_some() {
+                            if !declarations.is_empty() {
                                 self.frames.insert(ctx.scope.clone(), ctx.clone());
                             }
                             steps.push(Step::Pattern {
@@ -219,7 +219,7 @@ impl Checker {
                     if key != "_" {
                         self.let_bindings
                             .insert(key.clone(), T::local("#out-of-scope"));
-                        if declarations.is_some() {
+                        if !declarations.is_empty() {
                             self.frames.insert(ctx.scope.clone(), ctx.clone());
                         }
                     }
@@ -240,9 +240,7 @@ impl Checker {
                 format!("missing initializer for '{n}'"),
             ));
         }
-        if let Some(block) = declarations {
-            self.finish_block(&ctx, block)?;
-        }
+        self.declarations(declarations)?;
         let mut v = if let Some(x) = last {
             self.infer(&ctx, x, want)?
         } else {

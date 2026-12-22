@@ -52,6 +52,21 @@ fn arrows_associate_right_and_keep_their_own_purity() {
 }
 
 #[test]
+fn axiom_results_cannot_supply_runtime_calls() {
+    check("axiom fn inspect(f: Int ~> Int) -> Int; axiom static id: [A: Type] -> A -> A;");
+    for source in [
+        "axiom static f: Int ~> Int;",
+        "axiom fn f() -> (Int -> (Int ~> Int));",
+        "type T { axiom static f: [p: Purity] -> Int -[p]-> Int; }",
+        "fn f() { axiom static g: () ~> Int; 0 }",
+        "static IO = Int ~> Int; axiom fn get() -> IO;",
+    ] {
+        parse(source).unwrap();
+        reject(source, "E_AXIOM_PURITY");
+    }
+}
+
+#[test]
 fn symbolic_joins_reduce_at_formation_and_instantiation() {
     let p = check(
         r#"
