@@ -36,17 +36,35 @@ NATIVE_TARGETS = (
     "aarch64-unknown-linux-musl",
     "aarch64-apple-darwin",
 )
-WHEEL_PLATFORM_SPECS = (
-    (
-        "linux-x86_64",
-        re.compile(r"(?=.*manylinux.*x86_64)(?=.*musllinux.*x86_64).*\.whl$"),
-    ),
-    (
-        "linux-aarch64",
-        re.compile(r"(?=.*manylinux.*aarch64)(?=.*musllinux.*aarch64).*\.whl$"),
-    ),
-    ("macos-arm64", re.compile(r"macosx.*arm64\.whl$")),
+WHEEL_PLATFORM_LABELS = (
+    "linux-x86_64",
+    "linux-aarch64",
+    "macos-arm64",
 )
+
+
+def matches_wheel_platform(filename: str, label: str) -> bool:
+    if not filename.endswith(".whl"):
+        return False
+    parts = filename[:-4].split("-")
+    if len(parts) < 5:
+        return False
+    tags = parts[-1].split(".")
+    if label == "linux-x86_64":
+        return any(
+            tag.startswith("manylinux") and tag.endswith("_x86_64") for tag in tags
+        ) and any(
+            tag.startswith("musllinux") and tag.endswith("_x86_64") for tag in tags
+        )
+    if label == "linux-aarch64":
+        return any(
+            tag.startswith("manylinux") and tag.endswith("_aarch64") for tag in tags
+        ) and any(
+            tag.startswith("musllinux") and tag.endswith("_aarch64") for tag in tags
+        )
+    if label == "macos-arm64":
+        return any(tag.startswith("macosx") and tag.endswith("_arm64") for tag in tags)
+    return False
 SEMVER_RE = re.compile(
     r"^(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)"
     r"(?:-(?P<pre_kind>alpha|beta|rc)\.(?P<pre_num>0|[1-9][0-9]*))?$"
@@ -691,9 +709,9 @@ def verify_local_release(
     python_entries = manifest["python"]
     wheels = [e for e in python_entries if e["kind"] == "wheel"]
     sdists = [e for e in python_entries if e["kind"] == "sdist"]
-    if len(wheels) != len(WHEEL_PLATFORM_SPECS) or len(sdists) != 1:
+    if len(wheels) != len(WHEEL_PLATFORM_LABELS) or len(sdists) != 1:
         raise ValueError(
-            f"Expected {len(WHEEL_PLATFORM_SPECS)} wheels and 1 sdist, "
+            f"Expected {len(WHEEL_PLATFORM_LABELS)} wheels and 1 sdist, "
             f"found {len(wheels)} wheels and {len(sdists)} sdists"
         )
     for entry in python_entries:
@@ -798,11 +816,12 @@ def assemble_release(
 
     python_entries: list[dict[str, object]] = []
     wheel_names = [n for n in sorted(files_by_name) if n.endswith(".whl")]
-    for label, pattern in WHEEL_PLATFORM_SPECS:
+    for label in WHEEL_PLATFORM_LABELS:
         matches = [
             n
             for n in wheel_names
-            if n.startswith(f"{PYPI_DIST_PREFIX}-{pep440}-") and pattern.search(n)
+            if n.startswith(f"{PYPI_DIST_PREFIX}-{pep440}-")
+            and matches_wheel_platform(n, label)
         ]
         if len(matches) != 1:
             raise ValueError(
