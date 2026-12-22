@@ -94,15 +94,25 @@ pub(crate) fn run(
     limits: Limits,
     cancelled: impl Fn() -> bool,
 ) -> io::Result<Option<Outcome>> {
-    if cancelled() {
-        return Ok(None);
-    }
-    let Ok(child) = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    else {
+    let child = {
+        // On macOS std sets CLOEXEC after pipe(). A concurrent spawn can
+        // otherwise retain a sibling's writer and delay EOF until it exits.
+        #[cfg(target_os = "macos")]
+        static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        #[cfg(target_os = "macos")]
+        let _guard = SPAWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cancelled() {
+            return Ok(None);
+        }
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    };
+    let Ok(child) = child else {
         return Ok(Some(Outcome::StartFailed));
     };
     let mut owner = OwnedChild(child);
