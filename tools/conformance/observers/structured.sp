@@ -11,7 +11,7 @@ fn scoped(n: Int, use: task.Task[Int, reply, Int]) -> task.Task[Int, reply, Int]
 }
 fn append(log: Ref[List[Int]], event: Int) ~> Unit {
     let previous = Ref.get(log);
-    let more = List.inductor[Int](
+    let more = List.induct[Int](
         _ => List[Int], [event],
         (n, _, tail) => List[Int].Item { value: n, rest: tail },
         previous
@@ -22,7 +22,7 @@ static Ticket = task.Ticket[Int, reply];
 # The script assigns distinct numbers to operations. Only the original
 # tickets can be returned, even if the same request is issued again.
 fn find(ts: List[Ticket], n: Int) -> task.Poll[Int, reply] {
-    List.inductor[Ticket](_ => task.Poll[Int, reply], task.Poll[Int, reply].Pending {},
+    List.induct[Ticket](_ => task.Poll[Int, reply], task.Poll[Int, reply].Pending {},
         (t, _, rest) => if t.request == n {
             task.Poll[Int, reply].Ready {
                 completed: task.Completed[Int, reply] { ticket: t, reply: n },

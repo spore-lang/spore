@@ -38,7 +38,7 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
             let x = eval(e);
             let square = Square { side: 3 };
             let text = "a🤖中";
-            let n = List.inductor[Int](_ => Int, 0, (c, _, rest) => c + 2 * rest, Str.scalars(text));
+            let n = List.induct[Int](_ => Int, 0, (c, _, rest) => c + 2 * rest, Str.scalars(text));
             (x, [f(x), x % -3], square.area, text == "a🤖中", n)
         }
     "#;
@@ -51,25 +51,25 @@ fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
     let output = compare(
         dir.path(),
         r#"
-        fn parts(i: Int) -> Nat { Int.inductor(_ => Nat, n => n, n => n, i) }
+        fn parts(i: Int) -> Nat { Int.induct(_ => Nat, n => n, n => n, i) }
         fn pred(n: Nat) -> Nat {
             match n { Nat.Zero {} => n, Nat.Succ { previous: let k } => k }
         }
         fn Args(b: Bool) -> Type { when (b) }
-        static Tree = W[Bool, Args];
-        static leaf: Tree = W[Bool, Args].Sup { label: false, children: e => match e {} };
-        static root: Tree = W[Bool, Args].Sup { label: true, children: _ => leaf };
+        static Tree = WellFoundedTree[Bool, Args];
+        static leaf: Tree = WellFoundedTree[Bool, Args].Node { label: false, children: e => match e {} };
+        static root: Tree = WellFoundedTree[Bool, Args].Node { label: true, children: _ => leaf };
         fn size(b: Bool, children: Args(b) -> Tree, step: Args(b) -> Int) -> Int {
             if b { 1 + step(()) } else { 1 }
         }
         fn main() -> (: Nat, : Int, : Int, : Int, : Int, : Int, : Int) {
             let n = parts(-18446744073709551618);
-            let digits = Nat.inductor(_ => Int, 7, (k, v) => 10 * v + Int.of_nat(k), parts(3));
-            let p = path_transport_refl[Int, 0](_ => Int, digits);
-            let q = Path.inductor_refl[Int, 0]([x] => _ => Int, 9);
-            let height = W.inductor[Bool, Args](_ => Int, size, root);
+            let digits = Nat.induct(_ => Int, 7, (k, v) => 10 * v + Int.of_nat(k), parts(3));
+            let p = Path.transport_refl[Int, 0](_ => Int, digits);
+            let q = Path.induct_refl[Int, 0]([x] => _ => Int, 9);
+            let height = WellFoundedTree.induct[Bool, Args](_ => Int, size, root);
             (pred(parts(-3)), Int.neg_succ(pred(n)), Int.of_nat(n * parts(2)),
-             p@0, q@1, height, id_to_path(refl(digits))@1)
+             p@0, q@1, height, Id.to_path(refl(digits))@1)
         }
         "#,
     );

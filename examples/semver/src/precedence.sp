@@ -102,12 +102,12 @@ pub fn parse(text: Str) -> Parsed {
 }
 
 fn join(words: Words, tail: Word) -> Word {
-    List.inductor[Word](_ => Word, tail, (word, rest, suffix) => {
+    List.induct[Word](_ => Word, tail, (word, rest, suffix) => {
         let after = match rest {
             List[Word].Empty {} => suffix,
             _ => List[Int].Item { value: 46, rest: suffix },
         };
-        List.inductor[Int](_ => Word, after, (c, _, xs) => List[Int].Item { value: c, rest: xs }, word)
+        List.induct[Int](_ => Word, after, (c, _, xs) => List[Int].Item { value: c, rest: xs }, word)
     }, words)
 }
 
@@ -137,7 +137,7 @@ fn lex[A: Type](x: List[A], y: List[A], cmp: (A, A) -> Int) -> Int {
 
 fn scalar(a: Int, b: Int) -> Int { if a < b { -1 } else if a > b { 1 } else { 0 } }
 
-fn length(xs: Word) -> Int { List.inductor[Int](_ => Int, 0, (_, _, n) => n + 1, xs) }
+fn length(xs: Word) -> Int { List.induct[Int](_ => Int, 0, (_, _, n) => n + 1, xs) }
 
 # Canonical decimal strings can be ordered without a machine integer bound.
 fn identifier(x: Word, y: Word) -> Int {

@@ -97,7 +97,7 @@ impl Face {
     }
 }
 
-fn cube_view(ty: &T) -> Option<T> {
+pub(super) fn cube_view(ty: &T) -> Option<T> {
     if matches!(&**ty, Cube(..)) {
         return Some(ty.clone());
     }
@@ -120,7 +120,7 @@ fn cube_view(ty: &T) -> Option<T> {
     )
 }
 
-fn dim_sub(vars: &[String], args: &[String]) -> Subst {
+pub(super) fn dim_sub(vars: &[String], args: &[String]) -> Subst {
     vars.iter()
         .zip(args)
         .map(|(n, v)| (n.clone(), T::local(v)))

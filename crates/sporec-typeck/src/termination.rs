@@ -100,7 +100,7 @@ fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
 }
 
 // Strict positivity makes the output of a pure recursive field a direct
-// subtree, e.g. a W child or the next cleanup after an answer. Do not
+// subtree, e.g. a tree child or the next cleanup after an answer. Do not
 // infer a decrease for a function supplied as an unrelated parameter.
 fn recursive_child(c: &Checker, tag: &str, name: &str) -> bool {
     let Some(decl) = c.world.defs.get(tag) else {

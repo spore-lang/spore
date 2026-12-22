@@ -427,7 +427,9 @@ impl Checker {
             core::Definition {
                 levels: self.level_parameters(q, &h),
                 ty: ty.clone(),
-                body,
+                // Conversion can instantiate this body before close_levels.
+                // Expose inferred references to the definition's level binders first.
+                body: self.resolve_levels(&body),
             },
         );
         Ok(ty)

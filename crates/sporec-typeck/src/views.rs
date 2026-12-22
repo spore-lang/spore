@@ -148,6 +148,18 @@ impl Checker {
         if ty.is("builtin.Unit") {
             return true;
         }
+        // Use fresh coordinates, not just endpoints: paths between the same
+        // functions can differ, and their fibres may themselves require eta.
+        if let Some(view) = dimensions::cube_view(&ty)
+            && let Cube(vars, fibre, _) = &*view
+        {
+            let coords = (0..vars.len())
+                .map(|i| format!("#dim:{depth}:{i}"))
+                .collect::<Vec<_>>();
+            let at = |p: &T| At(p.clone(), coords.clone(), view.clone()).into();
+            let ty = fibre.sub(&dimensions::dim_sub(vars, &coords));
+            return self.equal_at_depth(env, &ty, &at(x), &at(y), depth + 1);
+        }
         // Pointwise comparison is available only for pure arrows.
         if matches!(&*ty, Pi(_, p, _) if !p.is_pure()) {
             return false;

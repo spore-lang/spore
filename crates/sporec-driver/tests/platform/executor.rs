@@ -16,7 +16,7 @@ fn driver() ~> task.Driver[Int, Reply] {
     let save = (t:T) => Ref.set(issued, List[T].Item {value:t,rest:Ref.get(issued)});
     let answer = (i:Int) => {
         let ts = Ref.get(issued);
-        List.inductor[T](_ => Event, task.Poll[Int,Reply].Pending {},
+        List.induct[T](_ => Event, task.Poll[Int,Reply].Pending {},
         (t,_,other) => if t.request == i {
             task.Poll[Int,Reply].Ready {completed:task.Completed[Int,Reply] {ticket:t,reply:i}}
         } else {other}, ts)
@@ -259,7 +259,7 @@ fn nested_release_precedes_outer_continuation_and_all_preserves_input_order() {
         6,
     );
     trace(
-        "task { let xs = await task.Task.all[Int,Reply,Int]([ask(1),ask(2),ask(3),ask(4)]); List.inductor[Int](_ => Int, 0, (n,_,k) => n+10*k, xs) }",
+        "task { let xs = await task.Task.all[Int,Reply,Int]([ask(1),ask(2),ask(3),ask(4)]); List.induct[Int](_ => Int, 0, (n,_,k) => n+10*k, xs) }",
         &[4, 3, 2, 1],
         "send1 send2 send3 send4 poll0 wait4 poll0 wait3 poll0 wait2 poll0 wait1",
         4321,
@@ -309,7 +309,7 @@ fn cancelling_a_nested_all_drains_buffered_and_racing_acquisitions_before_the_pa
 fn a_nested_race_uses_arrival_order_after_sibling_cleanup() {
     let job = r#"task {
         let xs = await task.Task.all[Int,Reply,Int]([scoped(1,done(1),7),race(ask(2),ask(3))]);
-        List.inductor[Int](_ => Int, 0, (n,_,k) => n + 10*k, xs)
+        List.induct[Int](_ => Int, 0, (n,_,k) => n + 10*k, xs)
     }"#;
     for (first, second) in [(2, 3), (3, 2)] {
         trace(

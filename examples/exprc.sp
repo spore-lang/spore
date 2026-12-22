@@ -71,12 +71,12 @@ fn correct(e: Expr, k: Code, s: Stack) ->
     (execute(compile(e, k), s) ~= execute(k, push(eval(e), s))) {
         match e {
             Expr.Literal { value: let x } =>
-                congr_arg[Int, Stack, x, eval(e)](n => execute(k, push(n, s)), refl(x)),
+                Id.map[Int, Stack, x, eval(e)](n => execute(k, push(n, s)), refl(x)),
             Expr.Binary { op: let op, left: let a, right: let b } => {
                 let last = Code.Apply { op: op, next: k };
-                let both = compose(correct(a, compile(b, last), s), correct(b, last, push(eval(a), s)));
-                let done = compose(both, step(op, eval(a), eval(b), k, s));
-                compose(done, congr_arg[Int, Stack, apply(op, eval(a), eval(b)), eval(e)](
+                let both = Id.compose(correct(a, compile(b, last), s), correct(b, last, push(eval(a), s)));
+                let done = Id.compose(both, step(op, eval(a), eval(b), k, s));
+                Id.compose(done, Id.map[Int, Stack, apply(op, eval(a), eval(b)), eval(e)](
                     n => execute(k, push(n, s)), refl(eval(e))
                 ))
             },

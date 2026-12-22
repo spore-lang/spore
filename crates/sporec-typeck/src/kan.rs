@@ -292,10 +292,10 @@ impl Checker {
         // Primitive motives must be Kan at neutral arguments even if the two
         // endpoints coincide. Only traverse the finite primitive telescope.
         for name in [
-            "builtin.path_transport",
-            "builtin.path_transport_refl",
-            "builtin.Path.inductor",
-            "builtin.Path.inductor_refl",
+            "builtin.Path.transport",
+            "builtin.Path.transport_refl",
+            "builtin.Path.induct",
+            "builtin.Path.induct_refl",
         ] {
             if let Some(p) = self.headers.get(name).and_then(|h| h.params.first())
                 && let Some(sites) = self.kan.instances.remove(&p.key)

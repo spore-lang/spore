@@ -31,7 +31,7 @@ fn sign_cases_and_the_direction_of_elimination_are_observable() {
         "fn eq(x:Int) -> (x + 0 ~= x) {refl(x)}",
         "fn le(x:Int) -> (x <= x ~= true) {refl(true)}",
         "fn plus(n:Nat) -> (Nat.plus(Nat.Zero {},n) ~= n) {refl(n)}",
-        "fn rebuild(x:Int) -> (Int.inductor(_ => Int, Int.of_nat, Int.neg_succ, x) ~= x) {refl(x)}",
+        "fn rebuild(x:Int) -> (Int.induct(_ => Int, Int.of_nat, Int.neg_succ, x) ~= x) {refl(x)}",
         "fn nz(x:Nat) -> (Int.is_nonzero(Int.neg_succ(x)) ~= true) { refl(true) }",
     ] {
         reject(bad, "type_mismatch");
@@ -51,7 +51,7 @@ fn induction_over_large_integers_does_not_require_unary_expansion() {
     let source = format!(
         r#"
         fn read(i: Int) -> Int {{
-            Int.inductor(_ => Int, n => Int.of_nat(n), n => Int.neg_succ(n), i)
+            Int.induct(_ => Int, n => Int.of_nat(n), n => Int.neg_succ(n), i)
         }}
         static positive: read({n}) ~= {n} = refl({n});
         static negative: read(-{n}) ~= -{n} = refl(-{n});
@@ -103,23 +103,25 @@ fn successor_evidence_across_zero_is_constructive() {
 }
 
 #[test]
-fn w_induction_exposes_one_hypothesis_for_each_child() {
+fn tree_induction_exposes_one_hypothesis_for_each_child() {
     assert_eq!(
         run(r#"
-        fn Args(b: Bool) -> Type { when (b) }
-        static Tree = W[Bool, Args];
-        fn absurd(e: when (false)) -> Tree { match e {} }
-        static leaf: Tree = W[Bool, Args].Sup { label: false, children: absurd };
-        fn sub(u: when (true)) -> Tree { leaf }
-        static root: Tree = W[Bool, Args].Sup { label: true, children: sub };
-        fn count(b: Bool, children: Args(b) -> Tree, step: Args(b) -> Int) -> Int {
-            if b { 1 + step(()) } else { 1 }
+        fn Arity(label: Bool) -> Type@<0> {
+            Bool.induct(_ => Type@<0>, Empty, Bool, label)
         }
-        fn measure(t: Tree) -> Int { W.inductor[Bool,Args](_ => Int, count, t) }
-        static main = measure(root);
-        static ok: measure(root) ~= 2 = refl(2);
+        static Tree = WellFoundedTree[Bool, Arity];
+        static leaf: Tree = WellFoundedTree[Bool, Arity].Node { label: false, children: e => match e {} };
+        fn branch(left: Tree, right: Tree) -> Tree {
+            WellFoundedTree[Bool, Arity].Node { label: true, children: b => if b { right } else { left } }
+        }
+        fn count(label: Bool, children: Arity(label) -> Tree, ih: Arity(label) -> Int) -> Int {
+            Bool.induct(b => (Arity(b) -> Int) -> Int, _ => 1, f => 1 + f(false) + f(true), label)(ih)
+        }
+        static tree: Tree = branch(leaf, branch(leaf, leaf));
+        static main = WellFoundedTree.induct[Bool, Arity](_ => Int, count, tree);
+        static ok: main ~= 5 = refl(5);
     "#),
-        "2"
+        "5"
     );
 }
 

@@ -35,13 +35,13 @@ text = "将文本按 UTF-8 编码为路径，保留空串和 NUL。"
 [[entry]]
 kind = "method"
 name = "os.Path.is_absolute"
-based_on = "v1:sha256:78f4a7ee1e8107ed7a737e8eed8f0bfe626c33894e932ffcd0752d1b5888a584"
+based_on = "v1:sha256:d04c7fb4a72b5f0453903de36a25fa6c92bcefd90458b88397be69e31d5f1291"
 text = "首字节为斜杠（47）时返回 `true`，空路径返回 `false`。"
 
 [[entry]]
 kind = "fn"
 name = "os.Path.join"
-based_on = "v1:sha256:cd5459811cf01bb80ed8114bc4ab820e572aee11743f0833a0d3d44ff280fbd3"
+based_on = "v1:sha256:3c716660299c8867cde5d400be4b0a7a491b904956926ed623b161bde9e58500"
 text = '''
 在绝对基路径后拼接相对路径。相对路径为空时返回基路径。
 

@@ -161,7 +161,7 @@ impl Image {
                         }
                         // An eliminator stuck on a neutral input must remain
                         // folded, even when a source implementation exists.
-                        if n.ends_with(".inductor") || !self.definitions.contains_key(n) {
+                        if n.ends_with(".induct") || !self.definitions.contains_key(n) {
                             return t.clone();
                         }
                     }
@@ -363,7 +363,7 @@ impl Image {
                     );
                 }
             }
-            ("builtin.Int.inductor", [_, pos, neg, x]) => {
+            ("builtin.Int.induct", [_, pos, neg, x]) => {
                 let v = go(x);
                 if let Integer(a) = &*v {
                     let (branch, k) = if a.sign() == Sign::Minus {
@@ -383,13 +383,13 @@ impl Image {
                     };
                 }
             }
-            ("builtin.Unit.inductor", [_, u, _]) => return Some(u.clone()),
-            ("builtin.Bool.inductor", [_, no, yes, b]) => {
+            ("builtin.Unit.induct", [_, u, _]) => return Some(u.clone()),
+            ("builtin.Bool.induct", [_, no, yes, b]) => {
                 if let Bool(v) = &*go(b) {
                     return Some(if *v { yes } else { no }.clone());
                 }
             }
-            ("builtin.Nat.inductor", [m, z, step, x]) => {
+            ("builtin.Nat.induct", [m, z, step, x]) => {
                 let x = go(x);
                 if let Record(tag, fs) = &*nat_spine(&x).unwrap_or(x) {
                     if tag.is("builtin.Nat.Zero") {
@@ -403,7 +403,7 @@ impl Image {
                     }
                 }
             }
-            ("builtin.List.inductor", [m, z, step, x]) => {
+            ("builtin.List.induct", [m, z, step, x]) => {
                 if let Record(tag, fs) = &*go(x) {
                     if tag.is("builtin.List.Empty") {
                         return Some(z.clone());
@@ -417,9 +417,9 @@ impl Image {
                     }
                 }
             }
-            ("builtin.W.inductor", [m, step, x]) => {
+            ("builtin.WellFoundedTree.induct", [m, step, x]) => {
                 if let Record(tag, fs) = &*go(x)
-                    && tag.is("builtin.W.Sup")
+                    && tag.is("builtin.WellFoundedTree.Node")
                 {
                     let label = fs.iter().find(|(k, _)| k == "label")?.1.clone();
                     let children = fs.iter().find(|(k, _)| k == "children")?.1.clone();
@@ -431,7 +431,7 @@ impl Image {
                     return Some(step.call(vec![label, children, ih]));
                 }
             }
-            ("builtin.Either.inductor", [_, l, r, x]) => {
+            ("builtin.Either.induct", [_, l, r, x]) => {
                 if let Record(tag, fs) = &*go(x) {
                     return Some(
                         if tag.is("builtin.Either.Left") { l } else { r }
@@ -439,7 +439,7 @@ impl Image {
                     );
                 }
             }
-            ("builtin.Id.inductor", [_, base, proof]) if is_refl(&go(proof), "builtin.Id.refl") => {
+            ("builtin.Id.induct", [_, base, proof]) if is_refl(&go(proof), "builtin.Id.refl") => {
                 return Some(base.clone());
             }
             (_, [a, b]) if n.starts_with("builtin.Int.") => {
@@ -543,7 +543,9 @@ impl Checker {
         self.whnf(&value)
     }
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
-        self.conv(env, x, y, 48)
+        // Equal recursive calls may contain different holes solved to the same
+        // level. Compare their instances before unfolding either body.
+        x == y || self.conv(env, &self.resolve_levels(x), &self.resolve_levels(y), 48)
     }
     fn conv(&self, env: &Env, x: &T, y: &T, n: usize) -> bool {
         if x == y {
