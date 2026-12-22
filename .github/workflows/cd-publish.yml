@@ -18,6 +18,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  RUSTUP_MAX_RETRIES: 10
 
 jobs:
   prepare:
@@ -29,7 +30,6 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       commit: ${{ steps.meta.outputs.commit }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
-      rust_toolchain: ${{ steps.meta.outputs.rust_toolchain }}
       uv_version: ${{ steps.meta.outputs.uv_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,10 +57,9 @@ jobs:
             printf 'commit=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
 
-      - if: github.event_name == 'push' && github.ref_type == 'tag'
-        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: ${{ steps.meta.outputs.rust_toolchain }}
+      - name: Install Rust toolchain
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        run: rustup toolchain install --no-self-update
 
       - name: Verify tagged commit compiles and passes workspace tests
         if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -108,10 +107,10 @@ jobs:
           version: ${{ needs.prepare.outputs.uv_version }}
           enable-cache: false
 
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: ${{ needs.prepare.outputs.rust_toolchain }}
-          targets: ${{ matrix.target }}
+      - name: Install Rust toolchain and target
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add "$TARGET"
 
       - name: Install musl toolchain on Linux
         if: runner.os == 'Linux'
@@ -207,9 +206,8 @@ jobs:
           version: ${{ needs.prepare.outputs.uv_version }}
           enable-cache: false
 
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: ${{ needs.prepare.outputs.rust_toolchain }}
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
 
       - name: Build sdist
         run: uv run --locked --no-build --only-group build maturin sdist --out dist

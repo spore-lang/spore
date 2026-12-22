@@ -27,9 +27,6 @@ def make_fake_repo(root: Path, version: str = "0.0.1-alpha.1") -> None:
     (root / "Cargo.toml").write_text(
         f'[workspace.package]\nversion = "{version}"\n', encoding="utf-8"
     )
-    (root / "rust-toolchain.toml").write_text(
-        '[toolchain]\nchannel = "1.95"\n', encoding="utf-8"
-    )
     (root / "mise.toml").write_text(
         '[tools]\nuv = "0.13.15"\n', encoding="utf-8"
     )

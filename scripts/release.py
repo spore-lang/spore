@@ -170,16 +170,6 @@ def sdist_name(pep440: str) -> str:
     return f"{PYPI_DIST_PREFIX}-{pep440}.tar.gz"
 
 
-def rust_toolchain_channel(repo_root: Path) -> str:
-    path = repo_root / "rust-toolchain.toml"
-    with path.open("rb") as handle:
-        data = tomllib.load(handle)
-    channel = data.get("toolchain", {}).get("channel")
-    if not isinstance(channel, str) or not channel.strip():
-        raise ValueError(f"Missing [toolchain].channel in {path}")
-    return channel.strip()
-
-
 def mise_tool_version(repo_root: Path, tool: str) -> str:
     path = repo_root / "mise.toml"
     with path.open("rb") as handle:
@@ -197,14 +187,12 @@ def cmd_version(args: argparse.Namespace) -> None:
     pep440 = semver_to_pep440(version)
     tag = f"v{version}"
     prerelease = is_prerelease(version)
-    rust_toolchain = rust_toolchain_channel(args.repo_root)
     uv_version = mise_tool_version(args.repo_root, "uv")
     payload = {
         "version": version,
         "pep440": pep440,
         "tag": tag,
         "prerelease": prerelease,
-        "rust_toolchain": rust_toolchain,
         "uv_version": uv_version,
     }
     write_github_outputs(
@@ -213,7 +201,6 @@ def cmd_version(args: argparse.Namespace) -> None:
             "pep440": pep440,
             "tag": tag,
             "prerelease": str(prerelease).lower(),
-            "rust_toolchain": rust_toolchain,
             "uv_version": uv_version,
         }
     )
@@ -255,7 +242,6 @@ def cmd_verify_tag(args: argparse.Namespace) -> None:
             cwd=repo_root,
         )
     verify_template_manifests(repo_root)
-    rust_toolchain = rust_toolchain_channel(repo_root)
     uv_version = mise_tool_version(repo_root, "uv")
     write_github_outputs(
         {
@@ -265,7 +251,6 @@ def cmd_verify_tag(args: argparse.Namespace) -> None:
             "prerelease": str(is_prerelease(version)).lower(),
             "commit": head,
             "tag_object": tag_object,
-            "rust_toolchain": rust_toolchain,
             "uv_version": uv_version,
         }
     )
