@@ -121,4 +121,12 @@ hooks = [
     language = "system",
     files = "^examples/[^/]+\\.sp$",
   },
+  {
+    id = "release-scripts",
+    name = "Release control plane tests",
+    entry = "python3 -I -B -m unittest discover -s scripts/tests",
+    language = "system",
+    files = '^(scripts|actions)/.*\.py$',
+    pass_filenames = false,
+  },
 ]

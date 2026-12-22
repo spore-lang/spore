@@ -6,10 +6,11 @@ on:
     tags:
       - "v*"
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: cd-publish-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: read
@@ -19,8 +20,60 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  build-wheel:
-    name: wheel (${{ matrix.label }})
+  prepare:
+    name: Prepare and verify release metadata
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      pep440: ${{ steps.meta.outputs.pep440 }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      commit: ${{ steps.meta.outputs.commit }}
+      tag_object: ${{ steps.meta.outputs.tag_object }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - name: Run release script unit tests
+        run: python3 -I -m unittest discover -s scripts/tests -v
+
+      - name: Resolve and verify release metadata
+        id: meta
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            python3 -I scripts/release.py verify-tag \
+              --tag "$GITHUB_REF_NAME" \
+              --expected-sha "$GITHUB_SHA" \
+              --main-ref origin/main
+          else
+            python3 -I scripts/release.py version
+            printf 'commit=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.95"
+
+      - name: Verify tagged commit compiles and passes workspace tests
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          SPORE_HOME: ${{ github.workspace }}/.artifacts/spore-home
+        run: |
+          cargo check --workspace --all-targets --locked
+          cargo run --locked -p spore -- fetch crates/spore/src/exec/template
+          cargo test --workspace --locked
+
+  build-native:
+    name: native (${{ matrix.label }})
+    needs: prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -28,14 +81,81 @@ jobs:
       matrix:
         include:
           - label: linux-x86_64
-            runner: ubuntu-latest
-            artifact: wheel-linux-x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - label: linux-aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
           - label: macos-arm64
             runner: macos-15
-            artifact: wheel-macos-arm64
-          - label: windows-x86_64
-            runner: windows-latest
-            artifact: wheel-windows-x86_64
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.95"
+          targets: ${{ matrix.target }}
+
+      - name: Install musl toolchain on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools
+
+      - name: Build native binaries (CLI suite and spore-lsp)
+        env:
+          TARGET: ${{ matrix.target }}
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: cargo build --release --locked --target "$TARGET" -p spore -p spore-lsp
+
+      - name: Pack and smoke-test native archive
+        env:
+          TARGET: ${{ matrix.target }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          SPORE_HOME: ${{ runner.temp }}/spore-home
+        run: |
+          rustc_ver="$(rustc --version)"
+          python3 -I scripts/release.py pack-native \
+            --target "$TARGET" \
+            --bin-dir "target/$TARGET/release" \
+            --out-dir dist/native \
+            --commit "$COMMIT" \
+            --rustc-version "$rustc_ver"
+          archive="$(find dist/native -maxdepth 1 -name '*.tar.gz' -print -quit)"
+          python3 -I scripts/release.py smoke-native \
+            --archive "$archive" \
+            --check-scaffold
+
+      - name: Upload native archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spore-native-${{ matrix.label }}
+          path: dist/native/*.tar.gz
+          if-no-files-found: error
+
+  build-wheel:
+    name: wheel (${{ matrix.label }})
+    needs: prepare
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            runner: ubuntu-24.04
+          - label: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - label: macos-arm64
+            runner: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,41 +183,23 @@ jobs:
           args: --release --locked --compatibility pypi --out dist
 
       - name: Smoke-test built wheel
-        shell: bash
+        env:
+          SPORE_HOME: ${{ runner.temp }}/spore-home
         run: |
-          repo_root="$PWD"
-          wheel_path="$repo_root/dist/$(basename dist/*.whl)"
-          tmp_dir="$(mktemp -d)"
-          uv tool run --no-build --from "$wheel_path" spore new "$tmp_dir/package-smoke"
-          uv tool run --no-build --from "$wheel_path" sp c "$repo_root/examples/algebra.sp"
-          for compiler in sporec spc; do
-            test "$(uv tool run --no-build --from "$wheel_path" "$compiler" run "$repo_root/examples/algebra.sp")" = "41"
-          done
-          for runner in sporex spx; do
-            test "$(uv tool run --no-build --from "$wheel_path" "$runner" "$repo_root/examples/platform" --help)" = "--help"
-          done
-          uv tool run --no-build --from "$wheel_path" spore fetch "$tmp_dir/package-smoke"
-          uv tool run --no-build --from "$wheel_path" spore check "$tmp_dir/package-smoke"
-          uv tool run --no-build --from "$wheel_path" spore test "$tmp_dir/package-smoke"
-          if [[ "$RUNNER_OS" != Windows ]]; then
-            uv tool run --no-build --from "$wheel_path" spore build "$tmp_dir/package-smoke" -o "$tmp_dir/hello"
-            test "$("$tmp_dir/hello")" = 'Hello, Spore!'
-          fi
-          uv tool run --no-build --from "$wheel_path" spore check "$repo_root/examples/algebra.sp"
-          test "$(uv tool run --no-build --from "$wheel_path" spore run "$repo_root/examples/algebra.sp")" = "41"
-          uv tool run --no-build --from "$wheel_path" spore check "$repo_root/examples/platform/spore.toml"
-          test "$(uv tool run --no-build --from "$wheel_path" spore run "$repo_root/examples/platform/spore.toml" -- hello)" = "hello"
+          wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
+          python3 -I scripts/release.py smoke-python --dist "$wheel" --check-scaffold
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: spore-${{ matrix.artifact }}
+          name: spore-wheel-${{ matrix.label }}
           path: dist/*.whl
           if-no-files-found: error
 
   build-sdist:
     name: sdist
-    runs-on: ubuntu-latest
+    needs: prepare
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -125,16 +227,9 @@ jobs:
           args: --out dist
 
       - name: Smoke-test source distribution
-        shell: bash
         run: |
-          repo_root="$PWD"
-          sdist_path="$repo_root/dist/$(basename dist/*.tar.gz)"
-          uv tool run --from "$sdist_path" spore check "$repo_root/examples/algebra.sp"
-          test "$(uv tool run --from "$sdist_path" spore run "$repo_root/examples/algebra.sp")" = "41"
-          uv tool run --from "$sdist_path" spore check "$repo_root/examples/platform/spore.toml"
-          uv tool run --from "$sdist_path" sp c "$repo_root/examples/algebra.sp"
-          test "$(uv tool run --from "$sdist_path" spc run "$repo_root/examples/algebra.sp")" = "41"
-          test "$(uv tool run --from "$sdist_path" spx "$repo_root/examples/platform" --help)" = "--help"
+          sdist="$(find dist -maxdepth 1 -name '*.tar.gz' -print -quit)"
+          python3 -I scripts/release.py smoke-python --dist "$sdist" --is-sdist
 
       - name: Upload sdist artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -143,68 +238,243 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  publish:
-    name: publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+  assemble:
+    name: Assemble and verify release bundle
     needs:
+      - prepare
+      - build-native
       - build-wheel
       - build-sdist
-    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - name: Download all build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: spore-*
+          path: dist/inputs
+
+      - name: Assemble manifest, checksums, installer, and smoke install.sh
+        env:
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 -I scripts/release.py assemble \
+            --input-dir dist/inputs \
+            --out-dir dist/release \
+            --pypi-dir dist/pypi \
+            --commit "$COMMIT" \
+            --repo "$REPO" \
+            --test-install
+          python3 -I scripts/release.py verify-state \
+            --dist dist/release \
+            --tag "$TAG" \
+            --commit "$COMMIT" \
+            --repo "$REPO" \
+            --artifact-only
+
+      - name: Smoke-test setup-spore action against assembled bundle
+        uses: ./actions/setup-spore
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+          base-url: file://${{ github.workspace }}/dist/release
+
+      - name: Verify setup-spore installed binaries on PATH
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          spore --version | grep -F "$EXPECTED_VERSION"
+          sp c examples/algebra.sp
+          test "$(spore run examples/algebra.sp)" = "41"
+
+      - name: Upload assembled release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle
+          path: dist/release
+          if-no-files-found: error
+
+      - name: Upload PyPI distribution bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pypi-bundle
+          path: dist/pypi
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI and GitHub Releases
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    needs:
+      - prepare
+      - assemble
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     environment:
       name: pypi
       url: https://pypi.org/p/spore-lang
     permissions:
-      contents: read
+      attestations: write
+      contents: write
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - name: Download release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle
+          path: dist/release
+
+      - name: Download PyPI bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pypi-bundle
+          path: dist/pypi
+
+      - name: Reconcile local artifacts with remote release state
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          TAG_OBJECT: ${{ needs.prepare.outputs.tag_object }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 -I scripts/release.py verify-state \
+            --dist dist/release \
+            --tag "$TAG" \
+            --commit "$COMMIT" \
+            --tag-object "$TAG_OBJECT" \
+            --repo "$REPO"
+
+      - name: Stage draft GitHub Release and upload verified assets
+        if: steps.state.outputs.github_published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          TAG_OBJECT: ${{ needs.prepare.outputs.tag_object }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 -I scripts/release.py stage-draft \
+            --dist dist/release \
+            --tag "$TAG" \
+            --commit "$COMMIT" \
+            --tag-object "$TAG_OBJECT" \
+            --repo "$REPO"
+
+      - name: Publish distributions to PyPI
+        if: steps.state.outputs.pypi_published != 'true'
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/pypi
+          skip-existing: true
+
+      - name: Attest release artifacts
+        if: steps.state.outputs.github_published != 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/release/*.tar.gz
+            dist/release/*.whl
+            dist/release/release-manifest.json
+            dist/release/SHA256SUMS
+            dist/release/install.sh
+
+      - name: Publish verified GitHub Release
+        if: steps.state.outputs.github_published != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          TAG_OBJECT: ${{ needs.prepare.outputs.tag_object }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 -I scripts/release.py publish-github \
+            --dist dist/release \
+            --tag "$TAG" \
+            --commit "$COMMIT" \
+            --tag-object "$TAG_OBJECT" \
+            --repo "$REPO"
+
+  distribution:
+    name: Verify published distribution (${{ matrix.label }})
+    needs:
+      - prepare
+      - publish
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            check_pypi: true
+          - label: linux-aarch64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            check_pypi: false
+          - label: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            check_pypi: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - if: matrix.check_pypi
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.15"
 
-      - name: Download release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: spore-*
-          path: dist
-          merge-multiple: true
-
-      - name: List release artifacts
-        run: ls -1 dist
-
-      - name: Publish to PyPI
-        run: uv publish dist/*
-
-  github-release:
-    name: github-release
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    needs:
-      - build-wheel
-      - build-sdist
-    if: startsWith(github.ref, 'refs/tags/v')
-    permissions:
-      contents: write
-    steps:
-      - name: Download release artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: spore-*
-          path: dist
-          merge-multiple: true
-
-      - name: Create GitHub Release
+      - name: Download, verify checksums, install and smoke-test published release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        shell: bash
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+          REPO: ${{ github.repository }}
+          CHECK_PYPI: ${{ matrix.check_pypi }}
+          SPORE_HOME: ${{ runner.temp }}/spore-home
         run: |
-          flags=()
-          if [[ "${TAG%%+*}" == *-* ]]; then
-            flags+=(--prerelease)
+          if [ "$CHECK_PYPI" = "true" ]; then
+            python3 -I scripts/release.py verify-distribution --tag "$TAG" --target "$TARGET" --repo "$REPO" --check-pypi
+          else
+            python3 -I scripts/release.py verify-distribution --tag "$TAG" --target "$TARGET" --repo "$REPO"
           fi
-          gh release create "$TAG" dist/*.whl dist/*.tar.gz --generate-notes "${flags[@]}"
+
+      - name: Smoke-test setup-spore action against published GitHub Release
+        uses: ./actions/setup-spore
+        with:
+          version: ${{ needs.prepare.outputs.version }}
+          repository: ${{ github.repository }}
+
+      - name: Verify setup-spore binaries from published release
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          spore --version | grep -F "$EXPECTED_VERSION"
+          test "$(spore run examples/algebra.sp)" = "41"
+          test "$(spx examples/platform --help)" = "--help"

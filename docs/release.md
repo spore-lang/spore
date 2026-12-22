@@ -1,0 +1,83 @@
+# Releasing Spore
+
+Spore publishes versioned native binary archives (`spore`, `sp`, `sporec`,
+`spc`, `sporex`, `spx`, `spore-lsp`) together with PyPI wheels and an sdist
+from one workflow: [`.github/workflows/cd-publish.yml`](../.github/workflows/cd-publish.yml),
+driven by [`scripts/release.py`](../scripts/release.py).
+
+## Supported Targets
+
+| Platform | Native Archive | PyPI Distribution |
+| --- | --- | --- |
+| Linux x86_64 | `spore-<ver>-x86_64-unknown-linux-musl.tar.gz` | `manylinux_2_17_x86_64` wheel |
+| Linux aarch64 | `spore-<ver>-aarch64-unknown-linux-musl.tar.gz` | `manylinux_2_17_aarch64` wheel |
+| macOS arm64 | `spore-<ver>-aarch64-apple-darwin.tar.gz` | `macosx_*_arm64` wheel |
+| Source | — | `spore_lang-<pep440>.tar.gz` sdist |
+
+Windows builds are intentionally excluded for now.
+
+## Versioning Rules
+
+- Source of truth: `[workspace.package].version` in [`Cargo.toml`](../Cargo.toml).
+- Git tags must match `v<version>` exactly and point to a commit on `origin/main`.
+- Pre-release SemVer tags map deterministically to PEP 440 (`0.0.1-alpha.1` ->
+  `0.0.1a1`, `0.1.0-beta.2` -> `0.1.0b2`, `1.0.0-rc.1` -> `1.0.0rc1`) and are
+  marked as GitHub pre-releases without taking the `Latest` tag.
+
+## Pipeline Stages
+
+1. **Prepare & Verify**: Runs [`scripts/tests/test_release.py`](../scripts/tests/test_release.py).
+   On `v*` tag pushes, also checks tag/version match, `origin/main` ancestry,
+   template manifest parsing, `cargo check --workspace --all-targets --locked`,
+   and `cargo test --workspace --locked`.
+2. **Build & Smoke**: Builds the 3 native archives (including `spore-lsp`), 3
+   PyPI wheels, and 1 sdist in parallel, then smoke-tests every packaged artifact
+   offline (including `spore build`, companion launchers, scaffold round-trip,
+   and `spore-lsp` JSON-RPC handshake).
+3. **Assemble**: Produces `release-manifest.json`, `SHA256SUMS`, and a
+   checksum-pinned `install.sh`, verifies every local digest, and tests
+   `install.sh` via `file://`. Pull requests and `workflow_dispatch` rehearsals
+   stop cleanly here.
+4. **Publish (`v*` tags only)**:
+   - Reconciles local digests against remote PyPI and GitHub Releases state so
+     retries are idempotent and refuse mismatched digests or moved tags.
+   - Stages a **Draft** GitHub Release with `--verify-tag` and GitHub
+     auto-generated notes (`.github/release.yml`).
+   - Publishes wheels and sdist to PyPI via OIDC Trusted Publishing (`pypi`
+     environment).
+   - Attests all release assets with `actions/attest-build-provenance`.
+   - Flips the GitHub Release from Draft to Published (`--latest=false` for
+     pre-releases).
+5. **Post-Publish Distribution Check**: Downloads published assets from GitHub
+   Releases on all 3 platforms, checks `SHA256SUMS`, runs the published
+   `install.sh`, smoke-tests the installed binaries, and verifies live PyPI
+   installation via `uv tool run`.
+
+## Consuming Published Releases
+
+- **`install.sh`** (pinned version + SHA-256 verification):
+  `curl -fsSL https://github.com/spore-lang/spore/releases/download/v<ver>/install.sh | sh`
+- **GitHub Actions** ([`actions/setup-spore`](../actions/setup-spore/action.yml)):
+  `uses: spore-lang/spore/actions/setup-spore@v<ver>` (downloads, checks
+  `SHA256SUMS`, caches in tool cache, adds all 7 binaries including `spore-lsp`
+  to `PATH`).
+- **`mise` / `ubi`**: native archives follow Rust target-triple naming
+  (`spore-<ver>-<target>.tar.gz` with a `bin/` directory), compatible with
+  `mise use github:spore-lang/spore`.
+- **PyPI (`spore-lang`)**: `uv tool install 'spore-lang==<pep440>'`.
+- **Rust library consumers**: use a pinned Cargo Git dependency with
+  `default-features = false` on `sporec-driver` (skips Cranelift and
+  `spore-batch` embedding). Internal workspace crates are not published to
+  crates.io while `spore-batch` stays `publish = false`.
+
+## Rehearsing and Cutting a Release
+
+- **Rehearse without publishing**: trigger `CD - Publish` manually via
+  `workflow_dispatch` on `main` (or open a PR).
+- **Cut a release**: ensure `[workspace.package].version` in `Cargo.toml` is
+  merged on `main`, then push the matching tag:
+
+```sh
+git tag -a v0.0.1-alpha.1 -m "Spore v0.0.1-alpha.1"
+git push origin v0.0.1-alpha.1
+```
