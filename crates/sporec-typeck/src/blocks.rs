@@ -137,7 +137,7 @@ impl Checker {
                         ty = Some(expected);
                     }
                     let mut inherited = false;
-                    let v = match self.infer(&scope, e, ty.as_ref()) {
+                    let mut v = match self.infer(&scope, e, ty.as_ref()) {
                         Err(p)
                             if p.code == "erased_read" && matches!(&e.node, Term::Member(..)) =>
                         {
@@ -150,12 +150,13 @@ impl Checker {
                     };
                     let key = match p {
                         Pattern::Bind(n) => {
+                            self.local_binder_levels(&ctx, &mut v, &mut variables);
                             let key = self.key(n);
                             let mut slot = Slot::new(key.clone(), v.ty);
                             slot.erased = inherited;
                             ctx.insert(n, &slot);
-                            if !levels.is_empty() {
-                                ctx.local_levels.insert(key.clone(), levels.clone());
+                            if !variables.is_empty() {
+                                ctx.local_levels.insert(key.clone(), variables);
                             }
                             if v.flow.is_pure() {
                                 // A closure can expose a captured family only after

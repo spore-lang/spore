@@ -405,8 +405,14 @@ impl Checker {
         self.processing.remove(q);
         let mut v = v.map_err(|e| e.at(d.file))?;
         v.flow.merge(predicted);
-        if h.generics.iter().any(|p| p.ty.open()) {
+        let inferred_signature = d.item.kind == Kind::Static
+            && h.result.is_none()
+            && matches!(&*v.ty, Pi(..) | Forall(..));
+        if inferred_signature || h.generics.iter().any(|p| p.ty.open()) {
             h.generics = sub_slots(&h.generics, &self.input_kinds);
+            if inferred_signature {
+                h.result = Some(v.ty.clone());
+            }
             self.headers.insert(q.into(), h.clone());
         }
         let mut ty = if callable {
