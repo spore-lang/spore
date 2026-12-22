@@ -27,10 +27,11 @@ selects `basic-cli` as its platform and declares a registry dependency:
 
 ```toml
 [dependencies]
-basic-cli = "=0.2.0"
+basic-cli = "=0.0.1-alpha.1"
 ```
 
-The equals sign matters: this Unix provider supports exactly 0.2.0. For
+The equals sign matters: the Unix provider accepts only `basic-cli`
+0.0.1-alpha.1 and the original 0.2.0. For
 ordinary libraries `"0.2.0"` and `"0.2"` accept compatible releases below
 0.3.0. Requirements use Cargo's SemVer rules, including explicit opt-in for
 prereleases. The [Git index](https://github.com/spore-lang/spore-registry)
@@ -63,6 +64,20 @@ Run these commands inside an application or pass its directory or manifest last:
 - `spore update` re-resolves after manifest changes or to adopt new releases.
   Yanked versions remain usable by locked applications, but not new resolutions.
   A changed or missing published pin is an error, not a replacement release.
+
+Projects locked to `basic-cli` 0.2.0 can still use `spore fetch --locked`.
+To migrate, install the Alpha toolchain, change the requirement in `spore.toml`
+to `=0.0.1-alpha.1` and run `spore update --dry-run`. If it reports
+`registry removed 'basic-cli@0.2.0'`, follow the [registry migration instructions](https://github.com/spore-lang/spore-registry#moving-to-the-alpha-toolchain)
+to run both the preview and `spore update` against the last index containing
+both versions. Review the plan before applying it. Commit the manifest and lock
+together; do not discard other pins.
+
+If a pre-launch lock reports `registry changed immutable release 'basic-cli@0.2.0'`,
+compare `[packages.basic-cli]` with the [original 0.2.0 record](https://github.com/spore-lang/spore-registry/blob/90be2396294df5120044532355af92b51085e404/packages/basic-cli/0.2.0.toml).
+Only if the old `rev` is `a458cd61eda934c94a3af021f3bfac7503d5f141` and all
+other fields match, replace just `rev` with the record's commit. Run
+`spore fetch --locked` and review the one-line diff before migrating.
 
 Spore chooses one version per name across the graph. It tries package names in
 lexical order and compatible versions newest first, backtracking on conflicts
@@ -105,14 +120,15 @@ containing `tools/` records, these commands run the Unix examples:
 ```sh
 spx --fetch semver compare 1.0.0-rc.1 1.0.0
 spx semver validate 1.0.0
-spx --fetch --allow-argv-read utf8check@0.1.0 README.md
-spx --allow-argv-read utf8check@0.1.0 README.md
+spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
+spx --allow-argv-read utf8check@0.0.1-alpha.1 README.md
 spx --fetch --allow-argv-exec '1,:::' sprout 5 /bin/echo hello
 ```
 
-- `--fetch NAME` and `--fetch NAME@latest` read the current index, select the
-  newest non-yanked stable version and remember it for `spx NAME` after a
-  successful build. Failed checks, incompatible hosts and build errors leave
+- `--fetch NAME` and `--fetch NAME@latest` ignore yanked releases and choose
+  the newest stable release, or the newest prerelease if no stable one is active.
+  A successful build sets the offline default for `spx NAME`.
+  Failed checks, incompatible hosts and build errors leave
   the previous default intact. The tool's own exit status does not undo the selection.
 - `--fetch NAME@X.Y.Z` prepares that **exact** version without moving the
   default. Explicit prereleases are allowed. There are no version ranges for
@@ -211,7 +227,7 @@ Both instances can suspend before the host starts draining the queue.
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
   `native`. On Unix it also implements `spore-basic-cli-v1` for
-  `basic-cli` 0.2.0. Other targets use the Rust embedding API.
+  `basic-cli` 0.0.1-alpha.1 and the original 0.2.0. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations

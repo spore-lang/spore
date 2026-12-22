@@ -75,16 +75,13 @@ pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Checked, Tool
     };
     let (pin, packages) = if fetch {
         let catalog = index(Some(name)).map_err(CheckFailure::Message)?;
-        let pin = catalog
-            .tools
-            .into_iter()
-            .find(|r| {
-                !r.yanked
-                    && requested
-                        .as_ref()
-                        .map_or_else(|| r.version.pre.is_empty(), |v| v == &r.version)
-            })
-            .ok_or_else(|| CheckFailure::Message(format!("no active registry tool '{target}'")))?;
+        let mut active = catalog.tools.into_iter().filter(|r| !r.yanked);
+        let pin = match &requested {
+            Some(version) => active.find(|r| r.version == *version),
+            // The catalog is newest first; min_by_key keeps the first release on ties.
+            None => active.min_by_key(|r| !r.version.pre.is_empty()),
+        }
+        .ok_or_else(|| CheckFailure::Message(format!("no active registry tool '{target}'")))?;
         if let Ok(text) = fs::read_to_string(receipt(&pin.version))
             && let Ok(old) = toml::from_str::<Release>(&text)
             && old != pin
@@ -105,8 +102,7 @@ pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Checked, Tool
         let pin: Release = toml::from_str(&text)
             .map_err(|e| CheckFailure::Message(format!("invalid tool receipt: {e}")))?;
         pin.validate(name, true).map_err(CheckFailure::Message)?;
-        if pin.version != version || pin.yanked || (requested.is_none() && !version.pre.is_empty())
-        {
+        if pin.version != version || pin.yanked {
             return Err(CheckFailure::Message("invalid tool receipt".into()));
         }
         (pin, None)

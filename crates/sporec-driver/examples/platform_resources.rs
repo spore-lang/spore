@@ -74,7 +74,7 @@ fn run() -> Result<(DataValue, Host), String> {
             .canonicalize()
             .map_err(|e| e.to_string())?,
         package: "memory".into(),
-        version: "0.1.0".into(),
+        version: "0.0.1-alpha.1".into(),
         module: "native".into(),
         target: "memory-v1".into(),
     };
