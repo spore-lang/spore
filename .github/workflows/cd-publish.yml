@@ -84,9 +84,6 @@ jobs:
           - label: linux-aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
-          - label: macos-arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,7 +99,6 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install musl toolchain on Linux
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes musl-tools
@@ -152,8 +148,6 @@ jobs:
             runner: ubuntu-24.04
           - label: linux-aarch64
             runner: ubuntu-24.04-arm
-          - label: macos-arm64
-            runner: macos-15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,6 +186,82 @@ jobs:
         with:
           name: spore-wheel-${{ matrix.label }}
           path: dist/*.whl
+          if-no-files-found: error
+
+  build-macos:
+    name: macos-arm64 (native + wheel)
+    needs: prepare
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.15"
+
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.95"
+          targets: aarch64-apple-darwin
+
+      - name: Build native binaries (CLI suite and spore-lsp)
+        run: cargo build --release --locked --target "$TARGET" -p spore -p spore-lsp
+
+      - name: Pack and smoke-test native archive
+        env:
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+          SPORE_HOME: ${{ runner.temp }}/spore-home-native
+        run: |
+          rustc_ver="$(rustc --version)"
+          python3 -I scripts/release.py pack-native \
+            --target "$TARGET" \
+            --bin-dir "target/$TARGET/release" \
+            --out-dir dist/native \
+            --commit "$COMMIT" \
+            --rustc-version "$rustc_ver"
+          archive="$(find dist/native -maxdepth 1 -name '*.tar.gz' -print -quit)"
+          python3 -I scripts/release.py smoke-native \
+            --archive "$archive" \
+            --check-scaffold
+
+      - name: Upload native archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spore-native-macos-arm64
+          path: dist/native/*.tar.gz
+          if-no-files-found: error
+
+      - name: Build wheel (reusing target/aarch64-apple-darwin/release)
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: v1.12.6
+          rust-toolchain: "1.95"
+          target: aarch64-apple-darwin
+          command: build
+          args: --release --locked --compatibility pypi --out dist/wheel
+
+      - name: Smoke-test built wheel
+        env:
+          SPORE_HOME: ${{ runner.temp }}/spore-home-wheel
+        run: |
+          wheel="$(find dist/wheel -maxdepth 1 -name '*.whl' -print -quit)"
+          python3 -I scripts/release.py smoke-python --dist "$wheel" --check-scaffold
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spore-wheel-macos-arm64
+          path: dist/wheel/*.whl
           if-no-files-found: error
 
   build-sdist:
@@ -242,6 +312,7 @@ jobs:
       - prepare
       - build-native
       - build-wheel
+      - build-macos
       - build-sdist
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -432,7 +503,7 @@ jobs:
             target: aarch64-unknown-linux-musl
             check_pypi: false
           - label: macos-arm64
-            runner: macos-15
+            runner: macos-26
             target: aarch64-apple-darwin
             check_pypi: false
     steps:
