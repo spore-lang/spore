@@ -37,6 +37,31 @@ impl Checker {
         })
     }
 
+    fn refinement<'a>(&self, ty: &'a T) -> Option<&'a str> {
+        let name = ty.head()?;
+        (self.world.field_rules.get(name)?.item.kind == Kind::Refines).then_some(name)
+    }
+
+    pub(super) fn accepts_base(&self, env: &Env, actual: &T, expected: &T) -> bool {
+        if self.compatible(env, actual, expected) {
+            return true;
+        }
+        let mut base = self.reduce(env, expected);
+        let mut seen = BTreeMap::new();
+        while let Some(name) = self.refinement(&base) {
+            if let Some(previous) = seen.insert(name.to_owned(), base.clone())
+                && !self.descending(&previous, &base)
+            {
+                return false;
+            }
+            let Some((_, input)) = self.projection(&base) else {
+                return false;
+            };
+            base = self.reduce(env, &input);
+        }
+        !seen.is_empty() && self.compatible(env, actual, &base)
+    }
+
     pub(super) fn convert_record(
         &mut self,
         env: &Env,
@@ -44,15 +69,9 @@ impl Checker {
         to: &T,
         x: &Expr,
     ) -> Result<Option<Value>> {
-        let Some(q) = to.head() else { return Ok(None) };
-        if self
-            .world
-            .field_rules
-            .get(q)
-            .is_none_or(|d| d.item.kind != Kind::Refines)
-        {
+        let Some(q) = self.refinement(to) else {
             return Ok(None);
-        }
+        };
         self.layout(q)?;
         if let Some(previous) = self.constructing.iter().rev().find(|t| t.head() == Some(q))
             && !self.descending(previous, to)
