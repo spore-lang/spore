@@ -29,6 +29,8 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       commit: ${{ steps.meta.outputs.commit }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
+      rust_toolchain: ${{ steps.meta.outputs.rust_toolchain }}
+      uv_version: ${{ steps.meta.outputs.uv_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +39,7 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.13"
+          python-version-file: pyproject.toml
 
       - name: Run release script unit tests
         run: python3 -I -m unittest discover -s scripts/tests -v
@@ -58,7 +60,7 @@ jobs:
       - if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
-          toolchain: "1.95"
+          toolchain: ${{ steps.meta.outputs.rust_toolchain }}
 
       - name: Verify tagged commit compiles and passes workspace tests
         if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -99,16 +101,16 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.13"
+          python-version-file: pyproject.toml
 
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          version: "0.13.15"
+          version: ${{ needs.prepare.outputs.uv_version }}
           enable-cache: false
 
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
-          toolchain: "1.95"
+          toolchain: ${{ needs.prepare.outputs.rust_toolchain }}
           targets: ${{ matrix.target }}
 
       - name: Install musl toolchain on Linux
@@ -165,7 +167,7 @@ jobs:
           if [[ "$TARGET" == *-unknown-linux-musl ]]; then
             compat_args=(manylinux_2_17 musllinux_1_1 pypi)
           fi
-          uvx --no-build --from maturin==1.12.6 maturin build \
+          uv run --locked --no-build --only-group build maturin build \
             --target "$TARGET" \
             --release \
             --locked \
@@ -198,19 +200,19 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.13"
+          python-version-file: pyproject.toml
 
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          version: "0.13.15"
+          version: ${{ needs.prepare.outputs.uv_version }}
           enable-cache: false
 
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
-          toolchain: "1.95"
+          toolchain: ${{ needs.prepare.outputs.rust_toolchain }}
 
       - name: Build sdist
-        run: uvx --no-build --from maturin==1.12.6 maturin sdist --out dist
+        run: uv run --locked --no-build --only-group build maturin sdist --out dist
 
       - name: Smoke-test source distribution
         run: |
@@ -239,7 +241,7 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.13"
+          python-version-file: pyproject.toml
 
       - name: Download all build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -318,7 +320,7 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.13"
+          python-version-file: pyproject.toml
 
       - name: Download release bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -429,12 +431,13 @@ jobs:
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
-          python-version: "3.13"
+          python-version-file: pyproject.toml
 
       - if: matrix.check_pypi
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          version: "0.13.15"
+          version: ${{ needs.prepare.outputs.uv_version }}
+          enable-cache: false
 
       - name: Download, verify checksums, install and smoke-test published release
         env:

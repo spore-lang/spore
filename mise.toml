@@ -69,12 +69,12 @@ run = [
 [tasks."package:wheel"]
 description = "Build a platform wheel for the packaged CLI into dist/"
 extends = "no-args"
-run = "uvx --no-build --from maturin==1.12.6 maturin build --release --locked --out dist"
+run = "uv run --locked --no-build --only-group build maturin build --release --locked --out dist"
 
 [tasks."package:sdist"]
 description = "Build a source distribution for the packaged CLI into dist/"
 extends = "no-args"
-run = "uvx --no-build --from maturin==1.12.6 maturin sdist --out dist"
+run = "uv run --locked --no-build --only-group build maturin sdist --out dist"
 
 [tasks."audit:dependencies"]
 description = "Audit locked Cargo and Python dependencies against OSV"
