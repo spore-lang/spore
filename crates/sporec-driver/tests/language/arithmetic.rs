@@ -39,6 +39,36 @@ fn sign_cases_and_the_direction_of_elimination_are_observable() {
 }
 
 #[test]
+fn arithmetic_evidence_is_explicit_and_specific_to_the_operands() {
+    assert_eq!(
+        run(r#"
+        fn positive(x: Int, d: Int, erased h: when (d > 0)) -> Int {
+            let nz = Int.nonzero_of_pos(d, h);
+            x / d
+        }
+        fn validate(x: Int, d: Int.NonZero) -> Bool {
+            if h: Int.division_valid(x, d) {
+                let eq = Int.division_equation(x, d, h);
+                let bounds = Int.remainder_bounds(x, d, h);
+                true
+            } else { false }
+        }
+        static main = (positive(-7,3,()), validate(-7,-3), validate(7,-3), validate(0,3));
+    "#),
+        "(-3, true, true, true)"
+    );
+    reject(
+        "fn f(d:Int, erased h:when (d > 0)) -> Int { 1 / d }",
+        "missing_evidence",
+    );
+    reject("static bad = Int.nonzero_of_pos(0, ());", "type_mismatch");
+    reject(
+        "fn f(x:Int, d:Int.NonZero, h:when(Int.division_valid(x,d))) { Int.division_equation(x+1,d,h) }",
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn a_fixed_successor_law_rejects_an_unfinished_or_off_by_one_body() {
     let source = include_str!("../../../../examples/grow.sp");
     reject(&source.replace("{ n + 1 }", "{ @{} }"), "unsolved_hole");
