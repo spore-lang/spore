@@ -66,8 +66,8 @@ def build_assembled_release(
         )
 
     wheel_files = [
-        f"spore_lang-{pep440}-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-        f"spore_lang-{pep440}-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.whl",
+        f"spore_lang-{pep440}-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.musllinux_1_1_x86_64.whl",
+        f"spore_lang-{pep440}-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl",
         f"spore_lang-{pep440}-py3-none-macosx_11_0_arm64.whl",
     ]
     for wheel in wheel_files:

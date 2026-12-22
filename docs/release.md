@@ -9,9 +9,9 @@ driven by [`scripts/release.py`](../scripts/release.py).
 
 | Platform | Native Archive | PyPI Distribution |
 | --- | --- | --- |
-| Linux x86_64 | `spore-<ver>-x86_64-unknown-linux-musl.tar.gz` | `manylinux_2_17_x86_64` wheel |
-| Linux aarch64 | `spore-<ver>-aarch64-unknown-linux-musl.tar.gz` | `manylinux_2_17_aarch64` wheel |
-| macOS arm64 | `spore-<ver>-aarch64-apple-darwin.tar.gz` | `macosx_*_arm64` wheel |
+| Linux x86_64 | `spore-<ver>-x86_64-unknown-linux-musl.tar.gz` | `manylinux_2_17_x86_64` + `musllinux_1_1_x86_64` static wheel |
+| Linux aarch64 | `spore-<ver>-aarch64-unknown-linux-musl.tar.gz` | `manylinux_2_17_aarch64` + `musllinux_1_1_aarch64` static wheel |
+| macOS arm64 | `spore-<ver>-aarch64-apple-darwin.tar.gz` | `macosx_11_0_arm64` wheel |
 | Source | — | `spore_lang-<pep440>.tar.gz` sdist |
 
 Windows builds are intentionally excluded for now.
@@ -30,10 +30,13 @@ Windows builds are intentionally excluded for now.
    On `v*` tag pushes, also checks tag/version match, `origin/main` ancestry,
    template manifest parsing, `cargo check --workspace --all-targets --locked`,
    and `cargo test --workspace --locked`.
-2. **Build & Smoke**: Builds the 3 native archives (including `spore-lsp`), 3
-   PyPI wheels, and 1 sdist in parallel, then smoke-tests every packaged artifact
-   offline (including `spore build`, companion launchers, scaffold round-trip,
-   and `spore-lsp` JSON-RPC handshake).
+2. **Build & Smoke**: Compiles each of the 3 platforms once (`linux-x86_64`,
+   `linux-aarch64`, `macos-arm64`) plus 1 `sdist` job, verifies static musl
+   linkage on Linux (`PT_INTERP`/`DT_NEEDED` absent), packages both the native
+   archive (including `spore-lsp`) and the PyPI wheel from the same target build
+   (dual-tagged `manylinux_2_17` + `musllinux_1_1` on Linux, `MACOSX_DEPLOYMENT_TARGET=11.0`
+   on macOS), and smoke-tests every artifact offline (including `spore build`,
+   companion launchers, scaffold round-trip, and `spore-lsp` JSON-RPC handshake).
 3. **Assemble**: Produces `release-manifest.json`, `SHA256SUMS`, and a
    checksum-pinned `install.sh`, verifies every local digest, and tests
    `install.sh` via `file://`. Pull requests and `workflow_dispatch` rehearsals

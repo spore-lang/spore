@@ -37,8 +37,14 @@ NATIVE_TARGETS = (
     "aarch64-apple-darwin",
 )
 WHEEL_PLATFORM_SPECS = (
-    ("linux-x86_64", re.compile(r"manylinux.*x86_64\.whl$")),
-    ("linux-aarch64", re.compile(r"manylinux.*aarch64\.whl$")),
+    (
+        "linux-x86_64",
+        re.compile(r"(?=.*manylinux.*x86_64)(?=.*musllinux.*x86_64).*\.whl$"),
+    ),
+    (
+        "linux-aarch64",
+        re.compile(r"(?=.*manylinux.*aarch64)(?=.*musllinux.*aarch64).*\.whl$"),
+    ),
     ("macos-arm64", re.compile(r"macosx.*arm64\.whl$")),
 )
 SEMVER_RE = re.compile(

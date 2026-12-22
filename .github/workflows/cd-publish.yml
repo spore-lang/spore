@@ -69,11 +69,11 @@ jobs:
           cargo run --locked -p spore -- fetch crates/spore/src/exec/template
           cargo test --workspace --locked
 
-  build-native:
-    name: native (${{ matrix.label }})
+  build:
+    name: build (${{ matrix.label }})
     needs: prepare
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -84,6 +84,14 @@ jobs:
           - label: linux-aarch64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+          - label: macos-arm64
+            runner: macos-26
+            target: aarch64-apple-darwin
+    env:
+      TARGET: ${{ matrix.target }}
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +100,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.13"
+
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          version: "0.13.15"
+          enable-cache: false
 
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
@@ -99,123 +112,27 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install musl toolchain on Linux
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install --yes musl-tools
 
       - name: Build native binaries (CLI suite and spore-lsp)
-        env:
-          TARGET: ${{ matrix.target }}
-          CC_x86_64_unknown_linux_musl: musl-gcc
-          CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo build --release --locked --target "$TARGET" -p spore -p spore-lsp
 
-      - name: Pack and smoke-test native archive
-        env:
-          TARGET: ${{ matrix.target }}
-          COMMIT: ${{ needs.prepare.outputs.commit }}
-          SPORE_HOME: ${{ runner.temp }}/spore-home
+      - name: Verify Linux binaries are statically linked
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          rustc_ver="$(rustc --version)"
-          python3 -I scripts/release.py pack-native \
-            --target "$TARGET" \
-            --bin-dir "target/$TARGET/release" \
-            --out-dir dist/native \
-            --commit "$COMMIT" \
-            --rustc-version "$rustc_ver"
-          archive="$(find dist/native -maxdepth 1 -name '*.tar.gz' -print -quit)"
-          python3 -I scripts/release.py smoke-native \
-            --archive "$archive" \
-            --check-scaffold
-
-      - name: Upload native archive
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: spore-native-${{ matrix.label }}
-          path: dist/native/*.tar.gz
-          if-no-files-found: error
-
-  build-wheel:
-    name: wheel (${{ matrix.label }})
-    needs: prepare
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - label: linux-x86_64
-            runner: ubuntu-24.04
-          - label: linux-aarch64
-            runner: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.13"
-
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
-        with:
-          version: "0.13.15"
-
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: "1.95"
-
-      - name: Build wheel
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          maturin-version: v1.12.6
-          rust-toolchain: "1.95"
-          command: build
-          manylinux: "2014"
-          args: --release --locked --compatibility pypi --out dist
-
-      - name: Smoke-test built wheel
-        env:
-          SPORE_HOME: ${{ runner.temp }}/spore-home
-        run: |
-          wheel="$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
-          python3 -I scripts/release.py smoke-python --dist "$wheel" --check-scaffold
-
-      - name: Upload wheel artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: spore-wheel-${{ matrix.label }}
-          path: dist/*.whl
-          if-no-files-found: error
-
-  build-macos:
-    name: macos-arm64 (native + wheel)
-    needs: prepare
-    runs-on: macos-26
-    timeout-minutes: 35
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
-      TARGET: aarch64-apple-darwin
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.13"
-
-      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
-        with:
-          version: "0.13.15"
-
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: "1.95"
-          targets: aarch64-apple-darwin
-
-      - name: Build native binaries (CLI suite and spore-lsp)
-        run: cargo build --release --locked --target "$TARGET" -p spore -p spore-lsp
+          for name in spore sp sporec spc sporex spx spore-lsp; do
+            bin="target/${TARGET}/release/${name}"
+            phdrs="$(readelf -lW "$bin")"
+            dyn="$(readelf -dW "$bin")"
+            if [[ "$phdrs" == *INTERP* || "$dyn" == *"(NEEDED)"* ]]; then
+              echo "error: expected static musl binary without PT_INTERP/DT_NEEDED: $bin" >&2
+              exit 1
+            fi
+          done
 
       - name: Pack and smoke-test native archive
         env:
@@ -237,18 +154,23 @@ jobs:
       - name: Upload native archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: spore-native-macos-arm64
+          name: spore-native-${{ matrix.label }}
           path: dist/native/*.tar.gz
           if-no-files-found: error
 
-      - name: Build wheel (reusing target/aarch64-apple-darwin/release)
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          maturin-version: v1.12.6
-          rust-toolchain: "1.95"
-          target: aarch64-apple-darwin
-          command: build
-          args: --release --locked --compatibility pypi --out dist/wheel
+      - name: Build wheel (reusing target build)
+        shell: bash
+        run: |
+          compat_args=(pypi)
+          if [[ "$TARGET" == *-unknown-linux-musl ]]; then
+            compat_args=(manylinux_2_17 musllinux_1_1 pypi)
+          fi
+          uvx --from maturin==1.12.6 maturin build \
+            --target "$TARGET" \
+            --release \
+            --locked \
+            --compatibility "${compat_args[@]}" \
+            --out dist/wheel
 
       - name: Smoke-test built wheel
         env:
@@ -260,7 +182,7 @@ jobs:
       - name: Upload wheel artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: spore-wheel-macos-arm64
+          name: spore-wheel-${{ matrix.label }}
           path: dist/wheel/*.whl
           if-no-files-found: error
 
@@ -281,18 +203,14 @@ jobs:
       - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
           version: "0.13.15"
+          enable-cache: false
 
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: "1.95"
 
       - name: Build sdist
-        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
-        with:
-          maturin-version: v1.12.6
-          rust-toolchain: "1.95"
-          command: sdist
-          args: --out dist
+        run: uvx --from maturin==1.12.6 maturin sdist --out dist
 
       - name: Smoke-test source distribution
         run: |
@@ -310,9 +228,7 @@ jobs:
     name: Assemble and verify release bundle
     needs:
       - prepare
-      - build-native
-      - build-wheel
-      - build-macos
+      - build
       - build-sdist
     runs-on: ubuntu-24.04
     timeout-minutes: 15
