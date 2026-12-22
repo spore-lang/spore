@@ -43,6 +43,20 @@ hooks = [
 ]
 
 [[repos]]
+repo = "https://github.com/python-jsonschema/check-jsonschema"
+rev = "5cd68003238a7d47422b94d96a5fa492667cc92c"  # frozen: 0.40.0
+hooks = [
+  { id = "check-renovate" },
+]
+
+[[repos]]
+repo = "https://github.com/rvben/rumdl-pre-commit"
+rev = "1f6f8de598174a974d62541e46694dfa52d6b563"  # frozen: v0.4.3
+hooks = [
+  { id = "rumdl-check" },
+]
+
+[[repos]]
 repo = "https://github.com/zendev-lab/zendev"
 rev = "66d020624b6d3e318c3e5c26acab29458998b74d"  # frozen: v0.6.0
 hooks = [
@@ -53,27 +67,10 @@ hooks = [
 repo = "local"
 hooks = [
   {
-    id = "renovate-schema",
-    name = "Renovate configuration schema",
-    entry = "check-jsonschema --builtin-schema vendor.renovate",
-    language = "python",
-    additional_dependencies = ["check-jsonschema==0.39.0"],
-    files = '^\.github/renovate\.json$',
-  },
-  {
-    id = "rumdl",
-    name = "Markdown structure",
-    entry = "rumdl check",
-    language = "python",
-    additional_dependencies = ["rumdl==0.3.0"],
-    types = ["markdown"],
-  },
-  {
     id = "lychee",
     name = "Local documentation links",
     entry = "lychee --offline --scheme file --no-progress",
-    language = "python",
-    additional_dependencies = ["lychee-bin==0.24.2"],
+    language = "system",
     types = ["markdown"],
   },
   {
