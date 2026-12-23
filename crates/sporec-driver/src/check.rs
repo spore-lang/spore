@@ -105,13 +105,7 @@ impl CheckedFiles {
             });
         }
         match sporec_typeck::check_package(&names, modules) {
-            Err(problem) => {
-                diagnostics.push(problem_diagnostic(&sources, problem, Severity::Error));
-                Err(CheckFailure::Diagnostics {
-                    sources,
-                    diagnostics,
-                })
-            }
+            Err(problem) => Err(crate::holes::type_failure(sources, &[], problem)),
             Ok(report) => {
                 let warnings = report
                     .warnings
@@ -182,6 +176,8 @@ impl CheckedFiles {
     }
 }
 
+pub(crate) const TEST_PREFIX: &str = "test_";
+
 pub(crate) fn tests(image: &Image, prefix: &str) -> Vec<(String, Result<bool, String>)> {
     image
         .functions
@@ -190,7 +186,7 @@ pub(crate) fn tests(image: &Image, prefix: &str) -> Vec<(String, Result<bool, St
             let name = entry.strip_prefix(prefix)?;
             let function = name.rsplit('.').next()?;
             function
-                .starts_with("test_")
+                .starts_with(TEST_PREFIX)
                 .then(|| (name.to_string(), sporec_codegen::run_test(image, entry)))
         })
         .collect()

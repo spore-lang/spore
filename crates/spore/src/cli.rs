@@ -34,6 +34,12 @@ fn permissions() -> impl Parser<Permissions> {
 pub(crate) enum Cmd {
     Doc(doc::Options),
     Cache(bool),
+    CheckFill {
+        file: String,
+        hole: String,
+        expr: String,
+        apply: bool,
+    },
     Check {
         files: Vec<String>,
         verbose: bool,
@@ -162,6 +168,27 @@ fn build_parser() -> OptionParser<Cmd> {
             .non_strict()
             .help("Spore source file, project directory or spore.toml (default: current project)")
             .fallback(".".to_owned())
+    };
+    let check_fill_cmd = {
+        let file = input();
+        let hole = long("hole")
+            .help("Hole id from check --json")
+            .argument("ID");
+        let expr = long("expr")
+            .help("One replacement expression")
+            .argument("EXPR");
+        let apply = long("apply")
+            .help("Authorize this exact expression once, after a fresh snapshot check")
+            .switch();
+        construct!(Cmd::CheckFill {
+            hole,
+            expr,
+            apply,
+            file
+        })
+        .to_options()
+        .descr("Verify one hole replacement and print the JSON edit (read-only unless --apply)")
+        .command("check-fill")
     };
     let fetch_cmd = {
         let file = input();
@@ -325,7 +352,15 @@ fn build_parser() -> OptionParser<Cmd> {
     let doc_cmd = doc::parser().map(Cmd::Doc);
     let cache_cmd = sporec_driver::cli::cache_command().map(Cmd::Cache);
     let projects = construct!([
-        new_cmd, check_cmd, test_cmd, run_cmd, build_cmd, format_cmd, watch_cmd, doc_cmd
+        new_cmd,
+        check_cmd,
+        check_fill_cmd,
+        test_cmd,
+        run_cmd,
+        build_cmd,
+        format_cmd,
+        watch_cmd,
+        doc_cmd
     ])
     .group_help("Develop");
     let packages = construct!([fetch_cmd, add_cmd, why_cmd, update_cmd]).group_help("Dependencies");

@@ -40,6 +40,26 @@ pub fn parse(source: &str) -> Result<Module> {
     parse_tokens(source, lex::scan(source, |_| {})?)
 }
 
+/// An edit must be one complete expression. Group it so infix precedence and
+/// trailing comments cannot change the surrounding program.
+pub fn fill_expression(source: &str) -> Result<String> {
+    let mut p = parser(source, lex::scan(source, |_| {})?)?;
+    for (i, &span) in p.tokens.iter().enumerate() {
+        if matches!(p.at(i), "@{}" | "axiom" | "primitive" | "import") {
+            return Err(ParseError {
+                span,
+                message: "a fill cannot add holes, assumptions or imports".into(),
+            });
+        }
+    }
+    p.full()?;
+    if !p.text().is_empty() {
+        return Err(p.error("expected one complete expression"));
+    }
+    let end = p.tokens[p.pos - 1].end;
+    Ok(format!("({})", &source[..end]))
+}
+
 pub(crate) fn parse_tokens(source: &str, tokens: Vec<Span>) -> Result<Module> {
     parser(source, tokens)?.module()
 }

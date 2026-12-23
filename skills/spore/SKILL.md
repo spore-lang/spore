@@ -61,9 +61,9 @@ spore run --allow-file-read path/to/file.sp
 
 An explicit `@{}` marks unfinished work. Unlike `_`, it does not ask the checker to infer a solution.
 
-1. Locate the requested hole, its expected type, the bindings in scope and any laws that mention the definition. Check the original file or project first so you can distinguish existing diagnostics from new ones.
-2. Replace only the requested hole. Keep the signatures, purity, preconditions, law statements and tests fixed. Do not introduce an axiom to discharge a goal. If the goal seems false, report the conflicting obligation or a counterexample instead.
-3. Inspect the diff and recheck the enclosing file or project. Report any remaining holes or failed checks. A passing example only covers the inputs it ran.
+1. Run `spore check --json PATH` on the original project or standalone file. Match `diagnostics[].primary_span` to the authorized `@{}`. Keep its [HoleReport v1](../../docs/hole-report.md) ID and review the goal, bindings, evidence and actual laws. Checking stops at the first error.
+2. Use `spore check-fill PATH --hole ID --expr 'EXPRESSION'` with the original ID. This checks one expression in memory. Only the author may authorize `--apply` for that exact reviewed expression and snapshot. Never refresh a stale ID to accept a changed requirement. If the goal seems false, report the conflicting obligation or a counterexample.
+3. Apply only the checked edit if authorized and the original is unchanged. Keep signatures, purity, preconditions, law statements, tests and dependencies fixed. Do not introduce an axiom. Inspect the diff, recheck the enclosing project and run its tests.
 
 ## Minimal Complete Examples
 

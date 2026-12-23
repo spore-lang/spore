@@ -114,11 +114,32 @@ impl Checker {
                 let ty = want.unwrap();
                 Ok(Value::new(self.evidence(env, ty, x.span)?, ty.clone()))
             }
-            Term::Hole(_) => Err(error(
-                x.span,
-                "unsolved_hole",
-                "incomplete term has no executable interpretation",
-            )),
+            Term::Hole(explicit) => {
+                let mut problem = error(
+                    x.span,
+                    "unsolved_hole",
+                    "incomplete term has no executable interpretation",
+                );
+                if *explicit {
+                    problem = problem.at(env.file);
+                    let bindings = env
+                        .locals
+                        .iter()
+                        .map(|(name, v)| {
+                            let erased = v.term.head().is_some_and(|key| env.erased.contains(key));
+                            (name.clone(), v.ty.solved(&self.input_kinds), erased)
+                        })
+                        .collect();
+                    problem.hole = Some(Box::new(HoleContext {
+                        expected: want.map(|t| t.solved(&self.input_kinds)),
+                        equality_candidate: want.and_then(|ty| self.equality_candidate(env, ty)),
+                        bindings,
+                        evidence: env.proofs.iter().map(|(ty, _)| ty.clone()).collect(),
+                        static_position: env.static_position,
+                    }));
+                }
+                Err(problem)
+            }
             Term::Name(n, _)
                 if n == "Type"
                     && !env.locals.contains_key(n)
@@ -224,6 +245,49 @@ impl Checker {
             Term::PurityJoin(_) => Err(error(x.span, "invalid_purity", "purity is a static sort")),
         }
     }
+    fn equality_candidate(&self, env: &Env, goal: &T) -> Option<String> {
+        let [ty, p, q] = goal.args() else { return None };
+        let (owner, evidence) = match (goal.head()?, ty.head()?) {
+            ("builtin.Id", "builtin.Id") => ("Id", "builtin.Id.is_set"),
+            ("builtin.Path", "builtin.Path") => ("Path", "builtin.is_set"),
+            _ => return None,
+        };
+        if env.locals.contains_key(owner)
+            || self.world.resolve(&env.scope, owner)? != format!("builtin.{owner}")
+            || !self
+                .world
+                .defs
+                .contains_key(&format!("builtin.{owner}.by_uniqueness"))
+        {
+            return None;
+        }
+        let carrier = ty.args().first()?;
+        let local = |term: &T| {
+            env.locals
+                .iter()
+                .find(|(_, v)| v.term == *term)
+                .map(|(name, _)| name)
+        };
+        let expected = T::from(Global(
+            evidence.to_owned(),
+            vec![Universe(self.height(env, carrier)).into()],
+        ))
+        .call(vec![carrier.clone()]);
+        let mut proofs = env
+            .locals
+            .iter()
+            .filter(|(_, v)| self.equal(env, &v.ty, &expected));
+        let (name, _) = proofs.next()?;
+        if proofs.next().is_some() {
+            return None;
+        }
+        Some(format!(
+            "{owner}.by_uniqueness({name}, {}, {})",
+            local(p)?,
+            local(q)?
+        ))
+    }
+
     pub(super) fn path(&self, env: &Env, x: &Expr) -> Option<String> {
         match &x.node {
             Term::Name(n, _) if !env.locals.contains_key(n) && !env.pending.contains(n) => {

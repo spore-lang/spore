@@ -24,8 +24,10 @@ pub struct Origin {
     pub target: String,
 }
 
+#[derive(Clone)]
 struct Snapshot {
     name: String,
+    manifests: Vec<String>,
     origin: Origin,
     names: Vec<String>,
     sources: Vec<SourceFile>,
@@ -100,6 +102,22 @@ impl Checked {
         registry::tool(target, fetch)
     }
 
+    pub fn check_fill(
+        root: &Path,
+        id: &str,
+        expression: &str,
+    ) -> Result<crate::Fill, CheckFailure> {
+        let mut snapshot = manifest::resolve(root, None).map_err(CheckFailure::Message)?;
+        let (sources, index, edit) =
+            crate::holes::prepare(Self::check(snapshot.clone()), id, expression)?;
+        if !snapshot.names[index].starts_with(&format!("{}::", snapshot.name)) {
+            return Err(CheckFailure::Message("cannot fill a dependency".into()));
+        }
+        snapshot.sources = sources;
+        Self::check(snapshot)?;
+        Ok(edit)
+    }
+
     #[cfg(feature = "native")]
     pub fn native<S>(
         &self,
@@ -113,6 +131,7 @@ impl Checked {
     fn check(snapshot: Snapshot) -> Result<Self, CheckFailure> {
         let Snapshot {
             name,
+            manifests,
             origin,
             names,
             sources,
@@ -134,13 +153,7 @@ impl Checked {
         }
         let (checked, warnings) = match platform::check(&names, &modules, assembly) {
             Ok(result) => result,
-            Err(problem) => {
-                diagnostics.push(problem_diagnostic(&sources, problem, Severity::Error));
-                return Err(CheckFailure::Diagnostics {
-                    sources,
-                    diagnostics,
-                });
-            }
+            Err(problem) => return Err(crate::holes::type_failure(sources, &manifests, problem)),
         };
         let warnings = warnings
             .into_iter()
