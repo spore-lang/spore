@@ -1067,7 +1067,7 @@ dependencies = [
 
 [[package]]
 name = "spore"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "bpaf",
  "icu_locale",
@@ -1090,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "spore-batch"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "rustix",
  "spore-rt",
@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "spore-lsp"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "serde_json",
  "sporec-diagnostics",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "spore-rt"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "blake3",
  "num-bigint",
@@ -1122,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-codegen"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -1138,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-diagnostics"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "ariadne",
  "serde",
@@ -1149,7 +1149,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-driver"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "blake3",
  "bpaf",
@@ -1170,7 +1170,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-parser"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "sporec-stdlib",
  "stacker",
@@ -1178,11 +1178,11 @@ dependencies = [
 
 [[package]]
 name = "sporec-stdlib"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 
 [[package]]
 name = "sporec-typeck"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 dependencies = [
  "num-bigint",
  "sporec-parser",
