@@ -82,6 +82,7 @@ struct Platform {
 struct PackageFiles {
     root: PathBuf,
     manifest: Manifest,
+    inputs: Vec<String>,
     modules: BTreeMap<String, SourceFile>,
 }
 
@@ -200,6 +201,7 @@ fn visit(
         PackageFiles {
             root,
             manifest,
+            inputs: vec![contents],
             modules,
         },
     );
@@ -518,7 +520,7 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
     // These are the inputs to imports(), entry selection and provider resolution.
     // Exclude checkout paths, but not the selected sources in the lock.
     #[cfg(feature = "native")]
-    let manifests = {
+    let manifest_key = {
         let packages: Vec<_> = graph.values().map(|p| &p.manifest).collect();
         let mut hash = blake3::Hasher::new();
         serde_json::to_writer(&mut hash, &(&name, packages, pins)).map_err(|e| e.to_string())?;
@@ -529,7 +531,7 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
     let mut snapshot = Snapshot {
         name,
         #[cfg(feature = "native")]
-        manifests,
+        manifest_key,
         origin: Origin {
             root: platform.root.clone(),
             package: dep.clone(),
@@ -539,6 +541,7 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
         },
         names: vec![],
         sources: vec![],
+        manifests: vec![],
         assembly: Box::new(Assembly {
             entry: format!(
                 "{}.{}",
@@ -562,5 +565,6 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
             snapshot.assembly.imports.push(visible.clone());
         }
     }
+    snapshot.manifests = graph.into_values().flat_map(|p| p.inputs).collect();
     Ok(snapshot)
 }

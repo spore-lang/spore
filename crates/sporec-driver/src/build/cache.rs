@@ -208,7 +208,7 @@ impl Prepared {
                 &snapshot.sources,
                 (
                     "project",
-                    snapshot.manifests.as_bytes(),
+                    snapshot.manifest_key.as_bytes(),
                     bindings.interface(),
                     &entry,
                 ),
