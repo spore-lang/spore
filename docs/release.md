@@ -44,8 +44,9 @@ Windows builds are intentionally excluded for now.
 4. **Publish (`v*` tags only)**:
    - Reconciles local digests against remote PyPI and GitHub Releases state so
      retries are idempotent and refuse mismatched digests or moved tags.
-   - Stages a **Draft** GitHub Release with `--verify-tag` and GitHub
-     auto-generated notes (`.github/release.yml`).
+   - Stages a **Draft** GitHub Release with `--verify-tag` (appending GitHub
+     auto-generated notes from `.github/release.yml` once a previous published
+     release exists).
    - Publishes wheels and sdist to PyPI via OIDC Trusted Publishing (`pypi`
      environment).
    - Attests all release assets with `actions/attest-build-provenance`.
