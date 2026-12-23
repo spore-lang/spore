@@ -65,7 +65,7 @@ Link to project contracts from skills instead of duplicating them.
 ## Project contracts
 
 - [Core standard library](stdlib/) and [conformance runners](tools/conformance/README.md)
-- [Product overview and packaging](README.md)
+- [Product overview and packaging](README.md) and [release pipeline](docs/release.md)
 - [Project evolution record](EVOLUTION.md)
 - [Tooling tasks](mise.toml) and [read-only hooks](prek.toml)
 - [Rust toolchain pin](rust-toolchain.toml) and [dependency policy](deny.toml)

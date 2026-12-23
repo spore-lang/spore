@@ -3,7 +3,7 @@ use crate::diagnostics::source_file;
 use sporec_diagnostics::SourceFile;
 
 pub fn file_source(path: &str, contents: String) -> SourceFile {
-    source_file(path.replace('\\', "/"), contents)
+    source_file(path.replace(std::path::MAIN_SEPARATOR, "/"), contents)
 }
 
 pub(crate) fn read_source(path: &str) -> Result<SourceFile, CheckFailure> {

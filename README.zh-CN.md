@@ -61,6 +61,8 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 > 只填 `examples/grow.sp` 里的洞，保留所有签名和证明。运行 `cargo run --locked -p spore -- check examples/grow.sp`，把改动给我看。
 
+也可以[只验证候选表达式，不改文件](docs/hole-report.md)。先从 `spore check --json examples/grow.sp` 取出洞的 ID，再运行 `spore check-fill examples/grow.sp --hole ID --expr 'n + 1'`。
+
 审阅改动时，别忘了核对原来的要求。哪怕有人[把要求改成了「结果等于它自己」](docs/verification.md#what-if-the-specification-is-wrong)，证明也能通过。
 
 ## 再试三个实验

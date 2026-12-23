@@ -61,6 +61,8 @@ To try this with a coding agent, leave `@{}` in `grow`, give the agent the [Spor
 
 > Fill only the hole in `examples/grow.sp`. Keep the signatures and proof unchanged. Run `cargo run --locked -p spore -- check examples/grow.sp` and show me the diff.
 
+To [check a proposed fill without writing files](docs/hole-report.md), take the hole ID from `spore check --json examples/grow.sp` and run `spore check-fill examples/grow.sp --hole ID --expr 'n + 1'`.
+
 Review the diff. The compiler checks the property you wrote. It cannot tell if someone [weakened the property](docs/verification.md#what-if-the-specification-is-wrong) to make a change pass.
 
 ## More experiments

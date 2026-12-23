@@ -50,6 +50,7 @@ fn pinned(
     Ok(PackageFiles {
         root: package.root,
         manifest,
+        inputs: vec![package.manifest],
         modules: modules(&pin.source(), package.sources)?,
     })
 }
@@ -223,6 +224,7 @@ pub(super) fn plan(
         ));
     }
     if manifest.is_none() && prior.as_ref() == Some(&lock) {
+        graph.get_mut(app).unwrap().inputs.extend(original);
         return Ok((lock.packages, None));
     }
     let text = toml::to_string(&lock).map_err(|e| e.to_string())?;

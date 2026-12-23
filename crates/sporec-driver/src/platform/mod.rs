@@ -26,13 +26,15 @@ pub struct Origin {
 
 /// A closed, offline-validated graph, before elaboration. Only the resolver
 /// can construct one, so an import map cannot be detached from its sources.
+#[derive(Clone)]
 pub struct Snapshot {
     name: String,
+    manifests: Vec<String>,
     origin: Origin,
     pub(crate) names: Vec<String>,
     pub(crate) sources: Vec<SourceFile>,
     #[cfg(feature = "native")]
-    pub(crate) manifests: blake3::Hash,
+    pub(crate) manifest_key: blake3::Hash,
     assembly: Box<Assembly>,
 }
 
@@ -109,6 +111,16 @@ impl Snapshot {
         &self.name
     }
 
+    fn check_fill(mut self, id: &str, expression: &str) -> Result<crate::Fill, CheckFailure> {
+        let (sources, index, edit) = crate::holes::prepare(self.clone().check(), id, expression)?;
+        if !self.names[index].starts_with(&format!("{}::", self.name)) {
+            return Err(CheckFailure::Message("cannot fill a dependency".into()));
+        }
+        self.sources = sources;
+        self.check()?;
+        Ok(edit)
+    }
+
     pub fn origin(&self) -> &Origin {
         &self.origin
     }
@@ -118,6 +130,7 @@ impl Snapshot {
     pub fn check(self) -> Result<Checked, CheckFailure> {
         let Snapshot {
             name,
+            manifests,
             origin,
             names,
             sources,
@@ -140,13 +153,7 @@ impl Snapshot {
         }
         let (checked, warnings) = match platform::check(&names, &modules, *assembly) {
             Ok(result) => result,
-            Err(problem) => {
-                diagnostics.push(problem_diagnostic(&sources, problem, Severity::Error));
-                return Err(CheckFailure::Diagnostics {
-                    sources,
-                    diagnostics,
-                });
-            }
+            Err(problem) => return Err(crate::holes::type_failure(sources, &manifests, problem)),
         };
         let warnings = warnings
             .into_iter()
@@ -165,6 +172,14 @@ impl Snapshot {
 impl Checked {
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
         Snapshot::load(root)?.check()
+    }
+
+    pub fn check_fill(
+        root: &Path,
+        id: &str,
+        expression: &str,
+    ) -> Result<crate::Fill, CheckFailure> {
+        Snapshot::load(root)?.check_fill(id, expression)
     }
 
     pub fn tool(target: &str, fetch: bool) -> Result<(Self, Tool), CheckFailure> {
