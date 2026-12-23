@@ -26,9 +26,6 @@ Homepage = "https://github.com/spore-lang/spore"
 Releases = "https://github.com/spore-lang/spore/releases"
 Repository = "https://github.com/spore-lang/spore"
 
-[dependency-groups]
-build = ["maturin==1.12.6"]
-
 [build-system]
 requires = ["maturin>=1.0,<2.0"]
 build-backend = "maturin"

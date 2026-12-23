@@ -170,30 +170,16 @@ def sdist_name(pep440: str) -> str:
     return f"{PYPI_DIST_PREFIX}-{pep440}.tar.gz"
 
 
-def mise_tool_version(repo_root: Path, tool: str) -> str:
-    path = repo_root / "mise.toml"
-    with path.open("rb") as handle:
-        data = tomllib.load(handle)
-    raw = data.get("tools", {}).get(tool)
-    if isinstance(raw, dict):
-        raw = raw.get("version")
-    if not isinstance(raw, str) or not raw.strip():
-        raise ValueError(f"Missing [tools].{tool} version in {path}")
-    return raw.strip()
-
-
 def cmd_version(args: argparse.Namespace) -> None:
     version = workspace_version(args.repo_root)
     pep440 = semver_to_pep440(version)
     tag = f"v{version}"
     prerelease = is_prerelease(version)
-    uv_version = mise_tool_version(args.repo_root, "uv")
     payload = {
         "version": version,
         "pep440": pep440,
         "tag": tag,
         "prerelease": prerelease,
-        "uv_version": uv_version,
     }
     write_github_outputs(
         {
@@ -201,7 +187,6 @@ def cmd_version(args: argparse.Namespace) -> None:
             "pep440": pep440,
             "tag": tag,
             "prerelease": str(prerelease).lower(),
-            "uv_version": uv_version,
         }
     )
     print(json.dumps(payload))
@@ -242,7 +227,6 @@ def cmd_verify_tag(args: argparse.Namespace) -> None:
             cwd=repo_root,
         )
     verify_template_manifests(repo_root)
-    uv_version = mise_tool_version(repo_root, "uv")
     write_github_outputs(
         {
             "version": version,
@@ -251,7 +235,6 @@ def cmd_verify_tag(args: argparse.Namespace) -> None:
             "prerelease": str(is_prerelease(version)).lower(),
             "commit": head,
             "tag_object": tag_object,
-            "uv_version": uv_version,
         }
     )
     print(

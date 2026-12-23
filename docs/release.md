@@ -26,9 +26,9 @@ Windows builds are intentionally excluded for now.
 
 ## Pipeline Stages
 
-1. **Prepare & Verify**: Runs [`scripts/tests/test_release.py`](../scripts/tests/test_release.py).
-   On `v*` tag pushes, also checks tag/version match, `origin/main` ancestry,
-   template manifest parsing, `cargo check --workspace --all-targets --locked`,
+1. **Prepare & Verify**: Resolves the workspace release version from
+   `Cargo.toml`. On `v*` tag pushes, checks tag/version match, `origin/main`
+   ancestry, template manifest parsing, `cargo check --workspace --all-targets --locked`,
    and `cargo test --workspace --locked`.
 2. **Build & Smoke**: Compiles each of the 3 platforms once (`linux-x86_64`,
    `linux-aarch64`, `macos-arm64`) plus 1 `sdist` job, verifies static musl
