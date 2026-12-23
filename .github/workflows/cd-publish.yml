@@ -117,24 +117,10 @@ jobs:
       - name: Build native binaries (CLI suite and spore-lsp)
         run: cargo build --release --locked --target "$TARGET" -p spore -p spore-lsp
 
-      - name: Verify Linux binaries are statically linked
-        if: runner.os == 'Linux'
-        shell: bash
-        run: |
-          for name in spore sp sporec spc sporex spx spore-lsp; do
-            bin="target/${TARGET}/release/${name}"
-            phdrs="$(readelf -lW "$bin")"
-            dyn="$(readelf -dW "$bin")"
-            if [[ "$phdrs" == *INTERP* || "$dyn" == *"(NEEDED)"* ]]; then
-              echo "error: expected static musl binary without PT_INTERP/DT_NEEDED: $bin" >&2
-              exit 1
-            fi
-          done
-
       - name: Pack and smoke-test native archive
         env:
           COMMIT: ${{ needs.prepare.outputs.commit }}
-          SPORE_HOME: ${{ runner.temp }}/spore-home-native
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           rustc_ver="$(rustc --version)"
           python3 -I scripts/release.py pack-native \
@@ -144,9 +130,10 @@ jobs:
             --commit "$COMMIT" \
             --rustc-version "$rustc_ver"
           archive="$(find dist/native -maxdepth 1 -name '*.tar.gz' -print -quit)"
-          python3 -I scripts/release.py smoke-native \
+          python3 -I scripts/smoke.py native \
             --archive "$archive" \
-            --check-scaffold
+            --expected-version "$EXPECTED_VERSION" \
+            --target "$TARGET"
 
       - name: Upload native archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -171,10 +158,12 @@ jobs:
 
       - name: Smoke-test built wheel
         env:
-          SPORE_HOME: ${{ runner.temp }}/spore-home-wheel
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           wheel="$(find dist/wheel -maxdepth 1 -name '*.whl' -print -quit)"
-          python3 -I scripts/release.py smoke-python --dist "$wheel" --check-scaffold
+          python3 -I scripts/smoke.py python \
+            --dist "$wheel" \
+            --expected-version "$EXPECTED_VERSION"
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -209,9 +198,14 @@ jobs:
         run: maturin sdist --out dist
 
       - name: Smoke-test source distribution
+        env:
+          EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           sdist="$(find dist -maxdepth 1 -name '*.tar.gz' -print -quit)"
-          python3 -I scripts/release.py smoke-python --dist "$sdist" --is-sdist
+          python3 -I scripts/smoke.py python \
+            --dist "$sdist" \
+            --expected-version "$EXPECTED_VERSION" \
+            --is-sdist
 
       - name: Upload sdist artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -264,19 +258,20 @@ jobs:
             --artifact-only
 
       - name: Smoke-test setup-spore action against assembled bundle
+        id: setup_spore
         uses: spore-lang/setup-spore@dc6c4d64b1d7d76cf42ba12478fe8db28f09eef5
         with:
           version: ${{ needs.prepare.outputs.version }}
           base-url: file://${{ github.workspace }}/dist/release
 
       - name: Verify setup-spore installed binaries on PATH
-        shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_DIR: ${{ steps.setup_spore.outputs.bin-dir }}
         run: |
-          spore --version | grep -F "$EXPECTED_VERSION"
-          sp c examples/algebra.sp
-          test "$(spore run examples/algebra.sp)" = "41"
+          python3 -I scripts/smoke.py path \
+            --expected-version "$EXPECTED_VERSION" \
+            --expected-dir "$EXPECTED_DIR"
 
       - name: Upload assembled release bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -440,7 +435,6 @@ jobs:
           TARGET: ${{ matrix.target }}
           REPO: ${{ github.repository }}
           CHECK_PYPI: ${{ matrix.check_pypi }}
-          SPORE_HOME: ${{ runner.temp }}/spore-home
         run: |
           if [ "$CHECK_PYPI" = "true" ]; then
             python3 -I scripts/release.py verify-distribution --tag "$TAG" --target "$TARGET" --repo "$REPO" --check-pypi
@@ -449,16 +443,17 @@ jobs:
           fi
 
       - name: Smoke-test setup-spore action against published GitHub Release
+        id: setup_spore
         uses: spore-lang/setup-spore@dc6c4d64b1d7d76cf42ba12478fe8db28f09eef5
         with:
           version: ${{ needs.prepare.outputs.version }}
           repository: ${{ github.repository }}
 
       - name: Verify setup-spore binaries from published release
-        shell: bash
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_DIR: ${{ steps.setup_spore.outputs.bin-dir }}
         run: |
-          spore --version | grep -F "$EXPECTED_VERSION"
-          test "$(spore run examples/algebra.sp)" = "41"
-          test "$(spx examples/platform --help)" = "--help"
+          python3 -I scripts/smoke.py path \
+            --expected-version "$EXPECTED_VERSION" \
+            --expected-dir "$EXPECTED_DIR"

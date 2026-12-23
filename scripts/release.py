@@ -2,8 +2,8 @@
 """Release control plane for Spore.
 
 Owns version validation, SemVer <-> PEP 440 mapping, deterministic native
-archives, offline smoke checks, manifest/checksum/installer assembly,
-idempotent draft-first publishing, and post-publish distribution checks.
+archives, manifest/checksum/installer assembly, idempotent draft-first
+publishing, and post-publish distribution verification.
 """
 
 from __future__ import annotations
@@ -121,16 +121,24 @@ def run_cmd(
     env: dict[str, str] | None = None,
     input_bytes: bytes | None = None,
     capture: bool = True,
+    timeout: float = 120.0,
 ) -> subprocess.CompletedProcess[bytes]:
-    result = subprocess.run(
-        args,
-        cwd=cwd,
-        env=env,
-        input=input_bytes,
-        stdout=subprocess.PIPE if capture else None,
-        stderr=subprocess.PIPE if capture else None,
-        check=False,
-    )
+    try:
+        result = subprocess.run(
+            args,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL if input_bytes is None else None,
+            input=input_bytes,
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture else None,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as err:
+        raise RuntimeError(
+            f"Command timed out after {timeout:.0f}s: {' '.join(args)}"
+        ) from err
     if result.returncode != 0:
         stdout = (result.stdout or b"").decode("utf-8", errors="replace").strip()
         stderr = (result.stderr or b"").decode("utf-8", errors="replace").strip()
@@ -140,6 +148,11 @@ def run_cmd(
             + (f"\n{detail}" if detail else "")
         )
     return result
+
+
+def run_smoke(*args: str, timeout: float = 600.0) -> None:
+    smoke_script = Path(__file__).with_name("smoke.py")
+    run_cmd([sys.executable, "-I", str(smoke_script), *args], timeout=timeout)
 
 
 def git_output(repo_root: Path, *args: str) -> str:
@@ -347,231 +360,6 @@ def cmd_pack_native(args: argparse.Namespace) -> None:
             }
         )
     )
-
-
-def _lsp_frame(message: dict) -> bytes:
-    body = json.dumps(message).encode("utf-8")
-    return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
-
-
-def smoke_lsp(lsp_bin: Path, expected_version: str | None = None) -> None:
-    help_out = run_cmd([str(lsp_bin), "--help"]).stdout.decode("utf-8")
-    if "Usage: spore-lsp" not in help_out:
-        raise RuntimeError(f"Unexpected spore-lsp --help output:\n{help_out}")
-
-    version_out = run_cmd([str(lsp_bin), "--version"]).stdout.decode("utf-8").strip()
-    if expected_version and expected_version not in version_out:
-        raise RuntimeError(
-            f"Unexpected spore-lsp --version output {version_out!r}; "
-            f"expected {expected_version!r}"
-        )
-
-    payload = b"".join(
-        [
-            _lsp_frame(
-                {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {"processId": None, "rootUri": None, "capabilities": {}},
-                }
-            ),
-            _lsp_frame({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
-            _lsp_frame({"jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": None}),
-            _lsp_frame({"jsonrpc": "2.0", "method": "exit", "params": None}),
-        ]
-    )
-    result = run_cmd([str(lsp_bin)], input_bytes=payload)
-    output = result.stdout.decode("utf-8", errors="replace")
-    if '"capabilities"' not in output:
-        raise RuntimeError(f"spore-lsp initialize response missing capabilities:\n{output}")
-
-
-def smoke_bin_dir(
-    bin_dir: Path,
-    repo_root: Path,
-    expected_version: str | None,
-    *,
-    check_scaffold: bool,
-) -> None:
-    for name in BINARIES:
-        binary = bin_dir / name
-        if not binary.is_file() or not os.access(binary, os.X_OK):
-            raise ValueError(f"Missing executable binary: {binary}")
-
-    spore = bin_dir / "spore"
-    sp = bin_dir / "sp"
-    sporec = bin_dir / "sporec"
-    spc = bin_dir / "spc"
-    sporex = bin_dir / "sporex"
-    spx = bin_dir / "spx"
-    lsp = bin_dir / "spore-lsp"
-
-    version_out = run_cmd([str(spore), "--version"]).stdout.decode("utf-8").strip()
-    if expected_version and expected_version not in version_out:
-        raise RuntimeError(
-            f"Unexpected spore --version output {version_out!r}; expected {expected_version!r}"
-        )
-
-    examples = repo_root / "examples"
-    run_cmd([str(sp), "c", str(examples / "algebra.sp")])
-    if run_cmd([str(spore), "run", str(examples / "algebra.sp")]).stdout.strip() != b"41":
-        raise RuntimeError("spore run examples/algebra.sp did not output 41")
-    for compiler in (sporec, spc):
-        if run_cmd([str(compiler), "run", str(examples / "algebra.sp")]).stdout.strip() != b"41":
-            raise RuntimeError(f"{compiler.name} run examples/algebra.sp did not output 41")
-    for runner in (sporex, spx):
-        if (
-            run_cmd([str(runner), str(examples / "platform"), "--help"]).stdout.strip()
-            != b"--help"
-        ):
-            raise RuntimeError(f"{runner.name} examples/platform --help failed")
-
-    doc_out = run_cmd([str(spore), "doc", "List.fold_left_append"]).stdout.decode("utf-8")
-    if "fold_left_append" not in doc_out:
-        raise RuntimeError("spore doc List.fold_left_append did not render symbol")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        tmp_path = Path(tmp)
-        built = tmp_path / "algebra"
-        run_cmd([str(spore), "build", str(examples / "algebra.sp"), "-o", str(built)])
-        out = run_cmd([str(built)], env={"PATH": ""}).stdout.strip()
-        if out != b"41":
-            raise RuntimeError(f"Built algebra binary returned {out!r}, expected b'41'")
-
-        if check_scaffold:
-            app_dir = tmp_path / "smoke-app"
-            run_cmd([str(spore), "new", str(app_dir)])
-            run_cmd([str(spore), "fetch", str(app_dir)])
-            run_cmd([str(spore), "check", str(app_dir)])
-            run_cmd([str(spore), "test", str(app_dir)])
-            hello = tmp_path / "hello"
-            run_cmd([str(spore), "build", str(app_dir), "-o", str(hello)])
-            hello_out = run_cmd([str(hello)], env={"PATH": ""}).stdout.decode("utf-8").strip()
-            if hello_out != "Hello, Spore!":
-                raise RuntimeError(f"Built scaffold binary returned {hello_out!r}")
-
-    smoke_lsp(lsp, expected_version)
-
-
-def cmd_smoke_native(args: argparse.Namespace) -> None:
-    if args.archive:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            with tarfile.open(args.archive, mode="r:gz") as archive:
-                archive.extractall(tmp_path, filter="data")
-            roots = [p for p in tmp_path.iterdir() if p.is_dir()]
-            if len(roots) != 1:
-                raise ValueError(f"Expected single top-level directory in {args.archive}")
-            root = roots[0]
-            build_json = json.loads((root / "build.json").read_text(encoding="utf-8"))
-            if build_json.get("binaries") != list(BINARIES):
-                raise ValueError(f"Unexpected binaries list in build.json: {build_json}")
-            for doc in ("LICENSE", "README.md"):
-                if not (root / doc).is_file():
-                    raise ValueError(f"Archive missing {doc}")
-            expected_version = args.expected_version or build_json.get("version")
-            smoke_bin_dir(
-                root / "bin",
-                args.repo_root,
-                expected_version,
-                check_scaffold=args.check_scaffold,
-            )
-    elif args.bin_dir:
-        smoke_bin_dir(
-            args.bin_dir,
-            args.repo_root,
-            args.expected_version,
-            check_scaffold=args.check_scaffold,
-        )
-    else:
-        raise ValueError("Specify either --archive or --bin-dir")
-    print("smoke-native ok")
-
-
-def verify_sdist_metadata(dist_path: Path, expected_prefix: str) -> None:
-    with tarfile.open(dist_path, "r:*") as tar:
-        members = {name.lstrip("./") for name in tar.getnames()}
-        pkg_info_path = f"{expected_prefix}/PKG-INFO"
-        if pkg_info_path not in members:
-            raise ValueError(f"sdist {dist_path.name!r} is missing {pkg_info_path}")
-        pkg_info_file = tar.extractfile(pkg_info_path)
-        if pkg_info_file is None:
-            raise ValueError(f"Could not read {pkg_info_path} from {dist_path.name!r}")
-        pkg_info = pkg_info_file.read().decode("utf-8")
-    license_files: list[str] = []
-    for line in pkg_info.splitlines():
-        if not line.strip():
-            break
-        if line.startswith("License-File:"):
-            license_files.append(line.split(":", 1)[1].strip())
-    for rel in license_files:
-        expected_member = f"{expected_prefix}/{rel}"
-        if expected_member not in members:
-            raise ValueError(
-                f"sdist {dist_path.name!r} declares License-File {rel!r}, "
-                f"but {expected_member!r} is missing from the archive"
-            )
-
-
-def cmd_smoke_python(args: argparse.Namespace) -> None:
-    dist_path = args.dist.resolve()
-    version = workspace_version(args.repo_root)
-    pep440 = semver_to_pep440(version)
-    expected_prefix = f"{PYPI_DIST_PREFIX}-{pep440}"
-    if not dist_path.name.startswith(expected_prefix):
-        raise ValueError(
-            f"Distribution {dist_path.name!r} does not start with {expected_prefix!r}"
-        )
-    if args.is_sdist:
-        verify_sdist_metadata(dist_path, expected_prefix)
-
-    def uv_tool(tool: str, tool_args: list[str]) -> subprocess.CompletedProcess[bytes]:
-        cmd = ["uv", "tool", "run"]
-        if not args.is_sdist:
-            cmd.append("--no-build")
-        cmd.extend(["--from", str(dist_path), tool, *tool_args])
-        return run_cmd(cmd)
-
-    version_out = uv_tool("spore", ["--version"]).stdout.decode("utf-8").strip()
-    if version not in version_out:
-        raise RuntimeError(f"Unexpected wheel spore --version: {version_out!r}")
-
-    examples = args.repo_root / "examples"
-    uv_tool("sp", ["c", str(examples / "algebra.sp")])
-    if uv_tool("spore", ["run", str(examples / "algebra.sp")]).stdout.strip() != b"41":
-        raise RuntimeError("Python dist spore run examples/algebra.sp failed")
-    for compiler in ("sporec", "spc"):
-        if uv_tool(compiler, ["run", str(examples / "algebra.sp")]).stdout.strip() != b"41":
-            raise RuntimeError(f"Python dist {compiler} run examples/algebra.sp failed")
-    for runner in ("sporex", "spx"):
-        if (
-            uv_tool(runner, [str(examples / "platform"), "--help"]).stdout.strip()
-            != b"--help"
-        ):
-            raise RuntimeError(f"Python dist {runner} examples/platform --help failed")
-    uv_tool("spore", ["check", str(examples / "platform" / "spore.toml")])
-    if (
-        uv_tool(
-            "spore", ["run", str(examples / "platform" / "spore.toml"), "--", "hello"]
-        ).stdout.strip()
-        != b"hello"
-    ):
-        raise RuntimeError("Python dist spore run platform failed")
-
-    if not args.is_sdist and args.check_scaffold:
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            app_dir = tmp_path / "package-smoke"
-            uv_tool("spore", ["new", str(app_dir)])
-            uv_tool("spore", ["fetch", str(app_dir)])
-            uv_tool("spore", ["check", str(app_dir)])
-            uv_tool("spore", ["test", str(app_dir)])
-            hello = tmp_path / "hello"
-            uv_tool("spore", ["build", str(app_dir), "-o", str(hello)])
-            if run_cmd([str(hello)], env={"PATH": ""}).stdout.decode("utf-8").strip() != "Hello, Spore!":
-                raise RuntimeError("Built scaffold binary from wheel failed")
-    print("smoke-python ok")
 
 
 def render_install_script(
@@ -960,11 +748,14 @@ def cmd_assemble(args: argparse.Namespace) -> None:
                 env["SPORE_BASE_URL"] = f"file://{args.out_dir.resolve()}"
                 env["SPORE_INSTALL_DIR"] = str(install_dir)
                 run_cmd(["sh", str(args.out_dir / "install.sh")], env=env)
-                smoke_bin_dir(
-                    install_dir,
-                    args.repo_root,
+                run_smoke(
+                    "dir",
+                    "--bin-dir",
+                    str(install_dir),
+                    "--expected-version",
                     manifest["version"],
-                    check_scaffold=False,
+                    "--profile",
+                    "native",
                 )
     print(json.dumps({"tag": manifest["tag"], "assets": len(manifest["native"]) + len(manifest["python"]) + 2}))
 
@@ -1327,59 +1118,26 @@ def cmd_verify_distribution(args: argparse.Namespace) -> None:
         env = os.environ.copy()
         env["SPORE_INSTALL_DIR"] = str(install_dir)
         run_cmd(["sh", str(download_dir / "install.sh")], env=env)
-        smoke_bin_dir(
-            install_dir,
-            args.repo_root,
+        run_smoke(
+            "dir",
+            "--bin-dir",
+            str(install_dir),
+            "--expected-version",
             version,
-            check_scaffold=True,
+            "--profile",
+            "native",
         )
 
     if args.check_pypi:
         spec = f"{PYPI_PACKAGE}=={pep440}"
-        last_error: Exception | None = None
-        for attempt in range(1, 7):
-            try:
-                out = run_cmd(
-                    [
-                        "uv",
-                        "tool",
-                        "run",
-                        "--refresh",
-                        "--no-build",
-                        "--from",
-                        spec,
-                        "spore",
-                        "--version",
-                    ]
-                ).stdout.decode("utf-8").strip()
-                if version not in out:
-                    raise RuntimeError(f"Unexpected PyPI spore --version: {out!r}")
-                examples = args.repo_root / "examples"
-                if (
-                    run_cmd(
-                        [
-                            "uv",
-                            "tool",
-                            "run",
-                            "--no-build",
-                            "--from",
-                            spec,
-                            "spore",
-                            "run",
-                            str(examples / "algebra.sp"),
-                        ]
-                    ).stdout.strip()
-                    != b"41"
-                ):
-                    raise RuntimeError("Published PyPI spore run failed")
-                last_error = None
-                break
-            except Exception as err:
-                last_error = err
-                if attempt < 6:
-                    time.sleep(15)
-        if last_error is not None:
-            raise last_error
+        run_smoke(
+            "python",
+            "--dist",
+            spec,
+            "--expected-version",
+            version,
+            "--from-index",
+        )
 
     print(f"verify-distribution ok ({args.target})")
 
@@ -1408,21 +1166,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_pack.add_argument("--rustc-version", required=True)
     p_pack.add_argument("--repo-root", type=Path, default=Path("."))
     p_pack.set_defaults(func=cmd_pack_native)
-
-    p_smoke_n = sub.add_parser("smoke-native")
-    p_smoke_n.add_argument("--archive", type=Path)
-    p_smoke_n.add_argument("--bin-dir", type=Path)
-    p_smoke_n.add_argument("--expected-version")
-    p_smoke_n.add_argument("--repo-root", type=Path, default=Path("."))
-    p_smoke_n.add_argument("--check-scaffold", action="store_true")
-    p_smoke_n.set_defaults(func=cmd_smoke_native)
-
-    p_smoke_p = sub.add_parser("smoke-python")
-    p_smoke_p.add_argument("--dist", type=Path, required=True)
-    p_smoke_p.add_argument("--repo-root", type=Path, default=Path("."))
-    p_smoke_p.add_argument("--is-sdist", action="store_true")
-    p_smoke_p.add_argument("--check-scaffold", action="store_true")
-    p_smoke_p.set_defaults(func=cmd_smoke_python)
 
     p_asm = sub.add_parser("assemble")
     p_asm.add_argument("--input-dir", type=Path, required=True)
@@ -1456,7 +1199,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_dist.add_argument("--tag", required=True)
     p_dist.add_argument("--target", required=True, choices=NATIVE_TARGETS)
     p_dist.add_argument("--repo", default=DEFAULT_REPO)
-    p_dist.add_argument("--repo-root", type=Path, default=Path("."))
     p_dist.add_argument("--check-pypi", action="store_true")
     p_dist.set_defaults(func=cmd_verify_distribution)
 
