@@ -478,6 +478,31 @@ def cmd_smoke_native(args: argparse.Namespace) -> None:
     print("smoke-native ok")
 
 
+def verify_sdist_metadata(dist_path: Path, expected_prefix: str) -> None:
+    with tarfile.open(dist_path, "r:*") as tar:
+        members = {name.lstrip("./") for name in tar.getnames()}
+        pkg_info_path = f"{expected_prefix}/PKG-INFO"
+        if pkg_info_path not in members:
+            raise ValueError(f"sdist {dist_path.name!r} is missing {pkg_info_path}")
+        pkg_info_file = tar.extractfile(pkg_info_path)
+        if pkg_info_file is None:
+            raise ValueError(f"Could not read {pkg_info_path} from {dist_path.name!r}")
+        pkg_info = pkg_info_file.read().decode("utf-8")
+    license_files: list[str] = []
+    for line in pkg_info.splitlines():
+        if not line.strip():
+            break
+        if line.startswith("License-File:"):
+            license_files.append(line.split(":", 1)[1].strip())
+    for rel in license_files:
+        expected_member = f"{expected_prefix}/{rel}"
+        if expected_member not in members:
+            raise ValueError(
+                f"sdist {dist_path.name!r} declares License-File {rel!r}, "
+                f"but {expected_member!r} is missing from the archive"
+            )
+
+
 def cmd_smoke_python(args: argparse.Namespace) -> None:
     dist_path = args.dist.resolve()
     version = workspace_version(args.repo_root)
@@ -487,6 +512,8 @@ def cmd_smoke_python(args: argparse.Namespace) -> None:
         raise ValueError(
             f"Distribution {dist_path.name!r} does not start with {expected_prefix!r}"
         )
+    if args.is_sdist:
+        verify_sdist_metadata(dist_path, expected_prefix)
 
     def uv_tool(tool: str, tool_args: list[str]) -> subprocess.CompletedProcess[bytes]:
         cmd = ["uv", "tool", "run"]
@@ -989,6 +1016,36 @@ def current_github_release(repo: str, tag: str, gh=gh_output) -> dict | None:
     return json.loads(gh("api", f"repos/{repo}/releases/{rows}"))
 
 
+def has_published_github_release(repo: str, gh=gh_output) -> bool:
+    rows = gh(
+        "api",
+        "--paginate",
+        f"repos/{repo}/releases?per_page=100",
+        "--jq",
+        ".[] | select(.draft == false) | .id",
+    )
+    return bool(rows.strip())
+
+
+def wait_for_github_release(
+    repo: str,
+    tag: str,
+    *,
+    predicate=None,
+    attempts: int = 8,
+    delay_seconds: float = 2.0,
+    gh=gh_output,
+) -> dict | None:
+    release: dict | None = None
+    for attempt in range(attempts):
+        release = current_github_release(repo, tag, gh=gh)
+        if release is not None and (predicate is None or predicate(release)):
+            return release
+        if attempt + 1 < attempts:
+            time.sleep(delay_seconds)
+    return release
+
+
 def expected_release_digests(dist_dir: Path) -> dict[str, str]:
     digests = {
         name: f"sha256:{digest}"
@@ -1113,7 +1170,7 @@ def stage_or_publish_github(
         with tempfile.TemporaryDirectory() as tmp:
             notes_path = Path(tmp) / "notes.md"
             notes_path.write_text(header, encoding="utf-8")
-            gh(
+            create_args = [
                 "release",
                 "create",
                 tag,
@@ -1128,9 +1185,11 @@ def stage_or_publish_github(
                 f"Spore {tag}",
                 "--notes-file",
                 str(notes_path),
-                "--generate-notes",
-            )
-        release = current_github_release(repo, tag, gh=gh)
+            ]
+            if has_published_github_release(repo, gh=gh):
+                create_args.append("--generate-notes")
+            gh(*create_args)
+        release = wait_for_github_release(repo, tag, gh=gh)
 
     if release is None:
         raise ValueError(f"No GitHub release draft found for {tag}")
@@ -1145,7 +1204,12 @@ def stage_or_publish_github(
             repo,
             *(str(dist_dir / name) for name in missing),
         )
-        release = current_github_release(repo, tag, gh=gh)
+        release = wait_for_github_release(
+            repo,
+            tag,
+            predicate=lambda r: not missing_github_assets(r, expected),
+            gh=gh,
+        )
         if release is None:
             raise ValueError(f"Release {tag} disappeared during asset upload")
         missing = missing_github_assets(release, expected)
@@ -1166,7 +1230,14 @@ def stage_or_publish_github(
             prerelease_arg,
             latest_arg,
         )
-        release = current_github_release(repo, tag, gh=gh)
+        release = wait_for_github_release(
+            repo,
+            tag,
+            predicate=lambda r: (
+                r.get("draft") is False and not missing_github_assets(r, expected)
+            ),
+            gh=gh,
+        )
         if (
             release is None
             or release.get("draft")
