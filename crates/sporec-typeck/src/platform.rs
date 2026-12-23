@@ -2,6 +2,7 @@
 //! unambiguous module identities, never source text or injected definitions.
 use super::*;
 
+#[derive(Clone)]
 pub struct Assembly {
     /// Per file, map a source import to its package-qualified module.
     pub imports: Vec<Rc<BTreeMap<String, String>>>,

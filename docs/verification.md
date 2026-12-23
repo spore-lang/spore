@@ -17,7 +17,7 @@ fn grows_by_one(n: Int) -> (grow(n) ~= grow(n)) { refl(grow(n)) }
 
 The check succeeds and `main` returns `43`. Despite its name, the new function proves only that the result equals itself. The compiler cannot tell that you meant “add one”.
 
-When delegating an implementation, fix the signature and the property first. Limit edits to the hole, inspect the diff, then run `spore check` on the whole file. An explicit `@{}` is an outstanding obligation, not an assumption. The current CLI rejects it both in `check` and in `run`.
+When delegating an implementation, fix the signature and the property first. Keep the original [HoleReport ID](hole-report.md) and use `spore check-fill` to verify a single expression against that snapshot. Inspect the edit and recheck the saved project. An explicit `@{}` is an outstanding obligation, not an assumption. Both `check` and `run` reject it.
 
 ## Cancellation and cleanup
 

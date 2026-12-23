@@ -21,10 +21,10 @@ repository policy before pushing or requesting review.
 
 Run checks via [`mise.toml`](../../../mise.toml) and record exact results:
 
-- `mise run check` — validates `mise.toml`, `prek.toml`, `.pre-commit-hooks.yaml`,
-  and all read-only pre-commit hooks (Rust fmt/clippy, TOML, GitHub Actions
-  `zizmor`, Markdown `rumdl`/`lychee`, `gitleaks`, `typos`); CI also runs the
-  official `jdx/arbitre` action for GitHub Actions workflow linting.
+- `mise run check` — validates `mise.toml`, `prek.toml`, and all read-only
+  pre-commit hooks (Rust fmt/clippy, TOML, GitHub Actions `zizmor`, Markdown
+  `rumdl`/`lychee`, `gitleaks`, `typos`); CI also runs the official
+  `jdx/arbitre` action for GitHub Actions workflow linting.
 - `mise run msrv` — verifies workspace compilation against Rust 1.95 with
   `--locked`.
 - `mise run test` — runs the full workspace Rust test suite with `--locked`.

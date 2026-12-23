@@ -6,7 +6,9 @@ pub mod check;
 pub mod cli;
 pub mod diagnostics;
 pub mod files;
+mod holes;
 pub mod platform;
+pub use holes::Fill;
 
 pub use check::{CheckFailure, CheckedFiles, Host};
 pub use diagnostics::{diagnostics_for_parse_errors, source_file};
