@@ -46,6 +46,43 @@ fn concurrent_pipe_traffic_keeps_only_the_requested_prefixes() {
 }
 
 #[test]
+fn concurrent_siblings_do_not_delay_eof_until_they_exit() {
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    const SIBLINGS: usize = 3;
+    let start = Barrier::new(SIBLINGS + 1);
+    let done = AtomicBool::new(false);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let cancelled = || done.load(Ordering::Relaxed) || Instant::now() >= deadline;
+    std::thread::scope(|scope| {
+        for _ in 0..SIBLINGS {
+            scope.spawn(|| {
+                let mut slow = Command::new("/bin/sleep");
+                slow.arg("30");
+                start.wait();
+                let result = capture::run(slow, &[], Limits::default(), cancelled);
+                assert!(result.unwrap().is_none());
+            });
+        }
+        let quick = command("printf out; printf err >&2; exit 7");
+        start.wait();
+        let result = capture::run(quick, &[], Limits::default(), cancelled);
+        done.store(true, Ordering::Relaxed);
+        let Some(Outcome::Finished(reply)) = result.unwrap() else {
+            panic!("the short job must complete before cancelling its siblings")
+        };
+        assert_eq!(reply.status.code(), Some(7));
+        assert_eq!(reply.stdout.bytes, b"out");
+        assert_eq!(reply.stderr.bytes, b"err");
+        assert!(reply.stdout.eof && reply.stderr.eof, "{reply:?}");
+        assert!(!reply.stdout.truncated && !reply.stderr.truncated);
+    });
+}
+
+#[test]
 fn a_full_buffer_is_not_truncated_until_an_extra_byte_arrives() {
     let limits = Limits {
         stdout: 0,
