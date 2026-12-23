@@ -38,7 +38,7 @@ pub(super) enum Data {
         children: Value,
     },
     Reference(usize),
-    Handle(platform::Handle),
+    Handle(sporec_exec::platform::Handle),
     // A compact List[Byte] spine for arbitrarily long host buffers.
     Bytes(Rc<[u8]>, usize),
     // Keep the original index even when the request closes over functions.

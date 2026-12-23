@@ -8,6 +8,8 @@ members = [
   "crates/sporec-codegen",
   "crates/sporec-diagnostics",
   "crates/sporec-driver",
+  "crates/sporec-exec",
+  "crates/sporec-interp",
   "crates/sporec-parser",
   "crates/sporec-stdlib",
   "crates/sporec-typeck",

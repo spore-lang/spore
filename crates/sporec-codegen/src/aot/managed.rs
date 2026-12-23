@@ -3,13 +3,12 @@
 mod emit;
 mod labels;
 use super::Result;
-use crate::{
-    Convention, Host, native,
-    output::constructor,
-    product::{self, Shape},
-};
 use serde::Serialize;
 use spore_rt::aot::{self, Api, Data, Entry};
+use sporec_exec::{
+    Convention, Host, constructor,
+    product::{self, Shape},
+};
 use sporec_typeck::{
     Layout,
     core::{Alternatives, Form::*, Image, Pat, T},
@@ -77,7 +76,7 @@ impl Function {
 }
 
 fn accelerated(name: &str) -> bool {
-    name != "builtin.WellFoundedTree.induct" && native::accelerated(name)
+    name != "builtin.WellFoundedTree.induct" && sporec_exec::accelerated(name)
 }
 
 struct Lower<'a> {
@@ -92,8 +91,8 @@ struct Lower<'a> {
 }
 
 pub fn standalone(image: &Image, entry: &str, host: Host) -> Result<Program> {
-    let entry = crate::entry_name(image, entry);
-    let (script, result) = crate::script_entry(image, entry, host)?;
+    let entry = sporec_exec::entry_name(image, entry);
+    let (script, result) = sporec_exec::script_entry(image, entry, host)?;
     let mut lower = Lower::new(image, entry, Entry::Script(script), None)?;
     lower.program.data.view = labels::compile(&lower, result);
     Ok(lower.program)
@@ -112,7 +111,7 @@ impl<'a> Lower<'a> {
     fn new(image: &'a Image, entry: &str, mode: Entry, host: Option<&'a str>) -> Result<Self> {
         let mut lower = Self {
             image,
-            layout: crate::executable_layout(image, entry, accelerated)?,
+            layout: sporec_exec::executable_layout(image, entry, accelerated)?,
             host,
             globals: Scope::new(),
             strings: Scope::new(),
@@ -348,7 +347,12 @@ impl<'a> Lower<'a> {
                 return self.term(body, scope, out, dest);
             }
             At(path, coords, _) => {
-                return self.term(&path.call(crate::coordinates(coords)), scope, out, dest);
+                return self.term(
+                    &path.call(sporec_exec::coordinates(coords)),
+                    scope,
+                    out,
+                    dest,
+                );
             }
             Call(f, args) | Instantiate(f, args) => {
                 let callee = self.value(f, scope, out)?;

@@ -201,34 +201,6 @@ impl Machine<'_> {
     }
 }
 
-// Ordinary source definitions determine open computation. On closed values
-// use the same arbitrary-precision operations as the normalizer.
-pub(super) fn accelerated(name: &str) -> bool {
-    matches!(
-        name,
-        "builtin.Nat.induct"
-            | "builtin.List.induct"
-            | "builtin.WellFoundedTree.induct"
-            | "builtin.Int.add"
-            | "builtin.Int.negate"
-            | "builtin.Int.is_nonzero"
-            | "builtin.Int.subtract"
-            | "builtin.Int.multiply"
-            | "builtin.Int.le"
-            | "builtin.Int.lt"
-            | "builtin.Int.ge"
-            | "builtin.Int.gt"
-            | "builtin.Int.same"
-            | "builtin.Nat.plus"
-            | "builtin.Nat.multiply"
-            | "builtin.Nat.le"
-            | "builtin.Nat.lt"
-            | "builtin.Nat.ge"
-            | "builtin.Nat.gt"
-            | "builtin.Nat.same"
-    )
-}
-
 #[test]
 fn host_byte_lists_reflect_the_builtin_byte_type() {
     for bytes in [&[][..], &[0, 255]] {

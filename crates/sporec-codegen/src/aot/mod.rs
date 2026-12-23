@@ -6,7 +6,7 @@ mod managed;
 pub use cranelift_codegen::incremental_cache::CacheKvStore;
 pub use managed::{Program, project, standalone};
 
-use super::Result;
+use spore_rt::Result;
 use sporec_typeck::core::Image;
 
 #[derive(Debug, Clone, Copy)]
@@ -33,7 +33,7 @@ pub fn compile_with_cache(
     entry: &str,
     cache: Option<&mut dyn CacheKvStore>,
 ) -> Result<Object> {
-    let functions = ir::lower(image, super::entry_name(image, entry))?;
+    let functions = ir::lower(image, sporec_exec::entry_name(image, entry))?;
     Ok(Object {
         bytes: emit::object(&functions, cache).map_err(|e| e.to_string())?,
         params: functions[0].params,

@@ -6,12 +6,13 @@ mod manifest;
 mod registry;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
-use sporec_codegen::platform::Linked;
-pub use sporec_codegen::platform::{
-    Abi, BigInt, Bindings, Closing, DataValue, Handle, Instance, Lease, Operation, Progress,
-    Resources, Signature, StaleHandle, Wake,
-};
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
+pub use sporec_exec::platform::{
+    Abi, BigInt, Bindings, Closing, DataValue, Handle, Lease, Operation, Progress, Resources,
+    Signature, StaleHandle, Wake,
+};
+pub use sporec_interp::platform::Instance;
+use sporec_interp::platform::Linked;
 use sporec_typeck::platform::{self, Assembly, CheckedImage};
 use std::path::{Path, PathBuf};
 

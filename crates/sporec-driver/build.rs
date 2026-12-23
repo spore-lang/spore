@@ -56,6 +56,8 @@ fn compiler_id(runtime: &[u8]) -> blake3::Hash {
         "spore-batch",
         "spore-rt",
         "sporec-codegen",
+        "sporec-exec",
+        "sporec-interp",
         "sporec-typeck",
         "sporec-stdlib",
         "sporec-parser",

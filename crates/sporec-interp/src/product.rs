@@ -3,59 +3,18 @@
 //! construction (including a stored tuple) never uses this path.
 use super::*;
 
-pub(super) fn direct(t: &T) -> Option<&[(String, T)]> {
-    let value = match &**t {
-        Argument {
-            value,
-            erased: false,
-            ..
-        } => value,
-        _ => t,
-    };
-    match &**value {
-        Record(tag, fields) if tag.is("#tuple") => Some(fields),
-        _ => None,
-    }
-}
+use sporec_exec::product::Shape;
 
-pub(super) enum Shape {
-    Leaf(usize),
-    Product(Vec<Shape>),
-}
-
-impl Shape {
-    pub(super) fn collect(term: &T, inputs: &mut VecDeque<T>, layout: &Layout) -> Self {
-        if let Some(fields) = direct(term) {
-            let tag = T::named("#tuple");
-            return Self::Product(
-                fields
-                    .iter()
-                    .map(|(name, field)| {
-                        if !layout.keeps(&tag, name)
-                            && !matches!(&**field, Argument { execute: true, .. })
-                        {
-                            Self::collect(&Unit.into(), inputs, layout)
-                        } else {
-                            Self::collect(field, inputs, layout)
-                        }
-                    })
-                    .collect(),
-            );
-        }
-        let n = inputs.len();
-        inputs.push_back(term.clone());
-        Self::Leaf(n)
-    }
-
-    fn value(&self, prefix: &[Value]) -> Value {
-        match self {
-            Self::Leaf(i) => prefix[*i].clone(),
-            Self::Product(parts) => Value::record(
+impl Attempt<'_> {
+    fn value(&self, shape: &Shape) -> Value {
+        match shape {
+            Shape::Leaf(i) => self.prefix[*i].clone(),
+            Shape::Product(parts) => Value::record(
                 T::named("#tuple"),
                 parts
                     .iter()
                     .enumerate()
-                    .map(|(i, x)| (i.to_string(), x.value(prefix)))
+                    .map(|(i, x)| (i.to_string(), self.value(x)))
                     .collect(),
             ),
         }
@@ -63,34 +22,24 @@ impl Shape {
 
     // A component wildcard reaches its entire value. A whole-arm fallback
     // is different: it does not force any additional components.
-    fn attempt(&self, pat: &Pat, trial: &mut Attempt<'_>) -> Option<bool> {
-        if let (Self::Product(parts), Pat::Record(_, fields)) = (self, pat) {
+    fn matches(&mut self, shape: &Shape, pat: &Pat) -> Option<bool> {
+        if let (Shape::Product(parts), Pat::Record(_, fields)) = (shape, pat) {
             for (part, (_, p)) in parts.iter().zip(fields) {
-                if !part.attempt(p, trial)? {
+                if !self.matches(part, p)? {
                     return Some(false);
                 }
             }
             return Some(true);
         }
-        if self.end() > trial.prefix.len() {
+        if shape.end() > self.prefix.len() {
             return None;
         }
         Some(
             matches!(pat, Pat::Any)
-                || self.value(trial.prefix).matches(
-                    pat,
-                    &mut trial.bindings,
-                    trial.image,
-                    trial.layout,
-                ),
+                || self
+                    .value(shape)
+                    .matches(pat, &mut self.bindings, self.image, self.layout),
         )
-    }
-
-    fn end(&self) -> usize {
-        match self {
-            Self::Leaf(i) => i + 1,
-            Self::Product(parts) => parts.last().map_or(0, Self::end),
-        }
     }
 }
 
@@ -193,7 +142,7 @@ impl Machine<'_> {
             let matched = if matches!(arm.pattern, Pat::Any) {
                 Some(true)
             } else {
-                trial.shape.attempt(&arm.pattern, &mut attempt)
+                attempt.matches(&trial.shape, &arm.pattern)
             };
             match matched {
                 Some(true) => {
