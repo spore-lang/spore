@@ -17,6 +17,7 @@ pub type Op {
 # separate namespace: a global reference never inherits the caller's locals.
 pub type Term {
     cases {
+        case Invalid;
         case Num { pub field n: Int; }
         case Flag { pub field b: Bool; }
         case Local { pub field key: Int; }

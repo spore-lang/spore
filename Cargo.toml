@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "bootstrap/interp",
   "crates/spore",
   "crates/spore-batch",
   "crates/spore-lsp",

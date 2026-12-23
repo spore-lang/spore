@@ -511,6 +511,30 @@ text = "从左向右检查元素，遇到第一个不满足条件的元素就停
 
 [[entry]]
 kind = "type"
+name = "builtin.Array"
+based_on = "v1:sha256:068017bc28d87ec6d39f599d91910c469a934eb8e7272dd9014f7b52bb5fad28"
+text = "下标从零开始的不可变序列。用 `Array.from_list` 将列表字面量转换为数组。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Array.length"
+based_on = "v1:sha256:51571e251e9a12e7077a006bed01e021d5c5e9ba7428d5381f4f0db8567de4e1"
+text = "元素个数，重复的元素分别计数。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Array.get_or"
+based_on = "v1:sha256:ec9fb6c2cfa1ca3893bdac43ebcb9124bf04e9d35c1949be7451c1a78685dd29"
+text = "返回下标 `index` 对应的元素。下标为负或超出范围时返回 `fallback`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Array.from_list"
+based_on = "v1:sha256:0c07bd88c748c546eea99ff21e79d6e3c136ebda8def8d8153476805e1350e55"
+text = "按输入顺序构造数组。原生后端一次建立连续索引，随后可在常数时间内读取元素。"
+
+[[entry]]
+kind = "type"
 name = "builtin.WellFoundedTree"
 based_on = "v1:sha256:aa8227d75ff5b1541b26d9155bc4b373ad78016aa84b830b82aa02f4650afe3c"
 text = "良基树。节点标签 `a` 决定子树的索引类型 `B(a)`。例如，索引类型为 `Empty` 时节点是叶子，为 `Bool` 时节点有两棵子树。"

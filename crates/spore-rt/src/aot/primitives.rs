@@ -16,6 +16,7 @@ pub fn primitive(name: &str) -> Option<Code> {
         "task.run" => op!(vm, a, vm.run_task(a[0].clone(), a[1].clone())?),
         "builtin.Str.same" => op!(_vm, a, V::boolean(a[0].as_str()? == a[1].as_str()?)),
         "builtin.Str.scalars" => op!(_vm, a, a[0].scalars()?),
+        "builtin.Array.index" => op!(_vm, a, a[0].array_index()?),
         "builtin.List.fold_left" => op!(vm, a, vm.fold_left(&a[0], a[1].clone(), a[2].clone())?),
         "builtin.List.induct" => op!(vm, a, vm.fold(a[1].clone(), a[2].clone(), a[3].clone())?),
         "builtin.Id.refl" => op!(_vm, _a, V::unit()),

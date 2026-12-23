@@ -38,6 +38,9 @@ tempfile = "3"
 toml = { workspace = true, features = ["display"] }
 toml_edit = "0.25"
 
+[dev-dependencies]
+spore-bootstrap = { path = "../../bootstrap/interp" }
+
 [build-dependencies]
 blake3 = "1.8"
 
