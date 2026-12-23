@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use sporec_parser::{Item, Kind};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -86,6 +86,69 @@ fn bundled_and_local_indexes_agree_on_public_sources_and_examples() {
         "spore doc: ambiguous name Path: builtin.Path, os.Path"
     );
     assert!(rejected(&["os.join_byte"]).contains("unknown public name"));
+}
+
+#[test]
+fn os_examples_run_against_the_shipped_library_without_claiming_spec_evidence() {
+    let index = data(&["-f", "json"]);
+    let cases = data(&["-f", "examples"]);
+    let mut programs = BTreeMap::new();
+    for (key, ex) in index["examples"].as_object().unwrap() {
+        if ex["file"] != "stdlib/local-examples.toml" {
+            continue;
+        }
+        let mut parts = key.splitn(2, '#');
+        let id = parts.next().unwrap();
+        assert!(cases.get(id).is_none(), "{id} belongs to the library");
+        assert_eq!(ex["verified_by"], json!([]));
+        assert_eq!(ex["rules"], json!([]));
+        let checked = programs.entry(id).or_insert_with(|| {
+            let source = sporec_driver::source_file("example.sp", ex["source"].as_str().unwrap());
+            sporec_driver::CheckedFiles::from_sources(vec![source]).unwrap()
+        });
+        if let Some(binding) = parts.next() {
+            assert_eq!(checked.signatures[binding].to_string(), ex["type"], "{key}");
+            assert_eq!(checked.run_binding(binding).unwrap(), ex["value"], "{key}");
+        }
+    }
+    for id in ["os-path-bytes", "os-result-branches", "os-open-dir"] {
+        assert!(programs.contains_key(id), "missing example: {id}");
+    }
+}
+
+#[test]
+fn local_examples_cannot_claim_spec_cases_or_rules() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().to_str().unwrap();
+    let source = dir.path().join("m.sp");
+    let local = dir.path().join("local-examples.toml");
+    let example = |id, rules| {
+        fs::write(
+            &source,
+            format!("## M\n\n## T\n@doc.example(\"{id}\") pub type T;"),
+        )
+        .unwrap();
+        fs::write(
+            &local,
+            format!(
+                r#"[{id}]
+file = "stdlib/local-examples.toml"
+stop = "static/accept"
+source = "static xs = [1];"
+bindings = {{}}
+rules = [{rules}]
+"#
+            ),
+        )
+        .unwrap();
+    };
+    let args = ["--stdlib", root, "--check"];
+    example("local-list", "");
+    success(&args);
+    example("local-list", "\"S-list-literals\"");
+    assert!(rejected(&args).contains("local-list"));
+    example("list-literal-unconstrained", "");
+    assert!(rejected(&args).contains("list-literal-unconstrained"));
 }
 
 #[test]

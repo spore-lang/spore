@@ -83,6 +83,19 @@ and stream fixtures. Pass `--batch-report FILE` for
 the optional Unix report example, or `--all-scalars` to compare all 1,112,064
 Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
+## Standard library examples
+
+`stdlib/examples.json` is the offline copy of the referenced spec cases.
+Refresh it from a trusted checkout with
+`spore doc --stdlib stdlib --spec-repo ../spore-spec -f examples`.
+Review the diff and translation status before replacing the bundle.
+
+Examples for library APIs outside the core contract, such as `os.Path`,
+belong in `stdlib/local-examples.toml`. They are available offline and
+with `--spec-repo`, but never receive spec verification credits. Set
+`file = "stdlib/local-examples.toml"` and `rules = []`; IDs must not
+overlap with spec cases.
+
 ## Unit tests
 
 ```bash

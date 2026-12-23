@@ -35,13 +35,13 @@ text = "将文本按 UTF-8 编码为路径，保留空串和 NUL。"
 [[entry]]
 kind = "method"
 name = "os.Path.is_absolute"
-based_on = "v1:sha256:d04c7fb4a72b5f0453903de36a25fa6c92bcefd90458b88397be69e31d5f1291"
+based_on = "v1:sha256:aea11ec1c0b5b4c6cbc8e8f5ca47534c1c2bc78a4236684a4f4b49d867e25db0"
 text = "首字节为斜杠（47）时返回 `true`，空路径返回 `false`。"
 
 [[entry]]
 kind = "fn"
 name = "os.Path.join"
-based_on = "v1:sha256:3c716660299c8867cde5d400be4b0a7a491b904956926ed623b161bde9e58500"
+based_on = "v1:sha256:5c011aa37c513df2444d59387c3abacc1e569bfab5c695c1f696fd38337a5e84"
 text = '''
 在绝对基路径后拼接相对路径。相对路径为空时返回基路径。
 
@@ -194,5 +194,5 @@ text = "通过 `fs` 解析相对路径并跟随符号链接，检查目标是可
 [[entry]]
 kind = "overload"
 name = "os.open_dir"
-based_on = "v1:sha256:d3cbf7943fafb5439b405c4074665583dc719b0ca6b7b483a7e07e4393157e49"
+based_on = "v1:sha256:e4335f9bec241d61ff04380c0ec101fe64d9b6a2c7914e33525fd1392a45ef77"
 text = "通过 `fs` 根据字节路径或字符串打开目录。仅字符串需要经过 UTF-8 编码。"

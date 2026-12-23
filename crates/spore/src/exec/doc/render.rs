@@ -244,7 +244,7 @@ fn article(r: &Reference, view: &Reading, key: &str, e: &Entry) -> String {
         }
     }
     if !e.examples.is_empty() {
-        parts.push(format!("<h2>{}</h2>", view.label("Conformance examples")));
+        parts.push(format!("<h2>{}</h2>", view.label("Examples")));
         for id in &e.examples {
             parts.push(example_html(view, id, &r.examples[id]));
         }
