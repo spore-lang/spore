@@ -62,6 +62,7 @@ pub struct Program {
 impl Program {
     pub fn start(self, vm: &mut Runtime) -> Result<Value> {
         vm.program = Some(self);
+        vm.closed_functions.clear();
         let root = vm.call(compiled(0, vec![]), vec![])?;
         match self.data.entry {
             Entry::Script(Script::Value) => Ok(root),
@@ -203,9 +204,20 @@ services! {
             request(vm, env[0].as_str()?, args).map(Next::Done)
         },vec![Value::text(s.text(key))]))
     }
-    Global(s,d,id,_z) {
+    Global(s,d,id,closed) {
+        if closed != 0 {
+            if s.vm.closed_functions.is_empty() {
+                s.vm.closed_functions.resize(s.data.functions.len(), None);
+            }
+            if let Some(f) = &s.vm.closed_functions[id as usize] {
+                return s.put(d, f.clone());
+            }
+        }
         let args = s.take();
         let result = s.vm.call(compiled(id,vec![]),args)?;
+        if closed != 0 {
+            s.vm.closed_functions[id as usize] = Some(result.clone());
+        }
         s.put(d,result)
     }
     Call(s,d,i,implicit) {

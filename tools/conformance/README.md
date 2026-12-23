@@ -57,6 +57,8 @@ A passing run checks these finite observations, not all possible programs.
 The [bootstrap instructions](../../bootstrap/README.md) run the same request
 through `native`, `interp-rust` and `interp-spore`. To measure partial coverage,
 pass `--observer target/debug/examples/observe_spore` to the conformance runner.
+Unlike `observe_native`, this host-only observer links the interpreter at build
+time and passes each checked binding to it as data in a fresh runtime.
 For a binding listed in `unsupported`, the observation is `unknown` and the
 verdict is `uncovered`, not a pass. The full runner exits nonzero on incomplete
 coverage. Syntax and static results still come from the shared Rust frontend.

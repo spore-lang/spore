@@ -1,15 +1,23 @@
 import core;
 
+static Code = (Int, core.Term) -> core.Term;
+static Reply = (: Str, : Int);
+
 type Value {
     cases {
         case Num { pub field n: Int; }
         case Flag { pub field b: Bool; }
         case Builtin { pub field op: core.Op; }
-        case Closure { pub field params: List[Int]; pub field body: Int; pub field env: List[(: Int, : Value)]; }
+        case Closure { pub field params: List[Int]; pub field body: Int; pub field env: Env; }
     }
 }
 
-static Env = List[(: Int, : Value)];
+type Env {
+    cases {
+        case Empty;
+        case Bind { pub field key: Int; pub field value: Value; pub field rest: Env; }
+    }
+}
 
 type Frame {
     cases {
@@ -27,160 +35,148 @@ type Frame {
     }
 }
 
-type State {
-    cases {
-        case Eval { pub field pc: Int; pub field env: Env; pub field k: Frame; }
-        case Return { pub field value: Value; pub field k: Frame; }
-        case Invalid;
-    }
-}
-
-fn lookup(key: Int, env: Env, k: Frame) -> State {
+fn lookup(code: Code, key: Int, env: Env, k: Frame, fuel: Nat) -> Reply {
     match env {
-        List.Empty {} => State.Invalid {},
-        List.Item { value: (let name, let v), rest: let tail } =>
-            if key == name { State.Return { value: v, k: k } } else { lookup(key, tail, k) },
+        Env.Empty {} => ("invalid", 0),
+        Env.Bind { key: let name, value: let v, rest: let tail } =>
+            if key == name { resume(code, v, k, fuel) } else { lookup(code, key, tail, k, fuel) },
     }
 }
 
-fn bind(key: Int, value: Value, env: Env) -> Env {
-    List[(: Int, : Value)].Item { value: (key, value), rest: env }
-}
-
-fn enter(params: List[Int], args: List[Value], body: Int, env: Env, k: Frame) -> State {
+fn enter(code: Code, params: List[Int], args: List[Value], body: Int, env: Env, k: Frame, fuel: Nat) -> Reply {
     match params {
         List.Empty {} => match args {
-            List.Empty {} => State.Eval { pc: body, env: env, k: k },
-            _ => State.Invalid {},
+            List.Empty {} => run(code, body, env, k, fuel),
+            _ => ("invalid", 0),
         },
         List.Item { value: let key, rest: let ps } => match args {
-            List.Item { value: let arg, rest: let xs } => enter(ps, xs, body, bind(key, arg, env), k),
-            _ => State.Invalid {},
+            List.Item { value: let arg, rest: let xs } =>
+                enter(code, ps, xs, body, Env.Bind { key: key, value: arg, rest: env }, k, fuel),
+            _ => ("invalid", 0),
         },
     }
 }
 
-fn number(n: Int, k: Frame) -> State { State.Return { value: Value.Num { n: n }, k: k } }
-fn flag(b: Bool, k: Frame) -> State { State.Return { value: Value.Flag { b: b }, k: k } }
-
-fn builtin(op: core.Op, args: List[Value], k: Frame) -> State {
-    match args {
-        List.Item { value: Value.Num { n: let x }, rest: List.Empty {} } => match op {
-            core.Op.Neg {} => number(-x, k),
-            core.Op.Nonzero {} => flag(Int.is_nonzero(x), k),
-            _ => State.Invalid {},
+# The last operand is still in hand. For a binary call the first is at the head of rev.
+fn builtin(code: Code, op: core.Op, rev: List[Value], last: Value, k: Frame, fuel: Nat) -> Reply {
+    match last {
+        Value.Num { n: let y } => match rev {
+            List.Empty {} => match op {
+                core.Op.Neg {} => resume(code, Value.Num { n: -y }, k, fuel),
+                core.Op.Nonzero {} => resume(code, Value.Flag { b: Int.is_nonzero(y) }, k, fuel),
+                _ => ("invalid", 0),
+            },
+            List.Item { value: Value.Num { n: let x }, rest: List.Empty {} } => match op {
+                core.Op.Add {} => resume(code, Value.Num { n: x + y }, k, fuel),
+                core.Op.Sub {} => resume(code, Value.Num { n: x - y }, k, fuel),
+                core.Op.Mul {} => resume(code, Value.Num { n: x * y }, k, fuel),
+                core.Op.Eq {} => resume(code, Value.Flag { b: x == y }, k, fuel),
+                core.Op.Lt {} => resume(code, Value.Flag { b: x < y }, k, fuel),
+                core.Op.Le {} => resume(code, Value.Flag { b: x <= y }, k, fuel),
+                core.Op.Gt {} => resume(code, Value.Flag { b: x > y }, k, fuel),
+                core.Op.Ge {} => resume(code, Value.Flag { b: x >= y }, k, fuel),
+                _ => ("invalid", 0),
+            },
+            _ => ("invalid", 0),
         },
-        List.Item { value: Value.Num { n: let x }, rest: List.Item { value: Value.Num { n: let y }, rest: List.Empty {} } } => match op {
-            core.Op.Add {} => number(x + y, k),
-            core.Op.Sub {} => number(x - y, k),
-            core.Op.Mul {} => number(x * y, k),
-            core.Op.Eq {} => flag(x == y, k),
-            core.Op.Lt {} => flag(x < y, k),
-            core.Op.Le {} => flag(x <= y, k),
-            core.Op.Gt {} => flag(x > y, k),
-            core.Op.Ge {} => flag(x >= y, k),
-            _ => State.Invalid {},
-        },
-        _ => State.Invalid {},
+        _ => ("invalid", 0),
     }
 }
 
-# Evaluate operands in the caller; only the body sees the captured environment.
-fn arguments(f: Value, rev: List[Value], rest: List[Int], caller: Env, k: Frame) -> State {
-    match rest {
-        List.Item { value: let pc, rest: let tail } => State.Eval {
-            pc: pc, env: caller, k: Frame.Argument { callee: f, rev: rev, rest: tail, caller: caller, next: k },
+fn finish(v: Value) -> Reply {
+    match v {
+        Value.Num { n: let n } => ("int", n),
+        Value.Flag { b: let b } => ("bool", if b { 1 } else { 0 }),
+        _ => ("function", 0),
+    }
+}
+
+# A completed return costs no step. Every other return consumes one, just like a fetch.
+fn resume(code: Code, v: Value, frame: Frame, fuel: Nat) -> Reply {
+    match fuel {
+        Nat.Zero {} => match frame {
+            Frame.Halt {} => finish(v),
+            _ => ("limit", 0),
         },
-        List.Empty {} => {
-            let args = List.fold_left[Value, List[Value]]((xs, x) => List[Value].Item { value: x, rest: xs }, [], rev);
-            match f {
-                Value.Closure { params: let ps, body: let body, env: let env } => enter(ps, args, body, env, k),
-                Value.Builtin { op: let op } => builtin(op, args, k),
-                _ => State.Invalid {},
-            }
+        Nat.Succ { previous: let left } => match frame {
+            Frame.Halt {} => finish(v),
+            Frame.Bind { key: let key, body: let body, env: let env, next: let k } =>
+                run(code, body, Env.Bind { key: key, value: v, rest: env }, k, left),
+            Frame.Branch { yes: let yes, no: let no, env: let env, next: let k } => match v {
+                Value.Flag { b: let b } => run(code, if b { yes } else { no }, env, k, left),
+                _ => ("invalid", 0),
+            },
+            Frame.Call { args: let args, caller: let caller, next: let k } => match args {
+                List.Empty {} => match v {
+                    Value.Closure { params: List.Empty {}, body: let body, env: let env } => run(code, body, env, k, left),
+                    _ => ("invalid", 0),
+                },
+                List.Item { value: let pc, rest: let tail } => run(code, pc, caller, Frame.Argument {
+                    callee: v, rev: [], rest: tail, caller: caller, next: k,
+                }, left),
+            },
+            Frame.Argument { callee: let f, rev: let rev, rest: let rest, caller: let caller, next: let k } => match rest {
+                List.Item { value: let pc, rest: let tail } => run(code, pc, caller, Frame.Argument {
+                    callee: f, rev: List[Value].Item { value: v, rest: rev }, rest: tail, caller: caller, next: k,
+                }, left),
+                List.Empty {} => match f {
+                    Value.Builtin { op: let op } => builtin(code, op, rev, v, k, left),
+                    Value.Closure { params: let ps, body: let body, env: let env } => match rev {
+                        List.Empty {} => match ps {
+                            List.Item { value: let key, rest: List.Empty {} } =>
+                                run(code, body, Env.Bind { key: key, value: v, rest: env }, k, left),
+                            _ => ("invalid", 0),
+                        },
+                        _ => {
+                            let args = List.fold_left[Value, List[Value]]((xs, x) => List[Value].Item { value: x, rest: xs }, [v], rev);
+                            enter(code, ps, args, body, env, k, left)
+                        },
+                    },
+                    _ => ("invalid", 0),
+                },
+            },
         },
     }
 }
 
-fn resume(v: Value, frame: Frame) -> State {
-    match frame {
-        Frame.Halt {} => State.Return { value: v, k: frame },
-        Frame.Bind { key: let key, body: let body, env: let env, next: let k } =>
-            State.Eval { pc: body, env: bind(key, v, env), k: k },
-        Frame.Branch { yes: let yes, no: let no, env: let env, next: let k } => match v {
-            Value.Flag { b: let b } => State.Eval { pc: if b { yes } else { no }, env: env, k: k },
-            _ => State.Invalid {},
-        },
-        Frame.Call { args: let args, caller: let env, next: let k } => arguments(v, [], args, env, k),
-        Frame.Argument { callee: let f, rev: let rev, rest: let rest, caller: let env, next: let k } =>
-            arguments(f, List[Value].Item { value: v, rest: rev }, rest, env, k),
-    }
-}
-
-# For a unary closure, returning the argument enters the body in the captured
-# environment extended by that argument, for every caller and continuation.
-fn unary_capture(key: Int, body: Int, captured: Env, caller: Env, v: Value, k: Frame) ->
-    (resume(v, Frame.Argument {
+# Returning a unary argument enters the body in the captured environment,
+# independently of the caller, remaining budget, program and continuation.
+fn unary_capture(code: Code, key: Int, body: Int, captured: Env, caller: Env, v: Value, k: Frame, left: Nat) ->
+    (resume(code, v, Frame.Argument {
         callee: Value.Closure { params: [key], body: body, env: captured },
         rev: [], rest: [], caller: caller, next: k,
-    }) ~= State.Eval { pc: body, env: bind(key, v, captured), k: k }) {
-        refl(State.Eval { pc: body, env: bind(key, v, captured), k: k })
+    }, Nat.Succ { previous: left }) ~= run(code, body, Env.Bind { key: key, value: v, rest: captured }, k, left)) {
+        refl(run(code, body, Env.Bind { key: key, value: v, rest: captured }, k, left))
     }
 
-fn eval(t: core.Term, env: Env, k: Frame) -> State {
-    match t {
-        core.Term.Num { n: let n } => number(n, k),
-        core.Term.Flag { b: let b } => flag(b, k),
-        core.Term.Local { key: let key } => lookup(key, env, k),
-        core.Term.Global { body: let pc } => State.Eval { pc: pc, env: [], k: k },
-        core.Term.Builtin { op: let op } => State.Return { value: Value.Builtin { op: op }, k: k },
-        core.Term.Bind { key: let key, value: let x, body: let body } => State.Eval {
-            pc: x, env: env, k: Frame.Bind { key: key, body: body, env: env, next: k },
-        },
-        core.Term.Lambda { params: let ps, body: let body } => State.Return {
-            value: Value.Closure { params: ps, body: body, env: env }, k: k,
-        },
-        core.Term.Call { callee: let f, args: let args } => State.Eval {
-            pc: f, env: env, k: Frame.Call { args: args, caller: env, next: k },
-        },
-        core.Term.Branch { test: let test, yes: let yes, no: let no } => State.Eval {
-            pc: test, env: env, k: Frame.Branch { yes: yes, no: no, env: env, next: k },
+fn run(code: Code, pc: Int, env: Env, k: Frame, fuel: Nat) -> Reply {
+    match fuel {
+        Nat.Zero {} => ("limit", 0),
+        Nat.Succ { previous: let left } => match code(pc, core.Term.Invalid {}) {
+            core.Term.Invalid {} => ("invalid", 0),
+            core.Term.Num { n: let n } => resume(code, Value.Num { n: n }, k, left),
+            core.Term.Flag { b: let b } => resume(code, Value.Flag { b: b }, k, left),
+            core.Term.Local { key: let key } => lookup(code, key, env, k, left),
+            core.Term.Global { body: let body } => run(code, body, Env.Empty {}, k, left),
+            core.Term.Builtin { op: let op } => resume(code, Value.Builtin { op: op }, k, left),
+            core.Term.Bind { key: let key, value: let x, body: let body } =>
+                run(code, x, env, Frame.Bind { key: key, body: body, env: env, next: k }, left),
+            core.Term.Lambda { params: let ps, body: let body } =>
+                resume(code, Value.Closure { params: ps, body: body, env: env }, k, left),
+            core.Term.Call { callee: let f, args: let args } =>
+                run(code, f, env, Frame.Call { args: args, caller: env, next: k }, left),
+            core.Term.Branch { test: let test, yes: let yes, no: let no } =>
+                run(code, test, env, Frame.Branch { yes: yes, no: no, env: env, next: k }, left),
         },
     }
 }
 
-fn fetch(code: List[core.Term], pc: Int, env: Env, k: Frame) -> State {
-    match code {
-        List.Empty {} => State.Invalid {},
-        List.Item { value: let t, rest: let tail } => if pc == 0 { eval(t, env, k) } else { fetch(tail, pc - 1, env, k) },
-    }
-}
-
-fn step(code: List[core.Term], state: State) -> State {
-    match state {
-        State.Eval { pc: let pc, env: let env, k: let k } => fetch(code, pc, env, k),
-        State.Return { value: let v, k: let k } => resume(v, k),
-        State.Invalid {} => state,
-    }
-}
-
-fn run(code: List[core.Term], state: State, fuel: Nat) -> (: Str, : Int) {
-    match state {
-        State.Invalid {} => ("invalid", 0),
-        State.Return { value: let v, k: Frame.Halt {} } => match v {
-            Value.Num { n: let n } => ("int", n),
-            Value.Flag { b: let b } => ("bool", if b { 1 } else { 0 }),
-            _ => ("function", 0),
-        },
-        _ => match fuel {
-            Nat.Zero {} => ("limit", 0),
-            Nat.Succ { previous: let rest } => run(code, step(code, state), rest),
-        },
-    }
+pub fn interpret(code: Array[core.Term], fuel: Nat) -> (: Str, : Int) {
+    run(code.get_or, 0, Env.Empty {}, Frame.Halt {}, fuel)
 }
 
 pub fn observe(code: List[core.Term], fuel: Nat) -> (: Str, : Int) {
-    run(code, State.Eval { pc: 0, env: [], k: Frame.Halt {} }, fuel)
+    interpret(Array.from_list[core.Term](code), fuel)
 }
 
 static two_steps: List[core.Term] = [core.Term.Global { body: 1 }, core.Term.Num { n: 42 }];

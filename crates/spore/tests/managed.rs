@@ -65,6 +65,48 @@ fn left_fold_preserves_captures_empty_input_and_record_state() {
 }
 
 #[test]
+fn arrays_preserve_order_captures_bounds_and_strict_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn shift(n: Int) -> (Int -> Int) { x => x + n }
+        fn tick(r: Ref[Int]) ~> Int { Ref.set(r, Ref.get(r) + 1); Ref.get(r) }
+        fn main() ~> (: Int, : Int, : Int, : Int, : Int, : Int, : Int, : Int) {
+            let r = Ref.new(0);
+            let xs = Array.from_list[Int]([tick(r), tick(r)]);
+            let fs = Array.from_list[Int -> Int]([shift(11), shift(20)]);
+            let get = xs.get_or;
+            (xs.length, get(0, tick(r)), get(1, 0), get(-1, 7),
+             get(18446744073709551616, 8), get(2, 9), fs.get_or(1, shift(0))(22), Ref.get(r))
+        }
+        "#,
+    );
+    assert_eq!(output, "(2, 1, 2, 7, 8, 9, 42, 3)\n");
+}
+
+#[test]
+fn global_functions_keep_calls_and_level_specializations_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn fresh() ~> (() ~> Int) {
+            let r = Ref.new(0);
+            () => { Ref.set(r, Ref.get(r) + 1); Ref.get(r) }
+        }
+        fn@<i> level() -> Type@<i+1> { Type@<i> }
+        fn main() ~> (: Int, : Int, : Int, : Type@<1>, : Type@<3>) {
+            let a = fresh();
+            let b = fresh();
+            (a(), a(), b(), level@<0>(), level@<2>())
+        }
+        "#,
+    );
+    assert_eq!(output, "(1, 2, 1, Type@<0>, Type@<2>)\n");
+}
+
+#[test]
 fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(

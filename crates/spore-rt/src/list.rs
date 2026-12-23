@@ -18,6 +18,38 @@ impl Value {
             },
         )
     }
+    pub fn array(label: impl Into<super::Label>, items: Vec<Self>) -> Self {
+        Self::record(
+            "builtin.Array",
+            label,
+            vec![
+                ("length", Self::int(items.len())),
+                ("get_or", Self::index(items)),
+            ],
+        )
+    }
+    pub(super) fn array_index(&self) -> Result<Self> {
+        let mut items = Vec::new();
+        let mut xs = self.clone();
+        while xs.tag() == Some("builtin.List.Item") {
+            items.push(xs.required("value")?);
+            xs = xs.required("rest")?;
+        }
+        if xs.tag() != Some("builtin.List.Empty") {
+            return Err("not a list".into());
+        }
+        Ok(Self::index(items))
+    }
+    fn index(items: Vec<Self>) -> Self {
+        Self::closure(
+            |_, items, args| {
+                let index = usize::try_from(args[0].integer()?).ok();
+                let value = index.and_then(|i| items.get(i)).unwrap_or(&args[1]);
+                Ok(super::Next::Done(value.clone()))
+            },
+            items,
+        )
+    }
     pub fn scalars(&self) -> Result<Self> {
         Ok(Self::list(
             "List[Int].Empty",

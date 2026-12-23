@@ -34,14 +34,19 @@ bug can affect both native code and the compiled Spore interpreter.
 
 ## What crosses the boundary
 
-The [adapter](../crates/sporec-driver/examples/observe_spore.rs) projects a
-binding and its reachable definitions into a list of [terms](interp/src/core.sp).
-Address zero is the entry. References are numeric addresses and binder keys;
-no source identifiers, host grants or Rust pointers are embedded. For each
-binding the adapter builds a fresh module containing only these constructors
-and literals as input to `eval.observe`. The generated module is checked
-before native compilation. The table and the tagged result tuple are private
-to this experiment, not a file format or a stable Core ABI.
+The [build script](interp/build.rs) checks and compiles `eval.interpret` for the
+host when Cargo builds the observer. The observer links that code once. Each
+request still goes through the Rust parser and checker. Each supported binding
+runs in a fresh runtime with its own budget, without compiling guest code or
+starting another process. The installed CLI does not link this interpreter.
+
+The [adapter](interp/src/lib.rs) projects reachable [terms](interp/src/core.sp)
+into an immutable `Array[core.Term]`. Address zero is the entry. The guest
+supplies constructors, literal values, numeric addresses and binder keys, not
+source identifiers, host grants or Rust pointers. The table and tagged result
+are private to this experiment, not a file format or a stable Core ABI.
+`eval.observe` accepts a list for Spore callers and builds the same dense index
+with `Array.from_list` on the native backend.
 
 The interpreter handles integers of arbitrary precision, Booleans, selected
 integer primitives, locals, globals, strict lets, closures, calls and two-way
@@ -54,6 +59,9 @@ The observer reports unsupported bindings separately in `unsupported` (for
 example strings, general records, polymorphism, erased arguments, tasks and
 host operations). It never substitutes another backend's value. The graph is
 limited to 128 terms and execution to 4,096 machine transitions per binding.
-These limits and invalid states produce binding errors. A transition may
-traverse lists or perform arbitrary-precision arithmetic; this is not a CPU or
-memory limit.
+Each instruction fetch and each return to a nonempty continuation costs one
+step. A final value needs no extra step. `run` and `resume` pass control by
+tail call instead of allocating an intermediate state for each transition.
+Invalid states and exhausted budgets are distinct binding errors. A step may
+traverse an environment or perform arbitrary-precision arithmetic; this is not
+a CPU or memory limit.

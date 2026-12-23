@@ -588,6 +588,31 @@ pub type@<u> List[A: Type@<u>] {
     }
 }
 
+## An immutable sequence with zero-based indexing. Use `Array.from_list` to build one from a list literal.
+pub type@<u> Array[A: Type@<u>] {
+    ## Number of elements, including duplicates.
+    pub field length: Int;
+    ## Returns the element at `index`, or `fallback` for a negative or out-of-range index.
+    pub field get_or: (index: Int, fallback: A) -> A;
+
+    ## Preserves input order. Native code builds a dense index once for constant-time reads.
+    pub fn@<i> from_list[X: Type@<i>](xs: List[X]) -> Array[X] {
+        Array[X] { length: List.length[X](xs), get_or: Array.index[X](xs) }
+    }
+
+    fn@<i> index[X: Type@<i>](xs: List[X]) -> ((Int, X) -> X) {
+        (i, fallback) => Array.lookup[X](xs, i, fallback)
+    }
+
+    fn@<i> lookup[X: Type@<i>](xs: List[X], index: Int, fallback: X) -> X {
+        match xs {
+            List.Empty {} => fallback,
+            List.Item { value: let x, rest: let rest } =>
+                if index == 0 { x } else { Array.lookup[X](rest, index - 1, fallback) },
+        }
+    }
+}
+
 ## A well-founded tree. The label `a` determines the indices `B(a)` of its children.
 ## For example, `Empty` gives a leaf, while `Bool` gives a node with two children.
 pub type@<u, v> WellFoundedTree[A: Type@<u>, B: A -> Type@<v>] {

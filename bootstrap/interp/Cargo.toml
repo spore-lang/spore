@@ -1,0 +1,19 @@
+[package]
+name = "spore-bootstrap"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+spore-rt = { path = "../../crates/spore-rt" }
+sporec-exec = { path = "../../crates/sporec-exec" }
+sporec-typeck = { path = "../../crates/sporec-typeck" }
+
+[build-dependencies]
+spore-rt = { path = "../../crates/spore-rt" }
+sporec-codegen = { path = "../../crates/sporec-codegen" }
+sporec-exec = { path = "../../crates/sporec-exec" }
+sporec-parser = { path = "../../crates/sporec-parser" }
+sporec-typeck = { path = "../../crates/sporec-typeck" }

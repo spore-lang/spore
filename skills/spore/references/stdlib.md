@@ -32,6 +32,7 @@ Use `spore doc Id.induct` to check a declaration and its examples, `spore doc -f
   - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.
   - `List.fold_left[A, S](step, initial, xs)` takes a pure `(S, A) -> S` step. `List.fold_right[A, S]` takes `(A, S) -> S`.
   - `List.fold_left_append[A, S](step, initial, xs, ys)` proves that folding over `List.append[A](xs, ys)` equals carrying the state from `xs` into `ys`.
+- `Array[A]` — `Array.from_list[A](xs)` preserves order. Use `a.length` and `a.get_or(index, fallback)` for zero-based reads. Both arguments are evaluated before the call.
 - `Either[A, B]` — `Either[A, B].Left { value: a }`, `Either[A, B].Right { value: b }`, `Either.induct`.
 - `WellFoundedTree[A, B]` — well-founded trees `WellFoundedTree[A, B].Node { label: a, children: f }`, `WellFoundedTree.induct`.
 

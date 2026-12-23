@@ -1118,6 +1118,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "spore-bootstrap"
+version = "0.0.1-alpha.1"
+dependencies = [
+ "spore-rt",
+ "sporec-codegen",
+ "sporec-exec",
+ "sporec-parser",
+ "sporec-typeck",
+]
+
+[[package]]
 name = "spore-lsp"
 version = "0.0.1-alpha.1"
 dependencies = [
@@ -1177,6 +1188,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "spore-bootstrap",
  "spore-rt",
  "sporec-codegen",
  "sporec-diagnostics",

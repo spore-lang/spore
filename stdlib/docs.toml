@@ -12,7 +12,7 @@ members = ["builtin.add", "builtin.multiply", "builtin.same"]
 
 [groups.inductive_data]
 title = "Inductive data"
-members = ["builtin.Nat", "builtin.List", "builtin.WellFoundedTree"]
+members = ["builtin.Nat", "builtin.List", "builtin.Array", "builtin.WellFoundedTree"]
 
 [groups.identity]
 title = "Identity and transport"

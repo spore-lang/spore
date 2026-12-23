@@ -279,8 +279,8 @@ impl<'a> Lower<'a> {
                 out.call(Api::Copy, d, i, 0);
             }
             Global(name, levels) => {
-                // Only replace the fold after its source definition has
-                // determined the demands on the step and its inputs.
+                // Let the source definitions determine demands on closures
+                // and elements before replacing the list traversals.
                 if let Some(op) = self
                     .host
                     .and_then(|host| name.strip_prefix(host))
@@ -288,7 +288,10 @@ impl<'a> Lower<'a> {
                 {
                     out.call(Api::Import, d, self.string(op), 0);
                 } else if accelerated(name)
-                    || name == "builtin.List.fold_left"
+                    || matches!(
+                        name.as_str(),
+                        "builtin.List.fold_left" | "builtin.Array.index"
+                    )
                     || !self.image.definitions.contains_key(name)
                 {
                     if aot::primitive(name).is_none() {
@@ -303,8 +306,14 @@ impl<'a> Lower<'a> {
                         };
                         args.push(self.level(h, scope, out));
                     }
+                    // Only the closed lambda is shared, never a call result or
+                    // a closure specialized with the caller's universe levels.
+                    let def = &self.image.definitions[name];
+                    let closed = levels.is_empty()
+                        && def.levels.is_empty()
+                        && matches!(&*def.body, Lambda(..));
                     out.inputs(&args);
-                    out.call(Api::Global, d, self.global(name), 0);
+                    out.call(Api::Global, d, self.global(name), u32::from(closed));
                 }
             }
             AtLevels(body, levels) => {
