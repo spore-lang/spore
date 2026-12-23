@@ -21,7 +21,12 @@ fn installed_commands_work_without_a_shell_or_path_lookup() {
             .unwrap()
     };
     let sp = env!("CARGO_BIN_EXE_sp");
-    for args in [["c", "exprc.sp"], ["t", "exprc.sp"], ["fmt", "--help"]] {
+    for args in [
+        ["c", "exprc.sp"],
+        ["t", "exprc.sp"],
+        ["fmt", "--help"],
+        ["check-fill", "--help"],
+    ] {
         let out = run(sp, &args);
         assert!(out.status.success(), "{args:?}: {out:?}");
     }

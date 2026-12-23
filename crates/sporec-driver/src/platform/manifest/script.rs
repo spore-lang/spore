@@ -184,6 +184,8 @@ impl Script {
             PackageFiles {
                 root: root.to_owned(),
                 manifest,
+                // The entry source already includes the inline manifest verbatim.
+                inputs: vec![],
                 modules,
             },
         );
@@ -212,6 +214,13 @@ impl ResolvedScript {
             .resolve(None)
             .map(Self::Application)
             .map_err(CheckFailure::Message)
+    }
+
+    pub fn check_fill(self, id: &str, expression: &str) -> Result<crate::Fill, CheckFailure> {
+        match self {
+            Self::Standalone(files) => CheckedFiles::verify_fill(files.check(), id, expression),
+            Self::Application(snapshot) => snapshot.check_fill(id, expression),
+        }
     }
 
     pub fn check(self) -> Result<CheckedScript, CheckFailure> {

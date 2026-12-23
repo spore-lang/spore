@@ -214,6 +214,141 @@ fn unicode_queries_and_edits_use_utf16_positions() {
 }
 
 #[test]
+fn hole_hover_and_versioned_action_follow_the_open_utf16_document() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/hole.sp";
+    let prefix = "static label = \"🪴\"; fn keep(n: Int) -> Int { ";
+    let start = prefix.encode_utf16().count();
+    let position = json!({"line":0,"character":start+1});
+    let range = json!({"start":{"line":0,"character":start},"end":{"line":0,"character":start+3}});
+    let open = server.handle_message(&json!({
+        "jsonrpc":"2.0", "method":"textDocument/didOpen", "params":{"textDocument":{
+            "uri":uri,"version":7,"text":format!("{prefix}@{{}} }}")
+        }}
+    }));
+    let diagnostic = &open[0]["params"]["diagnostics"][0];
+    assert_eq!(diagnostic["range"], range);
+    assert_eq!(diagnostic["data"]["byte_start"], prefix.len());
+    assert_eq!(diagnostic["data"]["expected_type"], "Int");
+    let hover = server.handle_message(&json!({
+        "jsonrpc":"2.0", "id":1, "method":"textDocument/hover",
+        "params":{"textDocument":{"uri":uri},"position":position}
+    }));
+    assert_eq!(hover[0]["result"]["range"], range);
+    assert_eq!(hover[0]["result"]["contents"]["kind"], "plaintext");
+    let request = json!({"jsonrpc":"2.0","id":2,"method":"textDocument/codeAction","params":{
+        "textDocument":{"uri":uri},"range":{"start":position,"end":position},"context":{"diagnostics":[diagnostic]}
+    }});
+    let actions = server.handle_message(&request);
+    let action = &actions[0]["result"][0];
+    assert_eq!(action["data"], diagnostic["data"]);
+    assert_eq!(
+        action["edit"]["documentChanges"],
+        json!([{
+            "textDocument":{"uri":uri,"version":7},"edits":[{"range":range,"newText":"(n)"}]
+        }])
+    );
+    let mut outside = request.clone();
+    outside["params"]["range"] =
+        json!({"start":{"line":0,"character":0},"end":{"line":0,"character":start}});
+    assert_eq!(server.handle_message(&outside)[0]["result"], json!([]));
+    let mut current = request.clone();
+    current["params"]["context"]["diagnostics"] = json!([]);
+    for (version, text) in [
+        (8, format!("{prefix}@{{}} }} # changed")),
+        (
+            9,
+            format!("{prefix}@{{}} }} fn law(n:Int) -> (keep(n) ~= n + 1) {{ refl(n + 1) }}"),
+        ),
+        (10, format!("{prefix}n }}")),
+    ] {
+        server.handle_message(
+            &json!({"jsonrpc":"2.0","method":"textDocument/didChange","params":{
+                "textDocument":{"uri":uri,"version":version},"contentChanges":[{"text":text}]
+            }}),
+        );
+        assert_eq!(server.handle_message(&request)[0]["result"], json!([]));
+        let result = &server.handle_message(&current)[0]["result"];
+        if version == 8 {
+            assert_eq!(
+                result[0]["edit"]["documentChanges"][0]["textDocument"]["version"],
+                version
+            );
+        } else {
+            assert_eq!(*result, json!([]));
+        }
+    }
+}
+
+#[test]
+fn explicit_equality_fills_require_unambiguous_local_uniqueness() {
+    for (op, unique, call) in [
+        ("~=", "Id.is_set", "Id.by_uniqueness"),
+        ("~~", "is_set", "Path.by_uniqueness"),
+    ] {
+        for (params, offer) in [
+            (format!("u:{unique}(Int),"), true),
+            (String::new(), false),
+            (format!("u:{unique}(Int), v:{unique}(Int),"), false),
+            (format!("u:{unique}(Bool),"), false),
+        ] {
+            let mut server = Server::new();
+            let uri = "file:///workspace/equality.sp";
+            let prefix = format!("fn merge({params} p:1 {op} 1, q:1 {op} 1) -> (p {op} q) {{ ");
+            let cursor = json!({"line":0,"character":prefix.len()});
+            let opened = server.handle_message(&json!({"method":"textDocument/didOpen","params":{
+                "textDocument":{"uri":uri,"version":1,"text":format!("{prefix}@{{}} }}")}
+            }}));
+            assert_eq!(
+                opened[0]["params"]["diagnostics"][0]["code"], "unsolved_hole",
+                "{opened:?}"
+            );
+            let response = server.handle_message(&json!({"id":1,"method":"textDocument/codeAction","params":{
+                "textDocument":{"uri":uri},"range":{"start":cursor,"end":cursor},"context":{"diagnostics":[]}
+            }}));
+            let actions = response[0]["result"].as_array().unwrap();
+            if offer {
+                assert_eq!(actions.len(), 1, "{prefix}: {opened:?}");
+                assert_eq!(
+                    actions[0]["edit"]["documentChanges"][0]["edits"][0]["newText"],
+                    format!("({call}(u, p, q))")
+                );
+            } else {
+                assert!(actions.is_empty(), "{prefix}: {actions:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_changed_unsaved_import_invalidates_the_fill() {
+    let mut server = Server::new();
+    let api = "file:///workspace/api.sp";
+    let uri = "file:///workspace/main.sp";
+    let prefix = "import api; fn f(n: Int) -> Int { ";
+    for (url, text) in [
+        (api, "pub static x = 1;".to_owned()),
+        (uri, format!("{prefix}@{{}} }}")),
+    ] {
+        server.handle_message(&json!({"method":"textDocument/didOpen","params":{
+            "textDocument":{"uri":url,"version":1,"text":text}
+        }}));
+    }
+    let cursor = json!({"line":0,"character":prefix.len()});
+    let request = json!({"id":1,"method":"textDocument/codeAction","params":{
+        "textDocument":{"uri":uri},"range":{"start":cursor,"end":cursor},"context":{"diagnostics":[]}
+    }});
+    assert_eq!(
+        server.handle_message(&request)[0]["result"][0]["kind"],
+        "quickfix"
+    );
+    server.handle_message(&json!({"method":"textDocument/didChange","params":{
+        "textDocument":{"uri":api,"version":2},"contentChanges":[{"text":"pub static x = 2;"}]
+    }}));
+    assert_eq!(server.handle_message(&request)[0]["result"], json!([]));
+}
+
+#[test]
 fn stdio_framing_handles_initialize_shutdown_exit() {
     let mut input = Vec::new();
     for msg in [

@@ -1,5 +1,7 @@
 use serde_json::{Value, json};
-use sporec_diagnostics::{LspPosition, LspRange, SourceFile, lsp_diagnostics_for_source};
+use sporec_diagnostics::{
+    HoleReport, LspPosition, LspRange, SourceFile, lsp_diagnostics_for_source,
+};
 use sporec_driver::{CheckFailure, CheckedFiles, source_file};
 use sporec_parser::{Item, Kind, Module, Span, is_identifier_part};
 use std::collections::{BTreeMap, BTreeSet};
@@ -51,7 +53,9 @@ struct DeclEntry {
 #[derive(Debug, Clone)]
 struct DocumentState {
     uri: String,
+    version: Option<i64>,
     source: SourceFile,
+    hole: Option<Box<HoleReport>>,
     module: Option<Module>,
     decls: Vec<DeclEntry>,
     signatures: BTreeMap<String, String>,
@@ -100,6 +104,9 @@ impl Server {
         let method = msg.get("method").and_then(Value::as_str);
         let id = msg.get("id").cloned();
         let params = msg.get("params").unwrap_or(&Value::Null);
+        let version = params
+            .pointer("/textDocument/version")
+            .and_then(Value::as_i64);
 
         match method {
             Some("initialize") => {
@@ -108,6 +115,7 @@ impl Server {
                         "textDocumentSync": 1,
                         "documentSymbolProvider": true,
                         "hoverProvider": true,
+                        "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                         "definitionProvider": true,
                         "completionProvider": {
                             "triggerCharacters": ["."]
@@ -138,7 +146,7 @@ impl Server {
                         td.get("text").and_then(Value::as_str),
                     )
                 {
-                    return self.update_document(uri.to_owned(), text.to_owned());
+                    return self.update_document(uri.to_owned(), text.to_owned(), version);
                 }
                 Vec::new()
             }
@@ -151,7 +159,7 @@ impl Server {
                         .and_then(|change| change.get("text"))
                         .and_then(Value::as_str)
                 {
-                    return self.update_document(uri.to_owned(), text.to_owned());
+                    return self.update_document(uri.to_owned(), text.to_owned(), version);
                 }
                 Vec::new()
             }
@@ -167,7 +175,8 @@ impl Server {
                                 .map(|d| d.source.contents().to_owned())
                         })
                 {
-                    return self.update_document(uri.to_owned(), text);
+                    let version = self.documents.get(uri).and_then(|doc| doc.version);
+                    return self.update_document(uri.to_owned(), text, version);
                 }
                 Vec::new()
             }
@@ -185,6 +194,10 @@ impl Server {
             Some("textDocument/hover") => {
                 let result = self.hover(params);
                 vec![response_ok(id, result)]
+            }
+            Some("textDocument/codeAction") => {
+                let actions = self.fill_action(params).into_iter().collect();
+                vec![response_ok(id, Value::Array(actions))]
             }
             Some("textDocument/definition") => {
                 let result = self.definition(params);
@@ -205,14 +218,17 @@ impl Server {
         }
     }
 
-    fn update_document(&mut self, uri: String, text: String) -> Vec<Value> {
+    fn overlay(&self, path: &Path) -> Option<SourceFile> {
+        self.documents
+            .values()
+            .find(|doc| Path::new(doc.source.name()) == path)
+            .map(|doc| doc.source.clone())
+    }
+
+    fn update_document(&mut self, uri: String, text: String, version: Option<i64>) -> Vec<Value> {
         let source = source_file(uri_to_display_path(&uri), text);
-        let (module, checked) = CheckedFiles::check_document(source.clone(), |path| {
-            self.documents
-                .values()
-                .find(|doc| Path::new(doc.source.name()) == path)
-                .map(|doc| doc.source.clone())
-        });
+        let (module, checked) =
+            CheckedFiles::check_document(source.clone(), |path| self.overlay(path));
         let mut decls = Vec::new();
         if let Some(parsed) = &module {
             collect_decls(
@@ -246,7 +262,9 @@ impl Server {
             uri.clone(),
             DocumentState {
                 uri: uri.clone(),
+                version,
                 source,
+                hole: diagnostics.iter().find_map(|d| d.data.clone()),
                 module,
                 decls,
                 signatures,
@@ -278,6 +296,24 @@ impl Server {
         let Some((doc, offset)) = self.doc_and_offset(params) else {
             return Value::Null;
         };
+        if let Some(hole) = &doc.hole
+            && (hole.byte_start..hole.byte_end).contains(&offset)
+        {
+            let mut lines = vec![format!(
+                "@{{}} : {}",
+                hole.expected_type.as_deref().unwrap_or("?")
+            )];
+            for binding in &hole.bindings {
+                let erased = if binding.erased { "erased " } else { "" };
+                lines.push(format!("{erased}{}: {}", binding.name, binding.ty));
+            }
+            lines.extend(hole.evidence.iter().map(|ty| format!("evidence: {ty}")));
+            lines.extend(hole.related_signatures.iter().cloned());
+            return json!({
+                "contents": {"kind": "plaintext", "value": lines.join("\n")},
+                "range": doc.source.lsp_range(hole.byte_start..hole.byte_end)
+            });
+        }
         let Some((symbol, range)) = symbol_at_offset(&doc.source, offset) else {
             return Value::Null;
         };
@@ -309,6 +345,64 @@ impl Server {
             },
             "range": range
         })
+    }
+
+    fn fill_action(&self, params: &Value) -> Option<Value> {
+        if let Some(only) = params.pointer("/context/only").and_then(Value::as_array)
+            && !only.iter().any(|kind| kind == "quickfix")
+        {
+            return None;
+        }
+        let doc = self
+            .documents
+            .get(params.pointer("/textDocument/uri")?.as_str()?)?;
+        let version = doc.version?;
+        let hole = doc.hole.as_ref()?;
+        if let Some(diagnostics) = params
+            .pointer("/context/diagnostics")
+            .and_then(Value::as_array)
+            && diagnostics.iter().any(|d| {
+                d["code"] == "unsolved_hole"
+                    && d.pointer("/data/id").is_some_and(|id| id != &hole.id)
+            })
+        {
+            return None;
+        }
+        let start = offset(&doc.source, params.pointer("/range/start")?)?;
+        let end = offset(&doc.source, params.pointer("/range/end")?)?;
+        if start > end
+            || start >= hole.byte_end
+            || (end <= hole.byte_start && start != hole.byte_start)
+        {
+            return None;
+        }
+        // Matching a displayed type only selects a candidate. Recheck the edit
+        // against the current overlays and all laws before offering it.
+        let expected = hole.expected_type.as_ref()?;
+        let mut candidates = hole
+            .bindings
+            .iter()
+            .filter(|b| !b.erased && b.ty == *expected);
+        let candidate = match (candidates.next(), candidates.next()) {
+            (Some(binding), None) => &binding.name,
+            (None, _) => hole.equality_candidate.as_ref()?,
+            _ => return None,
+        };
+        let edit = CheckedFiles::check_document_fill(
+            doc.source.clone(),
+            |path| self.overlay(path),
+            &hole.id,
+            candidate,
+        )
+        .ok()?;
+        Some(json!({
+            "title": format!("Fill @{{}} with {candidate}"), "kind": "quickfix",
+            "data": hole,
+            "edit": {"documentChanges": [{
+                "textDocument": {"uri":doc.uri, "version":version},
+                "edits": [{"range":doc.source.lsp_range(edit.byte_start..edit.byte_end), "newText":edit.replacement}]
+            }]}
+        }))
     }
 
     fn definition(&self, params: &Value) -> Value {
@@ -435,18 +529,7 @@ impl Server {
     fn doc_and_offset(&self, params: &Value) -> Option<(&DocumentState, usize)> {
         let uri = params.pointer("/textDocument/uri")?.as_str()?;
         let doc = self.documents.get(uri)?;
-        let line = params
-            .pointer("/position/line")?
-            .as_u64()?
-            .try_into()
-            .ok()?;
-        let character = params
-            .pointer("/position/character")?
-            .as_u64()?
-            .try_into()
-            .ok()?;
-        let offset = doc.source.lsp_offset(LspPosition { line, character })?;
-        Some((doc, offset))
+        Some((doc, offset(&doc.source, params.get("position")?)?))
     }
 
     fn lookup_decl<'a>(&'a self, doc: &'a DocumentState, symbol: &str) -> Option<&'a DeclEntry> {
@@ -467,6 +550,13 @@ impl Server {
         }
         None
     }
+}
+
+fn offset(source: &SourceFile, position: &Value) -> Option<usize> {
+    source.lsp_offset(LspPosition {
+        line: position.get("line")?.as_u64()?.try_into().ok()?,
+        character: position.get("character")?.as_u64()?.try_into().ok()?,
+    })
 }
 
 pub fn run_stdio<R: BufRead, W: Write>(reader: &mut R, writer: &mut W) -> io::Result<ExitCode> {
