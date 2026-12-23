@@ -354,7 +354,18 @@ def _lsp_frame(message: dict) -> bytes:
     return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
 
 
-def smoke_lsp(lsp_bin: Path) -> None:
+def smoke_lsp(lsp_bin: Path, expected_version: str | None = None) -> None:
+    help_out = run_cmd([str(lsp_bin), "--help"]).stdout.decode("utf-8")
+    if "Usage: spore-lsp" not in help_out:
+        raise RuntimeError(f"Unexpected spore-lsp --help output:\n{help_out}")
+
+    version_out = run_cmd([str(lsp_bin), "--version"]).stdout.decode("utf-8").strip()
+    if expected_version and expected_version not in version_out:
+        raise RuntimeError(
+            f"Unexpected spore-lsp --version output {version_out!r}; "
+            f"expected {expected_version!r}"
+        )
+
     payload = b"".join(
         [
             _lsp_frame(
@@ -440,7 +451,7 @@ def smoke_bin_dir(
             if hello_out != "Hello, Spore!":
                 raise RuntimeError(f"Built scaffold binary returned {hello_out!r}")
 
-    smoke_lsp(lsp)
+    smoke_lsp(lsp, expected_version)
 
 
 def cmd_smoke_native(args: argparse.Namespace) -> None:

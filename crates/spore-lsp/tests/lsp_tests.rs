@@ -1,6 +1,9 @@
 use serde_json::{Value, json};
 use spore_lsp::server::{Server, read_message, run_stdio, write_message};
 use std::io::Cursor;
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 #[test]
 fn initialize_diagnostics_hover_symbols_definition_completion_and_formatting() {
@@ -442,5 +445,127 @@ fn resolves_open_sibling_imports_and_stdlib_hover_docs() {
     assert!(
         hover_md.contains("Mathematical integers"),
         "expected stdlib doc in hover: {hover_md}"
+    );
+}
+
+fn run_lsp_cli_with_open_stdin(args: &[&str]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spore-lsp"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn spore-lsp");
+    // Keep stdin open until exit so a regression that enters the stdio loop
+    // blocks instead of seeing EOF and exiting silently.
+    let _stdin = child.stdin.take().expect("piped stdin");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if child.try_wait().expect("poll spore-lsp").is_some() {
+            return child.wait_with_output().expect("collect spore-lsp output");
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("spore-lsp {args:?} blocked on open stdin instead of exiting");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn cli_help_version_and_unknown_flags_exit_without_reading_stdin() {
+    for flag in ["-h", "--help"] {
+        let out = run_lsp_cli_with_open_stdin(&[flag]);
+        assert_eq!(out.status.code(), Some(0), "flag {flag}: {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(stdout.contains("Usage: spore-lsp [OPTIONS]"), "{stdout}");
+        assert!(stdout.contains("--stdio"), "{stdout}");
+        assert!(stdout.contains("--help"), "{stdout}");
+        assert!(stdout.contains("--version"), "{stdout}");
+        assert!(
+            out.stderr.is_empty(),
+            "{:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    for flag in ["-V", "--version"] {
+        let out = run_lsp_cli_with_open_stdin(&[flag]);
+        assert_eq!(out.status.code(), Some(0), "flag {flag}: {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(
+            stdout.trim(),
+            format!("spore-lsp {}", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(
+            out.stderr.is_empty(),
+            "{:?}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    for args in [
+        &["--bogus"][..],
+        &["--stdio", "--bogus"][..],
+        &["unexpected.sp"][..],
+    ] {
+        let out = run_lsp_cli_with_open_stdin(args);
+        assert_eq!(out.status.code(), Some(2), "args {args:?}: {out:?}");
+        assert!(
+            out.stdout.is_empty(),
+            "{:?}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(stderr.contains("spore-lsp:"), "{stderr}");
+        assert!(stderr.contains("--help"), "{stderr}");
+    }
+}
+
+#[test]
+fn cli_stdio_flag_speaks_lsp_over_stdio() {
+    let mut input = Vec::new();
+    for msg in [
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }),
+        json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
+    ] {
+        write_message(&mut input, &msg).unwrap();
+    }
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spore-lsp"))
+        .arg("--stdio")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn spore-lsp --stdio");
+    {
+        use std::io::Write as _;
+        child
+            .stdin
+            .as_mut()
+            .expect("piped stdin")
+            .write_all(&input)
+            .expect("write LSP frames");
+    }
+    let out = child
+        .wait_with_output()
+        .expect("wait for spore-lsp --stdio");
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(
+        out.stderr.is_empty(),
+        "{:?}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let mut out_reader = Cursor::new(out.stdout);
+    let init: Value = read_message(&mut out_reader).unwrap().unwrap();
+    assert_eq!(init["id"], 1);
+    assert_eq!(init["result"]["serverInfo"]["name"], "spore-lsp");
+    assert_eq!(
+        init["result"]["serverInfo"]["version"],
+        env!("CARGO_PKG_VERSION")
     );
 }
