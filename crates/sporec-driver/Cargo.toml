@@ -12,6 +12,11 @@ name = "observe_native"
 required-features = ["native"]
 
 [[example]]
+name = "observe_spore"
+required-features = ["native"]
+test = true
+
+[[example]]
 name = "formats"
 test = true
 

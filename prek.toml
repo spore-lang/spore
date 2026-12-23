@@ -123,10 +123,18 @@ hooks = [
   },
   {
     id = "spore-format",
-    name = "Spore example formatting check",
+    name = "Spore example and bootstrap formatting check",
     entry = "cargo run --quiet --locked --bin spore -- format --check",
     language = "system",
-    files = "^examples/.*\\.sp$",
+    files = "^(bootstrap|examples)/.*\\.sp$",
+  },
+  {
+    id = "spore-interp",
+    name = "Spore interpreter tests",
+    entry = "cargo run --quiet --locked --bin spore -- test bootstrap/interp/src/eval.sp",
+    language = "system",
+    files = '^bootstrap/interp/src/.*\.sp$',
+    pass_filenames = false,
   },
   {
     id = "spore-check",

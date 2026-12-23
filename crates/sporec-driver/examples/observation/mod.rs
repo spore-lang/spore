@@ -5,9 +5,10 @@ use sporec_parser::parse;
 use sporec_typeck::{StandardModule, check_package, check_standard, core::Image};
 use std::io::{self, BufRead};
 
-type Evaluate = fn(&Image, &str) -> Result<String, String>;
+// None means the checked binding is outside a partial backend's subset.
+type Evaluate = fn(&Image, &str) -> Result<Option<String>, String>;
 
-fn observe(request: &Value, evaluate: Evaluate) -> Value {
+pub(super) fn observe(request: &Value, evaluate: Evaluate) -> Value {
     let Some(source) = request["source"].as_str() else {
         return json!({"error":"missing source"});
     };
@@ -51,6 +52,7 @@ fn observe(request: &Value, evaluate: Evaluate) -> Value {
     let mut types = json!({});
     let mut values = json!({});
     let mut errors = json!({});
+    let mut unsupported = Vec::new();
     for (n, t) in &report.signatures {
         types[n] = json!(t.to_string());
     }
@@ -59,7 +61,8 @@ fn observe(request: &Value, evaluate: Evaluate) -> Value {
     {
         for n in names.iter().filter_map(Value::as_str) {
             match evaluate(&report.image, n) {
-                Ok(value) => values[n] = json!(value),
+                Ok(Some(value)) => values[n] = json!(value),
+                Ok(None) => unsupported.push(n),
                 Err(e) => errors[n] = json!(e),
             }
         }
@@ -69,7 +72,11 @@ fn observe(request: &Value, evaluate: Evaluate) -> Value {
         .iter()
         .map(|w| json!({"code":w.code,"start":w.span.start,"end":w.span.end,"message":w.message}))
         .collect();
-    json!({"parse":true,"ok":true,"types":types,"values":values,"errors":errors,"warnings":warnings})
+    let mut reply = json!({"parse":true,"ok":true,"types":types,"values":values,"errors":errors,"warnings":warnings});
+    if !unsupported.is_empty() {
+        reply["unsupported"] = json!(unsupported);
+    }
+    reply
 }
 
 pub fn run(evaluate: Evaluate) -> io::Result<()> {
