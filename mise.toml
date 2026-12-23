@@ -2,6 +2,7 @@ min_version = "2026.11.0"
 
 [tools]
 uv = "0.13.15"
+maturin = "1.12.6"
 prek = "0.6.1"
 gitleaks = "8.30.1"
 osv-scanner = "2.7.1"
@@ -69,12 +70,12 @@ run = [
 [tasks."package:wheel"]
 description = "Build a platform wheel for the packaged CLI into dist/"
 extends = "no-args"
-run = "uvx --no-build --from maturin==1.12.6 maturin build --release --locked --out dist"
+run = "maturin build --release --locked --out dist"
 
 [tasks."package:sdist"]
 description = "Build a source distribution for the packaged CLI into dist/"
 extends = "no-args"
-run = "uvx --no-build --from maturin==1.12.6 maturin sdist --out dist"
+run = "maturin sdist --out dist"
 
 [tasks."audit:dependencies"]
 description = "Audit locked Cargo and Python dependencies against OSV"
