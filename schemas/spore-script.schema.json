@@ -1,0 +1,110 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/spore-lang/spore/blob/main/schemas/spore-script.schema.json",
+  "title": "Spore Inline Script Metadata",
+  "description": "Decoded TOML payload of a leading `# /// script` comment block in a standalone .sp file.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "requires-spore": {
+      "type": "string",
+      "minLength": 1,
+      "description": "SemVer requirement checked against the installed Spore toolchain version."
+    },
+    "platform": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Direct dependency name of the selected platform."
+    },
+    "entry": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "default": "main",
+      "description": "Top-level binding name executed by the script or passed to the platform adapter."
+    },
+    "platform-packages": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "Platform-specific library dependencies explicitly granted access to the selected platform."
+    },
+    "dependencies": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/dependency"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["dependencies"],
+        "properties": {
+          "dependencies": { "minProperties": 1 }
+        }
+      },
+      "then": {
+        "required": ["platform"]
+      }
+    },
+    {
+      "if": {
+        "required": ["platform-packages"],
+        "properties": {
+          "platform-packages": { "minItems": 1 }
+        }
+      },
+      "then": {
+        "required": ["platform"]
+      }
+    },
+    {
+      "if": {
+        "required": ["platform"]
+      },
+      "then": {
+        "required": ["dependencies"]
+      }
+    }
+  ],
+  "$defs": {
+    "dependency": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "description": "Registry SemVer version requirement."
+        },
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["git", "rev"],
+          "additionalProperties": false,
+          "properties": {
+            "git": {
+              "type": "string",
+              "minLength": 1
+            },
+            "rev": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{40}$"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

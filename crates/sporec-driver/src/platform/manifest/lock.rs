@@ -1,5 +1,4 @@
 use super::*;
-use registry::Policy;
 use std::io::{self, Write};
 use tempfile::NamedTempFile;
 use toml_edit::{DocumentMut, Item, Table, value};
@@ -25,10 +24,10 @@ fn existing(path: &Path) -> Result<Option<String>, String> {
     }
 }
 
-fn load(text: &str) -> Result<Lock, String> {
-    let lock: Lock = toml::from_str(text).map_err(|e| format!("invalid spore.lock: {e}"))?;
+fn load(text: &str, name: &str) -> Result<Lock, String> {
+    let lock: Lock = toml::from_str(text).map_err(|e| format!("invalid {name}: {e}"))?;
     if lock.format != 1 {
-        return Err(format!("unsupported spore.lock format {}", lock.format));
+        return Err(format!("unsupported {name} format {}", lock.format));
     }
     Ok(lock)
 }
@@ -75,7 +74,10 @@ pub(in super::super) fn tool(
 ) -> Result<Snapshot, String> {
     let restore = format!("spore x --fetch {name}@{}", pin.version);
     let package = pin.load(index.is_some(), &restore)?;
-    let lock = load(package.lock.as_deref().ok_or("missing tool lock")?)?;
+    let lock = load(
+        package.lock.as_deref().ok_or("missing tool lock")?,
+        "spore.lock",
+    )?;
     let app = pinned(name, pin, package)?;
     if lock.root != app.manifest.dependencies
         || !lock.inputs.is_empty()
@@ -88,7 +90,12 @@ pub(in super::super) fn tool(
         .iter()
         .map(|(dep, req)| Ok((dep.clone(), vec![registry::requirement(dep, req)?])))
         .collect::<Result<_, String>>()?;
-    let pins = registry::locked(&needs, &BTreeSet::from([name]), &lock.packages)?;
+    let mut pins = registry::locked(
+        &needs,
+        &BTreeSet::from([name]),
+        &lock.packages,
+        "spore.lock",
+    )?;
     if let Some(index) = index {
         for (dep, release) in &pins {
             if !index
@@ -104,18 +111,32 @@ pub(in super::super) fn tool(
     }
     let mut graph = Graph::from([(name.to_owned(), app)]);
     install(&mut graph, &pins, index.is_some(), &restore)?;
-    assemble(graph, name.to_owned())
+    pins.insert(name.to_owned(), pin.clone());
+    assemble(graph, name.to_owned(), &pins)
 }
 
 pub(super) fn plan(
     graph: &mut Graph,
     app: &str,
     command: Option<Packages<'_>>,
+    script: Option<&Path>,
 ) -> Result<(registry::Releases, Option<Edit>), String> {
     let root = graph[app].root.clone();
-    let lock_path = root.join("spore.lock");
+    let lock_path = script.map_or_else(
+        || root.join("spore.lock"),
+        |path| path.with_added_extension("lock"),
+    );
+    let lock_name = lock_path.file_name().unwrap().to_string_lossy();
+    let suffix = if script.is_some() {
+        " --script FILE.sp"
+    } else {
+        ""
+    };
     let original = existing(&lock_path)?;
-    let prior = original.as_deref().map(load).transpose()?;
+    let prior = original
+        .as_deref()
+        .map(|text| load(text, &lock_name))
+        .transpose()?;
     let mut needs = registry::Requirements::new();
     let mut inputs = BTreeMap::new();
     for (owner, pkg) in graph.iter() {
@@ -150,21 +171,21 @@ pub(super) fn plan(
     if needs.is_empty() && prior.is_none() {
         return Ok((registry::Releases::new(), None));
     }
-    let policy = match command {
-        Some(Packages::Update) => Policy::Latest,
-        Some(Packages::Add(_)) => Policy::PreferLocked,
-        Some(Packages::Fetch { locked: false }) if prior.is_none() => Policy::Latest,
-        _ => Policy::Locked,
+    let locked = match command {
+        None => true,
+        Some(Packages::Fetch { locked }) => locked || prior.is_some(),
+        Some(Packages::Update | Packages::Add(_)) => false,
     };
+    let fixed = graph.keys().map(String::as_str).collect();
+    let pins = prior.as_ref().map(|lock| &lock.packages);
     let packages = if needs.is_empty() {
         registry::Releases::new()
+    } else if locked {
+        let pins = pins.ok_or_else(|| format!("missing {lock_name}; run `spore fetch{suffix}`"))?;
+        registry::locked(&needs, &fixed, pins, &lock_name)
+            .map_err(|e| format!("{e}; run `spore update{suffix}`"))?
     } else {
-        registry::resolve(
-            &needs,
-            &graph.keys().map(String::as_str).collect(),
-            prior.as_ref().map(|lock| &lock.packages),
-            policy,
-        )?
+        registry::resolve(&needs, &fixed, pins, add.is_some())?
     };
     let manifest = if let Some((name, req)) = add {
         let req = req.map_or_else(|| packages[name].version.to_string(), str::to_owned);
@@ -197,8 +218,10 @@ pub(super) fn plan(
         inputs,
         packages,
     };
-    if policy == Policy::Locked && prior.as_ref() != Some(&lock) {
-        return Err("spore.lock does not match dependencies; run `spore update`".into());
+    if locked && prior.as_ref() != Some(&lock) {
+        return Err(format!(
+            "{lock_name} does not match dependencies; run `spore update{suffix}`"
+        ));
     }
     if manifest.is_none() && prior.as_ref() == Some(&lock) {
         graph.get_mut(app).unwrap().inputs.extend(original);
@@ -209,7 +232,7 @@ pub(super) fn plan(
     Ok((
         lock.packages,
         Some(Edit {
-            root,
+            lock_path,
             original,
             text,
             manifest,
@@ -220,7 +243,7 @@ pub(super) fn plan(
 
 pub(super) struct Edit {
     pub before: registry::Releases,
-    root: PathBuf,
+    lock_path: PathBuf,
     original: Option<String>,
     text: String,
     manifest: Option<(String, String)>,
@@ -249,9 +272,9 @@ impl Edit {
     }
 
     fn write(self) -> io::Result<()> {
-        let path = self.root.join("spore.lock");
+        let path = self.lock_path;
         let lock = stage(&path, self.original.as_deref(), &self.text)?;
-        let manifest = self.root.join("spore.toml");
+        let manifest = path.with_file_name("spore.toml");
         let mut rollback = None;
         if let Some((before, after)) = self.manifest {
             let updated = stage(&manifest, Some(&before), &after)?;

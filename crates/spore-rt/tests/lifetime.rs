@@ -25,6 +25,28 @@ fn host_buffers_share_the_spore_byte_list_interface() {
     );
     let sum = Runtime::default().fold(Value::int(0), step, chunk).unwrap();
     assert_eq!(sum.render().unwrap(), "26792");
+
+    let fold = Value::primitive(spore_rt::aot::primitive("builtin.List.fold_left").unwrap());
+    let step = Value::closure(
+        |_, env, args| {
+            let byte = args[1].required("value")?;
+            Ok(Next::Done(Value::int(
+                args[0].integer()? * env[0].integer()? + byte.integer()?,
+            )))
+        },
+        vec![Value::int(256)],
+    );
+    for (list, expected) in [
+        (Value::bytes(vec![]), 1),
+        (tail.clone(), 0x180ff),
+        (bytes, 0x10080ff),
+    ] {
+        let result = Runtime::default()
+            .call(fold.clone(), vec![step.clone(), Value::int(1), list])
+            .unwrap();
+        assert_eq!(result.integer().unwrap(), &expected.into());
+    }
+    assert_eq!(tail.raw_bytes().unwrap(), [128, 255]);
 }
 
 #[test]

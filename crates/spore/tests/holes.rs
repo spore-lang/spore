@@ -160,6 +160,35 @@ fn apply_does_not_follow_symlinks_or_reinterpret_a_filename_as_a_directory() {
 }
 
 #[test]
+fn script_fills_recheck_the_inline_platform_and_its_exact_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let console = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/platform/console");
+    fs::create_dir_all(root.join("console/src")).unwrap();
+    for file in ["spore.toml", "src/bridge.sp", "src/cli.sp", "src/native.sp"] {
+        fs::copy(console.join(file), root.join("console").join(file)).unwrap();
+    }
+    let source = "# /// script\n# platform = 'console'\n# [dependencies]\n\
+                  # console = { path = 'console' }\n# ///\n\
+                  import cli; fn main(args: List[Str]) ~> cli.Exit { @{} }";
+    let lock = "format = 1\n[root]\nconsole = { path = 'console' }\n[inputs.console]\n[packages]\n";
+    fs::write(root.join("app.sp"), source).unwrap();
+    fs::write(root.join("app.sp.lock"), lock).unwrap();
+    let report = invoke(root, &["check", "--script", "--json", "app.sp"], false);
+    let id = report["diagnostics"][0]["hole"]["id"].as_str().unwrap();
+    let args = ["app.sp", "--hole", id, "--expr", "cli.Exit.Success {}"];
+    let preview = invoke(root, &[&["check-fill"][..], &args].concat(), true);
+    assert_eq!(preview["replacement"], "(cli.Exit.Success {})");
+    fs::write(root.join("app.sp.lock"), format!("{lock}# changed")).unwrap();
+    let apply = [&["check-fill", "--script", "--apply"][..], &args].concat();
+    invoke(root, &apply, false);
+    assert_eq!(fs::read_to_string(root.join("app.sp")).unwrap(), source);
+    fs::write(root.join("app.sp.lock"), lock).unwrap();
+    assert_eq!(invoke(root, &apply, true), preview);
+    invoke(root, &["check", "--json", "app.sp"], true);
+}
+
+#[test]
 fn holes_in_requirements_and_tests_are_report_only() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

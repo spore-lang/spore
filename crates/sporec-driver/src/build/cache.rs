@@ -1,9 +1,15 @@
-//! Cache compiler outputs only. Never restore the result of checking a
-//! program, authorizing a project, or running an application.
+//! Only a fully checked, warning-free build can populate the source cache.
+//! Neither diagnostics, runtime grants nor application results are restored.
 mod key;
 mod store;
 
-use super::{CheckedFiles, Object, Program, Result};
+use super::{APP, Artifact, CheckedFiles, Entry, Host, Object, Program, Result};
+use crate::{
+    CheckFailure,
+    check::ParsedFiles,
+    cli,
+    platform::{Bindings, Snapshot},
+};
 use blake3::Hash;
 use sporec_codegen::aot::CacheKvStore;
 use std::{
@@ -11,12 +17,25 @@ use std::{
     cell::Cell,
     env, fs,
     io::{self, Write},
+    ops::ControlFlow::{self, Break, Continue},
     path::Path,
 };
 use store::{Lookup, Store};
 
-fn report(kind: &str, status: &str, detail: impl std::fmt::Display) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Function,
+    Managed,
+    Project,
+}
+
+fn report(kind: Kind, status: &str, detail: impl std::fmt::Display) {
     if env::var_os("SPORE_NATIVE_CACHE_REPORT").is_some_and(|s| s == "1") {
+        let kind = match kind {
+            Kind::Function => "function",
+            Kind::Managed => "managed",
+            Kind::Project => "project",
+        };
         eprintln!("sporec cache: {status} {kind} {detail}");
     }
 }
@@ -33,14 +52,15 @@ impl CacheKvStore for Functions {
         // Cranelift owns the stencil key, including ISA, flags and signature.
         let key = blake3::keyed_hash(self.compiler.as_bytes(), stencil);
         self.pending.set(None);
-        match self.store.lookup(&key, "function") {
-            Ok(Lookup::Hit(bytes)) => Some(Cow::Owned(bytes)),
+        match self.store.lookup(&key, Kind::Function) {
+            Ok(Lookup::Hit(bytes, _)) => Some(Cow::Owned(bytes)),
             Ok(Lookup::Miss(lock)) => {
+                report(Kind::Function, "miss", key);
                 self.pending.set(lock);
                 None
             }
             Err(reason) => {
-                report("function", "bypass", reason);
+                report(Kind::Function, "bypass", reason);
                 None
             }
         }
@@ -51,26 +71,24 @@ impl CacheKvStore for Functions {
             return;
         };
         let key = blake3::keyed_hash(self.compiler.as_bytes(), stencil);
-        match self.store.save(&key, &bytes) {
-            Ok(()) => self.wrote = true,
-            Err(reason) => report("function", "skip-store", reason),
+        match self.store.save(&key, Kind::Function, &bytes) {
+            Ok(_) => self.wrote = true,
+            Err(reason) => report(Kind::Function, "skip-store", reason),
         }
     }
 }
 
 pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
-    let setup = Store::open(true).and_then(|store| {
-        Ok(Functions {
-            store,
-            compiler: key::compiler()?,
-            pending: Cell::new(None),
-            wrote: false,
-        })
+    let setup = Store::open(true).map(|store| Functions {
+        store,
+        compiler: key::compiler(),
+        pending: Cell::new(None),
+        wrote: false,
     });
     let mut cache = match setup {
         Ok(cache) => cache,
         Err(reason) => {
-            report("function", "bypass", reason);
+            report(Kind::Function, "bypass", reason);
             return Ok(checked.native_object()?);
         }
     };
@@ -78,7 +96,7 @@ pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
     if cache.wrote
         && let Err(reason) = cache.store.collect(true)
     {
-        report("function", "gc", reason);
+        report(Kind::Function, "gc", reason);
     }
     Ok(result?)
 }
@@ -89,49 +107,175 @@ pub(super) fn write_app(dir: &Path, bytes: &[u8]) -> io::Result<()> {
     std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o777);
     file.write(true)
         .create_new(true)
-        .open(dir.join("app"))?
+        .open(dir.join(APP))?
         .write_all(bytes)
 }
 
-pub(super) fn managed(
-    dir: &Path,
-    program: Program,
-    emit: impl FnOnce(Program) -> Result<()>,
-) -> Result<()> {
-    let kind = if program.is_project() {
-        "project"
-    } else {
-        "managed"
-    };
-    let lookup = || -> Result<_> {
+struct Pending {
+    store: Store,
+    key: Hash,
+    kind: Kind,
+    lock: Option<fs::File>,
+}
+
+enum Plan {
+    Ready(Artifact),
+    Link(Box<Program>, Option<Pending>),
+}
+
+/// A hit owns its lease. A miss keeps the producer lock through checking
+/// and linking, so waiting callers never have to check a second time.
+pub struct Prepared(Plan);
+
+fn lookup(
+    kind: Kind,
+    fingerprint: impl FnOnce() -> Result<Hash>,
+) -> ControlFlow<Prepared, Option<Pending>> {
+    let probe = || -> Result<_> {
         let store = Store::open(true)?;
-        // The lowered program includes the selected provider and grants. A
-        // separate domain avoids collisions with the scalar stencil keyspace.
-        let mut hash = blake3::Hasher::new_keyed(key::compiler()?.as_bytes());
-        hash.update(b"spore-app-v1").update(&program.key()?);
-        let key = hash.finalize();
+        let key = fingerprint()?;
         let entry = store.lookup(&key, kind)?;
         Ok((store, key, entry))
     };
-    let (store, key, _lock) = match lookup() {
-        Ok((_, _, Lookup::Hit(bytes))) => return Ok(write_app(dir, &bytes)?),
-        Ok((_, _, Lookup::Miss(None))) => return emit(program),
-        Ok((store, key, Lookup::Miss(Some(lock)))) => (store, key, lock),
+    match probe() {
+        Ok((store, key, Lookup::Hit(bytes, _lease))) => {
+            Break(Prepared(Plan::Ready(Artifact::Cached {
+                path: store.app(&key),
+                bytes,
+                _lease,
+            })))
+        }
+        Ok((store, key, Lookup::Miss(lock))) => Continue(Some(Pending {
+            store,
+            key,
+            kind,
+            lock,
+        })),
         Err(reason) => {
             report(kind, "bypass", reason);
-            return emit(program);
+            Continue(None)
         }
-    };
-    emit(program)?;
-    let save = || -> io::Result<()> {
-        store.save(&key, &fs::read(dir.join("app"))?)?;
-        store.collect(true)?;
-        Ok(())
-    };
-    if let Err(reason) = save() {
-        report(kind, "skip-store", reason);
     }
-    Ok(())
+}
+
+impl From<Program> for Prepared {
+    fn from(program: Program) -> Self {
+        let kind = if program.is_project() {
+            Kind::Project
+        } else {
+            Kind::Managed
+        };
+        match lookup(kind, || {
+            let mut hash = blake3::Hasher::new_keyed(key::compiler().as_bytes());
+            hash.update(b"spore-app-v1").update(&program.key()?);
+            Ok(hash.finalize())
+        }) {
+            Break(hit) => hit,
+            Continue(pending) => Self(Plan::Link(Box::new(program), pending)),
+        }
+    }
+}
+
+impl Prepared {
+    pub fn standalone(
+        files: ParsedFiles,
+        host: Host,
+        json: bool,
+    ) -> std::result::Result<Self, CheckFailure> {
+        let probe = lookup(Kind::Managed, || {
+            Ok(key::sources(
+                &files.names,
+                &files.sources,
+                ("standalone", &files.entry, host),
+            )?)
+        });
+        Self::checked(probe, || {
+            let checked = files.check()?;
+            cli::report_warnings(&checked.sources, &checked.warnings, json);
+            let program = checked.native(host).map_err(CheckFailure::Message)?;
+            Ok((program, checked.warnings.is_empty()))
+        })
+    }
+
+    pub fn project<S>(
+        snapshot: Snapshot,
+        bindings: &Bindings<S>,
+        entry: Entry,
+    ) -> std::result::Result<Self, CheckFailure> {
+        let probe = lookup(Kind::Project, || {
+            Ok(key::sources(
+                &snapshot.names,
+                &snapshot.sources,
+                (
+                    "project",
+                    snapshot.manifest_key.as_bytes(),
+                    bindings.interface(),
+                    &entry,
+                ),
+            )?)
+        });
+        Self::checked(probe, || {
+            let checked = snapshot.check()?;
+            cli::report_warnings(&checked.sources, &checked.warnings, false);
+            let program = checked
+                .native(bindings, entry)
+                .map_err(CheckFailure::Message)?;
+            Ok((program, checked.warnings.is_empty()))
+        })
+    }
+
+    fn checked(
+        probe: ControlFlow<Self, Option<Pending>>,
+        compile: impl FnOnce() -> std::result::Result<(Program, bool), CheckFailure>,
+    ) -> std::result::Result<Self, CheckFailure> {
+        let pending = match probe {
+            Break(hit) => return Ok(hit),
+            Continue(pending) => pending,
+        };
+        let (program, clean) = compile()?;
+        if !clean && pending.is_some() {
+            // Regenerate warnings for the current paths and output format.
+            // Release the stripe before probing the lowered cache.
+            drop(pending);
+            return Ok(program.into());
+        }
+        Ok(Self(Plan::Link(Box::new(program), pending)))
+    }
+
+    pub(super) fn finish(self, parent: &Path) -> Result<Artifact> {
+        let (program, pending) = match self.0 {
+            Plan::Ready(app) => return Ok(app),
+            Plan::Link(program, pending) => (program, pending),
+        };
+        if let Some(pending) = &pending {
+            report(pending.kind, "miss", pending.key);
+        }
+        let dir = tempfile::tempdir_in(parent)?;
+        super::link(dir.path(), *program)?;
+        if let Some(Pending {
+            store,
+            key,
+            kind,
+            lock: Some(_lock),
+        }) = pending
+        {
+            let save = || -> io::Result<_> {
+                let bytes = fs::read(dir.path().join(APP))?;
+                let _lease = store.save(&key, kind, &bytes)?;
+                store.collect(true)?;
+                Ok(Artifact::Cached {
+                    path: store.app(&key),
+                    bytes,
+                    _lease,
+                })
+            };
+            match save() {
+                Ok(app) => return Ok(app),
+                Err(reason) => report(kind, "skip-store", reason),
+            }
+        }
+        Ok(Artifact::Staged(dir))
+    }
 }
 
 pub(super) fn inspect(remove: bool) -> Result<()> {

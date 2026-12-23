@@ -9,6 +9,7 @@ license.workspace = true
 
 [dependencies]
 num-bigint.workspace = true
+serde.workspace = true
 sporec-parser = { path = "../sporec-parser" }
 sporec-stdlib = { path = "../sporec-stdlib" }
 stacker.workspace = true

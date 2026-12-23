@@ -27,6 +27,122 @@ fn each_example_has_passing_host_free_tests() {
 }
 
 #[test]
+fn scripts_compile_with_cache_offline_and_only_use_grants_before_the_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let cli = Path::new(env!("CARGO_BIN_EXE_spore"));
+    let spx = Path::new(env!("CARGO_BIN_EXE_spx"));
+    let script = examples.join("scripts/argc.sp");
+    let out = Command::new(&script)
+        .current_dir(root)
+        .env("PATH", cli.parent().unwrap())
+        .args(["--help", "", "--", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.stdout, b"4\n", "{out:?}");
+    let via_spx = Command::new(spx)
+        .current_dir(root)
+        .env("PATH", "")
+        .arg(&script)
+        .args(["--help", "", "--", "--json"])
+        .output()
+        .unwrap();
+    assert!(via_spx.status.success(), "{via_spx:?}");
+    assert_eq!(via_spx.stdout, b"4\n");
+    let auto = Command::new(cli)
+        .current_dir(root)
+        .env("PATH", "")
+        .arg("run")
+        .arg(&script)
+        .args(["--", "--help", "", "--", "--json"])
+        .output()
+        .unwrap();
+    assert!(auto.status.success(), "{auto:?}");
+    assert_eq!(auto.stdout, b"4\n");
+
+    let lock = examples.join("sprout/spore.lock");
+    let pins: toml::Table = fs::read_to_string(&lock).unwrap().parse().unwrap();
+    let req = pins["root"]["basic-cli"].as_str().unwrap();
+    let app = include_str!("../../../examples/sprout/src/main.sp");
+    let source = format!(
+        "# /// script\n# platform = 'basic-cli'\n# [dependencies]\n# basic-cli = '{req}'\n# ///\n{app}"
+    );
+    fs::write(root.join("run.sp"), source).unwrap();
+    fs::copy(lock, root.join("run.sp.lock")).unwrap();
+    let run = |cache: &str, options: &[&str]| {
+        Command::new(cli)
+            .current_dir(root)
+            .env("PATH", "")
+            .env("SPORE_NATIVE_CACHE", root.join(cache))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .args(["run", "--script"])
+            .args(options)
+            .args(["run.sp", "10", "/bin/echo", "--allow-argv-exec=1,:::"])
+            .output()
+            .unwrap()
+    };
+    let denied = run("cache", &[]);
+    assert_eq!(denied.status.code(), Some(1), "{denied:?}");
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("miss project"),
+        "{denied:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).ends_with("[sprout 1] denied\n"),
+        "{denied:?}"
+    );
+    let denied_hit = run("cache", &[]);
+    assert_eq!(denied_hit.status.code(), Some(1), "{denied_hit:?}");
+    assert!(
+        String::from_utf8_lossy(&denied_hit.stderr).contains("hit project"),
+        "{denied_hit:?}"
+    );
+
+    let granted = run("cache", &["--allow-argv-exec", "1,:::"]);
+    assert!(granted.status.success(), "{granted:?}");
+    assert_eq!(granted.stdout, b"--allow-argv-exec=1,:::\n");
+    assert!(
+        String::from_utf8_lossy(&granted.stderr).contains("miss project"),
+        "{granted:?}"
+    );
+    let granted_hit = run("cache", &["--allow-argv-exec", "1,:::"]);
+    assert!(granted_hit.status.success(), "{granted_hit:?}");
+    assert_eq!(granted_hit.stdout, b"--allow-argv-exec=1,:::\n");
+    assert!(
+        String::from_utf8_lossy(&granted_hit.stderr).contains("hit project"),
+        "{granted_hit:?}"
+    );
+
+    let built = Command::new(cli)
+        .current_dir(root)
+        .env("PATH", "")
+        .env("SPORE_NATIVE_CACHE", root.join("cache"))
+        .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+        .env("SPORE_NATIVE_CACHE_REPORT", "1")
+        .env_remove("SPORE_NATIVE_CACHE_BYTES")
+        .args(["build", "--script", "--allow-argv-exec", "1,:::", "run.sp"])
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    assert!(
+        String::from_utf8_lossy(&built.stderr).contains("hit project"),
+        "{built:?}"
+    );
+
+    let interpreted = run(
+        "interp-cache",
+        &["--interpret", "--allow-argv-exec", "1,:::"],
+    );
+    assert!(interpreted.status.success(), "{interpreted:?}");
+    assert_eq!(interpreted.stdout, b"--allow-argv-exec=1,:::\n");
+    assert_eq!(interpreted.stderr, b"[sprout 1] status 0\n");
+    assert!(!root.join("interp-cache").exists());
+}
+
+#[test]
 fn release_check_runs_all_three_products_with_no_tools_on_path() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
@@ -103,6 +219,74 @@ fn native_run_and_build_share_code_without_sharing_grants_or_results() {
             .code(),
         Some(2)
     );
+}
+
+#[test]
+fn cache_gc_and_repair_skip_live_launches_until_the_last_reader_exits() {
+    use std::io::{BufRead, BufReader};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let cli = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.current_dir(root)
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .env_remove("SPORE_NATIVE_CACHE_REPORT");
+        cmd
+    };
+    let gc = || {
+        let out = cli()
+            .env("SPORE_NATIVE_CACHE_BYTES", "0")
+            .args(["cache", "gc"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    fs::write(root.join("bad"), [255]).unwrap();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/utf8check");
+    let start = |mode| {
+        let mut child = cli()
+            .env("SPORE_NATIVE_CACHE_MODE", mode)
+            .args(["run", "--allow-argv-read"])
+            .arg(&project)
+            .args(["--", "bad", "-"])
+            .stdin(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // The first verdict proves the program has started; the second
+        // input keeps it running without timing the test against a sleep.
+        let mut line = String::new();
+        BufReader::new(child.stderr.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        assert_eq!(line, "bad: invalid UTF-8 at byte 0\n");
+        child
+    };
+    let mut first = start("read-write");
+    let mut second = start("read-only");
+    assert_eq!(gc()["removed"], 0);
+    assert_eq!(first.wait().unwrap().code(), Some(1));
+    let digest = fs::read_dir(root.join("cache/spore-native-v1"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|s| s == "digest"))
+        .unwrap();
+    fs::write(&digest, b"corrupt").unwrap();
+    let build = cli()
+        .args(["build", "--allow-argv-read"])
+        .arg(&project)
+        .args(["-o", "copy"])
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    assert_eq!(fs::read(digest).unwrap(), b"corrupt");
+    assert_eq!(gc()["removed"], 0);
+    assert_eq!(second.wait().unwrap().code(), Some(1));
+    assert!(gc()["removed"].as_u64().unwrap() > 0);
+    assert_eq!(gc()["entries"], 0);
 }
 
 #[test]

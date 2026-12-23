@@ -1,7 +1,14 @@
-use crate::{cli::Permissions, exec::console, native, util::fail_message};
+use crate::{
+    cli::{Permissions, RunOptions},
+    exec::console,
+    native,
+    util::fail_message,
+};
 use sporec_driver::{
-    Host, cli,
-    platform::{Checked, Tool},
+    Host,
+    build::Prepared,
+    cli,
+    platform::{ResolvedScript, Snapshot, Tool},
 };
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -22,55 +29,68 @@ pub(crate) fn tool(
                 false,
             );
         }
-        return exec_run(target, false, false, false, permissions, args);
+        return exec_run(target, RunOptions::default(), permissions, args);
     }
-    match Checked::tool(target, fetch) {
-        Ok((checked, tool)) => project(checked, Some(tool), permissions, args),
+    match Snapshot::tool(target, fetch) {
+        Ok((snapshot, tool)) => {
+            let name = snapshot.name().to_owned();
+            project(snapshot, &name, Some(tool), permissions, args)
+        }
         Err(err) => cli::report_failure(err, false),
     }
 }
 
 fn project(
-    checked: Checked,
+    snapshot: Snapshot,
+    argv0: &str,
     tool: Option<Tool>,
     permissions: Permissions,
     args: Vec<OsString>,
 ) -> ExitCode {
-    cli::report_warnings(&checked.sources, &checked.warnings, false);
-    match console::compile(&checked, &permissions) {
-        Ok(program) => native::run(program, checked.name(), args, false, tool),
-        Err(message) => fail_message(&message, false),
+    match console::compile(snapshot, &permissions) {
+        Ok(program) => native::run(program, argv0, args, false, tool),
+        Err(err) => cli::report_failure(err, false),
     }
 }
 
 pub(crate) fn exec_run(
     file: &str,
-    json: bool,
-    allow_file_read: bool,
-    interpret: bool,
+    options: RunOptions,
     permissions: Permissions,
     args: Vec<OsString>,
 ) -> ExitCode {
-    if let Some(root) = crate::target::project(file) {
-        if allow_file_read || json {
-            return fail_message(
-                "platform projects do not accept --json or --allow-file-read",
-                json,
-            );
+    let RunOptions {
+        script,
+        json,
+        allow_file_read,
+        interpret,
+    } = options;
+    let inline = crate::target::script_mode(file, script);
+    let files = match crate::target::resolve(file, inline) {
+        Err(err) => return cli::report_failure(err, json),
+        Ok(ResolvedScript::Standalone(files)) => files,
+        Ok(ResolvedScript::Application(snapshot)) => {
+            if allow_file_read || json {
+                return fail_message(
+                    "platform projects do not accept --json or --allow-file-read",
+                    json,
+                );
+            }
+            let argv0 = if inline { file } else { snapshot.name() }.to_owned();
+            if !interpret {
+                return project(snapshot, &argv0, None, permissions, args);
+            }
+            let checked = match snapshot.check() {
+                Ok(checked) => checked,
+                Err(err) => return cli::report_failure(err, false),
+            };
+            cli::report_warnings(&checked.sources, &checked.warnings, false);
+            return match console::link(checked, &permissions) {
+                Ok(program) => program.run(argv0, args, &permissions),
+                Err(message) => fail_message(&message, false),
+            };
         }
-        let checked = match Checked::load(root) {
-            Ok(checked) => checked,
-            Err(err) => return cli::report_failure(err, false),
-        };
-        if !interpret {
-            return project(checked, None, permissions, args);
-        }
-        cli::report_warnings(&checked.sources, &checked.warnings, false);
-        return match console::link(checked, &permissions) {
-            Ok(program) => program.run(args, &permissions),
-            Err(message) => fail_message(&message, false),
-        };
-    }
+    };
     if permissions != Permissions::default() {
         return fail_message("basic-cli permissions require a platform project", json);
     }
@@ -81,15 +101,18 @@ pub(crate) fn exec_run(
         );
     }
     if interpret {
-        return cli::run(file, allow_file_read, json);
+        return match files.check() {
+            Ok(checked) => cli::run_checked(&checked, allow_file_read, json),
+            Err(err) => cli::report_failure(err, json),
+        };
     }
     let host = if allow_file_read {
         Host::FileRead
     } else {
         Host::Pure
     };
-    match native::script(file, host, json) {
+    match Prepared::standalone(files, host, json) {
         Ok(program) => native::run(program, file, args, json, None),
-        Err(code) => code,
+        Err(err) => cli::report_failure(err, json),
     }
 }

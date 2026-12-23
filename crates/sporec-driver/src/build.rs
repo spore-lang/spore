@@ -2,6 +2,7 @@
 //! one distribution unit. A project cannot supply a linker, library or grant.
 mod cache;
 use crate::{CheckedFiles, Host, cli};
+pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
 use spore_rt::aot::text::{self, CAPACITY};
 pub use sporec_codegen::aot::Program;
@@ -9,13 +10,14 @@ use sporec_codegen::aot::{Object, Scalar};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
-    path::Path,
-    process::{Command, ExitCode},
+    path::{Path, PathBuf},
+    process::{Command, ExitCode, Output},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 static RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime"));
 const OFFSET: usize = include!(concat!(env!("OUT_DIR"), "/offset"));
+const APP: &str = if cfg!(windows) { "app.exe" } else { "app" };
 
 pub fn build(file: &str, output: &Path, object: bool, managed: bool) -> ExitCode {
     let checked = match CheckedFiles::check(&[file]) {
@@ -28,8 +30,7 @@ pub fn build(file: &str, output: &Path, object: bool, managed: bool) -> ExitCode
             if object {
                 return Err("--object requires the scalar backend".into());
             }
-            link(dir, checked.native(Host::Pure)?)?;
-            Ok("app")
+            stage(dir, checked.native(Host::Pure)?)
         } else {
             scalar(dir, cache::object(&checked)?, object)
         }
@@ -47,11 +48,55 @@ pub fn inspect_cache(remove: bool) -> ExitCode {
     report(cache::inspect(remove))
 }
 
-pub fn executable(program: Program, output: &Path) -> Result<()> {
-    publish(output, true, |dir| {
-        link(dir, program)?;
-        Ok("app")
-    })
+pub fn executable(program: impl Into<Prepared>, output: &Path) -> Result<()> {
+    publish(output, true, |dir| stage(dir, program))
+}
+
+enum Artifact {
+    Cached {
+        path: PathBuf,
+        bytes: Vec<u8>,
+        _lease: fs::File,
+    },
+    Staged(tempfile::TempDir),
+}
+
+fn stage(dir: &Path, program: impl Into<Prepared>) -> Result<&'static str> {
+    match program.into().finish(dir)? {
+        Artifact::Cached { bytes, .. } => cache::write_app(dir, &bytes)?,
+        Artifact::Staged(temp) => fs::rename(temp.path().join(APP), dir.join(APP))?,
+    }
+    Ok(APP)
+}
+
+pub struct Runnable(Artifact);
+
+pub fn runnable(program: impl Into<Prepared>) -> Result<Runnable> {
+    program.into().finish(&std::env::temp_dir()).map(Runnable)
+}
+
+impl Runnable {
+    pub fn run(self, command: impl Fn(&Path) -> Command) -> Result<Output> {
+        let dir = match self.0 {
+            Artifact::Staged(dir) => dir,
+            Artifact::Cached {
+                path,
+                bytes,
+                _lease,
+            } => {
+                // A trusted cache may be mounted noexec. Fall back only
+                // before a child starts, never on a nonzero exit or wait error.
+                if let Ok(child) = command(&path).spawn() {
+                    drop(bytes);
+                    return Ok(child.wait_with_output()?);
+                }
+                let dir = tempfile::tempdir()?;
+                cache::write_app(dir.path(), &bytes)?;
+                dir
+            }
+        };
+        Ok(command(&dir.path().join(APP)).spawn()?.wait_with_output()?)
+    }
 }
 
 fn publish(
@@ -89,32 +134,30 @@ fn previous(path: &Path) -> Result<bool> {
 }
 
 fn link(dir: &Path, program: Program) -> Result<()> {
-    cache::managed(dir, program, |program| {
-        let (code, data) = program.compile()?;
-        let mut binary = RUNTIME.to_vec();
-        text::install(&mut binary[OFFSET..OFFSET + CAPACITY], &code, &data)?;
-        cache::write_app(dir, &binary)?;
-        #[cfg(target_os = "macos")]
-        for args in [
-            &[
-                "--force",
-                "--sign",
-                "-",
-                "--identifier",
-                "org.spore-lang.app",
-            ][..],
-            &["--verify", "--strict"],
-        ] {
-            let output = Command::new("/usr/bin/codesign")
-                .args(args)
-                .arg(dir.join("app"))
-                .output()?;
-            if !output.status.success() {
-                return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
-            }
+    let (code, data) = program.compile()?;
+    let mut binary = RUNTIME.to_vec();
+    text::install(&mut binary[OFFSET..OFFSET + CAPACITY], &code, &data)?;
+    cache::write_app(dir, &binary)?;
+    #[cfg(target_os = "macos")]
+    for args in [
+        &[
+            "--force",
+            "--sign",
+            "-",
+            "--identifier",
+            "org.spore-lang.app",
+        ][..],
+        &["--verify", "--strict"],
+    ] {
+        let output = Command::new("/usr/bin/codesign")
+            .args(args)
+            .arg(dir.join(APP))
+            .output()?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned().into());
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 fn scalar(dir: &Path, code: Object, object: bool) -> Result<&'static str> {

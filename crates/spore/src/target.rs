@@ -1,3 +1,8 @@
+use sporec_driver::{
+    CheckFailure,
+    check::ParsedFiles,
+    platform::{CheckedScript, ResolvedScript, Snapshot},
+};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +16,28 @@ pub(crate) fn project(file: &str) -> Option<&Path> {
         );
     }
     path.join("spore.toml").is_file().then_some(path)
+}
+
+pub(crate) fn is_inline_script(file: &str) -> bool {
+    sporec_driver::platform::is_inline_script(Path::new(file))
+}
+
+pub(crate) fn script_mode(file: &str, explicit: bool) -> bool {
+    explicit || is_inline_script(file)
+}
+
+pub(crate) fn resolve(file: &str, inline: bool) -> Result<ResolvedScript, CheckFailure> {
+    if inline {
+        ResolvedScript::load(Path::new(file))
+    } else if let Some(root) = project(file) {
+        Snapshot::load(root).map(ResolvedScript::Application)
+    } else {
+        ParsedFiles::read(&[file]).map(ResolvedScript::Standalone)
+    }
+}
+
+pub(crate) fn checked(file: &str, script: bool) -> Result<CheckedScript, CheckFailure> {
+    resolve(file, script_mode(file, script))?.check()
 }
 
 const SKIPPED_DIRS: &[&str] = &[

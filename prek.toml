@@ -47,6 +47,23 @@ repo = "https://github.com/python-jsonschema/check-jsonschema"
 rev = "5cd68003238a7d47422b94d96a5fa492667cc92c"  # frozen: 0.40.0
 hooks = [
   { id = "check-renovate" },
+  { id = "check-metaschema", files = '^schemas/.*\.schema\.json$' },
+  {
+    id = "check-jsonschema",
+    alias = "spore-manifest-schema",
+    name = "Spore manifest schema",
+    args = ["--schemafile", "schemas/spore-manifest.schema.json"],
+    types_or = ["file"],
+    files = '(^|/)spore\.toml$',
+  },
+  {
+    id = "check-jsonschema",
+    alias = "spore-lock-schema",
+    name = "Spore lockfile schema",
+    args = ["--default-filetype", "toml", "--schemafile", "schemas/spore-lock.schema.json"],
+    types_or = ["file"],
+    files = '(^|/)spore\.lock$|\.sp\.lock$',
+  },
 ]
 
 [[repos]]

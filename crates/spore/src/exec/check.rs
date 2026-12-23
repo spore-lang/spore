@@ -1,19 +1,32 @@
 use crate::{
-    target::{project, resolve_sp_targets},
+    target::{checked, project, resolve, resolve_sp_targets, script_mode},
     util::fail_message,
 };
-use sporec_driver::{CheckFailure, CheckedFiles, Fill, cli, platform::Checked};
+use sporec_driver::{CheckFailure, Fill, cli, platform::CheckedScript};
 use std::{fs, io::Write, path::Path, process::ExitCode};
 
-pub(crate) fn exec_check(files: &[String], verbose: bool, json: bool, deny: bool) -> ExitCode {
+pub(crate) fn exec_check(
+    files: &[String],
+    script: bool,
+    verbose: bool,
+    json: bool,
+    deny: bool,
+) -> ExitCode {
     let single = match files {
         [] => Some("."),
         [file] => Some(file.as_str()),
         _ => None,
     };
-    if let Some(root) = single.and_then(project) {
-        let checked = match Checked::load(root) {
-            Ok(checked) => checked,
+    let inline = single.is_some_and(|file| script_mode(file, script));
+    if script || inline || single.and_then(project).is_some() {
+        let Some(file) = single else {
+            return fail_message("expected one script path", json);
+        };
+        let checked = match checked(file, inline) {
+            Ok(CheckedScript::Application(app)) => app,
+            Ok(CheckedScript::Standalone(plain)) => {
+                return cli::report_files(&plain, verbose, json, deny);
+            }
             Err(err) => return cli::report_failure(err, json),
         };
         if verbose && !json {
@@ -79,11 +92,14 @@ fn apply_fill(
     Ok(())
 }
 
-pub(crate) fn exec_check_fill(file: &str, id: &str, expression: &str, apply: bool) -> ExitCode {
-    let verify = || match project(file) {
-        Some(root) => Checked::check_fill(root, id, expression),
-        None => CheckedFiles::check_fill(file, id, expression),
-    };
+pub(crate) fn exec_check_fill(
+    file: &str,
+    script: bool,
+    id: &str,
+    expression: &str,
+    apply: bool,
+) -> ExitCode {
+    let verify = || resolve(file, script_mode(file, script))?.check_fill(id, expression);
     let result = verify().and_then(|edit| {
         if apply {
             apply_fill(&edit, verify)?;
@@ -99,12 +115,11 @@ pub(crate) fn exec_check_fill(file: &str, id: &str, expression: &str, apply: boo
     }
 }
 
-pub(crate) fn exec_test(file: &str) -> ExitCode {
-    let result = if let Some(root) = project(file) {
-        Checked::load(root).map(|checked| checked.tests())
-    } else {
-        CheckedFiles::check(&[file]).map(|checked| checked.tests())
-    };
+pub(crate) fn exec_test(file: &str, script: bool) -> ExitCode {
+    let result = checked(file, script).map(|target| match target {
+        CheckedScript::Application(app) => app.tests(),
+        CheckedScript::Standalone(plain) => plain.tests(),
+    });
     let tests = match result {
         Ok(tests) if tests.is_empty() => return fail_message("no test_ functions found", false),
         Ok(tests) => tests,

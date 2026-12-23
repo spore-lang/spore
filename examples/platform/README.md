@@ -23,7 +23,11 @@ Unix `os.FileRead` capability.
 ## Package sources
 
 The [project template](../../crates/spore/src/exec/template/spore.toml)
-selects `basic-cli` as its platform and declares a registry dependency:
+selects `basic-cli` as its platform and declares a registry dependency (see
+the Draft 2020-12 JSON Schemas for
+[manifests](../../schemas/spore-manifest.schema.json),
+[inline scripts](../../schemas/spore-script.schema.json) and
+[lockfiles](../../schemas/spore-lock.schema.json)):
 
 ```toml
 [dependencies]
@@ -97,7 +101,8 @@ For a project, only `add`, `fetch` and `update` may use Git. Spore reads regular
 for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
 or build scripts. It verifies the registry digest and the source manifest's
 name, version and dependencies before accepting a release. `check`, `test`,
-`build` and `run` recheck local sources offline. Set `SPORE_HOME` to an absolute
+`build` and `run` verify local sources offline. A verified [native cache hit](../../README.md#sharing-native-builds-across-checkouts)
+can skip elaboration in `build` and `run`. Set `SPORE_HOME` to an absolute
 directory to isolate the default `~/.spore` cache: `git/` holds Git objects and
 pin snapshots; `registry/sha256/` holds source snapshots addressed by content.
 A checksum is not a signature. Run `spore fetch` to restore damaged snapshots.
@@ -143,8 +148,8 @@ lock. The tool digest includes `spore.lock`. On fetch every pin must match an
 active package record from the same index tree. The runner stores version
 receipts under `$SPORE_HOME/tools/`, shares content-verified source snapshots
 and never modifies the caller's manifest or lock. Treat this cache and the
-index as trusted local inputs. Every invocation rechecks the sources and uses
-only the grants on this invocation. This is not an OS sandbox.
+index as trusted local inputs. Even on a native cache hit, Spore verifies the
+tool sources and pins and uses only this invocation’s grants. This is not an OS sandbox.
 
 ## Select and connect a platform
 

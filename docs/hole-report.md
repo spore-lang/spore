@@ -15,7 +15,7 @@ spore check-fill grow.sp --hole "$id" --expr 'n + 1'
 
 Both expressions have type `Int`. The first fails the original law. The second prints one JSON edit with `file`, `byte_start`, `byte_end` and `replacement` (here `"(n + 1)"`). By default the command does **not** write files, execute the program, run tests or fetch dependencies. On failure it returns nonzero and prints a JSON error instead of an edit.
 
-Use the same target and compiler for both commands: one `.sp` file with sibling imports, or a project directory or `spore.toml`. For a project, use the project target, not an individual source file. The check includes the resolved project graph and platform contract; only an application module may be edited. A standalone check cannot validate other projects that import the file.
+Use the same target and compiler for both commands: one `.sp` file with sibling imports, or a project directory or `spore.toml`. If you used `check --script`, use `check-fill --script` too. Both commands recognize inline metadata and resolve the same script dependencies offline. For a project, use the project target, not an individual source file. The check includes the resolved project graph and platform contract; only an application module may be edited. A standalone check cannot validate other projects that import the file.
 
 ## Schema
 

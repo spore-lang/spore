@@ -110,6 +110,39 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
+### Run a script
+
+`spore run --script examples/grow.sp` runs a standalone `.sp` file natively (sharing `SPORE_NATIVE_CACHE` when configured); pass `--interpret` to select the reference interpreter explicitly. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
+
+```spore
+#!/usr/bin/env -S spore run --script
+# /// script
+# requires-spore = ">=0.0.1-alpha.1"
+# platform = "basic-cli"
+#
+# [dependencies]
+# basic-cli = "=0.0.1-alpha.1"
+# ///
+```
+
+On Unix, with this checkout's CLI on `PATH`:
+
+```sh
+spore fetch --locked --script examples/scripts/argc.sp
+spore check examples/scripts/argc.sp
+spore test examples/scripts/argc.sp
+spore run --script examples/scripts/argc.sp status --json  # 2
+./examples/scripts/argc.sp --help                         # 1
+spx examples/scripts/argc.sp --help                       # 1
+spore build examples/scripts/argc.sp -o target/argc
+```
+
+Files with a leading `# /// script` block are recognized automatically by `check`, `test`, `run`, `build`, `fetch`, `update`, `why` and `spx`; pass `--script` explicitly in shebangs, to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret` and `--allow-*`), or to isolate a plain `.sp` file.
+
+`requires-spore` checks the installed version in both `spore.toml` (`[package]`) and `# /// script`; it never installs another compiler. Inline script headers also support optional `entry` (default `main`) and `platform-packages`, matching `spore.toml` ([manifest schema](schemas/spore-manifest.schema.json), [script schema](schemas/spore-script.schema.json), [lockfile schema](schemas/spore-lock.schema.json)). A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. For a new registry dependency, run `spore fetch --script FILE.sp` and commit `FILE.sp.lock`. Edit the header and use `spore update --script FILE.sp --dry-run` before updating the lock without `--dry-run`. Checking, testing, running and building stay offline.
+
+Put host grants **before** the script path. Metadata cannot grant permissions. Only execute a trusted shebang directly: the OS lets it choose the command and options.
+
 ### Create a Unix project
 
 The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
@@ -151,9 +184,9 @@ target/echo hello
 
 `spore build` checks the entry point, proofs and host interface, then compiles to machine code without running the application. The installed `spore` includes the compiler and runtime. You don't need Rust or a separate linker to build applications. Without `-o`, the output is `target/<name>`. A rebuild can replace a recognized Spore executable, not an unrelated file.
 
-`spore run` compiles and launches a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
+By default, `spore run` compiles and runs native code. Without a configured cache, it uses a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
 
-Built scripts have no host capabilities. Projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
+Built plain files have no host capabilities. Platform scripts and projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
 
 ### Sharing native builds across checkouts
 
@@ -168,11 +201,13 @@ spore cache stats
 spore cache gc --dry-run
 ```
 
-The compiler checks source, proofs, erasure and permissions on every invocation. It can reuse an executable for the same compiler (including its runtime), lowered program, provider and grants. Each output is a separate file. The cache never supplies a program result. It is independent of the package cache in `SPORE_HOME`.
+For native `run`, `build` and `x`, Spore first reads the source graph, verifies locked dependencies and selects the provider using this invocation’s permissions. If the toolchain, module names and contents, manifests, pins, provider interface and grant rules match a warning-free build, Spore verifies its executable and skips type checking, proof checking and lowering. Even an edit to an erased proof invalidates that hit. A miss or damaged entry goes through the full compiler.
+
+`check`, `test` and `run --interpret` always check the sources. Programs with warnings are rechecked so diagnostics use the current paths. `run` launches the verified file directly; `build` publishes an independent file. The cache never supplies runtime permissions or results. It is separate from `SPORE_HOME`.
 
 - `spore-native-v1/` must be private and owned by you. Checksums detect accidental corruption, not hostile writers. A failed lookup does not prevent compilation.
 - `SPORE_NATIVE_CACHE_MODE` defaults to `read-write`. `read-only` neither stores misses nor refreshes hits. `off` bypasses the cache. Change `SPORE_NATIVE_CACHE_SALT` to isolate builds.
-- `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
+- `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first, skipping executables in use. The cache can exceed its budget until a later collection. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
 
 ## Verification and open questions
 

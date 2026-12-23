@@ -110,6 +110,39 @@ spc run examples/grow.sp        # 参考解释器
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
 
+### 运行脚本
+
+`spore run --script examples/grow.sp` 默认以原生编译（配置 `SPORE_NATIVE_CACHE` 时复用编译缓存）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
+
+```spore
+#!/usr/bin/env -S spore run --script
+# /// script
+# requires-spore = ">=0.0.1-alpha.1"
+# platform = "basic-cli"
+#
+# [dependencies]
+# basic-cli = "=0.0.1-alpha.1"
+# ///
+```
+
+在 Unix 上，确保 `PATH` 中的 `spore` 来自当前版本：
+
+```sh
+spore fetch --locked --script examples/scripts/argc.sp
+spore check examples/scripts/argc.sp
+spore test examples/scripts/argc.sp
+spore run --script examples/scripts/argc.sp status --json  # 输出 2
+./examples/scripts/argc.sp --help                         # 输出 1
+spx examples/scripts/argc.sp --help                       # 输出 1
+spore build examples/scripts/argc.sp -o target/argc
+```
+
+带有前导 `# /// script` 块的单文件会被 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 和 `spx` 自动识别；在 shebang 中、需要把路径后的全部参数（含 `--`、`--fetch`、`--interpret` 和 `--allow-*`）原样交给应用时，或需要脱离外围项目运行普通 `.sp` 文件时，显式传入 `--script`。
+
+`requires-spore` 在 `spore.toml`（`[package]`）和 `# /// script` 中都只检查当前版本，不自动安装编译器。脚本头也支持可选的 `entry`（默认 `main`）和 `platform-packages`，与 `spore.toml` 保持一致（见[清单 Schema](schemas/spore-manifest.schema.json)、[脚本元数据 Schema](schemas/spore-script.schema.json) 与[锁文件 Schema](schemas/spore-lock.schema.json)）。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。首次使用索引依赖时，运行 `spore fetch --script FILE.sp` 并提交 `FILE.sp.lock`。修改脚本头后，用 `spore update --script FILE.sp --dry-run` 预览，确认后去掉 `--dry-run` 更新锁。检查、测试、运行和构建都保持离线。
+
+宿主授权写在脚本路径**之前**。内联清单不能授权。只有信任脚本首行时才用 `./` 直接执行，因为操作系统允许它指定命令和选项。
+
 ### 创建 Unix 项目
 
 项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
@@ -151,9 +184,9 @@ target/echo hello
 
 `spore build` 检查入口、证明和宿主接口，然后生成机器码，不执行应用。安装好的 `spore` 自带编译器和运行时。构建应用不需要另外安装 Rust 或链接器。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换能识别的 Spore 产物，不会覆盖无关文件。
 
-`spore run` 编译并运行临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
+`spore run` 默认编译并运行原生代码。未配置缓存时使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
 
-编译出的独立脚本不具备宿主能力。项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
+未选择平台的单文件编译后不具备宿主能力。平台脚本和项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
 
 ### 在工作树之间共享原生构建缓存
 
@@ -168,11 +201,13 @@ spore cache stats
 spore cache gc --dry-run
 ```
 
-每次调用都重新检查源码、证明、擦除和权限。编译器（含运行时）、降级后的程序、宿主和授权规则相同时，可以复用可执行文件。每份输出独立，执行结果不缓存。`SPORE_HOME` 下的包缓存与此无关。
+原生 `run`、`build` 和 `x` 每次先读取源码图、校验锁定依赖，再按本次权限选择宿主。工具链、模块名和源码内容、清单、锁定来源、宿主接口及授权规则都相同，且无警告构建的可执行文件通过校验时，才跳过类型检查、证明检查和降级。即使只改了会被擦除的证明，也会使这次命中失效。未命中或产物损坏时走完整编译流程。
+
+`check`、`test` 和 `run --interpret` 始终检查源码。有警告的程序会重新检查，确保诊断指向当前路径。`run` 直接启动校验通过的文件，`build` 输出独立文件。缓存不提供运行时权限或执行结果，与 `SPORE_HOME` 下的包缓存相互独立。
 
 - `spore-native-v1/` 必须归当前用户所有且仅本人可访问。校验和能检测意外损坏，不能防范恶意写入。查找失败时照常编译。
 - `SPORE_NATIVE_CACHE_MODE` 默认为 `read-write`。`read-only` 不写入也不刷新访问时间，`off` 绕过缓存。可用 `SPORE_NATIVE_CACHE_SALT` 隔离不同构建。
-- `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
+- `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目，跳过正在运行的程序，因此缓存可能暂时超出预算，留待下次回收。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
 
 ## 验证边界与开放问题
 

@@ -11,7 +11,7 @@ use std::{
 
 mod solve;
 mod tool;
-pub(super) use solve::{Policy, locked, resolve};
+pub(super) use solve::{locked, resolve};
 pub use tool::Tool;
 pub(super) use tool::load as tool;
 

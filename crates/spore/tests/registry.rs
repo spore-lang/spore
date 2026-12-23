@@ -208,6 +208,156 @@ impl Project {
 }
 
 #[test]
+fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
+    let p = Project::new();
+    let version = read(&p.console())["version"].as_str().unwrap().to_owned();
+    commit(&p.registry);
+    let script = "scripts/echo.sp";
+    let dir = p.app.join("scripts");
+    fs::create_dir(&dir).unwrap();
+    let header = format!(
+        "#!/usr/bin/env -S spore run --script\n# /// script\n# requires-spore = '>={}'\n# platform = 'console'\n# [dependencies]\n# console = '={version}'\n# ///\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let source = format!(
+        "{header}{}",
+        include_str!("../../../examples/platform/src/main.sp")
+    );
+    fs::write(p.app.join(script), source.replace('\n', "\r\n")).unwrap();
+    fs::write(p.app.join("spore.lock"), "unrelated").unwrap();
+    let lock = dir.join("echo.sp.lock");
+    p.reject(&["run", "--script", script, "hello"], "echo.sp.lock");
+    p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
+    assert!(!lock.exists());
+    let preview = || {
+        let out = p
+            .command()
+            .args(["update", "--script", script, "--dry-run", "--json"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    assert_eq!(preview()["changes"][0]["to"], version);
+    assert!(!lock.exists());
+    assert!(!p.home.join("registry").exists());
+    p.ok(&["fetch", "--script", script]);
+    let pins = fs::read(&lock).unwrap();
+    assert_eq!(
+        read(&lock)["packages"]["console"]["version"].as_str(),
+        Some(version.as_str())
+    );
+    let cache = p.home.join("native-cache");
+    let offline = |args: &[&str]| {
+        p.command()
+            .env("PATH", "")
+            .env("SPORE_REGISTRY", "unused")
+            .env("SPORE_NATIVE_CACHE", &cache)
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for arg in [
+        "你好 world",
+        "--help",
+        "--json",
+        "--allow-argv-read",
+        "--allow-argv-exec=0,:::",
+        "--fetch",
+        "--script",
+        "--interpret",
+        "--",
+        "",
+    ] {
+        let out = offline(&["run", "--script", script, arg]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, arg.as_bytes());
+    }
+    assert_eq!(
+        offline(&["run", "--interpret", "--script", script, "--interpret"]).stdout,
+        b"--interpret"
+    );
+    assert_eq!(offline(&["run", script, "--", "auto"]).stdout, b"auto");
+    assert!(offline(&["check", script]).status.success());
+    let why = offline(&["why", "--script", "console", script, "--json"]);
+    assert!(why.status.success(), "{why:?}");
+    let why_json: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+    assert_eq!(why_json["name"], "console");
+    assert_eq!(why_json["version"], version);
+    let add_err = offline(&["add", "console", script]);
+    assert!(!add_err.status.success());
+    assert!(
+        String::from_utf8_lossy(&add_err.stderr).contains("[dependencies]"),
+        "{add_err:?}"
+    );
+    assert_eq!(
+        offline(&["r", "--script", script, "--help"]).stdout,
+        b"--help"
+    );
+    assert_eq!(offline(&["run", "--script", script]).status.code(), Some(2));
+    assert!(
+        !offline(&["run", script, "--script", "--", "hello"])
+            .status
+            .success()
+    );
+    let built = offline(&["build", script]);
+    assert!(built.status.success(), "{built:?}");
+    let out = Command::new(
+        p.app
+            .join(format!("target/echo{}", std::env::consts::EXE_SUFFIX)),
+    )
+    .arg("native")
+    .output()
+    .unwrap();
+    assert_eq!(out.stdout, b"native");
+    fs::write(&lock, "format = 999").unwrap();
+    let broken = offline(&["run", "--script", script, "hello"]);
+    assert!(!broken.status.success() && broken.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&broken.stderr).contains("echo.sp.lock"));
+    fs::write(&lock, &pins).unwrap();
+    fs::remove_dir_all(p.home.join("registry")).unwrap();
+    let out = offline(&["run", "--script", script, "hello"]);
+    assert!(!out.status.success());
+    assert!(!p.home.join("registry").exists());
+    let out = p
+        .command()
+        .env("SPORE_REGISTRY", "unused")
+        .args(["fetch", "--locked", "--script", script])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    fs::write(
+        p.app.join(script),
+        source.replace("console = '=", "console = '>="),
+    )
+    .unwrap();
+    p.reject(
+        &["run", "--script", script, "hello"],
+        "spore update --script",
+    );
+    p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
+    assert_eq!(preview()["lock_changed"], true);
+    assert_eq!(fs::read(&lock).unwrap(), pins);
+    p.ok(&["update", "--script", script]);
+    assert_eq!(
+        read(&lock)["root"]["console"].as_str().unwrap(),
+        format!(">={version}")
+    );
+    assert_eq!(
+        offline(&["run", "--script", script, "hello"]).stdout,
+        b"hello"
+    );
+    #[cfg(unix)]
+    {
+        fs::remove_file(&lock).unwrap();
+        std::os::unix::fs::symlink(p.app.join("spore.lock"), lock).unwrap();
+        p.reject(&["update", "--script", script], "regular file");
+    }
+    assert_eq!(fs::read(p.app.join("spore.lock")).unwrap(), b"unrelated");
+}
+
+#[test]
 fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     let p = Project::new();
     let platform = read(&p.console());
@@ -247,11 +397,19 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
         p.command()
             .env("PATH", "")
             .env("SPORE_REGISTRY", "unused")
+            .env("SPORE_NATIVE_CACHE", p.home.join("native-cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
             .args(["x", name, "--help"])
             .output()
             .unwrap()
     };
     assert_eq!(offline("talk").stdout, b"--help");
+    let pinned = offline("talk@0.1.10");
+    assert_eq!(pinned.stdout, b"--help", "{pinned:?}");
+    #[cfg(unix)]
+    assert!(String::from_utf8_lossy(&pinned.stderr).contains("hit project"));
     assert_eq!(offline("talk@0.1.2").stdout, b"older");
     assert_eq!(
         p.command()
@@ -272,6 +430,9 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
     data["lock"] = "".into();
     fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
+    let damaged = offline("talk");
+    assert!(!damaged.status.success() && damaged.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&damaged.stderr).contains("spore x --fetch talk@0.1.10"));
     p.reject(&["x", "talk", "--fetch"], "spore x --fetch talk@0.1.10");
     p.ok(&["x", "--fetch", "talk", "--help"]);
     assert_eq!(fs::read(&snapshot).unwrap(), original);

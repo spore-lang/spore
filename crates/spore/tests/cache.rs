@@ -84,6 +84,188 @@ fn entries(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn runs_reuse_the_verified_executable_but_builds_publish_independent_files() {
+    use std::os::unix::fs::{MetadataExt, symlink};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = root.join("main.sp");
+    fs::write(&source, "static main = 42;").unwrap();
+    let spore = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.current_dir(root)
+            .env_clear()
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_REPORT", "1");
+        cmd
+    };
+    let invoke = |cmd: &mut Command| {
+        let out = run(cmd.args(["run", "--script", "main.sp"]));
+        assert_eq!(out.stdout, b"42\n");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let report = invoke(&mut spore());
+    assert!(report.contains("miss managed"));
+    let key = report.split_whitespace().last().unwrap();
+    let entry = root
+        .join("cache/spore-native-v1")
+        .join(format!("{key}.digest"));
+    let app = entry.with_extension("bin");
+    let original = app.metadata().unwrap();
+    assert_eq!(original.mode() & 0o7777, 0o500);
+    // A hit must not need even a writable temporary directory.
+    assert!(invoke(spore().env("TMPDIR", &source)).contains("hit managed"));
+    assert!(invoke(spore().env("SPORE_NATIVE_CACHE_MODE", "read-only")).contains("hit managed"));
+    assert_eq!(app.metadata().unwrap().ino(), original.ino());
+    run(spore().args(["build", "--script", "main.sp", "-o", "copy"]));
+    let copy = root.join("copy");
+    assert_ne!(copy.metadata().unwrap().ino(), original.ino());
+    let bytes = fs::read(&copy).unwrap();
+    assert_eq!(fs::read(&app).unwrap(), bytes);
+
+    // Check same-size damage in the header, unused text reservation and trailer.
+    const BLOCK: usize = 64 * 1024;
+    let padding = bytes
+        .chunks_exact(BLOCK)
+        .position(|block| block == [0; BLOCK])
+        .unwrap()
+        * BLOCK;
+    for offset in [0, padding + 1, bytes.len() - 1] {
+        let mut damaged = bytes.clone();
+        damaged[offset] ^= 1;
+        let change = root.join("damaged");
+        fs::write(&change, damaged).unwrap();
+        fs::set_permissions(&change, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::rename(change, &app).unwrap();
+        assert!(invoke(&mut spore()).contains("corrupt managed"));
+        assert_eq!(fs::read(&app).unwrap(), bytes);
+    }
+    fs::write(&copy, "#!/bin/sh\nexit 17\n").unwrap();
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::rename(&copy, &app).unwrap();
+    assert!(invoke(&mut spore()).contains("corrupt managed"));
+    fs::rename(&app, &copy).unwrap();
+    symlink(&copy, &app).unwrap();
+    assert!(invoke(&mut spore()).contains("miss managed"));
+    assert!(app.symlink_metadata().unwrap().is_file());
+    let stats = run(spore()
+        .env("SPORE_NATIVE_CACHE_BYTES", "0")
+        .args(["cache", "gc"]));
+    let stats: serde_json::Value = serde_json::from_slice(&stats.stdout).unwrap();
+    assert_eq!(stats["entries"], 1);
+    assert_eq!(stats["removed"], stats["bytes"]);
+    assert!(stats["bytes"].as_u64().unwrap() >= original.len());
+    assert!(!entry.exists() && !app.exists() && copy.exists());
+    assert!(invoke(spore().env("SPORE_NATIVE_CACHE_BYTES", "0")).contains("skip-store"));
+    assert!(!entry.exists() && !app.exists());
+}
+
+#[test]
+fn native_hits_require_the_entire_source_snapshot_even_for_erased_or_unused_inputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let invoke = |tree: &str, salt: &str| {
+        Command::new(env!("CARGO_BIN_EXE_spore"))
+            .current_dir(root.join(tree))
+            .env_clear()
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .env("SPORE_NATIVE_CACHE_SALT", salt)
+            .args(["run", "--script", "main.sp"])
+            .output()
+            .unwrap()
+    };
+    let success = |tree, salt, event: &str| {
+        let out = invoke(tree, salt);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"42\n");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(event),
+            "{out:?}"
+        );
+    };
+    let source = "pub fn answer() -> Int { 42 } static extra = 1 / 1;";
+    for tree in ["a", "b"] {
+        let dir = root.join(tree);
+        fs::create_dir(&dir).unwrap();
+        fs::write(
+            dir.join("main.sp"),
+            "import math; static main = math.answer();",
+        )
+        .unwrap();
+        fs::write(dir.join("math.sp"), source).unwrap();
+    }
+    success("a", "one", "miss managed");
+    success("b", "one", "hit managed");
+    success("b", "two", "miss managed");
+    let math = root.join("b/math.sp");
+    let modified = math.metadata().unwrap().modified().unwrap();
+    let edit = |replacement: &str| {
+        fs::write(&math, source.replace("/ 1", replacement)).unwrap();
+        fs::File::open(&math)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    };
+    edit("/ 2");
+    success("b", "one", "miss managed");
+    edit("/ 0");
+    let out = invoke("b", "one");
+    assert!(!out.status.success() && out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing_evidence"));
+    edit("/ 1");
+    success("b", "one", "hit managed");
+}
+
+#[test]
+fn cached_runs_preserve_warnings_and_reject_incompatible_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let invoke = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_spore"))
+            .current_dir(root)
+            .env_clear()
+            .env("SPORE_NATIVE_CACHE", root.join("cache"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    fs::write(
+        root.join("main.sp"),
+        "fn keep[A, unused:A](item:A) -> A { item } static main = 42;",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let out = invoke(&["run", "--json", "--script", "main.sp"]);
+        assert!(out.status.success(), "{out:?}");
+        let events = serde_json::Deserializer::from_slice(&out.stdout)
+            .into_iter::<serde_json::Value>()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(events[0]["diagnostic"]["code"], "W_IMPLICIT_UNINFERABLE");
+        assert_eq!(events[1]["value"], "42");
+    }
+    fs::write(
+        root.join("main.sp"),
+        include_str!("../../../examples/directory.sp"),
+    )
+    .unwrap();
+    let granted = invoke(&["run", "--allow-file-read", "--script", "main.sp"]);
+    assert_eq!(granted.stdout, b"true\n", "{granted:?}");
+    let denied = invoke(&["run", "--script", "main.sp"]);
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("--allow-file-read"));
+    fs::write(root.join("main.sp"), "static main = 42;").unwrap();
+    assert!(invoke(&["run", "--script", "main.sp"]).status.success());
+    for args in [
+        ["run", "--script", "main.sp", "extra"],
+        ["run", "--script", "--allow-argv-read", "main.sp"],
+    ] {
+        let out = invoke(&args);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
 fn corrupt_stencils_are_rebuilt_and_an_untrusted_store_is_bypassed() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

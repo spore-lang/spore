@@ -1,8 +1,13 @@
 //! Assemble a closed source graph. Package metadata never supplies native bindings.
 mod lock;
+mod script;
 pub(super) use lock::tool;
+pub use script::{
+    CheckedScript, ResolvedScript, is_inline_script, preview_script, script_packages, why_script,
+};
 
 use super::*;
+use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,7 +15,7 @@ use std::{
     rc::Rc,
 };
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
     package: Package,
@@ -22,16 +27,17 @@ struct Manifest {
     entries: BTreeMap<String, Entry>,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Package {
     name: String,
     version: String,
     #[serde(rename = "type")]
     kind: Kind,
+    requires_spore: Option<VersionReq>,
 }
 
-#[derive(Deserialize, PartialEq, Eq, Clone, Copy)]
+#[derive(Deserialize, Serialize, PartialEq, Eq, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
 enum Kind {
     Application,
@@ -39,7 +45,7 @@ enum Kind {
     Platform,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Project {
     platform: String,
@@ -48,7 +54,7 @@ struct Project {
     platform_packages: BTreeSet<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Entry {
     path: String,
@@ -63,7 +69,7 @@ enum Dependency {
     Registry(String),
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Platform {
     contract_module: String,
@@ -185,19 +191,7 @@ fn visit(
         }
         return Ok(name);
     }
-    ancestry.push(name.clone());
-    for (dep, spec) in &manifest.dependencies {
-        if matches!(spec, Dependency::Registry(_)) {
-            continue;
-        }
-        if pinned.is_some() && matches!(spec, Dependency::Local { .. }) {
-            return Err(format!(
-                "Git package '{name}' cannot access local dependency '{dep}'"
-            ));
-        }
-        visit(graph, ancestry, &root, spec, Some(dep), fetch)?;
-    }
-    ancestry.pop();
+    visit_dependencies(graph, ancestry, &root, &manifest, pinned.is_some(), fetch)?;
     let modules = match pinned {
         Some(modules) => modules,
         None => sources(&root)?,
@@ -212,6 +206,41 @@ fn visit(
         },
     );
     Ok(name)
+}
+
+fn visit_dependencies(
+    graph: &mut Graph,
+    ancestry: &mut Vec<String>,
+    root: &Path,
+    manifest: &Manifest,
+    pinned: bool,
+    fetch: bool,
+) -> Result<(), String> {
+    let name = &manifest.package.name;
+    ancestry.push(name.clone());
+    for (dep, spec) in &manifest.dependencies {
+        if matches!(spec, Dependency::Registry(_)) {
+            continue;
+        }
+        if pinned && matches!(spec, Dependency::Local { .. }) {
+            return Err(format!(
+                "Git package '{name}' cannot access local dependency '{dep}'"
+            ));
+        }
+        visit(graph, ancestry, root, spec, Some(dep), fetch)?;
+    }
+    ancestry.pop();
+    Ok(())
+}
+
+fn check_requires_spore(req: Option<&VersionReq>, subject: &str) -> Result<(), String> {
+    if let Some(req) = req {
+        let current = Version::parse(env!("CARGO_PKG_VERSION")).unwrap();
+        if !req.matches(&current) {
+            return Err(format!("{subject} requires Spore {req}, running {current}"));
+        }
+    }
+    Ok(())
 }
 
 fn parse(root: &Path, contents: &str, expected: Option<&str>) -> Result<Manifest, String> {
@@ -231,6 +260,10 @@ fn parse(root: &Path, contents: &str, expected: Option<&str>) -> Result<Manifest
             root.display()
         ));
     }
+    check_requires_spore(
+        manifest.package.requires_spore.as_ref(),
+        &format!("package '{name}'"),
+    )?;
     if (manifest.package.kind == Kind::Application) != expected.is_none()
         || (manifest.package.kind == Kind::Platform) != manifest.platform.is_some()
         || (manifest.platform.is_some() && manifest.project.is_some())
@@ -261,8 +294,12 @@ fn imports(
         }
         Ok(())
     };
+    // The script itself is not a sibling import: cli.sp can import the platform's cli.
+    let entry = (owner == script::APP).then(|| &manifest.entries["app"].path);
     for name in package.modules.keys() {
-        add(owner, name)?;
+        if entry.and_then(|path| path.strip_suffix(".sp")) != Some(name) {
+            add(owner, name)?;
+        }
     }
     for dep in manifest.dependencies.keys() {
         let dependency = &graph[dep];
@@ -316,11 +353,25 @@ fn local(root: &Path, fetch: bool) -> Result<(Graph, String), String> {
 }
 
 pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
+    let (graph, name) = local(root, command.is_some())?;
+    resolve_graph(graph, name, command, None)
+}
+
+fn resolve_graph(
+    mut graph: Graph,
+    name: String,
+    command: Option<Packages<'_>>,
+    script: Option<&Path>,
+) -> Result<Snapshot, String> {
     let fetch = command.is_some();
-    let (mut graph, name) = local(root, fetch)?;
-    let (pins, pending) = lock::plan(&mut graph, &name, command)?;
-    lock::install(&mut graph, &pins, fetch, "spore fetch")?;
-    let snapshot = assemble(graph, name)?;
+    let (pins, pending) = lock::plan(&mut graph, &name, command, script)?;
+    let restore = if script.is_some() {
+        "spore fetch --script FILE.sp"
+    } else {
+        "spore fetch"
+    };
+    lock::install(&mut graph, &pins, fetch, restore)?;
+    let snapshot = assemble(graph, name, &pins)?;
     if let Some(edit) = pending {
         edit.publish()?;
     }
@@ -328,13 +379,18 @@ pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snap
 }
 
 pub fn preview(root: &Path) -> Result<UpdatePlan, String> {
-    let (mut graph, name) = local(root, false)?;
-    let (after, edit) = lock::plan(&mut graph, &name, Some(Packages::Update))?;
+    let (graph, name) = local(root, false)?;
+    preview_graph(graph, &name, None)
+}
+
+fn preview_graph(
+    mut graph: Graph,
+    name: &str,
+    script: Option<&Path>,
+) -> Result<UpdatePlan, String> {
+    let (after, edit) = lock::plan(&mut graph, name, Some(Packages::Update), script)?;
     let Some(edit) = edit else {
-        return Ok(UpdatePlan {
-            lock_changed: false,
-            changes: vec![],
-        });
+        return Ok(UpdatePlan::default());
     };
     let before = edit.before;
     let changes = before
@@ -359,8 +415,17 @@ pub fn preview(root: &Path) -> Result<UpdatePlan, String> {
 }
 
 pub fn why(root: &Path, name: &str) -> Result<Explanation, String> {
-    let (mut graph, app) = local(root, false)?;
-    let (pins, _) = lock::plan(&mut graph, &app, None)?;
+    let (graph, app) = local(root, false)?;
+    why_graph(graph, &app, name, None)
+}
+
+fn why_graph(
+    mut graph: Graph,
+    app: &str,
+    name: &str,
+    script: Option<&Path>,
+) -> Result<Explanation, String> {
+    let (pins, _) = lock::plan(&mut graph, app, None, script)?;
     let selected = graph
         .get(name)
         .map(|p| p.manifest.package.version.clone())
@@ -403,7 +468,7 @@ pub fn why(root: &Path, name: &str) -> Result<Explanation, String> {
     })
 }
 
-fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
+fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Snapshot, String> {
     let app = &graph[&name];
     let project = app
         .manifest
@@ -452,8 +517,21 @@ fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
         .strip_suffix(".sp")
         .filter(|n| app.modules.contains_key(*n) && identifier(&entry.binding))
         .ok_or("expected an application entry file under src and a binding name")?;
+    // These are the inputs to imports(), entry selection and provider resolution.
+    // Exclude checkout paths, but not the selected sources in the lock.
+    #[cfg(feature = "native")]
+    let manifest_key = {
+        let packages: Vec<_> = graph.values().map(|p| &p.manifest).collect();
+        let mut hash = blake3::Hasher::new();
+        serde_json::to_writer(&mut hash, &(&name, packages, pins)).map_err(|e| e.to_string())?;
+        hash.finalize()
+    };
+    #[cfg(not(feature = "native"))]
+    let _ = pins;
     let mut snapshot = Snapshot {
         name,
+        #[cfg(feature = "native")]
+        manifest_key,
         origin: Origin {
             root: platform.root.clone(),
             package: dep.clone(),
@@ -464,7 +542,7 @@ fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
         names: vec![],
         sources: vec![],
         manifests: vec![],
-        assembly: Assembly {
+        assembly: Box::new(Assembly {
             entry: format!(
                 "{}.{}",
                 qualified(&app.manifest.package.name, stem),
@@ -477,7 +555,7 @@ fn assemble(graph: Graph, name: String) -> Result<Snapshot, String> {
             ),
             host: qualified(dep, &config.host_module),
             imports: vec![],
-        },
+        }),
     };
     for (owner, package) in &graph {
         let visible = Rc::new(imports(&graph, package, project)?);

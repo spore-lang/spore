@@ -160,6 +160,14 @@ impl CheckedFiles {
         expression: &str,
     ) -> Result<Fill, CheckFailure> {
         let (_, original) = Self::check_document(source, overlay);
+        Self::verify_fill(original, id, expression)
+    }
+
+    pub(crate) fn verify_fill(
+        original: Result<Self, CheckFailure>,
+        id: &str,
+        expression: &str,
+    ) -> Result<Fill, CheckFailure> {
         let (sources, _, edit) = prepare(original, id, expression)?;
         Self::from_sources(sources)?;
         Ok(edit)

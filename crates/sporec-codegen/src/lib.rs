@@ -96,6 +96,7 @@ struct Machine<'a> {
 
 /// The host supplies only explicitly selected capabilities.
 #[derive(Default, Clone, Copy)]
+#[cfg_attr(feature = "native", derive(serde::Serialize))]
 pub enum Host {
     #[default]
     Pure,

@@ -46,6 +46,25 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
 }
 
 #[test]
+fn left_fold_preserves_captures_empty_input_and_record_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type State { pub field n: Int; }
+        fn scan(base: Int, xs: List[Int]) -> Int {
+            let fold = List.fold_left[Int, State];
+            fold((s, x) => State { n: base * s.n + x }, State { n: 4 }, xs).n
+        }
+        fn main() -> (: Int, : Int, : Int) {
+            (scan(10, []), scan(10, [3, 2, 1]), List.length[Int]([1, 2]))
+        }
+    "#,
+    );
+    assert_eq!(output, "(4, 4321, 2)\n");
+}
+
+#[test]
 fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(

@@ -13,7 +13,7 @@ pub struct Assembly {
 
 /// The prototype exchanges closed data across the native boundary. The
 /// App argument itself stays in Spore and can contain arbitrary closures.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub enum Abi {
     Unit,
     Bool,
@@ -26,7 +26,7 @@ pub enum Abi {
     HandleResult(Box<Abi>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Signature {
     pub inputs: Vec<Abi>,
     pub result: Abi,

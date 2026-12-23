@@ -1,27 +1,20 @@
 use super::{Index, Release, Releases, Requirements, index, requirement};
 use std::collections::BTreeSet;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in super::super) enum Policy {
-    Locked,
-    PreferLocked,
-    Latest,
-}
-
 pub(in super::super) fn locked(
     needs: &Requirements,
     fixed: &BTreeSet<&str>,
     pins: &Releases,
+    lock: &str,
 ) -> Result<Releases, String> {
     let mut available = Index::new();
     for (name, release) in pins {
         release.validate(name, false)?;
         available.insert(name.clone(), vec![release.clone()]);
     }
-    let resolved =
-        solve(needs, fixed, &available).map_err(|e| format!("invalid spore.lock: {e}"))?;
+    let resolved = solve(needs, fixed, &available).map_err(|e| format!("invalid {lock}: {e}"))?;
     if &resolved != pins {
-        return Err("unused packages in spore.lock".into());
+        return Err(format!("unused packages in {lock}"));
     }
     Ok(resolved)
 }
@@ -30,12 +23,8 @@ pub(in super::super) fn resolve(
     needs: &Requirements,
     fixed: &BTreeSet<&str>,
     locked: Option<&Releases>,
-    policy: Policy,
+    prefer_locked: bool,
 ) -> Result<Releases, String> {
-    if policy == Policy::Locked {
-        let pins = locked.ok_or("missing spore.lock; run `spore fetch`")?;
-        return self::locked(needs, fixed, pins).map_err(|e| format!("{e}; run `spore update`"));
-    }
     let mut available = index(None)?.packages;
     for (name, pin) in locked.into_iter().flatten() {
         let versions = available
@@ -53,7 +42,7 @@ pub(in super::super) fn resolve(
                 pin.version
             ));
         }
-        if policy == Policy::PreferLocked {
+        if prefer_locked {
             versions[found] = original;
             versions[..=found].rotate_right(1);
         }

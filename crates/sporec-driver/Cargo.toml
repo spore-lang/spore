@@ -31,6 +31,9 @@ tempfile = "3"
 toml = { workspace = true, features = ["display"] }
 toml_edit = "0.25"
 
+[build-dependencies]
+blake3 = "1.8"
+
 [target."cfg(unix)".dependencies]
 rustix = { version = "1", features = ["process"], optional = true }
 

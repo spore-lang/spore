@@ -24,14 +24,18 @@ pub struct Origin {
     pub target: String,
 }
 
+/// A closed, offline-validated graph, before elaboration. Only the resolver
+/// can construct one, so an import map cannot be detached from its sources.
 #[derive(Clone)]
-struct Snapshot {
+pub struct Snapshot {
     name: String,
     manifests: Vec<String>,
     origin: Origin,
-    names: Vec<String>,
-    sources: Vec<SourceFile>,
-    assembly: Assembly,
+    pub(crate) names: Vec<String>,
+    pub(crate) sources: Vec<SourceFile>,
+    #[cfg(feature = "native")]
+    pub(crate) manifest_key: blake3::Hash,
+    assembly: Box<Assembly>,
 }
 
 pub struct Checked {
@@ -49,10 +53,13 @@ pub struct Program<S> {
     linked: Linked<S>,
 }
 
-pub use manifest::{preview, why};
+pub use manifest::{
+    CheckedScript, ResolvedScript, is_inline_script, preview, preview_script, script_packages, why,
+    why_script,
+};
 pub use registry::Tool;
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 pub struct UpdatePlan {
     pub lock_changed: bool,
     pub changes: Vec<VersionChange>,
@@ -90,11 +97,9 @@ pub fn packages(root: &Path, command: Packages<'_>) -> Result<(), String> {
     manifest::resolve(root, Some(command)).map(|_| ())
 }
 
-impl Checked {
-    /// Checking parses and elaborates every module, including the private
-    /// host declarations. Neither checking nor linking executes host code.
+impl Snapshot {
     pub fn load(root: &Path) -> Result<Self, CheckFailure> {
-        Self::check(manifest::resolve(root, None).map_err(CheckFailure::Message)?)
+        manifest::resolve(root, None).map_err(CheckFailure::Message)
     }
 
     /// Resolve a standalone tool without consulting the invoking project.
@@ -102,33 +107,27 @@ impl Checked {
         registry::tool(target, fetch)
     }
 
-    pub fn check_fill(
-        root: &Path,
-        id: &str,
-        expression: &str,
-    ) -> Result<crate::Fill, CheckFailure> {
-        let mut snapshot = manifest::resolve(root, None).map_err(CheckFailure::Message)?;
-        let (sources, index, edit) =
-            crate::holes::prepare(Self::check(snapshot.clone()), id, expression)?;
-        if !snapshot.names[index].starts_with(&format!("{}::", snapshot.name)) {
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn check_fill(mut self, id: &str, expression: &str) -> Result<crate::Fill, CheckFailure> {
+        let (sources, index, edit) = crate::holes::prepare(self.clone().check(), id, expression)?;
+        if !self.names[index].starts_with(&format!("{}::", self.name)) {
             return Err(CheckFailure::Message("cannot fill a dependency".into()));
         }
-        snapshot.sources = sources;
-        Self::check(snapshot)?;
+        self.sources = sources;
+        self.check()?;
         Ok(edit)
     }
 
-    #[cfg(feature = "native")]
-    pub fn native<S>(
-        &self,
-        bindings: &Bindings<S>,
-        entry: spore_rt::aot::Entry,
-    ) -> Result<sporec_codegen::aot::Program, String> {
-        bindings.validate(&self.checked)?;
-        sporec_codegen::aot::project(&self.checked, entry)
+    pub fn origin(&self) -> &Origin {
+        &self.origin
     }
 
-    fn check(snapshot: Snapshot) -> Result<Self, CheckFailure> {
+    /// Checking parses and elaborates every module, including the private
+    /// host declarations. Neither checking nor linking executes host code.
+    pub fn check(self) -> Result<Checked, CheckFailure> {
         let Snapshot {
             name,
             manifests,
@@ -136,7 +135,8 @@ impl Checked {
             names,
             sources,
             assembly,
-        } = snapshot;
+            ..
+        } = self;
         let mut modules = vec![];
         let mut diagnostics = vec![];
         for source in &sources {
@@ -151,7 +151,7 @@ impl Checked {
                 diagnostics,
             });
         }
-        let (checked, warnings) = match platform::check(&names, &modules, assembly) {
+        let (checked, warnings) = match platform::check(&names, &modules, *assembly) {
             Ok(result) => result,
             Err(problem) => return Err(crate::holes::type_failure(sources, &manifests, problem)),
         };
@@ -159,13 +159,42 @@ impl Checked {
             .into_iter()
             .map(|p| problem_diagnostic(&sources, p, Severity::Warning))
             .collect();
-        Ok(Self {
+        Ok(Checked {
             name,
             origin,
             sources,
             checked,
             warnings,
         })
+    }
+}
+
+impl Checked {
+    pub fn load(root: &Path) -> Result<Self, CheckFailure> {
+        Snapshot::load(root)?.check()
+    }
+
+    pub fn check_fill(
+        root: &Path,
+        id: &str,
+        expression: &str,
+    ) -> Result<crate::Fill, CheckFailure> {
+        Snapshot::load(root)?.check_fill(id, expression)
+    }
+
+    pub fn tool(target: &str, fetch: bool) -> Result<(Self, Tool), CheckFailure> {
+        let (snapshot, tool) = Snapshot::tool(target, fetch)?;
+        Ok((snapshot.check()?, tool))
+    }
+
+    #[cfg(feature = "native")]
+    pub fn native<S>(
+        &self,
+        bindings: &Bindings<S>,
+        entry: spore_rt::aot::Entry,
+    ) -> Result<sporec_codegen::aot::Program, String> {
+        bindings.validate(&self.checked)?;
+        sporec_codegen::aot::project(&self.checked, entry)
     }
 
     pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {

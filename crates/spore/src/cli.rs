@@ -30,27 +30,35 @@ fn permissions() -> impl Parser<Permissions> {
     })
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RunOptions {
+    pub script: bool,
+    pub json: bool,
+    pub allow_file_read: bool,
+    pub interpret: bool,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
     Doc(doc::Options),
     Cache(bool),
     CheckFill {
+        script: bool,
         file: String,
         hole: String,
         expr: String,
         apply: bool,
     },
     Check {
+        script: bool,
         files: Vec<String>,
         verbose: bool,
         json: bool,
         deny_warnings: bool,
     },
     Run {
+        options: RunOptions,
         file: String,
-        json: bool,
-        allow_file_read: bool,
-        interpret: bool,
         permissions: Permissions,
         args: Vec<OsString>,
     },
@@ -61,15 +69,18 @@ pub(crate) enum Cmd {
         args: Vec<OsString>,
     },
     Fetch {
+        script: bool,
         file: String,
         locked: bool,
     },
     Update {
+        script: bool,
         file: String,
         dry_run: bool,
         json: bool,
     },
     Why {
+        script: bool,
         package: String,
         file: String,
         json: bool,
@@ -79,9 +90,11 @@ pub(crate) enum Cmd {
         file: String,
     },
     Test {
+        script: bool,
         file: String,
     },
     Build {
+        script: bool,
         file: String,
         output: Option<std::path::PathBuf>,
         permissions: Permissions,
@@ -115,33 +128,52 @@ fn deny_warnings_flag() -> impl Parser<bool> {
 
 pub(crate) fn parse() -> Cmd {
     let mut args: Vec<_> = std::env::args_os().skip(1).collect();
-    // bpaf normally accepts options anywhere. End option parsing at the tool
-    // name so that even a permission flag in the application's argv is data.
-    if args.first().is_some_and(|s| s == "x") {
+    // End option parsing at the tool or script so its argv cannot grant permissions.
+    let mut script = false;
+    if let Some(command @ ("x" | "run" | "r")) = args.first().and_then(|s| s.to_str()) {
+        let tool = command == "x";
         let mut i = 1;
         while let Some(arg) = args.get(i) {
             if arg == "--" {
                 break;
             }
             if !arg.as_encoded_bytes().starts_with(b"-") {
-                if args.get(i + 1).is_some_and(|s| s != "--") {
+                if args
+                    .get(i + 1)
+                    .is_some_and(|s| script || (tool && s != "--"))
+                {
                     args.insert(i + 1, "--".into());
                 }
                 break;
             }
+            script |= !tool && arg == "--script";
             i += if arg == "--allow-argv-exec" { 2 } else { 1 };
         }
     }
-    build_parser()
+    let command = build_parser()
         .run_inner(Args::from(args.as_slice()).set_name("spore"))
         .unwrap_or_else(|err| {
             err.print_message(100);
             std::process::exit(err.exit_code())
-        })
+        });
+    if let Cmd::Run { options, .. } = &command
+        && options.script
+        && !script
+    {
+        eprintln!("error: --script must precede the script path");
+        std::process::exit(1);
+    }
+    command
 }
 
 fn build_parser() -> OptionParser<Cmd> {
+    let script = || {
+        long("script")
+            .help("Use a .sp file with optional inline script metadata")
+            .switch()
+    };
     let check_cmd = {
+        let script = script();
         let verbose = short('v')
             .long("verbose")
             .help("Print checked signatures")
@@ -152,6 +184,7 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Spore .sp file(s), directories, or spore.toml (defaults to current directory)")
             .many();
         construct!(Cmd::Check {
+            script,
             verbose,
             json,
             deny_warnings,
@@ -170,6 +203,7 @@ fn build_parser() -> OptionParser<Cmd> {
             .fallback(".".to_owned())
     };
     let check_fill_cmd = {
+        let script = script();
         let file = input();
         let hole = long("hole")
             .help("Hole id from check --json")
@@ -181,6 +215,7 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Authorize this exact expression once, after a fresh snapshot check")
             .switch();
         construct!(Cmd::CheckFill {
+            script,
             hole,
             expr,
             apply,
@@ -191,16 +226,22 @@ fn build_parser() -> OptionParser<Cmd> {
         .command("check-fill")
     };
     let fetch_cmd = {
+        let script = script();
         let file = input();
         let locked = long("locked")
             .help("Require an existing registry lock")
             .switch();
-        construct!(Cmd::Fetch { locked, file })
-            .to_options()
-            .descr("Fetch pinned sources, resolving registry dependencies on first use")
-            .command("fetch")
+        construct!(Cmd::Fetch {
+            script,
+            locked,
+            file
+        })
+        .to_options()
+        .descr("Fetch pinned sources, resolving registry dependencies on first use")
+        .command("fetch")
     };
     let update_cmd = {
+        let script = script();
         let file = input();
         let dry_run = long("dry-run")
             .help("Preview version changes without downloading sources or writing the project")
@@ -209,19 +250,22 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Print the preview as JSON (requires --dry-run)")
             .switch();
         construct!(Cmd::Update {
+            script,
             dry_run,
             json,
             file
         })
         .to_options()
-        .descr("Resolve registry versions again and write spore.lock")
+        .descr("Resolve registry versions again and write the lock file")
         .command("update")
     };
     let why_cmd = {
+        let script = script();
         let json = json_flag();
         let package = positional::<String>("NAME");
         let file = input();
         construct!(Cmd::Why {
+            script,
             json,
             package,
             file
@@ -239,14 +283,16 @@ fn build_parser() -> OptionParser<Cmd> {
             .command("add")
     };
     let test_cmd = {
+        let script = script();
         let file = input();
-        construct!(Cmd::Test { file })
+        construct!(Cmd::Test { script, file })
             .to_options()
             .descr("Run pure test_ functions in a project or file")
             .command("test")
             .short('t')
     };
     let build_cmd = {
+        let script = script();
         let file = input();
         let output = short('o')
             .long("output")
@@ -255,6 +301,7 @@ fn build_parser() -> OptionParser<Cmd> {
             .optional();
         let permissions = permissions();
         construct!(Cmd::Build {
+            script,
             permissions,
             output,
             file
@@ -265,6 +312,9 @@ fn build_parser() -> OptionParser<Cmd> {
         .short('b')
     };
     let run_cmd = {
+        let script = long("script")
+            .help("Run a .sp script; all options after its path are script arguments")
+            .switch();
         let json = json_flag();
         let interpret = long("interpret")
             .help("Use the reference interpreter instead of native compilation")
@@ -275,19 +325,25 @@ fn build_parser() -> OptionParser<Cmd> {
         let file = input();
         let permissions = permissions();
         let args = positional::<OsString>("ARG")
-            .help("Arguments forwarded to a platform project after `--`")
+            .help("Application arguments (after `--` for projects, after FILE for scripts)")
             .strict()
             .many();
-        construct!(Cmd::Run {
+        let options = construct!(RunOptions {
+            script,
             json,
             allow_file_read,
-            interpret,
+            interpret
+        });
+        construct!(Cmd::Run {
+            options,
             permissions,
             file,
             args,
         })
         .to_options()
-        .descr("Compile and run a Spore source file or platform project")
+        .descr("Run a Spore source file or platform project")
+        .usage("Usage: spore run [OPTIONS] [PATH] [-- ARG...]")
+        .footer("Script: spore run [OPTIONS] --script FILE.sp [ARG]...")
         .command("run")
         .short('r')
     };

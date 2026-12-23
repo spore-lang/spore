@@ -1,5 +1,5 @@
 use super::{Node, Result, Runtime, Value};
-use std::rc::Rc;
+use std::{cell::OnceCell, rc::Rc};
 
 impl Value {
     pub fn list(
@@ -29,7 +29,18 @@ impl Value {
         Self(Rc::new(Node::Bytes(bytes.into(), 0)))
     }
     pub(super) fn byte(n: u8) -> Self {
-        Self::record("builtin.Refined", "Refined", vec![("value", Self::int(n))])
+        // Host bytes are immutable refinements. Share the record and its
+        // arbitrary-precision integer across projections on the same thread.
+        thread_local! {
+            static BYTES: [OnceCell<Value>; 256] = const { [const { OnceCell::new() }; 256] };
+        }
+        BYTES.with(|bytes| {
+            bytes[usize::from(n)]
+                .get_or_init(|| {
+                    Self::record("builtin.Refined", "Refined", vec![("value", Self::int(n))])
+                })
+                .clone()
+        })
     }
     pub fn raw_bytes(&self) -> Result<Vec<u8>> {
         let mut cursor = self.clone();
@@ -55,6 +66,32 @@ impl Value {
 }
 
 impl Runtime {
+    pub(super) fn fold_left(
+        &mut self,
+        step: &Value,
+        mut acc: Value,
+        mut list: Value,
+    ) -> Result<Value> {
+        loop {
+            // A constructed prefix can end in a compact host buffer. Unlike
+            // induction, the step cannot observe the individual list tails.
+            if let Node::Bytes(bytes, start) = &*list.0 {
+                for &byte in &bytes[*start..] {
+                    acc = self.call(step.clone(), vec![acc, Value::byte(byte)])?;
+                }
+                return Ok(acc);
+            }
+            match list.tag() {
+                Some("builtin.List.Empty") => return Ok(acc),
+                Some("builtin.List.Item") => {
+                    acc = self.call(step.clone(), vec![acc, list.required("value")?])?;
+                    list = list.required("rest")?;
+                }
+                _ => return Err("not a list".into()),
+            }
+        }
+    }
+
     pub fn fold(&mut self, mut acc: Value, step: Value, mut list: Value) -> Result<Value> {
         // Retain each original tail: an induction step can inspect it as well
         // as the folded result. Byte slices share the host allocation.
