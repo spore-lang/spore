@@ -687,7 +687,7 @@ fn negative(ty: T) -> T {
 }
 fn refutation() -> T {
     let var = Slot::new("#impossible", T::builtin("Empty"));
-    T::from(Match(var.term(), vec![])).lambda(&[var])
+    T::from(Match(var.term().argument(false, true), vec![])).lambda(&[var])
 }
 fn assume(env: &mut Env, t: &T, p: &Pat, success: bool) {
     match p {
