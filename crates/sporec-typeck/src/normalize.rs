@@ -71,24 +71,51 @@ pub fn arithmetic(n: &str, x: &BigInt, y: &BigInt) -> Option<T> {
         .into(),
     )
 }
+
+struct Reduction<'a> {
+    locals: &'a Subst,
+    steps: Cell<usize>,
+}
+
 impl Image {
     pub fn whnf(&self, t: &T) -> T {
+        self.whnf_in(t, &Subst::new())
+    }
+    fn whnf_in(&self, t: &T, locals: &Subst) -> T {
         // Pending mutual definitions may still lack a termination proof.
         // Share the reduction allowance among branches. Exhaustion keeps
         // a neutral term and can never supply a missing equality proof.
-        self.head_step(t, &Cell::new(4096))
+        self.head_step(
+            t,
+            &Reduction {
+                locals,
+                steps: Cell::new(4096),
+            },
+        )
     }
-    fn head_step(&self, t: &T, budget: &Cell<usize>) -> T {
+    fn head_step(&self, t: &T, budget: &Reduction<'_>) -> T {
         descend(|| self.reduce_head(t, budget))
     }
-    fn reduce_head(&self, term: &T, budget: &Cell<usize>) -> T {
+    fn reduce_head(&self, term: &T, budget: &Reduction<'_>) -> T {
         let mut current = term.clone();
-        // Following transparent aliases costs no beta steps. Each global
-        // can occur at most once in this segment of the reduction.
-        let mut remaining = self.definitions.len();
+        // A block or a beta step can expose another pure local. Follow
+        // transparent heads without recursively expanding entire records.
+        let mut remaining = self.definitions.len() + budget.locals.len();
         loop {
             let t = &current;
             match &**t {
+                Local(n) if remaining > 0 => {
+                    let Some(body) = budget.locals.get(n) else {
+                        return t.clone();
+                    };
+                    // A constructor fact can refer back to the subject through
+                    // unmatched fields. It is not a transparent definition.
+                    if body.contains(n) {
+                        return t.clone();
+                    }
+                    remaining -= 1;
+                    current = body.clone();
+                }
                 Global(n, levels) => {
                     if n == "builtin.true" || n == "builtin.false" {
                         return Bool(n == "builtin.true").into();
@@ -114,7 +141,7 @@ impl Image {
             }
         }
         let t = &current;
-        if budget.get() == 0 {
+        if budget.steps.get() == 0 {
             return t.clone();
         }
         if matches!(
@@ -129,7 +156,7 @@ impl Image {
                 | At(..)
         ) || matches!(&**t,Record(ty,_) if ty.is("builtin.Nat.Succ"))
         {
-            budget.set(budget.get() - 1);
+            budget.steps.set(budget.steps.get() - 1);
         }
         let go = |x: &T| self.head_step(x, budget);
         let next = match &**t {
@@ -301,7 +328,7 @@ impl Image {
         };
         if &next == t { next } else { go(&next) }
     }
-    fn intrinsic(&self, n: &str, operator: &T, args: &[T], budget: &Cell<usize>) -> Option<T> {
+    fn intrinsic(&self, n: &str, operator: &T, args: &[T], budget: &Reduction<'_>) -> Option<T> {
         if !n.starts_with("builtin.") {
             return None;
         }
@@ -465,8 +492,8 @@ impl Image {
         }
         None
     }
-    fn match_known(&self, t: &T, p: &Pat, s: &mut Subst, fuel: &Cell<usize>) -> Option<bool> {
-        if fuel.get() == 0 {
+    fn match_known(&self, t: &T, p: &Pat, s: &mut Subst, fuel: &Reduction<'_>) -> Option<bool> {
+        if fuel.steps.get() == 0 {
             return None;
         }
         Some(match p {
@@ -548,6 +575,7 @@ impl Checker {
                     break;
                 }
             }
+            return self.report.image.whnf_in(&value, &subst);
         }
         self.whnf(&value)
     }

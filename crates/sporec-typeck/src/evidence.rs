@@ -363,10 +363,9 @@ impl Checker {
         }
         let mut locals = env.proofs.clone();
         locals.extend(env.locals.values().map(|v| (v.ty.clone(), v.term.clone())));
-        locals.retain(|(ty, v)| {
-            (!empty || ty.is("builtin.Empty") || !matches!(&**v, Unit))
-                && (env.static_position || v.head().is_none_or(|n| !env.erased.contains(n)))
-        });
+        if !env.static_position {
+            locals.retain(|(_, v)| v.head().is_none_or(|n| !env.erased.contains(n)));
+        }
         if let Some(t) = self.unique_proof(env, &goal, &locals, span)? {
             return Ok(t);
         }
