@@ -39,7 +39,7 @@ Type and evidence strings are for display, not stable syntax or proof certificat
 
 The caller selects a hole in a trusted original and retains its ID. Only holes in the bodies of `fn`, `static`, `method` and `property` declarations at module or type scope are eligible. Signatures, block-local declarations, assertions and `test_` definitions are report-only. A definition without a written result type has no such constraint to preserve.
 
-`check-fill` checks the original again, parses one expression, groups it to preserve precedence and replaces the reported range in memory. A new explicit hole, axiom, primitive or import is not a valid proposal. The ordinary checker must accept the entire modified snapshot, including its original signatures, purity constraints, properties and proofs. A second outstanding hole prevents success.
+`check-fill` checks the original again, parses one expression, groups it to preserve precedence and replaces the reported range in memory. A proposal cannot introduce a new explicit hole, axiom declaration, primitive declaration or import. An ordinary name such as `axiom` is allowed. The ordinary checker must accept the entire modified snapshot, including its original signatures, purity constraints, properties and proofs. A second outstanding hole prevents success.
 
 An ID detects stale input; it is **not** authorization. Do not accept a new ID or a modified checkout from the proposer. After reviewing a preview, the author can authorize that expression for one invocation:
 

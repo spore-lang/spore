@@ -172,7 +172,7 @@ fn branch_hover_and_keyword_completion_use_the_group_syntax() {
     let uri = "file:///workspace/groups.sp";
     server.handle_message(&json!({
         "jsonrpc": "2.0", "method": "textDocument/didOpen",
-        "params": {"textDocument": {"uri": uri, "text": "type T { cases { A; } }\n"}}
+        "params": {"textDocument": {"uri": uri, "text": "type T { cases { A; } }\nfn prefix() { 0 }\n"}}
     }));
     let response = server.handle_message(&json!({
         "jsonrpc": "2.0", "id": 1, "method": "textDocument/completion",
@@ -185,7 +185,12 @@ fn branch_hover_and_keyword_completion_use_the_group_syntax() {
             .any(|item| item["label"] == word && item["kind"] == 14)
     };
     assert!(keyword("cases") && keyword("as") && keyword("super"));
-    assert!(!keyword("case"));
+    assert!(!keyword("case") && !keyword("prefix"));
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "prefix" && item["kind"] == 3)
+    );
 
     let hover = server.handle_message(&json!({
         "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",

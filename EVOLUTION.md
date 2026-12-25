@@ -261,6 +261,10 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 写作 `type Flag { cases { Off; On; } }`。只在类型或分支的成员位置用 `cases { ... }` 引出分支组，其他位置可以把 `cases` 当作名字。`case` 恢复为普通标识符。构造、匹配和分支可见性不变。
 
+同样，`pub`、`axiom`、`primitive`、`where`、`as` 和四个运算符登记词也只在对应的语法结构中起标记作用。其他位置可以用它们命名或作为普通字符串前缀。
+
 ### 理由
 
 `type Never { cases {} }` 没有构造器，对应空消去 `match x {}`。保留分组，删掉最后一个分支也不会让它变成能用 `Never {}` 构造的空记录。
+
+`pub(client) fn f()` 和 `pub(client): T;` 的区别从语法上就能看出：前者限制可见性，后者检查调用结果的归属。不必为了识别前者而禁止把函数命名为 `pub`。
