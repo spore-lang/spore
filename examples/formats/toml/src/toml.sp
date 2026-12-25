@@ -4,13 +4,13 @@ import text;
 import value;
 
 # Only an implicit parent created by [a.b] can later receive its own [a].
-type Origin { cases { case Implicit; case Header; case Dotted; } }
+type Origin { cases { Implicit; Header; Dotted; } }
 
 type Node {
     cases {
-        case Fixed { pub field item: value.Value; }
-        case Table { pub field origin: Origin; pub field fields: Entries; }
-        case Rows { pub field current: Entries; pub field earlier: List[value.Value]; }
+        Fixed { pub field item: value.Value; }
+        Table { pub field origin: Origin; pub field fields: Entries; }
+        Rows { pub field current: Entries; pub field earlier: List[value.Value]; }
     }
 }
 
@@ -18,7 +18,7 @@ static Entries = List[ordered.Entry[Node]];
 type Key { pub field name: text.Text; pub field span: text.Span; pub field dotted: Bool; }
 static Keys = List[Key];
 type Document { pub field root: Entries; pub field scope: Keys; }
-type Action { cases { case Assign { pub field item: value.Value; } case Table; case Row; } }
+type Action { cases { Assign { pub field item: value.Value; } Table; Row; } }
 
 fn freeze(xs: Entries) -> value.Value { value.Value.Object { members: members(xs) } }
 
@@ -122,7 +122,7 @@ fn apply(doc: Document, rev: Keys, op: Action) -> text.Result[Document] {
     }
 }
 
-type Line { cases { case Pair; case Header; case Row; } }
+type Line { cases { Pair; Header; Row; } }
 
 fn keys(xs: lex.Tokens, rev: Keys, line: Line, doc: Document, span: text.Span) -> text.Result[Document] {
     match xs {

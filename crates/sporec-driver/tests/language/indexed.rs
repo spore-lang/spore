@@ -3,8 +3,8 @@ use super::*;
 const ATOMS: &str = r#"
 type Atom[A: Type] {
     cases {
-        case Number <: Atom[Int] { pub field n: Int; }
-        case Flag <: Atom[Bool] { pub field b: Bool; }
+        Number <: Atom[Int] { pub field n: Int; }
+        Flag <: Atom[Bool] { pub field b: Bool; }
     }
 }
 "#;
@@ -33,8 +33,8 @@ fn subtype_propositions_distinguish_case_indices() {
         run("type A; type B <: A; type C <: A;
              type Tag[R: Type@<0>] {
                  cases {
-                     case First <: Tag[(B <: A)];
-                     case Second <: Tag[(C <: A)];
+                     First <: Tag[(B <: A)];
+                     Second <: Tag[(C <: A)];
                  }
              }
              fn read(t: Tag[(B <: A)]) -> Int { match t { Tag.First {} => 1 } }
@@ -54,7 +54,7 @@ fn a_pattern_cannot_specialize_a_rigid_parameter_even_through_an_alias() {
     }
 }
 
-const BOX: &str = "type Any { cases { case Box[T: Type] { pub field value: T; } } }";
+const BOX: &str = "type Any { cases { Box[T: Type] { pub field value: T; } } }";
 
 #[test]
 fn an_existential_is_fresh_in_each_branch_and_cannot_escape() {
@@ -84,8 +84,8 @@ fn an_existential_is_fresh_in_each_branch_and_cannot_escape() {
 const FIN: &str = r#"
     type Fin[n: Nat] {
         cases {
-            case Zero[k: Nat] <: Fin[Nat.Succ { previous: k }];
-            case More[k: Nat] <: Fin[Nat.Succ { previous: k }] { pub field i: Fin[k]; }
+            Zero[k: Nat] <: Fin[Nat.Succ { previous: k }];
+            More[k: Nat] <: Fin[Nat.Succ { previous: k }] { pub field i: Fin[k]; }
         }
     }
     static z = Nat.Zero {};
@@ -121,7 +121,7 @@ fn an_opened_index_is_available_to_reduction_execution_and_recursion() {
 fn hidden_arguments_are_retained_only_if_opened_for_computation() {
     let body = r#"
         type Tag[n: Int];
-        type Box { cases { case Seal[n: Int] { pub field token: Tag[n]; } } }
+        type Box { cases { Seal[n: Int] { pub field token: Tag[n]; } } }
         fn unwrap[n: Int](t: Tag[n]) -> Int { n }
     "#;
     let open = r#"
@@ -227,7 +227,7 @@ fn variance_preserves_opened_indices_without_leaking_erased_parameters() {
     let packet = r#"
         type Base {pub field v:Int;}
         type Sub <: Base {pub field b:Bool;}
-        type Packet[+A:Type] {cases { case Tagged[i:Int] {pub field a:A; pub field item:Part[i];} }}
+        type Packet[+A:Type] {cases { Tagged[i:Int] {pub field a:A; pub field item:Part[i];} }}
         type Part[i:Int];
         fn tag[i:Int](x:Part[i])->Int{i}
         fn get(p:Packet[Base])->Int{match p {Packet.Tagged{item:let x,...}=>tag(x)}}
@@ -240,7 +240,7 @@ fn variance_preserves_opened_indices_without_leaking_erased_parameters() {
     assert_eq!(
         run(r#"
         type Tag[n:Int];
-        type Box { cases { case Seal[n: Int] { pub field token: Tag[n]; } } }
+        type Box { cases { Seal[n: Int] { pub field token: Tag[n]; } } }
         fn make(erased secret: Int) -> Box { Box.Seal[secret] {token:Tag[secret]{}} }
         axiom static logical: Int;
         static main=make(logical);

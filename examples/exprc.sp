@@ -1,15 +1,15 @@
 type Op {
     cases {
-        case Add;
-        case Sub;
-        case Mul;
+        Add;
+        Sub;
+        Mul;
     }
 }
 
 type Expr {
     cases {
-        case Literal { pub field value: Int; }
-        case Binary { pub field op: Op; pub field left: Expr; pub field right: Expr; }
+        Literal { pub field value: Int; }
+        Binary { pub field op: Op; pub field left: Expr; pub field right: Expr; }
     }
 }
 
@@ -30,9 +30,9 @@ fn eval(e: Expr) -> Int {
 
 type Code {
     cases {
-        case Halt;
-        case Push { pub field value: Int; pub field next: Code; }
-        case Apply { pub field op: Op; pub field next: Code; }
+        Halt;
+        Push { pub field value: Int; pub field next: Code; }
+        Apply { pub field op: Op; pub field next: Code; }
     }
 }
 

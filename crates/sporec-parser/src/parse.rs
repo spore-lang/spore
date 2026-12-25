@@ -37,7 +37,7 @@ enum Binders {
 }
 
 pub fn parse(source: &str) -> Result<Module> {
-    parse_tokens(source, lex::scan(source, |_| {})?)
+    parser(source, lex::scan(source, |_| {})?)?.module()
 }
 
 /// An edit must be one complete expression. Group it so infix precedence and
@@ -45,7 +45,7 @@ pub fn parse(source: &str) -> Result<Module> {
 pub fn fill_expression(source: &str) -> Result<String> {
     let mut p = parser(source, lex::scan(source, |_| {})?)?;
     for (i, &span) in p.tokens.iter().enumerate() {
-        if matches!(p.at(i), "@{}" | "axiom" | "primitive" | "import") {
+        if matches!(p.at(i), "@{}" | "import") || p.source_modifier(i) != Source::Ordinary {
             return Err(ParseError {
                 span,
                 message: "a fill cannot add holes, assumptions or imports".into(),
@@ -60,8 +60,13 @@ pub fn fill_expression(source: &str) -> Result<String> {
     Ok(format!("({})", &source[..end]))
 }
 
-pub(crate) fn parse_tokens(source: &str, tokens: Vec<Span>) -> Result<Module> {
-    parser(source, tokens)?.module()
+/// Formatting needs to distinguish clause and fixity markers from names,
+/// even when a comment or line break splits a declaration.
+pub(crate) fn layout_markers(source: &str, tokens: Vec<Span>) -> Result<Vec<bool>> {
+    let mut p = parser(source, tokens)?;
+    p.markers.resize(p.tokens.len(), false);
+    p.module()?;
+    Ok(p.markers)
 }
 
 fn parser(source: &str, tokens: Vec<Span>) -> Result<Parser<'_>> {
@@ -102,6 +107,7 @@ fn parser(source: &str, tokens: Vec<Span>) -> Result<Parser<'_>> {
     Ok(Parser {
         source,
         docs: None,
+        markers: vec![],
         tokens,
         mate,
         pos: 0,
@@ -114,6 +120,7 @@ struct Parser<'s> {
     source: &'s str,
     tokens: Vec<Span>,
     docs: Option<documentation::Locations>,
+    markers: Vec<bool>,
     mate: Vec<usize>,
     pos: usize,
     fixities: BTreeMap<(String, bool), (Fixity, Priority)>,
@@ -153,6 +160,12 @@ impl<'s> Parser<'s> {
             self.pos += 1;
         }
         text
+    }
+    fn bump_marker(&mut self) {
+        if let Some(marker) = self.markers.get_mut(self.pos) {
+            *marker = true;
+        }
+        self.bump();
     }
     fn eat(&mut self, s: &str) -> bool {
         if self.text() == s {
@@ -322,19 +335,34 @@ impl<'s> Parser<'s> {
         self.need("(")?;
         self.list(")", false, |p| p.param(true))
     }
+    fn source_modifier(&self, i: usize) -> Source {
+        match (self.at(i), self.at(i + 1)) {
+            ("axiom", "fn" | "static") => Source::Axiom,
+            ("primitive", "type" | "fn" | "static") => Source::Primitive,
+            _ => Source::Ordinary,
+        }
+    }
+    // The colon alone also starts a membership judgment, even in `prefix: 70;`.
+    fn operator_head(&self, i: usize) -> Option<(Fixity, &'s str)> {
+        let role = match self.at(i) {
+            "prefix" => Fixity::Prefix,
+            "infix" => Fixity::NonAssoc,
+            "infixl" => Fixity::Left,
+            "infixr" => Fixity::Right,
+            _ => return None,
+        };
+        if self.at(i + 1) != ":" || !self.at(i + 2).bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let symbol = self.at(i + 3).strip_prefix('"')?.strip_suffix('"')?;
+        lex::operator(symbol).then_some((role, symbol))
+    }
     fn scope<T>(&mut self, body: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let saved = self.fixities.clone();
         let mut i = self.pos;
         // Fixity declarations cover the entire scope, including earlier uses.
         while !matches!(self.at(i), "}" | "") {
-            if let Some(role) = fixity(self.at(i))
-                && self.at(i + 1) == ":"
-                && self.at(i + 2).bytes().all(|c| c.is_ascii_digit())
-                && let Some(s) = self
-                    .at(i + 3)
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix('"'))
-            {
+            if let Some((role, s)) = self.operator_head(i) {
                 self.fixities.insert(
                     (s.into(), role == Fixity::Prefix),
                     (role, Priority::new(self.at(i + 2))),
@@ -345,14 +373,5 @@ impl<'s> Parser<'s> {
         let value = body(self);
         self.fixities = saved;
         value
-    }
-}
-fn fixity(token: &str) -> Option<Fixity> {
-    match token {
-        "prefix" => Some(Fixity::Prefix),
-        "infix" => Some(Fixity::NonAssoc),
-        "infixl" => Some(Fixity::Left),
-        "infixr" => Some(Fixity::Right),
-        _ => None,
     }
 }

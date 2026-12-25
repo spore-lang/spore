@@ -3,8 +3,8 @@ import text;
 ## Integers use canonical decimal digits. Fractions and exponents retain their exact JSON spelling.
 pub type Number {
     cases {
-        case Integer { pub field value: Int; field spelling: text.Text; }
-        case Decimal { field spelling: text.Text; }
+        Integer { pub field value: Int; field spelling: text.Text; }
+        Decimal { field spelling: text.Text; }
     }
 
     pub method render() -> text.Text {

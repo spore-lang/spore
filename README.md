@@ -77,6 +77,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## How Spore works
 
+- **Declare and match branches as a group.** Write `type Flag { cases { Off; On; } }` and `match x { Flag.Off {} => false, Flag.On {} => true }`. Only `cases {}` declares zero branches; `type T {}` is an empty record. `cases` is contextual and `case` is an ordinary name.
 - **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
 - **Purity is visible in signatures.** `->` marks pure, total functions that can compute inside types. `~>` permits mutation, host calls and general recursion. A [higher-order function](examples/tick.sp) can inherit a callback's purity with `-[p]->`.
 - **Tasks describe work before it runs.** `task { ... }` and `await` build a pure task tree. At runtime, `task.run` coordinates requests, cancellation and cleanup with a [driver](examples/platform/README.md#implement-a-driver). A [Platform](examples/platform/README.md) supplies the application's I/O operations.
@@ -121,11 +122,11 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.1"
+# basic-cli = "=0.0.1-alpha.2"
 # ///
 ```
 
-On Unix, with this checkout's CLI on `PATH`:
+On Unix, use this checkout's CLI on `PATH`. The released compiler `0.0.1-alpha.2` still expects the old syntax, even though its version satisfies the script header:
 
 ```sh
 spore fetch --locked --script examples/scripts/argc.sp
@@ -145,7 +146,7 @@ Put host grants **before** the script path. Metadata cannot grant permissions. O
 
 ### Create a Unix project
 
-The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.2` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app
@@ -163,15 +164,17 @@ Before changing versions, run `sp why basic-cli hello-app` to see who requires i
 
 ### Run a tool without adding a dependency
 
-`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. On Unix, with a [tool-aware index](examples/platform/README.md#registry-tools):
+`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. The [registry tools](examples/platform/README.md#registry-tools) at `0.0.1-alpha.1` pin source files that use the old branch syntax. With this checkout's compiler, run the migrated examples by path on Unix:
 
 ```sh
-spx --fetch semver compare 1.0.0 2.0.0  # fetch and run → less
-spx semver validate 1.0.0               # offline → valid
-spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
+spore fetch --locked examples/semver
+spx ./examples/semver compare 1.0.0 2.0.0  # less
+spx ./examples/semver validate 1.0.0       # valid
+spore fetch --locked examples/utf8check
+spx --allow-argv-read ./examples/utf8check README.md
 ```
 
-Check the name and source before using `--fetch`: it runs code. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+With a compatible tool release, `spx --fetch semver compare 1.0.0 2.0.0` fetches **and runs** the tool. Check the name and source first. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 

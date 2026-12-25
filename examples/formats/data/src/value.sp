@@ -5,17 +5,17 @@ import text;
 
 pub type Value {
     cases {
-        case Null;
-        case Flag { pub field value: Bool; }
-        case Number { pub field value: number.Number; }
-        case String { pub field value: text.Text; }
-        case Array { pub field items: List[Value]; }
-        case Object { pub field members: List[ordered.Entry[Value]]; }
+        Null;
+        Flag { pub field value: Bool; }
+        Number { pub field value: number.Number; }
+        String { pub field value: text.Text; }
+        Array { pub field items: List[Value]; }
+        Object { pub field members: List[ordered.Entry[Value]]; }
     }
 }
 
 pub type Syntax {
-    cases { case Toml; case Json; case JsonPairs; }
+    cases { Toml; Json; JsonPairs; }
     pub method json() -> Bool { match self { Syntax.Toml {} => false, _ => true } }
 }
 

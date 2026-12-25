@@ -1,4 +1,4 @@
-use sporec_parser::{self, Kind};
+use sporec_parser::{self, Kind, Source, Statement, Term};
 
 #[test]
 fn parses_verbatim_spore_spec_stdlib_modules() {
@@ -26,9 +26,11 @@ fn parses_verbatim_spore_spec_stdlib_modules() {
 #[test]
 fn declarations_follow_their_immediate_scope() {
     for invalid in [
-        "cases { case A; }",
+        "cases { A; }",
+        "type T { cases { case A; } }",
+        "type T { cases { pub A; } }",
         "type T { module M; }",
-        "type T { cases { case A { import m; } } }",
+        "type T { cases { A { import m; } } }",
         "type T { field@<u> x: Type@<u>; }",
         "static t = T { @<u> x: Int };",
         "[erased A: Type] x: A;",
@@ -65,7 +67,7 @@ fn valid_binders_and_local_declarations_round_trip() {
         module M {
             import m;
             type@<u> T[A:Type@<u>] {
-                cases { @doc("孢") case C { pub erased field x:A; } }
+                cases { @doc("孢") @<v> C[B:Type@<v>] { pub erased field x:A; } }
                 primitive fn io() ~> Int;
                 primitive fn apply[p:Purity](f:()-[p]->Int) -[p]-> Int;
                 [erased:Type] x: erased;
@@ -86,6 +88,88 @@ fn valid_binders_and_local_declarations_round_trip() {
         sporec_parser::parse(&formatted).unwrap(),
         sporec_parser::parse(source).unwrap()
     );
+    assert_eq!(sporec_parser::format(&formatted).unwrap(), formatted);
+}
+
+#[test]
+fn declaration_words_can_name_calls_or_prefix_a_string_in_a_block() {
+    for word in [
+        "pub",
+        "axiom",
+        "primitive",
+        "where",
+        "as",
+        "prefix",
+        "infix",
+        "infixl",
+        "infixr",
+    ] {
+        let source = format!(r#"fn {word}(x: Int) {{ x }} fn f() {{ {word}(1); {word}"ok" }}"#);
+        let module = sporec_parser::parse(&source).unwrap();
+        assert_eq!(module.items[0].name.node, word);
+        let Term::Block(stmts, Some(result)) = &module.items[1].body.as_ref().unwrap().node else {
+            panic!("{source}");
+        };
+        assert!(matches!(&stmts[..], [Statement::Do(call)]
+            if matches!(&call.node, Term::Apply(f, _) if f.name() == Some(word))));
+        assert_eq!(result.node, Term::Str(format!(r#"{word}"ok""#)));
+        let block = format!("static x = {word}\"\"\"\nok\n\"\"\";");
+        assert!(sporec_parser::parse(&block).is_err(), "{word}");
+    }
+}
+
+#[test]
+fn contextual_declarations_do_not_capture_membership_heads() {
+    let source = r#"
+        pub(client.inner) axiom fn pub(x: Int) -> Int;
+        pub primitive type where where where: Type {
+            as type = where;
+            prefix:70 "!" = prefix;
+            pub: T;
+            pub(client.inner): T;
+            pub(1 + 2).as: T;
+            axiom: T;
+            primitive: T;
+            as: T;
+            prefix: 70;
+        }
+    "#;
+    let module = sporec_parser::parse(source).unwrap();
+    let f = &module.items[0];
+    assert_eq!(f.public.as_deref(), Some("client.inner"));
+    assert_eq!(f.source, Source::Axiom);
+    let ty = &module.items[1];
+    assert_eq!(ty.source, Source::Primitive);
+    assert_eq!(ty.constraints[0].0.name(), Some("where"));
+    assert_eq!(ty.members[0].kind, Kind::AsType);
+    assert_eq!(ty.members[1].kind, Kind::Operator);
+    for item in &ty.members[2..] {
+        assert_eq!(item.kind, Kind::Assertion);
+        assert_eq!(item.public, None);
+        assert_eq!(item.source, Source::Ordinary);
+    }
+}
+
+#[test]
+fn cases_only_introduces_a_group_before_a_type_member_block() {
+    let source = r#"type T {
+        cases: Type;
+        cases { case; cases { cases {} } }
+    }
+    fn case(cases: Int) -> Int { cases }
+    static cases = case(1);"#;
+    let module = sporec_parser::parse(source).unwrap();
+    let members = &module.items[0].members;
+    assert_eq!(members[0].kind, Kind::Assertion);
+    assert_eq!(members[1].kind, Kind::Cases);
+    let branches = &members[1].members;
+    assert_eq!(branches[0].kind, Kind::Case);
+    assert_eq!(branches[0].name.node, "case");
+    assert_eq!(branches[1].name.node, "cases");
+    assert_eq!(branches[1].members[0].kind, Kind::Cases);
+    assert!(branches[1].members[0].members.is_empty());
+    let formatted = sporec_parser::format(source).unwrap();
+    assert_eq!(sporec_parser::parse(&formatted).unwrap(), module);
     assert_eq!(sporec_parser::format(&formatted).unwrap(), formatted);
 }
 

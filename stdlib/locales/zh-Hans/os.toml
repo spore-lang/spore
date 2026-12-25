@@ -78,25 +78,25 @@ text = "只读文件系统操作的结果，成功时携带值，失败时携带
 [[entry]]
 kind = "case"
 name = "os.Result.Ok"
-based_on = "v1:sha256:e6cc65374aade28ed0a0da3940a4060c6cb02a152c935823a96be9794012af06"
+based_on = "v1:sha256:ade1f8e56ecc1694027c6091b7a8e35e1e6cd5a334c9a3f02b27e709cfe458e5"
 text = "操作成功，保存返回值。"
 
 [[entry]]
 kind = "field"
 name = "os.Result.Ok.value"
-based_on = "v1:sha256:ee7a9278f1c4f321dcc5391ba7816002394938234d62fb071d691a9763fe0b8b"
+based_on = "v1:sha256:062d878810a4ef384ade2e698fa4636395e79eb6a45eb14e9edab9f658fd130f"
 text = "成功分支的返回值。"
 
 [[entry]]
 kind = "case"
 name = "os.Result.Err"
-based_on = "v1:sha256:a288265b46a1da14576c1073c75d00f85a3a715efc93e4b856b1c3f14c104388"
+based_on = "v1:sha256:6b2e26df58df23d072bf5bc68946ca1b14f35b6b69edf5c402c188652e924848"
 text = "操作失败，保存对应的错误。"
 
 [[entry]]
 kind = "field"
 name = "os.Result.Err.error"
-based_on = "v1:sha256:4e2251c3e07d69aee594f50a38f0dcd6900b67b7da612c33960a6f6c3ebcdf44"
+based_on = "v1:sha256:6236cedc819ea9499865689a387606460ced87bfb503fd7ab2f522f5d170b54d"
 text = "导致本次操作失败的错误。"
 
 [[entry]]
@@ -128,25 +128,25 @@ text = "记录一次对指定路径的观察，结果通过类型参数与该路
 [[entry]]
 kind = "case"
 name = "os.PathInfo.Directory"
-based_on = "v1:sha256:7a45083bc37775cb2414cf8da3bd7f59baf47bb6be4c68c0695c1dd35f6e02cc"
+based_on = "v1:sha256:8cfa0bb013e79f69c1526c85b4f5776b30beb0bbad16b26d3ff578e8398e1722"
 text = "目标是目录，同时记录检查时观察到的两项访问权限。"
 
 [[entry]]
 kind = "field"
 name = "os.PathInfo.Directory.readable"
-based_on = "v1:sha256:0afdec3390c0be2b6dad97a99079146732fe454755a8e08481aa6f31af3f01d8"
+based_on = "v1:sha256:2e6a60cf14cb38711a1e4bfd0c49642565aba308cd919f7d4a9fb66d4e87ff16"
 text = "检查时该目录是否可读。"
 
 [[entry]]
 kind = "field"
 name = "os.PathInfo.Directory.searchable"
-based_on = "v1:sha256:a88b4f5781cf953cf0a06481c5481907cdd3207902ea9649aa7ad17e9a8755c3"
+based_on = "v1:sha256:2b4833a0e178a985b8a855c328705d8d7c7f5db558c5f0c3890c5cbbae6ba843"
 text = "检查时是否可以通过该目录查找其中的名字。"
 
 [[entry]]
 kind = "case"
 name = "os.PathInfo.Other"
-based_on = "v1:sha256:ccff2d1ff420da49d4bec46f8ec44213b8a976006cd9e3648c06bd30c32e472b"
+based_on = "v1:sha256:2223158deecdced69d13a6358119810f7b7916823fe587968ea5b410eee34654"
 text = "检查时目标存在，且属于目录以外的类型。"
 
 [[entry]]

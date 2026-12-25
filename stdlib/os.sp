@@ -134,12 +134,12 @@ Success carries a value and failure carries an `Error`.
 pub type Result[Value: Type] {
     cases {
         ## Records a successful operation and its return value.
-        case Ok {
+        Ok {
             ## The value returned on success.
             pub field value: Value;
         }
         ## Records a failed operation and its error.
-        case Err {
+        Err {
             ## The error that caused the operation to fail.
             pub field error: Error;
         }
@@ -183,14 +183,14 @@ pub fn current_dir(fs: FileRead) ~> Result[Path] { fs.current_dir() }
 pub type PathInfo[path: Path] {
     cases {
         ## The target is a directory. Records both access permissions observed at check time.
-        case Directory {
+        Directory {
             ## Whether the directory was readable when checked.
             pub field readable: Bool;
             ## Whether names could be looked up in the directory when checked.
             pub field searchable: Bool;
         }
         ## The target existed and was something other than a directory at check time.
-        case Other;
+        Other;
     }
 }
 

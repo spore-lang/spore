@@ -52,6 +52,10 @@ fn only_the_original_hole_can_change_and_the_original_law_must_hold() {
             success,
         )
     };
+    fill(
+        "{ let axiom = n; let primitive = 1; axiom + primitive }",
+        true,
+    );
     let edit = fill("n + 1 # comment", true);
     assert_eq!(
         edit,
@@ -66,6 +70,7 @@ fn only_the_original_hole_can_change_and_the_original_law_must_hold() {
         "n + 1; n",
         "n } fn other() -> Int { n",
         "{ axiom static lie: Int; lie }",
+        "{ axiom # comment\n fn lie() -> Int; n + 1 }",
         "Ref.get(Ref.new(n))",
     ] {
         assert_eq!(fill(bad, false)["status"], "error");

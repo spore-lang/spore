@@ -2,7 +2,7 @@
 use crate::{
     error::ParseError,
     lex::{self, Item, TokenKind, TokenKind::*},
-    parse::parse_tokens,
+    parse::layout_markers,
 };
 
 const INDENT: &str = "    ";
@@ -30,14 +30,24 @@ pub fn format(source: &str) -> Result<String, ParseError> {
         Item::Comment(text) => line.comment = Some(text.trim_end()),
         Item::Newline => lines.push(std::mem::take(&mut line)),
     })?;
-    parse_tokens(source, tokens)?;
     lines.push(line);
+    let markers = layout_markers(source, tokens)?;
+    for ((_, kind), marked) in lines
+        .iter_mut()
+        .flat_map(|line| &mut line.tokens)
+        .zip(markers)
+    {
+        if marked {
+            *kind = Marker;
+        }
+    }
     Ok(render_lines(&lines))
 }
 
 fn is_continuation_tail((text, kind): Token<'_>) -> bool {
     matches!(kind, Arrow | RuntimeArrow | FatArrow | Assign | Operator)
-        || matches!(text, "where" | "when" | "decreases" | "as" | "else")
+        || matches!(text, "when" | "decreases" | "else")
+        || matches!((text, kind), ("where" | "as", Marker))
 }
 
 fn render_lines(lines: &[Line<'_>]) -> String {
@@ -71,7 +81,8 @@ fn render_lines(lines: &[Line<'_>]) -> String {
         let head_continuation = close_indent.is_none()
             && tokens.first().is_some_and(|&(text, kind)| {
                 matches!(kind, Arrow | RuntimeArrow | FatArrow)
-                    || matches!(text, "where" | "when" | "decreases")
+                    || matches!(text, "when" | "decreases")
+                    || (kind == Marker && text == "where")
                     || purity.first().is_some_and(|&(dash, _)| dash == 0)
             });
         let line_indent = close_indent.unwrap_or(
@@ -212,14 +223,11 @@ fn needs_space(tokens: &[Token<'_>], i: usize, purity: &[(usize, usize)]) -> boo
                 || lex::keyword(text)
         }
         Colon => prev == Comma,
-        _ if prev == Colon => {
-            !before.is_some_and(|&(t, _)| matches!(t, "prefix" | "infix" | "infixl" | "infixr"))
-        }
+        _ if prev == Colon => !before.is_some_and(|t| t.1 == Marker),
         LParen | LBracket => match prev {
             Word => {
                 !before.is_some_and(|t| t.1 == Dot)
-                    && ((lex::keyword(text) && !(kind == LParen && text == "pub"))
-                        || matches!(text, "decreases" | "erased"))
+                    && (lex::keyword(text) || matches!(text, "decreases" | "erased"))
             }
             RParen | RBracket | LevelClose => false,
             _ => true,

@@ -5,27 +5,27 @@ static Reply = (: Str, : Int);
 
 type Value {
     cases {
-        case Num { pub field n: Int; }
-        case Flag { pub field b: Bool; }
-        case Builtin { pub field op: core.Op; }
-        case Closure { pub field params: List[Int]; pub field body: Int; pub field env: Env; }
+        Num { pub field n: Int; }
+        Flag { pub field b: Bool; }
+        Builtin { pub field op: core.Op; }
+        Closure { pub field params: List[Int]; pub field body: Int; pub field env: Env; }
     }
 }
 
 type Env {
     cases {
-        case Empty;
-        case Bind { pub field key: Int; pub field value: Value; pub field rest: Env; }
+        Empty;
+        Bind { pub field key: Int; pub field value: Value; pub field rest: Env; }
     }
 }
 
 type Frame {
     cases {
-        case Halt;
-        case Bind { pub field key: Int; pub field body: Int; pub field env: Env; pub field next: Frame; }
-        case Branch { pub field yes: Int; pub field no: Int; pub field env: Env; pub field next: Frame; }
-        case Call { pub field args: List[Int]; pub field caller: Env; pub field next: Frame; }
-        case Argument {
+        Halt;
+        Bind { pub field key: Int; pub field body: Int; pub field env: Env; pub field next: Frame; }
+        Branch { pub field yes: Int; pub field no: Int; pub field env: Env; pub field next: Frame; }
+        Call { pub field args: List[Int]; pub field caller: Env; pub field next: Frame; }
+        Argument {
             pub field callee: Value;
             pub field rev: List[Value];
             pub field rest: List[Int];

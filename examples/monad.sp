@@ -1,7 +1,7 @@
 type Option[A: Type@<0>] {
     cases {
-        case None;
-        case Some { pub field value: A; }
+        None;
+        Some { pub field value: A; }
     }
 }
 type Monad[F: [A: Type@<0>] -> Type@<0>] {

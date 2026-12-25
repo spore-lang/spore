@@ -10,10 +10,10 @@ pub static Tokens = List[Token];
 
 pub type Kind {
     cases {
-        case Word { pub field raw: text.Text; }
-        case String { pub field value: text.Text; pub field multi: Bool; }
-        case Mark { pub field code: Int; }
-        case Group { pub field open: Int; pub field items: Tokens; }
+        Word { pub field raw: text.Text; }
+        String { pub field value: text.Text; pub field multi: Bool; }
+        Mark { pub field code: Int; }
+        Group { pub field open: Int; pub field items: Tokens; }
     }
 }
 
@@ -27,8 +27,8 @@ fn push(rev: Tokens, start: Int, end: Int, kind: Kind) -> Tokens {
 
 type Frame {
     cases {
-        case Root;
-        case Nested {
+        Root;
+        Nested {
             pub field open: Int;
             pub field depth: Int;
             pub field at: Int;

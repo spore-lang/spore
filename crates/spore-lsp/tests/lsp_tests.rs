@@ -167,6 +167,42 @@ fn initialize_diagnostics_hover_symbols_definition_completion_and_formatting() {
 }
 
 #[test]
+fn branch_hover_and_keyword_completion_use_the_group_syntax() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/groups.sp";
+    server.handle_message(&json!({
+        "jsonrpc": "2.0", "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "text": "type T { cases { A; } }\nfn prefix() { 0 }\n"}}
+    }));
+    let response = server.handle_message(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "textDocument/completion",
+        "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 0}}
+    }));
+    let items = response[0]["result"].as_array().unwrap();
+    let keyword = |word: &str| {
+        items
+            .iter()
+            .any(|item| item["label"] == word && item["kind"] == 14)
+    };
+    assert!(keyword("cases") && keyword("as") && keyword("super"));
+    assert!(!keyword("case") && !keyword("prefix"));
+    assert!(
+        items
+            .iter()
+            .any(|item| item["label"] == "prefix" && item["kind"] == 3)
+    );
+
+    let hover = server.handle_message(&json!({
+        "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+        "params": {"textDocument": {"uri": uri}, "position": {"line": 0, "character": 17}}
+    }));
+    assert_eq!(
+        hover[0]["result"]["contents"],
+        json!({"kind": "markdown", "value": "```spore\ngroups.T.A\n```"})
+    );
+}
+
+#[test]
 fn discovers_transitive_unsaved_imports_before_checking_the_entry() {
     let mut server = Server::new();
     let mut open = |name: &str, text: &str| {

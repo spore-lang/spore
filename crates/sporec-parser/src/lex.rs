@@ -2,35 +2,34 @@
 //! tables. In particular an integer token does not have a machine word limit.
 use crate::{error::ParseError, span::Span};
 
+/// Reserved in every position, including ordinary string prefixes.
+pub const HARD_KEYWORDS: &[&str] = &[
+    "await", "else", "field", "fn", "if", "import", "let", "match", "method", "module", "property",
+    "static", "type", "when",
+];
+
+/// Recognized by the parser only in their respective productions.
+pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
+    "as",
+    "axiom",
+    "cases",
+    "decreases",
+    "erased",
+    "infix",
+    "infixl",
+    "infixr",
+    "overload",
+    "prefix",
+    "primitive",
+    "pub",
+    "refines",
+    "super",
+    "task",
+    "where",
+];
+
 pub(crate) fn keyword(s: &str) -> bool {
-    matches!(
-        s,
-        "type"
-            | "module"
-            | "cases"
-            | "case"
-            | "let"
-            | "static"
-            | "fn"
-            | "field"
-            | "method"
-            | "axiom"
-            | "primitive"
-            | "pub"
-            | "when"
-            | "await"
-            | "if"
-            | "else"
-            | "match"
-            | "import"
-            | "property"
-            | "where"
-            | "as"
-            | "prefix"
-            | "infix"
-            | "infixl"
-            | "infixr"
-    )
+    HARD_KEYWORDS.contains(&s)
 }
 pub(crate) fn ident(s: &str) -> bool {
     !keyword(s)
@@ -88,6 +87,7 @@ pub fn block_string(literal: &str, mut line_offset: impl FnMut(usize)) -> String
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TokenKind {
     Word,
+    Marker,
     Number,
     Quoted,
     BlockString,
@@ -280,7 +280,11 @@ impl<'s> Scanner<'s> {
             c if c.is_alphabetic() || c == '_' => {
                 self.skip(is_identifier_part);
                 let word = &self.s[start..self.pos];
-                if !keyword(word) && word.chars().all(char::is_alphabetic) && self.take("\"") {
+                if !keyword(word)
+                    && word.chars().all(char::is_alphabetic)
+                    && !self.rest().starts_with("\"\"\"")
+                    && self.take("\"")
+                {
                     self.string()?
                 } else {
                     Word

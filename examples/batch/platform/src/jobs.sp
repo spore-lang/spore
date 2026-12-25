@@ -26,17 +26,17 @@ pub type Output {
 
 pub type Termination {
     cases {
-        case Exited { pub field code: Int; }
-        case Signaled { pub field signal: Int; }
+        Exited { pub field code: Int; }
+        Signaled { pub field signal: Int; }
     }
 }
 
 pub type Outcome {
     cases {
-        case Denied;
-        case Unavailable;
-        case StartFailed;
-        case Finished {
+        Denied;
+        Unavailable;
+        StartFailed;
+        Finished {
             pub field status: Termination;
             pub field written: Bool;
             pub field stdout: Output;
@@ -47,16 +47,16 @@ pub type Outcome {
 
 pub type Sum {
     cases {
-        case Denied;
-        case Unavailable;
-        case Value { pub field value: Int; }
+        Denied;
+        Unavailable;
+        Value { pub field value: Int; }
     }
 }
 
 pub type Request {
     cases {
-        case Capture { pub field command: Command; }
-        case SumSquares { pub field input: Bytes; }
+        Capture { pub field command: Command; }
+        SumSquares { pub field input: Bytes; }
     }
 }
 

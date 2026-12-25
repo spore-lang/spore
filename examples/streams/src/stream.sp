@@ -3,8 +3,8 @@ import task;
 ## A pull either ends the stream or returns one element and the next cursor.
 pub type@<w> Step[S: Type@<w>, A: Type@<w>] {
     cases {
-        case End;
-        case Yield { pub field value: A; pub field rest: S; }
+        End;
+        Yield { pub field value: A; pub field rest: S; }
     }
 }
 
@@ -17,8 +17,8 @@ pub type@<u, v, w> Stream[R: Type@<u>, P: R -> Type@<v>, S: Type@<w>, A: Type@<w
 type@<w> Cursor[S: Type@<w>, B: Type@<w>] {
     pub field total: B;
     cases {
-        case Open { pub field state: S; }
-        case Finished;
+        Open { pub field state: S; }
+        Finished;
     }
 }
 

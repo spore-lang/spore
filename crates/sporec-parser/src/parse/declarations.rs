@@ -78,6 +78,18 @@ impl Parser<'_> {
         }
         Ok(())
     }
+    fn starts_visibility(&self) -> bool {
+        if self.text() != "pub" {
+            return false;
+        }
+        // `pub(client)` can also be a call in the head of a judgment.
+        let next = if self.ahead(1) == "(" {
+            self.at(self.mate[self.pos + 1] + 1)
+        } else {
+            self.ahead(1)
+        };
+        lex::keyword(next) || lex::ident(next)
+    }
     fn path_name(&mut self) -> Result<String> {
         let mut name = self.name()?;
         while self.eat(".") {
@@ -118,7 +130,8 @@ impl Parser<'_> {
                 d.annotation = Some(expr)
             }
         }
-        if self.eat("where") {
+        if self.text() == "where" {
+            self.bump_marker();
             loop {
                 let start = self.span().start;
                 let mut subject = self.reference()?;
@@ -232,12 +245,12 @@ impl Parser<'_> {
             self.need(";")?;
             return Ok(d);
         }
-        if member && self.eat("as") {
+        if member && self.text() == "as" && matches!(self.ahead(1), "type" | "fn" | "super") {
+            self.bump_marker();
             d.kind = match self.bump() {
                 "type" => Kind::AsType,
                 "fn" => Kind::AsFn,
-                "super" => Kind::AsSuper,
-                _ => return Err(self.error("unknown interpretation")),
+                _ => Kind::AsSuper,
             };
             self.value_decl(&mut d)?;
             return Ok(d);
@@ -253,7 +266,8 @@ impl Parser<'_> {
         let start = self.pos;
         self.attributes()?;
         let signature = self.pos;
-        if self.eat("pub") {
+        if self.starts_visibility() {
+            self.bump();
             d.public = Some(if self.eat("(") {
                 let path = self.path_name()?;
                 self.need(")")?;
@@ -268,16 +282,9 @@ impl Parser<'_> {
             self.bump();
             d.erased = true;
         }
-        if self.eat("primitive") {
-            d.source = Source::Primitive;
-        } else if self.eat("axiom") {
-            d.source = Source::Axiom;
-        }
-        if d.source != Source::Ordinary
-            && !(matches!(self.text(), "static" | "fn")
-                || (d.source == Source::Primitive && self.text() == "type"))
-        {
-            return Err(self.error("invalid source modifier"));
+        d.source = self.source_modifier(self.pos);
+        if d.source != Source::Ordinary {
+            self.bump();
         }
         match self.text() {
             "module" if scope == Scope::Module => {
@@ -297,18 +304,17 @@ impl Parser<'_> {
                 d.kind = Kind::Type;
                 self.type_decl(&mut d)?;
             }
-            "cases" if member && !decorated => {
+            "cases" if member && !decorated && self.ahead(1) == "{" => {
                 self.bump();
                 d.kind = Kind::Cases;
                 self.need("{")?;
                 while !self.eat("}") {
                     let start = self.pos;
                     self.attributes()?;
-                    let case = self.pos;
-                    self.need("case")?;
+                    let binder = self.pos;
                     let mut branch = Item::new(Kind::Case, self.span());
                     self.type_decl(&mut branch)?;
-                    self.record(&branch, start, case, case);
+                    self.record(&branch, start, binder, binder);
                     d.members.push(branch);
                 }
             }
@@ -337,21 +343,14 @@ impl Parser<'_> {
                 };
                 d.candidates = self.overload()?;
             }
-            f if !decorated && fixity(f).is_some() => {
-                self.bump();
+            _ if !decorated && let Some((role, symbol)) = self.operator_head(self.pos) => {
                 d.kind = Kind::Operator;
-                self.need(":")?;
-                d.fixity = Some((fixity(f).unwrap(), Priority::new(&self.natural()?)));
+                d.fixity = Some((role, Priority::new(self.ahead(2))));
+                self.bump_marker();
+                self.pos += 2;
                 d.name.span = self.span();
-                let literal = self.bump();
-                let Some(symbol) = literal
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix('"'))
-                    .filter(|s| lex::operator(s))
-                else {
-                    return Err(self.error("expected an operator literal"));
-                };
                 d.name.node = symbol.into();
+                self.bump();
                 self.need("=")?;
                 if self.text() == "overload" && self.ahead(1) == "{" {
                     self.bump();

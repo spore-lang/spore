@@ -11,8 +11,8 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
     let source = r#"
         type Expr {
             cases {
-                case Literal { pub field n: Int; }
-                case Sub { pub field x: Expr; pub field y: Expr; }
+                Literal { pub field n: Int; }
+                Sub { pub field x: Expr; pub field y: Expr; }
             }
         }
         fn eval(e: Expr) -> Int {
@@ -150,7 +150,7 @@ fn erased_constructors_use_the_result_type_without_replaying_initializers() {
         fn boxed[erased A: Type](x: A) -> Box[A] { Box[A] { items: [x] } }
         type@<u> M;
         fn@<u> marker() -> M@<u> { M@<u> {} }
-        type Pack { cases { case Make[A: Type@<0>] { pub field item: List[A]; } } }
+        type Pack { cases { Make[A: Type@<0>] { pub field item: List[A]; } } }
         fn nil[erased A: Type]() -> List[A] { [] }
         fn@<u> make() -> Pack { Pack.Make[M@<u>] { item: nil() } }
         fn main() ~> (: Box[Int], : Box[Bool], : Type@<4>, : Type@<2>, : M@<2>, : Int, : Pack, : Type@<0>) {
@@ -178,11 +178,11 @@ fn opened_indices_remain_computable_but_are_not_extra_fields() {
         dir.path(),
         r#"
         type Token[n: Int];
-        type Some { cases { case Pack[n: Int] { pub field token: Token[n]; } } }
+        type Some { cases { Pack[n: Int] { pub field token: Token[n]; } } }
         fn index[n: Int](t: Token[n]) -> Int { n }
         fn read(v: Some) -> Int { match v { Some.Pack { token: let t } => index(t) } }
         static item = Some.Pack[7] { token: Token[7] {} };
-        type Nest[A: Type] { cases { case End; case More { pub field inner: Nest[List[A]]; } } }
+        type Nest[A: Type] { cases { End; More { pub field inner: Nest[List[A]]; } } }
         fn wrap[erased A: Type](x: Nest[List[A]]) -> Nest[A] { Nest[A].More { inner: x } }
         static main = (read(item), item, wrap[Int](wrap[List[Int]](Nest[List[List[Int]]].End {})));
         "#,

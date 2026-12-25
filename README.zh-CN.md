@@ -77,6 +77,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 语言设计
 
+- **整组声明，逐臂匹配。** 用 `type Flag { cases { Off; On; } }` 声明分支，用 `match x { Flag.Off {} => false, Flag.On {} => true }` 匹配。`cases {}` 显式声明零个分支，`type T {}` 则是空记录。`cases` 是上下文关键字，`case` 是普通名字。
 - **类型可以依赖值。** 例如，精化类型 `Int.NonZero` 用 `when` 要求除法的调用方提供除数非零的证据。用 `~=` 表达相等，也可以用[立方路径](examples/paths.sp) `~~` 描述两个端点之间的联系。
 - **从签名就能看出纯度。** `->` 表示纯且终止的计算，可在类型中求值。`~>` 允许修改状态、调用宿主和一般递归。[高阶函数](examples/tick.sp)还可以用 `-[p]->` 让纯度取决于传入的回调。
 - **先描述任务，再执行。** `task { ... }` 和 `await` 构造一棵纯任务树。运行时，`task.run` 和[驱动](examples/platform/README.md#implement-a-driver)协作处理请求、取消和清理。应用能使用哪些 I/O 操作，由它选择的 [Platform](examples/platform/README.md) 提供。
@@ -121,11 +122,11 @@ spc run examples/grow.sp        # 参考解释器
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.1"
+# basic-cli = "=0.0.1-alpha.2"
 # ///
 ```
 
-在 Unix 上，确保 `PATH` 中的 `spore` 来自当前版本：
+在 Unix 上，使用本仓库构建的 `spore`。已发布的编译器 `0.0.1-alpha.2` 虽满足脚本头的版本条件，但仍要求旧语法：
 
 ```sh
 spore fetch --locked --script examples/scripts/argc.sp
@@ -145,7 +146,7 @@ spore build examples/scripts/argc.sp -o target/argc
 
 ### 创建 Unix 项目
 
-项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
+项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.2`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 
 ```sh
 spore new hello-app
@@ -163,15 +164,17 @@ spore build hello-app
 
 ### 不添加依赖，直接运行工具
 
-`spx ./name` 运行本地项目。`spx name` 只运行已准备好的索引工具，不会因为当前目录或 `PATH` 中有同名程序而改用它，也不会自动下载。Unix 下，使用[支持工具的索引](examples/platform/README.md#registry-tools)时：
+`spx ./name` 运行本地项目。`spx name` 只运行已准备好的索引工具，不会因为当前目录或 `PATH` 中有同名程序而改用它，也不会自动下载。[索引工具](examples/platform/README.md#registry-tools)的 `0.0.1-alpha.1` 版仍锁定旧语法的源码。使用本仓库的编译器时，在 Unix 下按路径运行已迁移的示例：
 
 ```sh
-spx --fetch semver compare 1.0.0 2.0.0  # 获取并运行，输出 less
-spx semver validate 1.0.0               # 离线运行，输出 valid
-spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
+spore fetch --locked examples/semver
+spx ./examples/semver compare 1.0.0 2.0.0  # 输出 less
+spx ./examples/semver validate 1.0.0       # 输出 valid
+spore fetch --locked examples/utf8check
+spx --allow-argv-read ./examples/utf8check README.md
 ```
 
-`--fetch` 会运行代码，请先确认工具名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
+索引中有兼容版本时，`spx --fetch semver compare 1.0.0 2.0.0` 会获取**并运行**工具，请先确认名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
 ### 为当前机器构建程序
 

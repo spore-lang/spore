@@ -185,8 +185,9 @@ impl Parser<'_> {
                     stmts.push(p.binding()?);
                     continue;
                 }
-                if matches!(p.text(), "fn" | "axiom")
-                    || fixity(p.text()).is_some()
+                if p.text() == "fn"
+                    || p.source_modifier(p.pos) == Source::Axiom
+                    || p.operator_head(p.pos).is_some()
                     || (p.text() == "overload" && lex::ident(p.ahead(1)))
                 {
                     stmts.push(Statement::Decl(Box::new(p.item(Scope::Block)?)));

@@ -21,8 +21,8 @@ fn discarding_a_deep_parser_stack_preserves_its_shared_base() {
     let src = r#"
         type Frame {
             cases {
-                case Root;
-                case Open { pub field mark: Int; pub field parent: Frame; }
+                Root;
+                Open { pub field mark: Int; pub field parent: Frame; }
             }
         }
         fn top(f: Frame) -> Int {

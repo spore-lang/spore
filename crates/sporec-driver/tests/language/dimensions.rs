@@ -81,13 +81,13 @@ fn a_client_can_use_an_exported_path_without_forming_a_new_one() {
 #[test]
 fn kan_checks_follow_stored_fields_and_specialized_signatures() {
     let defs = "type Box[A: Type] { pub field item: A; }
-                type Tree { cases { case Leaf; case Node { pub field next: Tree; } } }
-                type Mixed { cases { case Leaf; case Node { pub field io: Ref[Int]; } } }
-                type Nested { cases { case Node { cases { case Bad { pub field io: Ref[Int]; } } } } }
-                type Any { cases { case Pack[A:Type] { pub field item:A; } } }
+                type Tree { cases { Leaf; Node { pub field next: Tree; } } }
+                type Mixed { cases { Leaf; Node { pub field io: Ref[Int]; } } }
+                type Nested { cases { Node { cases { Bad { pub field io: Ref[Int]; } } } } }
+                type Any { cases { Pack[A:Type] { pub field item:A; } } }
                 type Indexed[A:Type] { cases {
-                    case Number <: Indexed[Int] { pub field n:Int; }
-                    case Cell <: Indexed[Bool] { pub field r:Ref[Int]; }
+                    Number <: Indexed[Int] { pub field n:Int; }
+                    Cell <: Indexed[Bool] { pub field r:Ref[Int]; }
                 } }
                 type Phantom[A:Type] { pub method path(a:A) -> (a ~~ a) { Path.refl(a) } }
                 fn generic[A: Type](x: A) -> (x ~~ x) { Path.refl(x) }";

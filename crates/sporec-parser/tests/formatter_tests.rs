@@ -76,6 +76,42 @@ static  bd = @i->Int@[i=0=>0,i=1=>1];
 }
 
 #[test]
+fn formats_contextual_markers_without_reformatting_names_as_declarations() {
+    let raw = r#"pub(client) fn pub(prefix:Int)->Int{
+where(prefix)+pub(1)
+}
+type T
+where T:Base{
+prefix:Int;
+infix:70;
+prefix: 70 # split registration
+"!"=prefix;
+as
+fn=pub;
+}
+"#;
+    let formatted = format(raw).unwrap();
+    assert_eq!(
+        formatted,
+        r#"pub(client) fn pub(prefix: Int) -> Int {
+    where(prefix) + pub(1)
+}
+type T
+    where T: Base {
+    prefix: Int;
+    infix: 70;
+    prefix:70 # split registration
+    "!" = prefix;
+    as
+        fn = pub;
+}
+"#
+    );
+    assert_eq!(parse(&formatted).unwrap(), parse(raw).unwrap());
+    assert_eq!(format(&formatted).unwrap(), formatted);
+}
+
+#[test]
 fn reindents_nested_block_strings_preserving_lexer_invariant() {
     let raw = r#"
 pub type Demo {

@@ -14,8 +14,8 @@ pub type Error {
 
 pub type Result[A: Type] {
     cases {
-        case Ok { pub field value: A; }
-        case Err { pub field error: Error; }
+        Ok { pub field value: A; }
+        Err { pub field error: Error; }
     }
 }
 
