@@ -78,7 +78,8 @@ to `=0.0.1-alpha.1` and run `spore update --dry-run`. If it reports
 `registry removed 'basic-cli@0.2.0'`, follow the [registry migration instructions](https://github.com/spore-lang/spore-registry#moving-to-the-alpha-toolchain)
 to run both the preview and `spore update` against the last index containing
 both versions. Review the plan before applying it. Commit the manifest and lock
-together; do not discard other pins.
+together; do not discard other pins. This is an intermediate step. Then use
+the current index to upgrade from 0.0.1-alpha.1 as described above.
 
 If a pre-launch lock reports `registry changed immutable release 'basic-cli@0.2.0'`,
 compare `[packages.basic-cli]` with the [original 0.2.0 record](https://github.com/spore-lang/spore-registry/blob/90be2396294df5120044532355af92b51085e404/packages/basic-cli/0.2.0.toml).
@@ -122,15 +123,18 @@ the working directory, its dependencies or `PATH`. The target ends runner
 options; one `--` immediately after it is optional. Later arguments belong
 to the program, even `--help`, `--fetch` and grant flags.
 
-With a trusted [Git registry](https://github.com/spore-lang/spore-registry)
-containing `tools/` records, these commands run the Unix examples:
+Each [registry tool](https://github.com/spore-lang/spore-registry) pins both
+its application source and its platform. Adding a newer platform to the
+index does not update a tool's lock. For the new branch syntax,
+[run the migrated applications by path](../../README.md#run-a-tool-without-adding-a-dependency)
+or select a compatible tool release.
+
+For example, with the released compiler 0.0.1-alpha.2, fetch and run
+the older SemVer tool once, then use that exact version offline:
 
 ```sh
-spx --fetch semver compare 1.0.0-rc.1 1.0.0
-spx semver validate 1.0.0
-spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
-spx --allow-argv-read utf8check@0.0.1-alpha.1 README.md
-spx --fetch --allow-argv-exec '1,:::' sprout 5 /bin/echo hello
+spx --fetch semver@0.0.1-alpha.1 compare 1.0.0-rc.1 1.0.0
+spx semver@0.0.1-alpha.1 validate 1.0.0
 ```
 
 - `--fetch NAME` and `--fetch NAME@latest` ignore yanked releases and choose

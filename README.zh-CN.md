@@ -126,7 +126,7 @@ spc run examples/grow.sp        # 参考解释器
 # ///
 ```
 
-在 Unix 上，确保 `PATH` 中的 `spore` 来自当前版本：
+在 Unix 上，使用本仓库构建的 `spore`。已发布的编译器 `0.0.1-alpha.2` 虽满足脚本头的版本条件，但仍要求旧语法：
 
 ```sh
 spore fetch --locked --script examples/scripts/argc.sp
@@ -164,15 +164,17 @@ spore build hello-app
 
 ### 不添加依赖，直接运行工具
 
-`spx ./name` 运行本地项目。`spx name` 只运行已准备好的索引工具，不会因为当前目录或 `PATH` 中有同名程序而改用它，也不会自动下载。Unix 下，使用[支持工具的索引](examples/platform/README.md#registry-tools)时：
+`spx ./name` 运行本地项目。`spx name` 只运行已准备好的索引工具，不会因为当前目录或 `PATH` 中有同名程序而改用它，也不会自动下载。[索引工具](examples/platform/README.md#registry-tools)的 `0.0.1-alpha.1` 版仍锁定旧语法的源码。使用本仓库的编译器时，在 Unix 下按路径运行已迁移的示例：
 
 ```sh
-spx --fetch semver compare 1.0.0 2.0.0  # 获取并运行，输出 less
-spx semver validate 1.0.0               # 离线运行，输出 valid
-spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
+spore fetch --locked examples/semver
+spx ./examples/semver compare 1.0.0 2.0.0  # 输出 less
+spx ./examples/semver validate 1.0.0       # 输出 valid
+spore fetch --locked examples/utf8check
+spx --allow-argv-read ./examples/utf8check README.md
 ```
 
-`--fetch` 会运行代码，请先确认工具名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
+索引中有兼容版本时，`spx --fetch semver compare 1.0.0 2.0.0` 会获取**并运行**工具，请先确认名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
 ### 为当前机器构建程序
 

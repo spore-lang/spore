@@ -126,7 +126,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 # ///
 ```
 
-On Unix, with this checkout's CLI on `PATH`:
+On Unix, use this checkout's CLI on `PATH`. The released compiler `0.0.1-alpha.2` still expects the old syntax, even though its version satisfies the script header:
 
 ```sh
 spore fetch --locked --script examples/scripts/argc.sp
@@ -164,15 +164,17 @@ Before changing versions, run `sp why basic-cli hello-app` to see who requires i
 
 ### Run a tool without adding a dependency
 
-`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. On Unix, with a [tool-aware index](examples/platform/README.md#registry-tools):
+`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. The [registry tools](examples/platform/README.md#registry-tools) at `0.0.1-alpha.1` pin source files that use the old branch syntax. With this checkout's compiler, run the migrated examples by path on Unix:
 
 ```sh
-spx --fetch semver compare 1.0.0 2.0.0  # fetch and run → less
-spx semver validate 1.0.0               # offline → valid
-spx --fetch --allow-argv-read utf8check@0.0.1-alpha.1 README.md
+spore fetch --locked examples/semver
+spx ./examples/semver compare 1.0.0 2.0.0  # less
+spx ./examples/semver validate 1.0.0       # valid
+spore fetch --locked examples/utf8check
+spx --allow-argv-read ./examples/utf8check README.md
 ```
 
-Check the name and source before using `--fetch`: it runs code. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+With a compatible tool release, `spx --fetch semver compare 1.0.0 2.0.0` fetches **and runs** the tool. Check the name and source first. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 
