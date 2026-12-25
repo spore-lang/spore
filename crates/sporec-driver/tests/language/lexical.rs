@@ -13,6 +13,24 @@ fn formatting_preserves_operator_and_block_string_values() {
 }
 
 #[test]
+fn statement_only_blocks_require_a_statement_and_return_unit() {
+    reject("fn f() {}", "parse-error");
+    reject("fn f() { let n = 1 }", "parse-error");
+    assert_eq!(
+        check("fn f() { let n = 1; }").signatures["f"].to_string(),
+        "() -> Unit"
+    );
+}
+
+#[test]
+fn branch_names_belong_to_their_immediate_owner() {
+    check("type T { cases { A { cases { B; } } B; } } static leaf: T = T.A.B {};");
+    reject("type T { cases { A; A; } }", "duplicate_name");
+    reject("type T { cases { A; } type A; }", "duplicate_name");
+    reject("type T { cases { A; } cases { B; } }", "invalid_cases");
+}
+
+#[test]
 fn local_declarations_share_header_formation_recursion_and_static_reduction() {
     let files = check(
         r#"

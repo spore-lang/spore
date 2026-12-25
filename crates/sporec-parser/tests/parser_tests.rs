@@ -1,11 +1,11 @@
 use sporec_parser::{self, Kind, Source, Statement, Term};
 
 #[test]
-fn parses_verbatim_spore_spec_stdlib_modules() {
+fn parses_bundled_stdlib_modules() {
     for module in sporec_stdlib::MODULES {
         let parsed = sporec_parser::parse(module.source).unwrap_or_else(|err| {
             panic!(
-                "failed to parse verbatim stdlib {} at {:?}: {}",
+                "failed to parse {} at {:?}: {}",
                 module.file_name, err.span, err.message
             )
         });
@@ -28,10 +28,12 @@ fn declarations_follow_their_immediate_scope() {
     for invalid in [
         "cases { A; }",
         "type T { cases { case A; } }",
+        "type T { cases { case@<u> A; } }",
         "type T { cases { pub A; } }",
         "type T { module M; }",
         "type T { cases { A { import m; } } }",
         "type T { field@<u> x: Type@<u>; }",
+        "type T { method read() -> Int; }",
         "static t = T { @<u> x: Int };",
         "[erased A: Type] x: A;",
         "axiom fn f() ~> Int;",
@@ -49,7 +51,6 @@ fn declarations_follow_their_immediate_scope() {
         "type T;",
         "module M;",
         "import m;",
-        "cases {}",
         "static x = 1;",
         "primitive fn IO() ~> Int;",
         "x: Int;",
@@ -59,6 +60,17 @@ fn declarations_follow_their_immediate_scope() {
         let source = format!("fn f() {{ {item} 0 }}");
         assert!(sporec_parser::parse(&source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn static_binders_allow_contextual_names_but_not_reserved_words_or_wildcards() {
+    for name in ["_", "field", "when"] {
+        let source = format!("static {name} = 1;");
+        assert!(sporec_parser::parse(&source).is_err(), "{source}");
+    }
+    let module = sporec_parser::parse("static axiom = 1;").unwrap();
+    assert_eq!(module.items[0].name.node, "axiom");
+    assert_eq!(module.items[0].source, Source::Ordinary);
 }
 
 #[test]
@@ -171,6 +183,18 @@ fn cases_only_introduces_a_group_before_a_type_member_block() {
     let formatted = sporec_parser::format(source).unwrap();
     assert_eq!(sporec_parser::parse(&formatted).unwrap(), module);
     assert_eq!(sporec_parser::format(&formatted).unwrap(), formatted);
+}
+
+#[test]
+fn cases_in_a_result_block_can_construct_a_record_but_not_declare_branches() {
+    let module = sporec_parser::parse("type cases; fn make() -> cases { cases {} }").unwrap();
+    let Term::Block(stmts, Some(value)) = &module.items[1].body.as_ref().unwrap().node else {
+        panic!("expected a block with a result");
+    };
+    assert!(stmts.is_empty());
+    assert!(matches!(&value.node, Term::Record(ty, fields)
+        if ty.name() == Some("cases") && fields.is_empty()));
+    assert!(sporec_parser::parse("type cases; fn make() -> cases { cases { A; } }").is_err());
 }
 
 #[test]
