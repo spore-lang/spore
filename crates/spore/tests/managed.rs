@@ -203,6 +203,22 @@ fn recursive_views_erase_only_the_forgotten_field() {
 }
 
 #[test]
+fn empty_matches_do_not_read_erased_branch_proofs() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn absurd(erased e: Empty) -> Int { match e {} }
+        fn main() -> Int {
+            if h: false { let e: Empty = _; match e {} }
+            else { if h: 2 < 2 { absurd(h) } else { 7 } }
+        }
+        "#,
+    );
+    assert_eq!(output, "7\n");
+}
+
+#[test]
 fn native_guards_keep_observations_but_discard_failed_bindings() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
@@ -391,6 +407,14 @@ fn managed_build_requires_a_valid_entry_and_proofs() {
         ("static main = 1 / 0;", "missing_evidence"),
         (
             "axiom static n: Nat; static main = Int.of_nat(n);",
+            "runtime axiom",
+        ),
+        (
+            r#"
+            axiom static n: Int;
+            fn spin(x: Int) ~> Empty { Ref.new(x); spin(x) }
+            fn main() ~> Int { match spin(n) {} }
+            "#,
             "runtime axiom",
         ),
     ] {

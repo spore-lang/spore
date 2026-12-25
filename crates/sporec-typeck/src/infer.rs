@@ -227,12 +227,18 @@ impl Checker {
                 self.conditional(env, name.as_deref(), cs, yes, no, want)
             }
             Term::Match(subject, branches) => {
-                let scope = if branches.is_empty() {
-                    env.logic()
+                let s = if branches.is_empty() {
+                    // Empty elimination needs a safety premise but no discriminator.
+                    let mut s = self.infer(&env.logic(), subject, None)?;
+                    let execute = !s.flow.is_pure();
+                    if execute && !env.static_position {
+                        s = self.infer(env, subject, None)?;
+                    }
+                    s.term = s.term.argument(execute, true);
+                    s
                 } else {
-                    env.clone()
+                    self.infer(env, subject, None)?
                 };
-                let s = self.infer(&scope, subject, None)?;
                 let (arms, ty, flow) = self.branches(env, &s, branches, want, subject.span)?;
                 Ok(Value::new(Match(s.term, arms), ty).with(s.flow).with(flow))
             }

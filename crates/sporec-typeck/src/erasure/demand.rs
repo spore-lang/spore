@@ -463,7 +463,7 @@ impl Graph<'_> {
                     self.nodes[target].producer = Producer::Closure(result);
                     self.map_call(at, target, formal, value);
                 }
-                Match(x, arms) if !arms.is_empty() => self.branches(at, x, arms),
+                Match(x, arms) => self.branches(at, x, arms),
                 Record(tag, fields) => self.record(at, tag, fields),
                 At(p, coords, _) => {
                     let f = self.term(p);

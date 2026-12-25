@@ -185,6 +185,13 @@ fn static_decision_proofs_retain_dependencies_but_never_read_deleted_payloads() 
     );
     reject(
         r#"
+        fn spin(x: Int) ~> Empty { Ref.new(x); spin(x) }
+        fn bad(erased n: Int) ~> Int { match spin(n) {} }
+    "#,
+        "erased_read",
+    );
+    reject(
+        r#"
         fn forward(b: Bool, erased h: when (b)) -> when (b) { h }
         axiom static lie: Empty;
         static main: Int = match forward(false,lie) {};

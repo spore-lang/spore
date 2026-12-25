@@ -110,6 +110,78 @@ fn contradiction_search_checks_the_complete_condition_and_uniqueness() {
 }
 
 #[test]
+fn a_false_condition_can_supply_empty_without_an_intermediate_binding() {
+    assert_eq!(
+        run("fn main() -> Int {
+            if h: false { let e: Empty = _; match e {} } else { 7 }
+        }"),
+        "7"
+    );
+    check("fn f() -> Int { if h: 3 < 3 { let e: Empty = _; 9 } else { 7 } }");
+    check("static Never = Empty; fn g() -> Int { if false { let e: Never = _; 1 } else { 2 } }");
+    reject("fn missing() -> Empty { _ }", "missing_evidence");
+    reject(
+        "fn hidden(erased h: Empty) -> Empty { _ }",
+        "missing_evidence",
+    );
+    reject(
+        "fn bad(p: Empty) -> Int { if h: false { let e: Empty = _; 1 } else { 2 } }",
+        "ambiguous_evidence",
+    );
+}
+
+#[test]
+fn a_contradiction_cannot_make_zero_a_divisor() {
+    check(
+        "fn divide(a: Int, b: Refined[Int, _ => Empty]) -> Int { a }
+         fn f() -> Int { if false { divide(7, 0) } else { 1 } }",
+    );
+    for body in [
+        "if false { 1 / 0 } else { 1 }",
+        "if h: false { let e: Empty = h; 1 % 0 } else { 1 }",
+        "let d = 0; if h: Int.is_nonzero(d) { 1 / d } else { 1 }",
+        "if h: false { let d: Int when Int.is_nonzero(self) = 0; 1 / d } else { 1 }",
+        "let n = 1; let a = n; let b = { a }; if false { 1 / (b - b) } else { 1 }",
+        "if h: false { Int.divide(1, Int.NonZero { value: 0, valid: h }) } else { 1 }",
+        "let rem = Int.remainder; if h: false { rem(1, 0) } else { 1 }",
+    ] {
+        reject(&format!("fn bad() -> Int {{ {body} }}"), "missing_evidence");
+    }
+}
+
+#[test]
+fn pure_blocks_do_not_duplicate_a_branch_proof() {
+    assert_eq!(
+        run("fn quotient(d: Int) -> Int {
+            if Int.is_nonzero(d) {
+                let h: when (Int.is_nonzero(d)) = _;
+                let e = { h };
+                let same: (e ~= h) = refl(h);
+                12 / d
+            } else { 9 }
+        }
+        fn remainder(d: Int) -> Int {
+            match d {
+                let k when Int.is_nonzero(k) => {
+                    let h: when (Int.is_nonzero(k)) = _;
+                    let e: when (Int.is_nonzero(k)) = { let copy = h; _ };
+                    14 % k
+                },
+                _ => 7
+            }
+        }
+        static main = (quotient(0), quotient(3), remainder(0), remainder(3));"),
+        "(9, 4, 7, 2)"
+    );
+    reject(
+        "fn bad(d: Int, p: when (Int.is_nonzero(d)), q: when (Int.is_nonzero(d))) -> Int {
+            let e = { p }; 12 / d
+        }",
+        "ambiguous_evidence",
+    );
+}
+
+#[test]
 fn nonzero_guards_use_only_the_tested_value_and_the_selected_branch() {
     for body in [
         "if y != 0 { 12 / y } else { 9 }",
