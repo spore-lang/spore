@@ -48,10 +48,11 @@ impl Checker {
                 }
                 Statement::Let {
                     levels,
-                    pattern: p,
+                    pattern,
                     annotation: ann,
                     initializer: init,
                 } => {
+                    let p = &pattern.node;
                     if let Pattern::Bind(n) = p
                         && env.receiver.is_some()
                         && env.scope.rsplit('.').next() == Some(n.as_str())
@@ -154,6 +155,7 @@ impl Checker {
                             let key = self.key(n);
                             let mut slot = Slot::new(key.clone(), v.ty);
                             slot.erased = inherited;
+                            self.track_evidence(&ctx, &slot, pattern.span);
                             ctx.insert(n, &slot);
                             if !variables.is_empty() {
                                 ctx.local_levels.insert(key.clone(), variables);
@@ -167,7 +169,11 @@ impl Checker {
                                     std::slice::from_ref(&v.term),
                                     e.span,
                                 );
-                                ctx.facts.push((T::local(&key), v.term.clone()));
+                                ctx.facts.push((slot.term(), v.term.clone()));
+                            } else if let Some(tuple) =
+                                patterns::stable_tuple(&v.term, &slot.term())
+                            {
+                                ctx.facts.push((slot.term(), tuple));
                             }
                             key
                         }

@@ -48,12 +48,19 @@ pub(super) enum Binary {
     Ge,
 }
 
+// Products stay inside a function; the scalar ABI still passes one register per input.
+#[derive(Clone)]
+enum Operand {
+    Scalar(Reg),
+    Tuple(Vec<Operand>),
+}
+
 struct Lower<'a> {
     image: &'a Image,
     layout: Layout,
     names: Vec<&'a str>,
     ids: BTreeMap<&'a str, usize>,
-    locals: BTreeMap<&'a str, Reg>,
+    locals: BTreeMap<&'a str, Operand>,
 }
 
 pub(super) fn lower(image: &Image, entry: &str) -> Result<Vec<Function>> {
@@ -136,7 +143,7 @@ impl<'a> Lower<'a> {
                     return Err("native entry parameters must be explicit Int values".into());
                 }
                 scalar(&p.ty)?;
-                self.locals.insert(&p.key, params);
+                self.locals.insert(&p.key, Operand::Scalar(params));
                 params += 1;
             }
             (body, result)
@@ -156,38 +163,52 @@ impl<'a> Lower<'a> {
         Ok(Block { ops, result })
     }
 
-    fn branches(&mut self, arms: &'a Alternatives, subject: Reg, base: usize) -> Result<Op> {
+    fn pattern(
+        &mut self,
+        pat: &'a Pat,
+        value: &Operand,
+        ops: &mut Vec<Op>,
+        tests: &mut Vec<(Block, i64)>,
+    ) -> Result<()> {
+        let (result, key) = match (pat, value) {
+            (Pat::Integer(n), Operand::Scalar(r)) => (*r, literal(n)?),
+            (Pat::Bool(b), Operand::Scalar(r)) => (*r, i64::from(*b)),
+            (Pat::Any, _) => return Ok(()),
+            (Pat::Bind(k), _) => {
+                self.locals.insert(k, value.clone());
+                return Ok(());
+            }
+            (Pat::Record(tag, ps), Operand::Tuple(xs)) if tag == "#tuple" => {
+                for ((_, p), x) in ps.iter().zip(xs) {
+                    self.pattern(p, x, ops, tests)?;
+                }
+                return Ok(());
+            }
+            _ => return Err("unsupported native pattern".into()),
+        };
+        // The first comparison runs all subject instructions, even if it fails.
+        tests.push((
+            Block {
+                ops: std::mem::take(ops),
+                result,
+            },
+            key,
+        ));
+        Ok(())
+    }
+
+    fn branches(&mut self, arms: &'a Alternatives, subject: &Operand, base: usize) -> Result<Op> {
         let mut branches = vec![];
         for (arm, body) in arms {
             let mut tests = vec![];
             let mut ops = vec![];
             let mut offset = base;
-            for (pat, value) in std::iter::once((&arm.pattern, None))
-                .chain(arm.guards.iter().map(|(pat, test)| (pat, Some(test))))
-            {
-                let result = match value {
-                    None => subject,
-                    Some(test) => self.term(test, offset, &mut ops)?,
-                };
-                let key = match pat {
-                    Pat::Integer(n) => literal(n)?,
-                    Pat::Bool(b) => i64::from(*b),
-                    Pat::Any => continue,
-                    Pat::Bind(k) => {
-                        self.locals.insert(k, result);
-                        continue;
-                    }
-                    _ => return Err("unsupported native pattern".into()),
-                };
-                // Bindings from a successful test remain live in the rest of this arm.
-                offset += ops.len();
-                tests.push((
-                    Block {
-                        ops: std::mem::take(&mut ops),
-                        result,
-                    },
-                    key,
-                ));
+            self.pattern(&arm.pattern, subject, &mut ops, &mut tests)?;
+            for (pat, test) in &arm.guards {
+                let value = self.value(test, offset, &mut ops)?;
+                let end = offset + ops.len();
+                self.pattern(pat, &value, &mut ops, &mut tests)?;
+                offset = end - ops.len();
             }
             let result = self.term(body, offset, &mut ops)?;
             branches.push(Arm {
@@ -199,6 +220,13 @@ impl<'a> Lower<'a> {
     }
 
     fn term(&mut self, t: &'a T, base: usize, ops: &mut Vec<Op>) -> Result<Reg> {
+        match self.value(t, base, ops)? {
+            Operand::Scalar(r) => Ok(r),
+            Operand::Tuple(_) => Err("unsupported native tuple in scalar position".into()),
+        }
+    }
+
+    fn value(&mut self, t: &'a T, base: usize, ops: &mut Vec<Op>) -> Result<Operand> {
         let op = match &**t {
             Integer(n) => Op::Constant(literal(n)?),
             Bool(b) => Op::Constant(i64::from(*b)),
@@ -207,7 +235,7 @@ impl<'a> Lower<'a> {
                 return self
                     .locals
                     .get(k.as_str())
-                    .copied()
+                    .cloned()
                     .ok_or_else(|| format!("unknown native local '{k}'"));
             }
             Global(name, levels) if levels.is_empty() && !self.image.functions.contains(name) => {
@@ -218,14 +246,21 @@ impl<'a> Lower<'a> {
                 value: body,
                 execute: false,
                 erased: false,
-            } => return self.term(body, base, ops),
+            } => return self.value(body, base, ops),
             Let(k, value, body) => {
                 reject_effect(value)?;
                 if self.layout.variables.contains(k) {
-                    let r = self.term(value, base, ops)?;
+                    let r = self.value(value, base, ops)?;
                     self.locals.insert(k, r);
                 }
-                return self.term(body, base, ops);
+                return self.value(body, base, ops);
+            }
+            Record(tag, fields) if tag.is("#tuple") => {
+                let mut items = vec![];
+                for (_, item) in fields {
+                    items.push(self.value(item, base, ops)?);
+                }
+                return Ok(Operand::Tuple(items));
             }
             // Division introduces a checked NonZero record. Only its value
             // survives; never reinterpret a user-defined record as an Int.
@@ -237,11 +272,11 @@ impl<'a> Lower<'a> {
                     .iter()
                     .find(|(k, _)| k == "value")
                     .ok_or("missing refined value")?;
-                return self.term(&value.1, base, ops);
+                return self.value(&value.1, base, ops);
             }
             Match(subject, arms) if !arms.is_empty() => {
-                let r = self.term(subject, base, ops)?;
-                self.branches(arms, r, base + ops.len())?
+                let input = self.value(subject, base, ops)?;
+                self.branches(arms, &input, base + ops.len())?
             }
             Call(f, args) => match &**f {
                 Global(name, levels) if levels.is_empty() => self.call(f, name, args, base, ops)?,
@@ -251,11 +286,11 @@ impl<'a> Lower<'a> {
                     for (p, arg) in params.iter().zip(args) {
                         reject_effect(arg)?;
                         if !p.erased {
-                            let value = self.term(arg, base, ops)?;
+                            let value = self.value(arg, base, ops)?;
                             self.locals.insert(&p.key, value);
                         }
                     }
-                    return self.term(body, base, ops);
+                    return self.value(body, base, ops);
                 }
                 _ => return Err("unsupported indirect or polymorphic call".into()),
             },
@@ -263,7 +298,7 @@ impl<'a> Lower<'a> {
         };
         let r = base + ops.len();
         ops.push(op);
-        Ok(r)
+        Ok(Operand::Scalar(r))
     }
 
     fn call(

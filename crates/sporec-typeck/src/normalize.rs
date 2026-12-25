@@ -85,13 +85,27 @@ impl Image {
         // Pending mutual definitions may still lack a termination proof.
         // Share the reduction allowance among branches. Exhaustion keeps
         // a neutral term and can never supply a missing equality proof.
-        self.head_step(
-            t,
-            &Reduction {
-                locals,
-                steps: Cell::new(4096),
-            },
-        )
+        let budget = Reduction {
+            locals,
+            steps: Cell::new(4096),
+        };
+        let head = self.head_step(t, &budget);
+        // Canonicalize only at the requested head, not recursively in the
+        // branches of every stuck match encountered while unfolding it.
+        if let Match(x, arms) = &*head
+            && let [(yes, hit), (no, miss)] = arms.as_slice()
+            && yes.guards.is_empty()
+            && no.guards.is_empty()
+            && no.pattern == Pat::Any
+            && self.head_step(miss, &budget).is("builtin.Empty")
+            && self.head_step(hit, &budget).is("builtin.Unit")
+        {
+            return self.head_step(
+                &Predicate(vec![(yes.pattern.clone(), x.clone())]).into(),
+                &budget,
+            );
+        }
+        head
     }
     fn head_step(&self, t: &T, budget: &Reduction<'_>) -> T {
         descend(|| self.reduce_head(t, budget))
@@ -286,6 +300,14 @@ impl Image {
                 return t.clone();
             }
             Predicate(cs) => {
+                // Only the pure decision decomposes; runtime matching always
+                // consumes the already constructed tuple.
+                if let [(p @ Pat::Record(tag, _), x)] = cs.as_slice()
+                    && tag == "#tuple"
+                    && let Some(tests) = go(x).tuple_tests(p)
+                {
+                    return go(&Predicate(tests).into());
+                }
                 let mut subst = Subst::new();
                 for (i, (p, x)) in cs.iter().enumerate() {
                     let v = go(&x.sub(&subst));

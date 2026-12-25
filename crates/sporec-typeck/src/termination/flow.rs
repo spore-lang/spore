@@ -600,14 +600,8 @@ impl Routine<'_> {
                     {
                         pairs.insert((Parameter::Fold, Parameter::Fold), Change::Smaller);
                     }
-                    let target_def = match &**f {
-                        Instantiate(g, _) => g,
-                        _ => f,
-                    };
-                    let induction = self.checker.direct_name(target_def).is_some_and(|n| {
-                        matches!(n, "builtin.List.induct" | "builtin.Nat.induct")
-                            && self.checker.world.defs[n].trusted
-                    });
+                    let induction = matches!(&**term, Call(..))
+                        && matches!(origin(self.checker, f, env), Some(Origin::Inductor));
                     let actuals: Vec<_> = args
                         .iter()
                         .enumerate()

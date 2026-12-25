@@ -24,9 +24,9 @@ cargo run --locked -p spore -- run examples/algebra.sp
 | [calendar.sp](calendar.sp) | `146097` | Days in a Gregorian cycle and the [scalar C interface](applications.md#export-a-scalar-function-to-c) |
 | [grow.sp](grow.sp) | `42` | A proof that the result is one greater than the input for every integer |
 | [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
-| [products.sp](products.sp) | `(1, 12, 12)` | Short-circuit matching, strict construction and reuse across arms |
+| [products.sp](products.sp) | `(12, 12, 12)` | Strict tuple construction and reuse across arms |
 | [tasks.sp](tasks.sp) | `41` | A pure task that completes without requests |
-| [driver.sp](driver.sp) | `(1256, 10)` | A suspended test, a skipped request and a release before the continuation |
+| [driver.sp](driver.sp) | `(12356, 10)` | Two suspended components and a release before the continuation |
 | [cancellation.sp](cancellation.sp) | `(19, 197)` | The same timeout wins twice, but only one acquisition needs cleanup |
 | [plan.sp](plan.sp) | `(125, 1253, 3)` | A first run that hands back a task after cleanup and a second run that executes it |
 | [counter.sp](counter.sp) | `1` | A structural decrease through the receiver of a method |
@@ -40,19 +40,18 @@ cargo run --locked -p spore -- run examples/algebra.sp
 ## Observe which computations run
 
 In [products.sp](products.sp), each call appends a digit to a mutable
-log and reports whether the digit exceeds one. The first `if` stops at
-the failed test for 1. The second reads an already constructed pair,
-so the log already contains 12. The two arms of `match` share the first
-result. Only the second arm needs to evaluate the second component.
+log and reports whether the digit exceeds one. Both calls run once before
+matching, whether the pair appears directly in `if`, is bound to a name,
+or is shared across `match` arms. Use nested `if` to skip the second call.
 Ordinary `let` destructuring must cover every possible input. Use
 `if` or `match` for a pattern that can fail.
 
 ## Run a bracketed task
 
 In [driver.sp](driver.sp) the acquisition submits 1. Request 2 returns
-2, which fails the pattern 0. This skips request 3 and returns 4 from
-the body. The driver completes cleanup 5 before the continuation can
-submit 6. The log is 1256 and the result is 4 + 6.
+2. Request 3 completes the pair before the first pattern fails and the
+body returns 4. The driver completes cleanup 5 before the continuation
+can submit 6. The log is 12356 and the result is 4 + 6.
 
 A `task` block builds ordinary library data. Each `await` sequences a
 task on the selected path. Only `task.run` invokes the driver's runtime

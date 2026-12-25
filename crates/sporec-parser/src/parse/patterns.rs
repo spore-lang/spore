@@ -145,6 +145,7 @@ impl Parser<'_> {
         Ok(Term::If(name, test, yes, no))
     }
     fn binding(&mut self) -> Result<Statement> {
+        let start = self.span().start;
         let mut levels = vec![];
         let pattern = if self.text() == "@<"
             || (lex::ident(self.text()) && matches!(self.ahead(1), ":" | "="))
@@ -154,6 +155,10 @@ impl Parser<'_> {
         } else {
             self.pattern()?
         };
+        let pattern = Located {
+            node: pattern,
+            span: self.since(start),
+        };
         let ty = if self.eat(":") {
             Some(self.full()?)
         } else {
@@ -161,7 +166,7 @@ impl Parser<'_> {
         };
         let value = if self.eat("=") {
             Some(self.full()?)
-        } else if ty.is_some() && matches!(pattern, Pattern::Bind(_)) {
+        } else if ty.is_some() && matches!(pattern.node, Pattern::Bind(_)) {
             None
         } else {
             return Err(self.error("missing initial value"));

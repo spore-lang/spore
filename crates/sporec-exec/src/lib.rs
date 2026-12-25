@@ -1,6 +1,5 @@
 //! Shared checked-Core contracts. Neither backend depends on the other.
 pub mod platform;
-pub mod product;
 
 use spore_rt::{Result, aot::Script};
 use sporec_typeck::{

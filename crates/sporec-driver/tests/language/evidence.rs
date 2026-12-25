@@ -32,11 +32,9 @@ fn a_named_test_proves_a_fact_about_the_saved_answer() {
         observe_condition("if seen: before(log,2) {4}else{let denied=seen;0}"),
         "20"
     );
-    reject(
-        &format!(
-            "{TEST} fn bad(log:Ref[Int]) ~> Int {{ if seen: (true,before(log,2)) {{4}}else{{0}} }}"
-        ),
-        "effectful_index",
+    assert_eq!(
+        observe_condition("if seen: (false,before(log,2)) {4}else{let denied=seen;0}"),
+        "20"
     );
     reject(
         &format!(
@@ -47,10 +45,10 @@ fn a_named_test_proves_a_fact_about_the_saved_answer() {
 }
 
 #[test]
-fn only_reached_subjects_run_and_in_source_order() {
+fn the_whole_subject_runs_before_the_selected_branch() {
     assert_eq!(
         observe_condition("if before(log,1),before(log,2),before(log,3) {1}else{4}"),
-        "124"
+        "1234"
     );
     assert_eq!(
         observe_condition("if a: before(log,1) {if b: before(log,2) {1}else{2}}else{3}"),
@@ -70,7 +68,7 @@ fn evidence_comes_from_the_observed_field_chain() {
         fn through(x:Outer) -> when(test(x)) {{ _ }}"
     ));
     let duplicate = "type Outer { pub field inner:Inner; pub field too: when(inner.ok); }";
-    reject(&format!("{inner}{duplicate}{use_it}"), "ambiguous_evidence");
+    check(&format!("{inner}{duplicate}{use_it}"));
     check(&format!(
         "{inner}{duplicate} fn use(x:Outer,h:when(x.inner.ok)) -> when(x.inner.ok) {{ _ }}"
     ));
@@ -87,7 +85,7 @@ fn evidence_comes_from_the_observed_field_chain() {
 }
 
 #[test]
-fn contradiction_search_checks_the_complete_condition_and_uniqueness() {
+fn contradiction_search_checks_the_complete_condition_and_accepts_alternatives() {
     check("fn absurd(x:Empty) -> Empty { _ }");
     check("fn combine(a:Bool,b:Bool,l:when(a),r:when(b),no:when(a,b) -> Empty) -> Empty { _ }");
     check("fn extract(a:Bool,b:Bool,both:when(a,b),no:when(a) -> Empty) -> Empty { _ }");
@@ -99,14 +97,8 @@ fn contradiction_search_checks_the_complete_condition_and_uniqueness() {
         "fn bad[A](k:A -> Empty) -> A -> Empty { _ }",
         "unsolved_hole",
     );
-    reject(
-        "fn bad(b:Bool,h:when(b),n:when(b)->Empty,m:when(b)->Empty) -> Empty { _ }",
-        "ambiguous_evidence",
-    );
-    reject(
-        "fn bad(b:Bool,h:when(b),k:when(b)) -> when(b) { _ }",
-        "ambiguous_evidence",
-    );
+    check("fn conflict(b:Bool,h:when(b),n:when(b)->Empty,m:when(b)->Empty) -> Empty { _ }");
+    check("fn pick(b:Bool,h:when(b),k:when(b)) -> when(b) { _ }");
 }
 
 #[test]
@@ -124,14 +116,11 @@ fn a_false_condition_can_supply_empty_without_an_intermediate_binding() {
         "fn hidden(erased h: Empty) -> Empty { _ }",
         "missing_evidence",
     );
-    reject(
-        "fn bad(p: Empty) -> Int { if h: false { let e: Empty = _; 1 } else { 2 } }",
-        "ambiguous_evidence",
-    );
+    check("fn choose(p: Empty) -> Int { if h: false { let e: Empty = _; 1 } else { 2 } }");
 }
 
 #[test]
-fn a_contradiction_cannot_make_zero_a_divisor() {
+fn division_uses_the_same_premise_as_other_refinements() {
     check(
         "fn divide(a: Int, b: Refined[Int, _ => Empty]) -> Int { a }
          fn f() -> Int { if false { divide(7, 0) } else { 1 } }",
@@ -145,8 +134,13 @@ fn a_contradiction_cannot_make_zero_a_divisor() {
         "if h: false { Int.divide(1, Int.NonZero { value: 0, valid: h }) } else { 1 }",
         "let rem = Int.remainder; if h: false { rem(1, 0) } else { 1 }",
     ] {
-        reject(&format!("fn bad() -> Int {{ {body} }}"), "missing_evidence");
+        assert_eq!(run(&format!("fn main() -> Int {{ {body} }}")), "1");
     }
+    reject("fn bad() -> Int { 1 / 0 }", "missing_evidence");
+    reject(
+        "axiom static fake: Empty; static main = Int.divide(1, Int.NonZero {value: 0, valid: fake});",
+        "unproved_precondition",
+    );
 }
 
 #[test]
@@ -173,11 +167,10 @@ fn pure_blocks_do_not_duplicate_a_branch_proof() {
         static main = (quotient(0), quotient(3), remainder(0), remainder(3));"),
         "(9, 4, 7, 2)"
     );
-    reject(
-        "fn bad(d: Int, p: when (Int.is_nonzero(d)), q: when (Int.is_nonzero(d))) -> Int {
+    check(
+        "fn multiple(d: Int, p: when (Int.is_nonzero(d)), q: when (Int.is_nonzero(d))) -> Int {
             let e = { p }; 12 / d
         }",
-        "ambiguous_evidence",
     );
 }
 
@@ -221,6 +214,108 @@ fn nonzero_guards_use_only_the_tested_value_and_the_selected_branch() {
 }
 
 #[test]
+fn transparent_decisions_keep_their_identity() {
+    check("fn holds(b: Bool) -> Type { if b { Unit } else { Empty } }
+           static Yes = Unit;
+           fn by_alias(b: Bool, h: when(b)) -> (if b { Yes } else { holds(false) }) { h }
+           fn forward(b: Bool, erased h: when (b)) -> holds(b) { h }
+           fn reverse(b: Bool, h: holds(b)) -> when (b) { h }
+           fn same(b: Bool) -> (when (b) ~= holds(b)) { refl(when (b)) }
+           fn both(a:Bool,b:Bool) -> (when(a,b) ~= (if a,b { Unit } else { Empty })) { refl(when(a,b)) }");
+    reject(
+        "fn bad(b:Bool, h:when(b)) -> (if b { Empty } else { Unit }) { h }",
+        "type_mismatch",
+    );
+    check(
+        "fn equal(x:Int,y:Int) -> Bool { if Int.le(x,y) { Int.le(y,x) } else { false } }
+           fn use(x:Int, h:when(equal(x,7))) -> when(7 = x) { _ }",
+    );
+    for test in ["Int.is_nonzero(d)", "d != 0"] {
+        check(&format!(
+            "fn divide(d:Int) -> Int {{
+            let ok = {test};
+            if ok {{ let same: ok ~= {test} = refl(ok); 12 / d }} else {{ 0 }}
+        }}"
+        ));
+    }
+    check(
+        "fn nz(d:Int) -> Int { let zero=0; if d == zero {0} else {1/d} }
+           fn mixed(d:Int,b:Bool) -> Int { let ok=d!=0; let p=(b,ok); if p {1/d} else {0} }
+           fn nested(d:Int,b:Bool) -> Int { if ((b,d!=0),true) {1/d} else {0} }",
+    );
+    reject(
+        "fn wrong(d:Int, x:Int) -> Int { let ok = d != 0; if ok { let d = x; 12 / d } else { 0 } }",
+        "missing_evidence",
+    );
+}
+
+#[test]
+fn unused_evidence_tracks_chosen_bindings_and_explicit_reads() {
+    let input = "fn ratio(d:Int, z:when(d != 0), a:when(d != 0)) -> Int { 1 / d }";
+    let warnings = check(input).warnings;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].code, "W_UNUSED_EVIDENCE");
+    assert_eq!(
+        &input[warnings[0]
+            .primary_span
+            .as_ref()
+            .unwrap()
+            .byte_range()
+            .unwrap()],
+        "a:when(d != 0)"
+    );
+    for program in [
+        "fn f(b:Bool,h:when(b),q:h ~= h) -> Int { 1 }",
+        "fn f(b:Bool,h:when(b)) -> when(b) { let h = h; h }",
+        "fn f(d:Int,erased h:when(Int.is_nonzero(d))) -> Int { 1 / d }",
+        "fn f(b:Bool,h:when(b)) -> (h ~= h) { refl(h) }",
+    ] {
+        assert!(check(program).warnings.is_empty(), "{program}");
+    }
+    let source = "fn f(b:Bool,h:when(b)) -> Int { let ignored = h; 1 }";
+    let unused = check(source).warnings;
+    assert_eq!(unused.len(), 1);
+    assert_eq!(unused[0].code, "W_UNUSED_EVIDENCE");
+    let span = unused[0].primary_span.as_ref().unwrap();
+    assert_eq!(&source[span.byte_range().unwrap()], "ignored");
+}
+
+#[test]
+fn selection_preserves_the_first_proof_not_just_its_type() {
+    let prefix = "static Zero = Int when (0 = self);
+        fn pick(x:Int,z:when(0 = x),a:when(0 = x)) -> Zero { x }";
+    let proof = |name: &str| {
+        format!("{prefix}
+        fn chosen(x:Int,z:when(0 = x),a:when(0 = x)) -> (pick(x,z,a).valid ~= {name}) {{ refl({name}) }}")
+    };
+    check(&proof("z"));
+    reject(&proof("a"), "type_mismatch");
+    check(
+        "type Checked { pub field x:Int; pub field z:when(x>0); pub field a:when(x>0); }
+           static Positive = Int when self > 0;
+           fn pick(c:Checked) -> Positive { c.x }
+           fn chosen(c:Checked) -> (pick(c).valid ~= c.z) { refl(c.z) }",
+    );
+}
+
+#[test]
+fn empty_cases_allow_direct_search_and_close_only_impossible_gaps() {
+    let program = |body: &str| {
+        format!(
+            "type Void {{ {body} }} type R {{ pub field p: Void; pub field b:Bool; }}
+        fn eliminate(x:R) -> Int {{ match x {{ R {{ b:Bool.True {{}}, ... }} => 1 }} }}"
+        )
+    };
+    check(&program("cases {}"));
+    reject(&program(""), "non_exhaustive");
+    check("type Void { cases {} } static Alias = Void; fn choose(x: Void) -> Alias { _ }");
+    reject(
+        "type Void { cases {} } fn no(x:Empty) -> Void { _ }",
+        "missing_evidence",
+    );
+}
+
+#[test]
 fn evidence_conversions_preserve_polarity_and_premises() {
     check(
         r#"
@@ -242,6 +337,7 @@ fn evidence_conversions_preserve_polarity_and_premises() {
         fn opposite_facts(b:Bool,p:when(b),n:when(invert(b))) -> Empty { _ }
         type Divisor { pub field y:Int; pub field ok:when(y != 0); }
         fn projected(d:Divisor) -> Int { 1 / d.y }
+        fn copied(d:Divisor) -> Int { let y=d.y; let v=y; 1 / v }
         fn direct(b:Bool,p:when(invert(b)),n:when(invert(b)) -> Empty) -> Empty { _ }
     "#,
     );
@@ -263,10 +359,7 @@ fn evidence_conversions_preserve_polarity_and_premises() {
         "fn bad(y:Int, h:when(y == 7)) -> when(8 = y) { _ }",
         "missing_evidence",
     );
-    reject(
-        "fn bad(y:Int, h:when(y != 0), k:when(y != 0)) -> Int { 1 / y }",
-        "ambiguous_evidence",
-    );
+    check("fn multiple(y:Int, h:when(y != 0), k:when(y != 0)) -> Int { 1 / y }");
     reject(
         "axiom static lie: when(0 == 0) -> Empty;
             fn divide(y:Int, erased h:when(y == 0) -> Empty) -> Int { 12 / y }

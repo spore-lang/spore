@@ -299,6 +299,27 @@ impl T {
     pub fn unknown(key: &str) -> Self {
         Meta(key.to_owned()).into()
     }
+    pub(super) fn tuple_tests(&self, pattern: &Pat) -> Option<Vec<(Pat, T)>> {
+        let (Pat::Record(tag, ps), Record(ty, fields)) = (pattern, &**self) else {
+            return None;
+        };
+        if tag != "#tuple" || !ty.is("#tuple") {
+            return None;
+        }
+        Some(
+            ps.iter()
+                .zip(fields)
+                .map(|((_, p), (_, v))| (p.clone(), v.clone()))
+                .collect(),
+        )
+    }
+    pub(super) fn unblock(&self) -> &Self {
+        let mut t = self;
+        while let Block(inner) = &**t {
+            t = inner;
+        }
+        t
+    }
     pub fn is(&self, s: &str) -> bool {
         matches!(&**self,Nominal(n,_) if n==s)
     }

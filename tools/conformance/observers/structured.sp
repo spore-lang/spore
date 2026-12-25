@@ -75,7 +75,7 @@ fn execute(job: task.Task[Int, reply, Int], order: List[Int],
     Ref.get(log)
 }
 
-fn short() ~> List[Int] {
+fn direct() ~> List[Int] {
     execute(task {
         match (await ask(1), await ask(2)) { (0, _) => 7, _ => 8 }
     }, [1, 2], true, false)

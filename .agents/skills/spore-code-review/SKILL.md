@@ -34,8 +34,8 @@ execution path across crates:
   with runtime evaluation, neutral terms keep transparent heads/spines intact,
   universe levels and implicit inference sources are not silently defaulted, and
   erased parameters do not drop evaluation of effectful arguments.
-- **Runtime, tasks, and platforms**: Trace submission order, short-circuit tuple
-  matching, `Bracket`/`Race`/`All` cancellation and cleanup-before-continuation
+- **Runtime, tasks, and platforms**: Trace submission order, strict tuple
+  construction before matching, `Bracket`/`Race`/`All` cancellation and cleanup-before-continuation
   guarantees, stale wakes or reused ticket identities, and per-instance host
   state isolation.
 - **Deletion test for new structure**: For every new helper, abstraction layer,
