@@ -238,7 +238,7 @@ impl Checker {
             parts.push((key, value));
         }
         let key = subject.head().unwrap();
-        let concrete = T::from(Record(view.clone(), parts));
+        let concrete = T::from(data::constructor(view, parts));
         let sub = Subst::from([(key.to_owned(), concrete.clone())]);
         // A further match on a bound field refines its parent's constructor.
         // Keep that equation for dependent siblings such as next : P(request) -> ….
