@@ -2,15 +2,15 @@ import os;
 
 type State {
     cases {
-        case Ready { pub field at: Int; }
-        case More {
+        Ready { pub field at: Int; }
+        More {
             pub field start: Int;
             pub field end: Int;
             pub field left: Int;
             pub field low: Int;
             pub field high: Int;
         }
-        case Invalid { pub field at: Int; }
+        Invalid { pub field at: Int; }
     }
 }
 
@@ -68,9 +68,9 @@ fn chunks[S: Type, A: Type](step: (S, A) -> S, s: S, x: List[A], y: List[A]) ->
 
 pub type Result {
     cases {
-        case Valid;
-        case Invalid { pub field at: Int; }
-        case ReadError;
+        Valid;
+        Invalid { pub field at: Int; }
+        ReadError;
     }
 }
 

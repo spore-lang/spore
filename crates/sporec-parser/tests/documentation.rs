@@ -2,7 +2,7 @@ use sporec_parser::parse::documentation::{bindings, extract};
 
 #[test]
 fn comments_belong_only_to_the_adjacent_declaration_and_never_escape_a_literal() {
-    let source = "## 🌱\r\n\r\nstatic s = \"example\n## not prose\"; ## trailing\u{2028}pub type A;\n## detached\n\npub type B;\n## Body\n@since(\"1\") pub type C { cases { @doc(\"Leaf\") case Leaf; } }";
+    let source = "## 🌱\r\n\r\nstatic s = \"example\n## not prose\"; ## trailing\u{2028}pub type A;\n## detached\n\npub type B;\n## Body\n@since(\"1\") pub type C { cases { @doc(\"Leaf\") Leaf; } }";
     let docs = extract("m", source).unwrap();
     let entries = &docs.declarations;
     assert_eq!(
@@ -13,7 +13,9 @@ fn comments_belong_only_to_the_adjacent_declaration_and_never_escape_a_literal()
     assert_eq!(entries[3].since.as_deref(), Some("1"));
     assert_eq!(entries[3].span.start, source.find("@since").unwrap());
     assert_eq!(entries[4].name, "m.C.Leaf");
-    assert_eq!(entries[4].signature, "case Leaf");
+    assert_eq!(entries[4].kind, "case");
+    assert_eq!(entries[4].signature, "Leaf");
+    assert_eq!(entries[4].tokens, ["Leaf"]);
     let first = extract("m", "## Not a module\npub type T;").unwrap();
     assert!(first.declarations[0].text.is_empty());
     assert_eq!(first.declarations[1].text, "Not a module");

@@ -85,8 +85,8 @@ pub type Version {
 }
 pub type Parsed {
     cases {
-        case Invalid;
-        case Valid { pub field version: Version; }
+        Invalid;
+        Valid { pub field version: Version; }
     }
 }
 

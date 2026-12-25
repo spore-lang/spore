@@ -4,7 +4,7 @@
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.1"
+# basic-cli = "=0.0.1-alpha.2"
 # ///
 
 import cli;

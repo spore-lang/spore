@@ -1,15 +1,15 @@
 pub type Op {
     cases {
-        case Add;
-        case Sub;
-        case Mul;
-        case Neg;
-        case Nonzero;
-        case Eq;
-        case Lt;
-        case Le;
-        case Gt;
-        case Ge;
+        Add;
+        Sub;
+        Mul;
+        Neg;
+        Nonzero;
+        Eq;
+        Lt;
+        Le;
+        Gt;
+        Ge;
     }
 }
 
@@ -17,15 +17,15 @@ pub type Op {
 # separate namespace: a global reference never inherits the caller's locals.
 pub type Term {
     cases {
-        case Invalid;
-        case Num { pub field n: Int; }
-        case Flag { pub field b: Bool; }
-        case Local { pub field key: Int; }
-        case Global { pub field body: Int; }
-        case Builtin { pub field op: Op; }
-        case Bind { pub field key: Int; pub field value: Int; pub field body: Int; }
-        case Lambda { pub field params: List[Int]; pub field body: Int; }
-        case Call { pub field callee: Int; pub field args: List[Int]; }
-        case Branch { pub field test: Int; pub field yes: Int; pub field no: Int; }
+        Invalid;
+        Num { pub field n: Int; }
+        Flag { pub field b: Bool; }
+        Local { pub field key: Int; }
+        Global { pub field body: Int; }
+        Builtin { pub field op: Op; }
+        Bind { pub field key: Int; pub field value: Int; pub field body: Int; }
+        Lambda { pub field params: List[Int]; pub field body: Int; }
+        Call { pub field callee: Int; pub field args: List[Int]; }
+        Branch { pub field test: Int; pub field yes: Int; pub field no: Int; }
     }
 }

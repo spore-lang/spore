@@ -6,10 +6,10 @@ pub static Bytes = List[os.Byte];
 # Both services share one request type. Each request selects its own reply.
 pub type Request {
     cases {
-        case Open { pub field data: Bytes; }
-        case Read { pub field handle: HostHandle; }
-        case Close { pub field handle: HostHandle; }
-        case Tick;
+        Open { pub field data: Bytes; }
+        Read { pub field handle: HostHandle; }
+        Close { pub field handle: HostHandle; }
+        Tick;
     }
 }
 

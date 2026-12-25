@@ -10,9 +10,9 @@ An executor must answer every step of a `Cleanup` without cancelling it, even wh
 pub type@<u, v> Cleanup[Req: Type@<u>, Reply: Req -> Type@<v>] {
     cases {
         ## Finishes cleanup with no remaining requests.
-        case Done;
+        Done;
         ## Submits one uninterruptible cleanup request and continues with its reply.
-        case Step {
+        Step {
             ## The cleanup request to submit to the platform driver.
             pub field request: Req;
             ## Continues cleanup after the platform answers `request`.
@@ -62,19 +62,19 @@ pub type@<u, v, w> Task[
 ] {
     cases {
         ## Completes immediately with a pure value.
-        case Done {
+        Done {
             ## The final value produced by the task.
             pub field value: A;
         }
         ## Suspends on a single platform request and resumes with its dependent reply.
-        case Suspend {
+        Suspend {
             ## The request submitted to the platform driver.
             pub field request: Req;
             ## Computes the remainder of the task from the reply to `request`.
             pub field next: Reply(request) -> Task[Req, Reply, A];
         }
         ## Atomically acquires a resource, runs `use`, guarantees uninterruptible `release`, and continues with `next`.
-        case Bracket {
+        Bracket {
             ## The intermediate result type returned by `use` before release.
             pub field Inner: Type@<w>;
             ## The atomic acquisition request whose completion registers `release`.
@@ -87,7 +87,7 @@ pub type@<u, v, w> Task[
             pub field next: Inner -> Task[Req, Reply, A];
         }
         ## Advances the left task first. If it suspends, starts the right task. Waits for loser cancellation and cleanup.
-        case Race {
+        Race {
             ## The common result type produced by either branch.
             pub field Branch: Type@<w>;
             ## The first competing task branch.
@@ -98,7 +98,7 @@ pub type@<u, v, w> Task[
             pub field next: Branch -> Task[Req, Reply, A];
         }
         ## Runs all child tasks concurrently, collects results in input order, and continues with `next`.
-        case All {
+        All {
             ## The result type of each child task in `items`.
             pub field Item: Type@<w>;
             ## The list of child tasks to run concurrently.
@@ -311,9 +311,9 @@ pub type@<u, v> Completed[Req: Type@<u>, Reply: Req -> Type@<v>] {
 pub type@<u, v> Poll[Req: Type@<u>, Reply: Req -> Type@<v>] {
     cases {
         ## No submitted request has completed yet.
-        case Pending;
+        Pending;
         ## At least one request completed and yielded a dependent reply.
-        case Ready {
+        Ready {
             ## The completed ticket and its reply.
             pub field completed: Completed[Req, Reply];
         }
@@ -324,9 +324,9 @@ pub type@<u, v> Poll[Req: Type@<u>, Reply: Req -> Type@<v>] {
 pub type@<u, v> CancelOutcome[Req: Type@<u>, Reply: Req -> Type@<v>, req: Req] {
     cases {
         ## Cancellation took effect before the host committed a result or resource.
-        case Cancelled;
+        Cancelled;
         ## The host had already completed `req` before cancellation arrived.
-        case AlreadyCompleted {
+        AlreadyCompleted {
             ## The committed reply, which must still be passed to `Cleanup` if it owns a resource.
             pub field reply: Reply(req);
         }

@@ -2,16 +2,16 @@ import native;
 
 pub type Exit {
     cases {
-        case Success;
-        case Failure;
-        case Usage;
+        Success;
+        Failure;
+        Usage;
     }
 }
 
 pub type WriteResult {
     cases {
-        case Written;
-        case Failed { pub field code: Int; }
+        Written;
+        Failed { pub field code: Int; }
     }
 }
 

@@ -26,9 +26,11 @@ fn parses_verbatim_spore_spec_stdlib_modules() {
 #[test]
 fn declarations_follow_their_immediate_scope() {
     for invalid in [
-        "cases { case A; }",
+        "cases { A; }",
+        "type T { cases { case A; } }",
+        "type T { cases { pub A; } }",
         "type T { module M; }",
-        "type T { cases { case A { import m; } } }",
+        "type T { cases { A { import m; } } }",
         "type T { field@<u> x: Type@<u>; }",
         "static t = T { @<u> x: Int };",
         "[erased A: Type] x: A;",
@@ -65,7 +67,7 @@ fn valid_binders_and_local_declarations_round_trip() {
         module M {
             import m;
             type@<u> T[A:Type@<u>] {
-                cases { @doc("孢") case C { pub erased field x:A; } }
+                cases { @doc("孢") @<v> C[B:Type@<v>] { pub erased field x:A; } }
                 primitive fn io() ~> Int;
                 primitive fn apply[p:Purity](f:()-[p]->Int) -[p]-> Int;
                 [erased:Type] x: erased;
@@ -86,6 +88,29 @@ fn valid_binders_and_local_declarations_round_trip() {
         sporec_parser::parse(&formatted).unwrap(),
         sporec_parser::parse(source).unwrap()
     );
+    assert_eq!(sporec_parser::format(&formatted).unwrap(), formatted);
+}
+
+#[test]
+fn cases_only_introduces_a_group_before_a_type_member_block() {
+    let source = r#"type T {
+        cases: Type;
+        cases { case; cases { cases {} } }
+    }
+    fn case(cases: Int) -> Int { cases }
+    static cases = case(1);"#;
+    let module = sporec_parser::parse(source).unwrap();
+    let members = &module.items[0].members;
+    assert_eq!(members[0].kind, Kind::Assertion);
+    assert_eq!(members[1].kind, Kind::Cases);
+    let branches = &members[1].members;
+    assert_eq!(branches[0].kind, Kind::Case);
+    assert_eq!(branches[0].name.node, "case");
+    assert_eq!(branches[1].name.node, "cases");
+    assert_eq!(branches[1].members[0].kind, Kind::Cases);
+    assert!(branches[1].members[0].members.is_empty());
+    let formatted = sporec_parser::format(source).unwrap();
+    assert_eq!(sporec_parser::parse(&formatted).unwrap(), module);
     assert_eq!(sporec_parser::format(&formatted).unwrap(), formatted);
 }
 

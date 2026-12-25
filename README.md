@@ -77,6 +77,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## How Spore works
 
+- **Declare and match branches as a group.** Write `type Flag { cases { Off; On; } }` and `match x { Flag.Off {} => false, Flag.On {} => true }`. Only `cases {}` declares zero branches; `type T {}` is an empty record. `cases` is contextual and `case` is an ordinary name.
 - **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
 - **Purity is visible in signatures.** `->` marks pure, total functions that can compute inside types. `~>` permits mutation, host calls and general recursion. A [higher-order function](examples/tick.sp) can inherit a callback's purity with `-[p]->`.
 - **Tasks describe work before it runs.** `task { ... }` and `await` build a pure task tree. At runtime, `task.run` coordinates requests, cancellation and cleanup with a [driver](examples/platform/README.md#implement-a-driver). A [Platform](examples/platform/README.md) supplies the application's I/O operations.
@@ -121,7 +122,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.1"
+# basic-cli = "=0.0.1-alpha.2"
 # ///
 ```
 
@@ -145,7 +146,7 @@ Put host grants **before** the script path. Metadata cannot grant permissions. O
 
 ### Create a Unix project
 
-The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.2` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app

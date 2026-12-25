@@ -91,11 +91,11 @@ fn levels_specialize_dependent_fields_and_identify_nominal_instances() {
 #[test]
 fn sum_formation_counts_each_branch_but_ignores_derived_members() {
     reject(
-        "type Summed:Type@<0> {cases {case A {pub field ty: Type@<0>;} case B;}}",
+        "type Summed:Type@<0> {cases {A {pub field ty: Type@<0>;} B;}}",
         "universe_mismatch",
     );
     reject(
-        "type Big {pub field ty: Type@<0>;} type Wide {cases {case A {pub field value: Big;} case B;}} static bad: Type@<0> = Wide;",
+        "type Big {pub field ty: Type@<0>;} type Wide {cases {A {pub field value: Big;} B;}} static bad: Type@<0> = Wide;",
         "universe_mismatch",
     );
     check("type Index:Type@<0> { pub property t: Type@<1> = Type@<0>; }");

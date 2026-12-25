@@ -8,8 +8,8 @@ pub type Entry[A: Type] {
 
 pub type Lookup[A: Type] {
     cases {
-        case Missing;
-        case Found { pub field value: A; }
+        Missing;
+        Found { pub field value: A; }
     }
 }
 

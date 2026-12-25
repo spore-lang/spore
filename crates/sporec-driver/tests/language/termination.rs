@@ -86,7 +86,7 @@ fn reject_negative_cycles_even_inside_other_families() {
         "type FnBox { pub field apply: FnBox -> Empty; }",
         "type A { pub field b: B; } type B {pub field from_a: A -> Unit;}",
         "type K[A] { pub field apply: A -> Int; } type Loop { pub field k: K[Loop]; }",
-        "type Tree { cases {case Neg {pub field f: Tree -> Empty;} } }",
+        "type Tree { cases {Neg {pub field f: Tree -> Empty;} } }",
         "type T { pub field delayed: (T -> Int) -> Int; }",
         "static Input = R -> Empty; type R { pub field func: Input; }",
     ] {
@@ -94,8 +94,8 @@ fn reject_negative_cycles_even_inside_other_families() {
     }
     check(
         r#"
-        type Tree { cases { case Done; case Fork { pub field grow: Int -> Tree; } } }
-        type Forest {cases {case Branch {pub field next: List[Forest];} case Stop;}}
+        type Tree { cases { Done; Fork { pub field grow: Int -> Tree; } } }
+        type Forest {cases {Branch {pub field next: List[Forest];} Stop;}}
         fn descend(t: WellFoundedTree[Unit, _ => Unit]) -> Int {
             match t { WellFoundedTree.Node { label: _, children: let child } => descend(child(())) }
         }
@@ -152,7 +152,7 @@ fn descent_follows_the_bound_receiver_across_argument_groups_and_aliases() {
         format!(
             r#"
         type Chain {{
-            cases {{ case End; case More {{pub field rest: Chain;}} }}
+            cases {{ End; More {{pub field rest: Chain;}} }}
             pub method again() -> Int {{ self.length() }}
             pub method length() -> Int {{
                 match self {{

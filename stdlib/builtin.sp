@@ -294,12 +294,12 @@ pub primitive type HostHandle {}
 pub type HandleResult[A: Type] {
     cases {
         ## The operation held a valid lease and returned a value.
-        case Ok {
+        Ok {
             ## The result of the admitted operation.
             pub field value: A;
         }
         ## The handle belongs to another table or its resource is closing, closed or replaced.
-        case StaleHandle;
+        StaleHandle;
     }
 }
 
@@ -337,12 +337,12 @@ pub type@<u, v> Refined[A: Type@<u>, P: A -> Type@<v>] {
 pub type@<u, v> Either[A: Type@<u>, B: Type@<v>] {
     cases {
         ## Constructs the left branch with a value of type A.
-        case Left {
+        Left {
             ## The value of type A carried by the left branch.
             pub field value: A;
         }
         ## Constructs the right branch with a value of type B.
-        case Right {
+        Right {
             ## The value of type B carried by the right branch.
             pub field value: B;
         }
@@ -368,9 +368,9 @@ pub type@<u, v> Either[A: Type@<u>, B: Type@<v>] {
 pub type Bool {
     cases {
         ## Constructs the false Boolean value. A condition on this branch always fails.
-        case False;
+        False;
         ## Constructs the true Boolean value. A Boolean condition succeeds on this branch.
-        case True;
+        True;
     }
     match Bool.True {};
 
@@ -409,9 +409,9 @@ pub primitive type@<u> Ref[A: Type@<u>] {
 pub type Nat {
     cases {
         ## Zero, the starting point for induction on natural numbers.
-        case Zero;
+        Zero;
         ## Constructs the successor of a natural number.
-        case Succ {
+        Succ {
             ## The predecessor. The induction hypothesis applies to this number.
             pub field previous: Nat;
         }
@@ -483,9 +483,9 @@ pub type Nat {
 pub type@<u> List[A: Type@<u>] {
     cases {
         ## Constructs the empty list.
-        case Empty;
+        Empty;
         ## Prepends one element to an existing list.
-        case Item {
+        Item {
             ## The first element of the list.
             pub field value: A;
             ## The list that remains after removing the first element.
@@ -618,7 +618,7 @@ pub type@<u> Array[A: Type@<u>] {
 pub type@<u, v> WellFoundedTree[A: Type@<u>, B: A -> Type@<v>] {
     cases {
         ## Constructs a node from a label and all its immediate subtrees.
-        case Node {
+        Node {
             ## The node label, which determines the type of subtree indices.
             pub field label: A;
             ## Looks up an immediate subtree by its index.

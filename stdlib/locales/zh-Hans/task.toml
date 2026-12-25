@@ -21,25 +21,25 @@ text = '''
 [[entry]]
 kind = "case"
 name = "task.Cleanup.Done"
-based_on = "v1:sha256:a32442a67f0ea061bce94d99f3de0867ffee711b664445638e432f81a23f5f98"
+based_on = "v1:sha256:9a06c7f61d62c6c11d030924c9b80cc8f556158e9f909cb7ef9f12c211f601ca"
 text = "清理完成，没有剩余请求。"
 
 [[entry]]
 kind = "case"
 name = "task.Cleanup.Step"
-based_on = "v1:sha256:230a1a492549c75b979a2e086016859d59d468c99cdd87f99c312230a2e6c92c"
+based_on = "v1:sha256:97324533600b87b253c3ca17d930b10324a1363d9d6a329884d032799214e7b7"
 text = "提交一次不可中断清理请求，并按其应答继续后续清理。"
 
 [[entry]]
 kind = "field"
 name = "task.Cleanup.Step.request"
-based_on = "v1:sha256:4137035d5001ed061a1a429fde8e67a4a61c98890bc26c0950b4d74bf02de0a0"
+based_on = "v1:sha256:d28d675b12c4c51fedb393714e447ad2b272ec1878905c51c0d56db5a230a7dc"
 text = "提交给平台驱动的清理请求。"
 
 [[entry]]
 kind = "field"
 name = "task.Cleanup.Step.next"
-based_on = "v1:sha256:4927f5fffc7cd41d5cd1df80c4484031f96db44c4a2c285d892c63d6278b08aa"
+based_on = "v1:sha256:8f5c4e30cfc778ee7771610cb8a9f0575014c783f755feeca6ab25be1a8812de"
 text = "平台应答 `request` 后的剩余清理步骤。"
 
 [[entry]]
@@ -51,13 +51,13 @@ text = "返回不发出任何请求的空清理序列。"
 [[entry]]
 kind = "fn"
 name = "task.Cleanup.request"
-based_on = "v1:sha256:2071e75e3b8f3327def4f57a617c4edc7ca9295d2627e9c4ce295abcc920d916"
+based_on = "v1:sha256:41afbf06bf82fde2b72b72a94f69a28f43399cdd27347a9f03a38b7e03685763"
 text = "提交单次不可中断清理请求并丢弃其应答。"
 
 [[entry]]
 kind = "fn"
 name = "task.Cleanup.then"
-based_on = "v1:sha256:1a27be4a32de21d4bc9f2129af7fc45b497a1007eb2c726343d3a250c2921529"
+based_on = "v1:sha256:232037c1bf9ca1191b28bf8c96fe5d4f5719d6815bfbbfc299ebeac0358bbaea"
 text = "先完整执行 `first`，再执行 `second`。"
 
 [[entry]]
@@ -71,127 +71,127 @@ text = '''
 [[entry]]
 kind = "case"
 name = "task.Task.Done"
-based_on = "v1:sha256:70f51dbd086a4d77e1c8359f31d46ced249d1b710d715b5a7be8ff3981bdf732"
+based_on = "v1:sha256:7bd923e94ce1f7c1518964382f566fbd0c296cf8957a33cf1ad7355ae0bdb26f"
 text = "以一个纯值立即结束任务。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Done.value"
-based_on = "v1:sha256:977c1bdf4bcf692beefb2d573901e598cc1ff175c82f4324659a0264825a30af"
+based_on = "v1:sha256:92dd9ded210648040121fba97f64aa8d4151a9622f5310fa54a61d7aefab50ab"
 text = "任务最终产出的结果值。"
 
 [[entry]]
 kind = "case"
 name = "task.Task.Suspend"
-based_on = "v1:sha256:9850c1c52f010eaae51cad8dbbfb4cee8f47739475b7aa0e8e52fce5c93bad89"
+based_on = "v1:sha256:15e3cc2cf502d9758b2fdd8268ae6f9957cfb3e94da201d828b759454ce68f99"
 text = "挂起于单次平台请求，收到依赖应答后继续。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Suspend.request"
-based_on = "v1:sha256:dd4ce4f0e54fe5813b4155454d2f409796c1d926c23b7b2700f4d6f5eaebfb58"
+based_on = "v1:sha256:77ede8f4391cea2fad4183cc5f35645cdf38607a860ea6003faaf92f63a89410"
 text = "提交给平台驱动的请求。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Suspend.next"
-based_on = "v1:sha256:69b1d22374557a09f62aabf6a976cb2ce9e906aad79244707867b34e6a3b5dde"
+based_on = "v1:sha256:026dde6b830ea2436cbd019240fc722ab8efbdfb1cc12a1541fe812b34dd6576"
 text = "根据 `request` 的应答计算剩余任务。"
 
 [[entry]]
 kind = "case"
 name = "task.Task.Bracket"
-based_on = "v1:sha256:21d8aff703c0d060b464aaa6d2da1295b28da6a822e8c2a998ff81cbf2c1b7cc"
+based_on = "v1:sha256:eebda6a387e2f2e607426eacd54d73d85184639845ce33993a96827f7acc9e80"
 text = "原子获取资源、运行 `use`、保证执行不可中断的 `release`，再进入 `next`。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Bracket.Inner"
-based_on = "v1:sha256:ec003aae6db5e61dbaf056452cf26ce84f5ce6a2ecf3207971af233e52578f74"
+based_on = "v1:sha256:66d62d96ccb76fd7e17b6dcb52fed9e120729141cfbafa3d1423922ef6d4d69d"
 text = "`use` 在资源释放前产出的中间结果类型。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Bracket.acquire"
-based_on = "v1:sha256:6e997fd84e002f0d67482fea5eac06f2ef4009a0de9a0147ceb9d28fc52685ea"
+based_on = "v1:sha256:cf7ef06ebc74cf9adbebc2a8a103ea3d676f936fd418f896cfb6532cd26a3037"
 text = "原子获取请求，一旦完成即登记对应的 `release`。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Bracket.use"
-based_on = "v1:sha256:5d55edd9bce8d43ea18aaa4b45d3453f65a1cb6db83861786012207cee55cfcb"
+based_on = "v1:sha256:fbb831a89c9785efd02ad22244f4630f522d2ba0cd17d52a9ec5a3ff406e5c15"
 text = "使用已获取的应答计算中间结果。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Bracket.release"
-based_on = "v1:sha256:4940d56e8bc3896bf0a988823cf735632c1e16a0c4044a7637384b3e37fd0500"
+based_on = "v1:sha256:c7229c737d717083bcfceaa4b969b976217da066460d13d30454a726893230ee"
 text = "`acquire` 成功后保证执行的不可中断清理序列。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Bracket.next"
-based_on = "v1:sha256:ec3f399627fff08812aec3b22340fe4dc836e9d86d53b4ec14a5f4a17525d938"
+based_on = "v1:sha256:438118ca8fbf1cfb44d7a73e752a52e7530ca788f989bd913b1fb4ed286e977b"
 text = "仅在 `release` 完成后才执行的后续任务。"
 
 [[entry]]
 kind = "case"
 name = "task.Task.Race"
-based_on = "v1:sha256:592e83ca6e7ef4d95622f8d08665aa44fd60a3847a3882401de00974a60f1632"
+based_on = "v1:sha256:840c2000a7a42e62c9d76e9a2de59306ca983c4db4f4dddbab67ad70c7654347"
 text = "先推进左侧任务。若它暂停，再启动右侧任务。等待败者取消并完成清理。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Race.Branch"
-based_on = "v1:sha256:01e4e8795d6a720dc20b0c58953164d32e708a9a6501e9a8af9eff18d24ab626"
+based_on = "v1:sha256:bc7076fe6f71a376815dcd947d32a86697b5a59f461f4d87f1d9ff8b78e76c94"
 text = "两个竞争分支共用的结果类型。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Race.left"
-based_on = "v1:sha256:703cf59288b8c80ec30c9542422515b2d815c684f1ce5c5050ad38ef6bf30f0e"
+based_on = "v1:sha256:b965bdbd4031b73abda55bf8c823a804d0273e2f84c85033af790b8d46f12eda"
 text = "第一个竞争分支任务。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Race.right"
-based_on = "v1:sha256:3082dab9e63403ed39a93fe0b7ba9d2089b8d66b74530be2124a2c66ef204793"
+based_on = "v1:sha256:8b5602a4616ffe8ffa7f9a7c30ec387b1ad7ad36df7a97900d54cf825bf59ff1"
 text = "第二个竞争分支任务。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.Race.next"
-based_on = "v1:sha256:a8dfc741a67a174c1b680bb13f18f28c2c51dd9c6452a298dd57eff9dec2a888"
+based_on = "v1:sha256:8c98d7e129e9919695ea90efd2abdecd7dd292fc8e5f0a3e292fe0e7fbc9d9e5"
 text = "在败者清理完成后接收胜出结果的后续任务。"
 
 [[entry]]
 kind = "case"
 name = "task.Task.All"
-based_on = "v1:sha256:51f46cfc5c7891dfb0bc77e2674821c2872a6b579b9fe624d13d29ef5aaf7a38"
+based_on = "v1:sha256:5d0ba42c2547239d7bb3419d6ee05c69617e011e543b4db4ab3494a2843601e1"
 text = "并发运行全部子任务，按输入顺序收集结果，再进入 `next`。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.All.Item"
-based_on = "v1:sha256:472b4eb628a22715a2212e6b7adfd174f43979c1b2537147ce720fc3ffb054db"
+based_on = "v1:sha256:e41b32d2615e39e9bbebce0c43400922539fcdc66c82973646345505b133f180"
 text = "`items` 中每个子任务的结果类型。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.All.items"
-based_on = "v1:sha256:71c6aad617e5b65f035e7e01cf9567a77eec4adfda11b9850aaf817fc9c909a6"
+based_on = "v1:sha256:d55e8749763b40e67435dfb1ce2f1ecfdf5f05ecad6b25266149c8f487e15985"
 text = "待并发运行的子任务列表。"
 
 [[entry]]
 kind = "field"
 name = "task.Task.All.next"
-based_on = "v1:sha256:c2429e2717cebbea4438d2fc710f9edb8b0c03f74f400e5600b1a079509e8280"
+based_on = "v1:sha256:a46253694101112e9a551cf8572b456c44f3b95386007984c539284dc5b9a823"
 text = "接收有序结果列表的后续任务。"
 
 [[entry]]
 kind = "fn"
 name = "task.Task.done"
-based_on = "v1:sha256:e710df9000d194b7efec62074950205bed18d224c747f1c1e088975b389c5e58"
+based_on = "v1:sha256:47daa6f3993fc28c55115b52ea911eedf1936355af7a8f9f9dbfca4bcf2ab3f6"
 text = "将纯值包装为立即完成的任务。"
 
 [[entry]]
@@ -203,13 +203,13 @@ text = "暂停一次，将依赖应答传给 `next`。它产生的任务可以�
 [[entry]]
 kind = "fn"
 name = "task.Task.request"
-based_on = "v1:sha256:62040bd5863e40167a4437223530944e5511e5edef0f5637da50755403f1e8cc"
+based_on = "v1:sha256:084e1f10ec636123cb95b94f94489fab689cb1954e5c7b2d473d62f169b9cf84"
 text = "挂起于单次请求，并以该请求的应答作为任务结果。"
 
 [[entry]]
 kind = "fn"
 name = "task.Task.bind"
-based_on = "v1:sha256:b4454431b687fc90cebc9012bb2f30c020021a6594b393eedb0690455b48ec38"
+based_on = "v1:sha256:203983f7775c9b08ff95d8d779aca802ef47940131d7a9f4b0bb5d8f11772f7c"
 text = '''
 串接 `first` 并将其结果传给 `next`。
 保持 `Bracket`、`Race` 与 `All` 的作用域边界，确保资源清理与败者取消在 `next` 启动前完成。'''
@@ -217,13 +217,13 @@ text = '''
 [[entry]]
 kind = "fn"
 name = "task.Task.map"
-based_on = "v1:sha256:8f07458594d4017922b40c6c2d9dbf56fbf8e611ff6b1bf19c22fe312a50c97e"
+based_on = "v1:sha256:acadb9bb67d8df65dd95366364479ee1d7f40c3eb0d274df8e164387a6247ace"
 text = "用纯函数变换 `source` 的最终结果，不改变其请求结构。"
 
 [[entry]]
 kind = "fn"
 name = "task.Task.with_resource"
-based_on = "v1:sha256:388f2008898b70e9134d0626d1be24d0619616bbc9efff1cb3a42e6900d80752"
+based_on = "v1:sha256:c4e07ce4e70952211c35e886210d8248da0dbf70c64907386cd987f804a68c19"
 text = '''
 通过 `acquire` 原子获取资源，执行 `use`，并保证执行不可中断的 `release`。
 无论正常完成（在外层续接之前）还是被取消，都会执行清理。'''
@@ -231,19 +231,19 @@ text = '''
 [[entry]]
 kind = "fn"
 name = "task.Task.race"
-based_on = "v1:sha256:87cb6deb9970d7b2f15abf1f0634b5df7d9c76189089e1ed3908745e0622c829"
+based_on = "v1:sha256:a9855a1925366533972da1c212dd8104d27779d1c8f12e9d758ea4b8d336801c"
 text = "先启动 `left`。若左侧立即返回，则跳过 `right`。否则等败者取消并完成清理后再返回。"
 
 [[entry]]
 kind = "fn"
 name = "task.Task.all"
-based_on = "v1:sha256:8a6e8bd9b28c2fb3ba74e0e855067e1f2644d5d5c6bf321cbe0bccdab1f07aba"
+based_on = "v1:sha256:225fe19f3bf0e3d27b403f038ea52d1831a5503e1ea7a4f64e63f4f619a388a2"
 text = "并发运行 `items` 中的每个任务，并按原输入顺序收集结果。"
 
 [[entry]]
 kind = "fn"
 name = "task.Task.sequence"
-based_on = "v1:sha256:c841f43c6e4671621a27b729b39352c31cb69c2d5480137a6ec3e8a46574e7a9"
+based_on = "v1:sha256:68dcf99a5d085cd965e53c980d7d6c11d1d94007cae0901da10a010d8d68cae0"
 text = "按从左到右顺序依次执行 `items` 中的每个任务，并按序收集结果。"
 
 [[entry]]
@@ -269,13 +269,13 @@ text = "纯全状态转移函数，返回下一状态与待执行命令列表。
 [[entry]]
 kind = "fn"
 name = "task.Machine.step"
-based_on = "v1:sha256:7c517448844f5ab2ebd74a0b8e193ff7189ddbe946b0caf1e1aa184660d2deb8"
+based_on = "v1:sha256:bcb19a11b648e74db4ac772bc169c1d96fb3df933cb76867407ff131c8b15160"
 text = "以单个事件推进 `machine` 一步，返回下一状态与发出的命令。"
 
 [[entry]]
 kind = "fn"
 name = "task.Machine.simulate"
-based_on = "v1:sha256:ac79f869d1023e3ce43a1f85985987672ca68e0236feb16b2c3e3126e69a0510"
+based_on = "v1:sha256:e0e2f93065bd7b5945a43e2035dc339979b300d76ab5292d1bc7f9579c74035f"
 text = "在纯代码中对有限事件列表确定性地模拟 `machine` 并返回最终状态。"
 
 [[entry]]
@@ -323,19 +323,19 @@ text = "检查完成状态的结果。只有非阻塞轮询可以返回 `Pending
 [[entry]]
 kind = "case"
 name = "task.Poll.Pending"
-based_on = "v1:sha256:a4cf06a9de143762b82347c43946cd0870d08c38a5ed6e58f7567d1edba0a298"
+based_on = "v1:sha256:7119d4a70f0141d247512bb0045e7833a6a74051e71b01216db92426fd88a876"
 text = "尚无已提交的请求完成。"
 
 [[entry]]
 kind = "case"
 name = "task.Poll.Ready"
-based_on = "v1:sha256:d178efbe5b99ecf78359bb7c58ead9297960b1be729c2202f6277393b63ddbdf"
+based_on = "v1:sha256:9fbe6147aa1ae28ada92c231151e530384b9d126f1010bd1b3aee0a0cd2b7b27"
 text = "至少有一个请求已完成并返回依赖应答。"
 
 [[entry]]
 kind = "field"
 name = "task.Poll.Ready.completed"
-based_on = "v1:sha256:ede744dbd07768de313aec331af5ce5f01c4eb493ca170c2823655b98ff7c673"
+based_on = "v1:sha256:dff77d941ffcf994dc7ddd44b3cbc739c7b97b09efd4896f24495f2cb306d627"
 text = "已完成的凭证及其应答。"
 
 [[entry]]
@@ -347,19 +347,19 @@ text = "取消进行中凭证的结果，防止完成与取消竞争时静默泄
 [[entry]]
 kind = "case"
 name = "task.CancelOutcome.Cancelled"
-based_on = "v1:sha256:534e02b9bf270e7dbe5ed084c983bf7edc2a34bd78f07a67be26db5053a814c4"
+based_on = "v1:sha256:710e6e938484355f48c3909ef6fd7dfac958c7f9cc35ebb44479f28b81646f31"
 text = "取消在宿主提交结果或资源之前生效。"
 
 [[entry]]
 kind = "case"
 name = "task.CancelOutcome.AlreadyCompleted"
-based_on = "v1:sha256:ec83e131ead6d931b05dd5288b2599790351367d41fddd84a4be7ceffae86af4"
+based_on = "v1:sha256:ad89822fdbcadfca7173403723bf9c4fe56f89b8dd060b4b72cc0143323abb41"
 text = "取消到达前宿主已经完成 `req`。"
 
 [[entry]]
 kind = "field"
 name = "task.CancelOutcome.AlreadyCompleted.reply"
-based_on = "v1:sha256:4de09ede6c9d61abc5232b1cfed83e0ab8c2c825bd08f61d009afa7d4169465a"
+based_on = "v1:sha256:58812fcdc1b628bc460ec4858e6de5d01df31c962688c7d352c6f3b14e232fc7"
 text = "已提交的应答；若持有资源，仍须交给 `Cleanup` 释放。"
 
 [[entry]]

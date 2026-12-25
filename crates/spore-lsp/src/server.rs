@@ -3,43 +3,13 @@ use sporec_diagnostics::{
     HoleReport, LspPosition, LspRange, SourceFile, lsp_diagnostics_for_source,
 };
 use sporec_driver::{CheckFailure, CheckedFiles, source_file};
-use sporec_parser::{Item, Kind, Module, Span, is_identifier_part};
+use sporec_parser::{
+    CONTEXTUAL_KEYWORDS, HARD_KEYWORDS, Item, Kind, Module, Span, is_identifier_part,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-
-const KEYWORDS: &[&str] = &[
-    "axiom",
-    "await",
-    "case",
-    "cases",
-    "decreases",
-    "else",
-    "erased",
-    "field",
-    "fn",
-    "if",
-    "import",
-    "infix",
-    "infixl",
-    "infixr",
-    "let",
-    "match",
-    "method",
-    "module",
-    "overload",
-    "prefix",
-    "primitive",
-    "property",
-    "pub",
-    "refines",
-    "static",
-    "task",
-    "type",
-    "when",
-    "where",
-];
 
 #[derive(Debug, Clone)]
 struct DeclEntry {
@@ -323,11 +293,15 @@ impl Server {
         if let Some(sig) = lookup_signature(doc, symbol) {
             parts.push(format!("```spore\n{symbol}: {sig}\n```"));
         } else if let Some(entry) = entry {
-            parts.push(format!(
-                "```spore\n{} {}\n```",
-                kind_label(entry.kind),
-                entry.qualified
-            ));
+            parts.push(if entry.kind == Kind::Case {
+                format!("```spore\n{}\n```", entry.qualified)
+            } else {
+                format!(
+                    "```spore\n{} {}\n```",
+                    kind_label(entry.kind),
+                    entry.qualified
+                )
+            });
         }
 
         if let Some(doc_text) = entry.and_then(|entry| entry.doc.as_ref()) {
@@ -494,7 +468,7 @@ impl Server {
         }
 
         // Keywords.
-        for &kw in KEYWORDS {
+        for &kw in HARD_KEYWORDS.iter().chain(CONTEXTUAL_KEYWORDS) {
             if seen.insert(kw.to_owned()) {
                 items.push(json!({
                     "label": kw,

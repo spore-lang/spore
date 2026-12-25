@@ -10,6 +10,6 @@ pub mod span;
 pub use ast::*;
 pub use error::ParseError;
 pub use formatter::format;
-pub use lex::{block_string, is_identifier_part};
+pub use lex::{CONTEXTUAL_KEYWORDS, HARD_KEYWORDS, block_string, is_identifier_part};
 pub use parse::parse;
 pub use span::Span;

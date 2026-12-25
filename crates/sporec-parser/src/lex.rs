@@ -2,35 +2,46 @@
 //! tables. In particular an integer token does not have a machine word limit.
 use crate::{error::ParseError, span::Span};
 
+/// Reserved in every position, including ordinary string prefixes.
+pub const HARD_KEYWORDS: &[&str] = &[
+    "as",
+    "await",
+    "axiom",
+    "else",
+    "field",
+    "fn",
+    "if",
+    "import",
+    "infix",
+    "infixl",
+    "infixr",
+    "let",
+    "match",
+    "method",
+    "module",
+    "prefix",
+    "primitive",
+    "property",
+    "pub",
+    "static",
+    "type",
+    "when",
+    "where",
+];
+
+/// Recognized by the parser only in their respective productions.
+pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
+    "cases",
+    "decreases",
+    "erased",
+    "overload",
+    "refines",
+    "super",
+    "task",
+];
+
 pub(crate) fn keyword(s: &str) -> bool {
-    matches!(
-        s,
-        "type"
-            | "module"
-            | "cases"
-            | "case"
-            | "let"
-            | "static"
-            | "fn"
-            | "field"
-            | "method"
-            | "axiom"
-            | "primitive"
-            | "pub"
-            | "when"
-            | "await"
-            | "if"
-            | "else"
-            | "match"
-            | "import"
-            | "property"
-            | "where"
-            | "as"
-            | "prefix"
-            | "infix"
-            | "infixl"
-            | "infixr"
-    )
+    HARD_KEYWORDS.contains(&s)
 }
 pub(crate) fn ident(s: &str) -> bool {
     !keyword(s)

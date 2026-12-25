@@ -191,19 +191,19 @@ text = "报告宿主是否允许本次资源操作。"
 [[entry]]
 kind = "case"
 name = "builtin.HandleResult.Ok"
-based_on = "v1:sha256:b74fe69db0b22b059ac5218c16adac6696a28d74173766b3da3a4b00744af7ff"
+based_on = "v1:sha256:885a2df9c48ae1744a9b7a1d5853d1bad5d7ca97f799a126bf13ce75b4f6fd5e"
 text = "操作已取得有效的使用权，并返回一个值。"
 
 [[entry]]
 kind = "field"
 name = "builtin.HandleResult.Ok.value"
-based_on = "v1:sha256:3377af84eb68a3b99aba49c92a9a7b8a2b9e75a4fcc7746273dadfaafc3641b2"
+based_on = "v1:sha256:cc102db7a27ce00ae35580e238e310836569bdf53d6cdb5518ac030ba64fe610"
 text = "本次获准操作的结果。"
 
 [[entry]]
 kind = "case"
 name = "builtin.HandleResult.StaleHandle"
-based_on = "v1:sha256:59b13dc60d2f6024ab7e52c93ae36a62b57b96e7a3fe5298a4559db621146c70"
+based_on = "v1:sha256:53d913a61e66f7bbfb99e334a523ace73e65fdfa88961b1ff7b0a7a82604681e"
 text = "句柄属于其他资源表，或资源正在关闭、已关闭或已被替换。"
 
 [[entry]]
@@ -257,25 +257,25 @@ text = "保存左、右两种值之一。分支决定所携带值的类型。"
 [[entry]]
 kind = "case"
 name = "builtin.Either.Left"
-based_on = "v1:sha256:af51d62f078032c2dbea02f0caba6c6fbb223187568049b4607982bb2185f8f6"
+based_on = "v1:sha256:a47b6895564b9dd344900bff6d3d718c87c257dcdaca5b814c1e6a8210b4688f"
 text = "选择左分支，携带一个 A 的值。"
 
 [[entry]]
 kind = "field"
 name = "builtin.Either.Left.value"
-based_on = "v1:sha256:940467c7a13442125bb32bdee9e2bd750b8ba86d3ae36833024ae14ff92853b9"
+based_on = "v1:sha256:a9643a75c55a92804ada7f164dc1db6b957be77bc37fb39467370c086a8d28d1"
 text = "取出左分支携带的 A 值。"
 
 [[entry]]
 kind = "case"
 name = "builtin.Either.Right"
-based_on = "v1:sha256:b45a48f5bf13cefd47785cac9527e81174cc487cfa476143306751d1ad250904"
+based_on = "v1:sha256:6ad186a0b1195bf1c6a7be0fce463ea791134ca0b2dfd6667bd2d69584f738a7"
 text = "选择右分支，携带一个 B 的值。"
 
 [[entry]]
 kind = "field"
 name = "builtin.Either.Right.value"
-based_on = "v1:sha256:f814ee0ae20ae02f363288f687f13759906f4307b4f76ce21ed3bf002a6fc304"
+based_on = "v1:sha256:db9f469c94c9ef5e3b1308a5c07256f461aced2979ba7f1a6a32ccc65098c9e7"
 text = "取出右分支携带的 B 值。"
 
 [[entry]]
@@ -293,13 +293,13 @@ text = "具有真、假两个分支的类型。用作条件时，默认匹配 `B
 [[entry]]
 kind = "case"
 name = "builtin.Bool.False"
-based_on = "v1:sha256:6d54292583bdadc9fb72fb72dd1e7c5488b6e3ee9d87356f8cbe188723b19b37"
+based_on = "v1:sha256:bc839f0d78d83e673ac89b7c7d6e6b6cd4f88a9af1d0beaaaa7bedfde0282226"
 text = "构造假的布尔值，以该分支为条件时总是失败。"
 
 [[entry]]
 kind = "case"
 name = "builtin.Bool.True"
-based_on = "v1:sha256:c9b0ed6b7add1f394c8d53dc94ec76621f6a6183911f517d29ecec4ca2081bf2"
+based_on = "v1:sha256:1057fba8cb5c94aae453e367c319b5d68398d798a8331303bd3db12ea8dd16d7"
 text = "构造真的布尔值，布尔条件在这一分支成功。"
 
 [[entry]]
@@ -353,19 +353,19 @@ text = "由零和后继生成的自然数。"
 [[entry]]
 kind = "case"
 name = "builtin.Nat.Zero"
-based_on = "v1:sha256:d6e6c91d788d3563610d3d14d37070861fe0b0755b552221065fbd2af1b66103"
+based_on = "v1:sha256:e599d9eb98fe7a7021f73f7aa52e6dafa65df82883511006ddbe54d8aa2a1b8e"
 text = "自然数零，是自然数归纳的起点。"
 
 [[entry]]
 kind = "case"
 name = "builtin.Nat.Succ"
-based_on = "v1:sha256:27eeb810a4321364561b02e9da05dc419d03707ed138204cf111c287aad7ebbb"
+based_on = "v1:sha256:5d935d48cca27b76fe30c2b1f72cd9361554c158c5a9b487f5e07c6016a48e77"
 text = "从前驱构造下一个自然数。"
 
 [[entry]]
 kind = "field"
 name = "builtin.Nat.Succ.previous"
-based_on = "v1:sha256:5dd7a5ecc5ba70231fb42fb3799a5b267fe5f51c1c9ec9b48b3f6652ded7bc83"
+based_on = "v1:sha256:505d5e15f87ca0b8ee395908aa35fdb26079c38d6562e2ec2325f46b9828dfac"
 text = "该后继的前驱，归纳步骤的假设建立在这个数上。"
 
 [[entry]]
@@ -429,25 +429,25 @@ text = "同一元素类型的有限列表。列表字面量构造此类型。"
 [[entry]]
 kind = "case"
 name = "builtin.List.Empty"
-based_on = "v1:sha256:64863c9dc2c722d7d9e03d4e22a8539f60998120df0b015ce814d1ffacfa13bd"
+based_on = "v1:sha256:9fc4b1e984c29b7f9bfabb21dc7c9f10869ecf95326b762a3d660b4c02dcff65"
 text = "构造没有元素的列表。"
 
 [[entry]]
 kind = "case"
 name = "builtin.List.Item"
-based_on = "v1:sha256:c28c8a116f06be22b62f5234156f5784f350d9dd9ec9b8670dc4b11e64d9047d"
+based_on = "v1:sha256:9da8aa1063b87657dc52f2bc201c1dedf18167c6534135924dca3dadb9289324"
 text = "在已有列表的开头添加一个元素。"
 
 [[entry]]
 kind = "field"
 name = "builtin.List.Item.value"
-based_on = "v1:sha256:0419df004c86e5e845693a314a7d3cc77e6b2043261700973632fcddd6b77ec9"
+based_on = "v1:sha256:a040f515d859afc8b1ce248a7a8f86690b87fd0874c9cc69b1ca949278e1ced0"
 text = "列表的首元素。"
 
 [[entry]]
 kind = "field"
 name = "builtin.List.Item.rest"
-based_on = "v1:sha256:86534cd2fe73f07e081148f5631da832e240ca277b5c510efd3f80c288eb78e9"
+based_on = "v1:sha256:bb954f76d1f1c6efdf556ea958f63b2aede7d29ff08a528116a72aeb7cfb77fc"
 text = "去掉首元素后的尾部列表。"
 
 [[entry]]
@@ -542,19 +542,19 @@ text = "良基树。节点标签 `a` 决定子树的索引类型 `B(a)`。例如
 [[entry]]
 kind = "case"
 name = "builtin.WellFoundedTree.Node"
-based_on = "v1:sha256:b78291d56f2732e7dabee0e746fca15023ced0945ba7607068d9244c0bd9016d"
+based_on = "v1:sha256:c9588dd0697ac0d499a58102c6ebb4c7be7ac8bb86b3696f73fe6efc9e151079"
 text = "由一个标签及其全部直接子树构造节点。"
 
 [[entry]]
 kind = "field"
 name = "builtin.WellFoundedTree.Node.label"
-based_on = "v1:sha256:54eb2584b2e45c8166e4f751ffc0878aefca25d763a3f0ed578808529f83274b"
+based_on = "v1:sha256:a5d936756231261b4e3b494ce65dbaa43fc5da4d53be4ff12e63f8c282f1b9b4"
 text = "节点的标签，决定可用的子树索引类型。"
 
 [[entry]]
 kind = "field"
 name = "builtin.WellFoundedTree.Node.children"
-based_on = "v1:sha256:14033411b406749b0bacc27018260d1bb1848c642457e0a1bc14d967f7159242"
+based_on = "v1:sha256:4dffe42f5c8466ab4ad4d1f1b864af9d68eb207ed587227da27a77f903ea0996"
 text = "按索引取得该节点的一棵直接子树。"
 
 [[entry]]

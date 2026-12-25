@@ -297,18 +297,17 @@ impl Parser<'_> {
                 d.kind = Kind::Type;
                 self.type_decl(&mut d)?;
             }
-            "cases" if member && !decorated => {
+            "cases" if member && !decorated && self.ahead(1) == "{" => {
                 self.bump();
                 d.kind = Kind::Cases;
                 self.need("{")?;
                 while !self.eat("}") {
                     let start = self.pos;
                     self.attributes()?;
-                    let case = self.pos;
-                    self.need("case")?;
+                    let binder = self.pos;
                     let mut branch = Item::new(Kind::Case, self.span());
                     self.type_decl(&mut branch)?;
-                    self.record(&branch, start, case, case);
+                    self.record(&branch, start, binder, binder);
                     d.members.push(branch);
                 }
             }

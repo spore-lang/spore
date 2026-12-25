@@ -4,8 +4,8 @@ import text;
 ## A partial scalar retains its lead offset across empty and nonempty chunks.
 pub type Decoder {
     cases {
-        case Ready { field at: Int; field rev: text.Text; }
-        case More {
+        Ready { field at: Int; field rev: text.Text; }
+        More {
             field start: Int;
             field at: Int;
             field left: Int;
@@ -14,7 +14,7 @@ pub type Decoder {
             field scalar: Int;
             field rev: text.Text;
         }
-        case Invalid { field span: text.Span; }
+        Invalid { field span: text.Span; }
     }
 }
 

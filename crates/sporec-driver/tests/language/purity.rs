@@ -36,7 +36,6 @@ fn arrows_associate_right_and_keep_their_own_purity() {
         "static _ = 1;",
         "static field = 1;",
         "static when = 2;",
-        "static cases = 1;",
         "static axiom = 1;",
     ] {
         assert!(parse(bad).is_err(), "{bad}");

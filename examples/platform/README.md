@@ -31,11 +31,14 @@ the Draft 2020-12 JSON Schemas for
 
 ```toml
 [dependencies]
-basic-cli = "=0.0.1-alpha.1"
+basic-cli = "=0.0.1-alpha.2"
 ```
 
-The equals sign matters: the Unix provider accepts only `basic-cli`
-0.0.1-alpha.1 and the original 0.2.0. For
+Pin the platform version that matches the source syntax. `basic-cli`
+0.0.1-alpha.2 uses bare branch names inside `cases`. To upgrade a project
+from 0.0.1-alpha.1, remove the `case` markers in your own branch declarations,
+change the dependency above and run `spore update --dry-run` before
+`spore update`. Do not edit the cached package or the old lock by hand. For
 ordinary libraries `"0.2.0"` and `"0.2"` accept compatible releases below
 0.3.0. Requirements use Cargo's SemVer rules, including explicit opt-in for
 prereleases. The [Git index](https://github.com/spore-lang/spore-registry)
@@ -232,7 +235,9 @@ Both instances can suspend before the host starts draining the queue.
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
   `native`. On Unix it also implements `spore-basic-cli-v1` for
-  `basic-cli` 0.0.1-alpha.1 and the original 0.2.0. Other targets use the Rust embedding API.
+  `basic-cli` 0.0.1-alpha.2. The provider also recognizes 0.0.1-alpha.1 and
+  0.2.0, but cannot make an older package's source parse. Other targets use
+  the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations

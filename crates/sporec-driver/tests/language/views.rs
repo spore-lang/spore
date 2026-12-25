@@ -9,8 +9,8 @@ fn polarity_composes_but_invariance_is_absorbing() {
     for src in [
         "type Nest[-A: Type] {pub field call: (A -> Int) -> Int;}",
         "type Invariant[A: Type] {pub field n:A;} type Broken[+A: Type] {pub field x: Invariant[A];}",
-        "type Mixed[+A: Type] {cases {case A1; case A2{pub field consume:A -> Bool;}}}",
-        "type Index[+A: Type] { cases {case Num <: Index[Int];}}",
+        "type Mixed[+A: Type] {cases {A1; A2{pub field consume:A -> Bool;}}}",
+        "type Index[+A: Type] { cases {Num <: Index[Int];}}",
         "type Mixed[+A: Type] {pub method use[X:A]() -> Int {0}}",
     ] {
         reject(src, "invalid_variance");
@@ -21,13 +21,13 @@ fn polarity_composes_but_invariance_is_absorbing() {
 fn structural_transport_preserves_tags_and_rebuilds_every_element() {
     assert_eq!(
         run(
-            "type Branch[+A:Type] {cases {case R{pub field a:A;}}} type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} fn widen(v:Branch[Sub])->Branch[Base]{v} static main=widen(Branch[Sub].R{a: Sub{n: 7,b: true}});"
+            "type Branch[+A:Type] {cases {R{pub field a:A;}}} type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} fn widen(v:Branch[Sub])->Branch[Base]{v} static main=widen(Branch[Sub].R{a: Sub{n: 7,b: true}});"
         ),
         "Branch[Base].R { a: Base { n: 7 } }"
     );
     assert_eq!(
         run(
-            "type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} static child = Sub{n: 7,b:true}; type Seq[+A:Type] {cases {case End; case Add {pub field v:A; pub field tail:Seq[A];}}} fn lift(s:Seq[Sub])->Seq[Base]{s} static main=lift(Seq[Sub].Add{v:child,tail:Seq[Sub].Add{v:child,tail:Seq[Sub].End{}}});"
+            "type Base {pub field n:Int;} type Sub <: Base {pub field b: Bool;} static child = Sub{n: 7,b:true}; type Seq[+A:Type] {cases {End; Add {pub field v:A; pub field tail:Seq[A];}}} fn lift(s:Seq[Sub])->Seq[Base]{s} static main=lift(Seq[Sub].Add{v:child,tail:Seq[Sub].Add{v:child,tail:Seq[Sub].End{}}});"
         ),
         "Seq[Base].Add { v: Base { n: 7 }, tail: Seq[Base].Add { v: Base { n: 7 }, tail: Seq[Base].End {} } }"
     );
@@ -151,7 +151,7 @@ fn derived_members_share_the_receiver_in_signatures_and_captured_bodies() {
         run(r#"
         type Tagged { pub field tag: Int; }
         type Shape <: Tagged {
-            cases { case Circle; case Square; }
+            cases { Circle; Square; }
             pub property tag: Int = match self { Shape.Circle {} => 0, Shape.Square {} => 1 };
             as type: Type@<0> = match self { Shape.Circle {} => Int, Shape.Square {} => Str };
         }
@@ -318,7 +318,7 @@ fn projection_paths_are_well_founded_and_agree_at_shared_targets() {
         "projection_cycle",
     );
     reject(
-        "type Root {pub field v:Int; as super=v; cases {case Leaf;}}",
+        "type Root {pub field v:Int; as super=v; cases {Leaf;}}",
         "invalid_projection",
     );
     let pair = r#"
@@ -487,7 +487,7 @@ fn option_laws_depend_on_the_implementation_at_every_element_type() {
 
 #[test]
 fn eta_requires_the_tag_and_every_existential_index() {
-    let family = "type Choice {pub field n:Int; cases {case L; case R;}}";
+    let family = "type Choice {pub field n:Int; cases {L; R;}}";
     for bad in [
         "fn bogus(s:Choice) -> Id[Choice, s, Choice.L{n:s.n}] {Id.refl(s)}",
         "fn bogus(s:Choice) -> Path[Choice, Choice.L{n:s.n}, s] {Path.refl(s)}",
@@ -498,7 +498,7 @@ fn eta_requires_the_tag_and_every_existential_index() {
     check(&format!(
         "{family} fn good(s:Choice.L) -> Id[Choice, s, Choice.L{{n:s.n}}] {{Id.refl(s)}}"
     ));
-    let tagged = "type Box {cases {case Seal[n:Int] {pub field x:Int;}}}
+    let tagged = "type Box {cases {Seal[n:Int] {pub field x:Int;}}}
         fn good(s:Box.Seal[1]) -> Id[Box, s, Box.Seal[1]{x:s.x}] {Id.refl(s)}";
     check(tagged);
     reject(
@@ -510,9 +510,9 @@ fn eta_requires_the_tag_and_every_existential_index() {
 #[test]
 fn widening_hides_subcase_fields_and_uses_the_declared_branch_map() {
     let source = r#"
-        type Root {pub field n:Int; cases {case A; case B;}}
+        type Root {pub field n:Int; cases {A; B;}}
         type Extra <: Root.A {pub field label: Str;}
-        type Child <: Root {cases {case X <: Root.B; case Y <: Root.A {pub field b: Bool;}}}
+        type Child <: Root {cases {X <: Root.B; Y <: Root.A {pub field b: Bool;}}}
         fn hide(x:Extra) -> Root {x}
         fn lift(c: Child) -> Root {c}
         fn eta(x:Extra) -> Id[Root, hide(x), Root.A{n:x.n}] {Id.refl(hide(x))}

@@ -77,6 +77,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 语言设计
 
+- **整组声明，逐臂匹配。** 用 `type Flag { cases { Off; On; } }` 声明分支，用 `match x { Flag.Off {} => false, Flag.On {} => true }` 匹配。`cases {}` 显式声明零个分支，`type T {}` 则是空记录。`cases` 是上下文关键字，`case` 是普通名字。
 - **类型可以依赖值。** 例如，精化类型 `Int.NonZero` 用 `when` 要求除法的调用方提供除数非零的证据。用 `~=` 表达相等，也可以用[立方路径](examples/paths.sp) `~~` 描述两个端点之间的联系。
 - **从签名就能看出纯度。** `->` 表示纯且终止的计算，可在类型中求值。`~>` 允许修改状态、调用宿主和一般递归。[高阶函数](examples/tick.sp)还可以用 `-[p]->` 让纯度取决于传入的回调。
 - **先描述任务，再执行。** `task { ... }` 和 `await` 构造一棵纯任务树。运行时，`task.run` 和[驱动](examples/platform/README.md#implement-a-driver)协作处理请求、取消和清理。应用能使用哪些 I/O 操作，由它选择的 [Platform](examples/platform/README.md) 提供。
@@ -121,7 +122,7 @@ spc run examples/grow.sp        # 参考解释器
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.1"
+# basic-cli = "=0.0.1-alpha.2"
 # ///
 ```
 
@@ -145,7 +146,7 @@ spore build examples/scripts/argc.sp -o target/argc
 
 ### 创建 Unix 项目
 
-项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.1`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
+项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.2`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 
 ```sh
 spore new hello-app
