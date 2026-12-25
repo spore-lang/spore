@@ -22,10 +22,11 @@ type Changes = BTreeMap<(Parameter, Parameter), Change>;
 #[derive(Clone)]
 enum Origin {
     Value(Parameter, Change),
-    Fields(BTreeMap<String, Origin>),
+    Fields(Rc<BTreeMap<String, Origin>>),
     Children(Parameter),
     BoundMethod(Parameter, Change),
-    Inductor,
+    Inductor(String),
+    Hypothesis,
 }
 #[derive(Default, Clone)]
 struct Locals {
@@ -79,13 +80,19 @@ fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
     match &**x {
         Local(n) => locals.origins.get(n)?.clone(),
         // Packing a value and projecting it again is not a decrease.
-        Record(_, fields) => Some(Origin::Fields(
+        Record(_, fields) => Some(Origin::Fields(Rc::new(
             fields
                 .iter()
                 .filter_map(|(k, v)| trace(v).map(|from| (k.clone(), from)))
                 .collect(),
-        )),
-        Select(t, k) if let Some(Origin::Fields(mut fields)) = trace(t) => fields.remove(k),
+        ))),
+        Select(t, k) => match trace(t)? {
+            Origin::Fields(fields) => fields.get(k).cloned(),
+            // Stored fields of an induction hypothesis are part of that result.
+            // Stop at any intervening call: its output need not come from the tail.
+            Origin::Hypothesis => Some(Origin::Hypothesis),
+            _ => None,
+        },
         Argument { value, .. } | AtLevels(value, _) | Block(value) => trace(value),
         Call(f, _) if let Some(Origin::Children(i)) = trace(f) => {
             Some(Origin::Value(i, Change::Smaller))
@@ -105,7 +112,7 @@ fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
             Some(Origin::BoundMethod(i, c))
         }
         Instantiate(f, _)
-            if let Some(bound @ (Origin::BoundMethod(..) | Origin::Inductor)) = trace(f) =>
+            if let Some(bound @ (Origin::BoundMethod(..) | Origin::Inductor(_))) = trace(f) =>
         {
             Some(bound)
         }
@@ -118,7 +125,7 @@ fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
             let name = checker.direct_name(target)?;
             (matches!(name, "builtin.List.induct" | "builtin.Nat.induct")
                 && checker.world.defs[name].trusted)
-                .then_some(Origin::Inductor)
+                .then(|| Origin::Inductor(name.to_owned()))
         }
         _ => None,
     }

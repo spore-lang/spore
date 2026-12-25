@@ -659,7 +659,7 @@ impl Checker {
 
 // A runtime component has a fresh identity, but packing it alongside a pure
 // expression does not hide the latter's definition from the successful arm.
-fn stable(action: &T, saved: T) -> T {
+pub(super) fn stable(action: &T, saved: T) -> T {
     stable_tuple(action, &saved).unwrap_or(saved)
 }
 

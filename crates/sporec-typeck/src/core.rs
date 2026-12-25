@@ -342,6 +342,13 @@ impl T {
             _ => None,
         }
     }
+    pub(super) fn tuple_field_type(&self, fields: &[Slot], i: usize) -> Option<T> {
+        let field = fields.get(i)?;
+        let values = (0..i)
+            .map(|j| self.select(&j.to_string()))
+            .collect::<Vec<_>>();
+        Some(field.ty.sub(&bind(fields, &values)))
+    }
     pub fn select(&self, field: &str) -> Self {
         Select(self.clone(), field.into()).into()
     }

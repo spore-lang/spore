@@ -180,6 +180,22 @@ fn nested_applications_receive_independent_callbacks() {
 }
 
 #[test]
+fn aliased_folds_keep_induction_hypotheses_separate() {
+    let source = r#"
+        static on_ints = List.inductor[Int];
+        fn main() -> Int {
+            let fold = on_ints;
+            let first = fold(_ => (Int -> Int), x => x, (a, _, ih) => x => ih(x + a), [2]);
+            let second = () => fold(_ => (Int -> Int), x => x,
+                (a, _, ih) => { let prev = ih; x => prev(x * a) }, [3]);
+            second()(first(5))
+        }
+    "#;
+    assert_eq!(run(source), "21");
+    reject(&source.replace("prev(x * a)", "main()"), "type_mismatch");
+}
+
+#[test]
 fn descent_follows_the_bound_receiver_across_argument_groups_and_aliases() {
     let source = |call: &str| {
         format!(

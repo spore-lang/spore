@@ -219,6 +219,8 @@ fn effects_in_a_sibling_preserve_only_stable_subjects() {
         "if h: (Int.is_nonzero(d), Ref.get(r)) { 1/d } else { 0 }",
         "let pair = (d!=0, Ref.get(r)); if pair { 1/d } else { 0 }",
         "let pair = (d!=0, Ref.get(r)); if pair.0 { 1/d } else { 0 }",
+        "let (let ok, _) = (d!=0, Ref.get(r)); if ok { 1/d } else { 0 }",
+        "let (let ok, _) = ((d!=0, Ref.get(r)), 1); if ok { 1/d } else { 0 }",
         "if ({(d!=0, Ref.get(r))}) { 1/d } else { 0 }",
         "if ((let n = d, Int.is_nonzero(d)), Ref.get(r)) { 1/n } else { 0 }",
         "match (Int.is_nonzero(d), Ref.get(r)) { (Bool.True {}, _) => 1/d, _ => 0 }",
@@ -232,7 +234,30 @@ fn effects_in_a_sibling_preserve_only_stable_subjects() {
     );
     check("fn f(b:Bool,r:Ref[when(b)]) ~> when(b) { match Ref.get(r) { let h => _ } }");
     reject(
+        "fn f(r:Ref[Int]) ~> Int { let (let d, _) = (Ref.get(r), 0); if d!=0 { 1 / Ref.get[Int](r) } else { 0 } }",
+        "missing_evidence",
+    );
+    reject(
         "fn f(r:Ref[Int]) ~> Int { if 0 = Ref.get(r) { 0 } else { 1 / Ref.get[Int](r) } }",
+        "missing_evidence",
+    );
+}
+
+#[test]
+fn projected_proofs_follow_the_saved_record_through_a_tuple() {
+    let source = r#"
+        type Divisor { pub field y: Int; pub field ok: when(y != 0); }
+        fn divide(p: (: Divisor, : Int)) -> Int { p.1 / p.0.y }
+        fn main() ~> (: Int, : Int, : Int) {
+            let r = Ref.new(Divisor { y: 5, ok: () });
+            let pair = (Ref.get(r), 10);
+            let (let d, _) = (Ref.get(r), 0);
+            (divide(pair), 15 / pair.0.y, 20 / d.y)
+        }
+    "#;
+    assert_eq!(run(source), "(2, 3, 4)");
+    reject(
+        &source.replace("20 / d.y", "20 / Ref.get[Divisor](r).y"),
         "missing_evidence",
     );
 }

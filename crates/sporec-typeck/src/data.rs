@@ -337,17 +337,11 @@ impl Checker {
                 .ok()
                 .or_else(|| fields.iter().position(|p| core::name(&p.key) == n))
                 .ok_or_else(|| error(span, "unknown_member", "unknown tuple member"))?;
-            let field = fields
-                .get(i)
+            let ty = obj
+                .term
+                .tuple_field_type(fields, i)
                 .ok_or_else(|| error(span, "unknown_member", "tuple index outside its arity"))?;
-            let values = (0..i)
-                .map(|j| obj.term.select(&j.to_string()))
-                .collect::<Vec<_>>();
-            return Ok(Value::new(
-                obj.term.select(&i.to_string()),
-                field.ty.sub(&bind(fields, &values)),
-            )
-            .with(obj.flow));
+            return Ok(Value::new(obj.term.select(&i.to_string()), ty).with(obj.flow));
         }
         if let Some(q) = view.head()
             && self

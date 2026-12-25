@@ -365,7 +365,9 @@ impl Checker {
         if let Some(t) = self.first_proof(env, &goal, &locals) {
             return Ok(t);
         }
-        let fields = self.projected_proofs(env, &goal)?;
+        // Specializing the entire goal can replace a pattern binding with
+        // a projection of the checker-only subject, losing its source view.
+        let fields = self.projected_proofs(env, want)?;
         if let Some(t) = self.first_proof(env, &goal, &fields) {
             return Ok(t);
         }

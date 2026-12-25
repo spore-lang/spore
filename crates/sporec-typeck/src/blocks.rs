@@ -185,7 +185,7 @@ impl Checker {
                             let subject = if v.flow.is_pure() {
                                 v.term.clone()
                             } else {
-                                T::local(&self.key("#subject"))
+                                patterns::stable(&v.term, T::local(&self.key("#subject")))
                             };
                             let pat = self.pattern(
                                 &mut inner,
