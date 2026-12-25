@@ -1,11 +1,19 @@
 ---
 name: spore
-description: Write, check, format, debug, and structure Spore programs (`*.sp`, `spore.toml`), including filling explicit holes (`@{}`) under a fixed specification, dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
+description: Write, check, format, debug, structure, and prove Spore programs (`*.sp`, `spore.toml`, `# /// script`), including filling explicit holes (`@{}`) under a fixed specification, dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), induction and termination (`decreases`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring, debugging, or proving Spore code. Do not use for editing the Rust compiler crates inside the `spore` repository itself, and do not use as an external formal-specification or differential-testing oracle for non-Spore codebases (use the `spore-verify` skill instead).
 ---
 
 # Writing Spore Programs
 
 Spore is a dependently typed language with strict purity separation (`->` pure/total vs. `~>` runtime effects), checked refinements (`when`), erased proofs (`erased`, `~=`, `~~`), pure structured task trees (`task.Task`), and explicit Platform boundaries (`spore.toml`).
+
+## Choose Your Focus
+
+| Goal | Where to read |
+| --- | --- |
+| Engineering apps, CLIs, scripts, tasks, and Platform hosts | [references/architecture.md](references/architecture.md), plus [references/stdlib.md](references/stdlib.md) and [references/errors.md](references/errors.md) |
+| Theorem proving and proof engineering (`~=`, `~~`, `funext`, inductors, `decreases`, stuck reductions, proof holes) | [references/proving.md](references/proving.md), plus [references/stdlib.md](references/stdlib.md) and [references/errors.md](references/errors.md) |
+| Formal contracts and L1/L2 differential verification for a non-Spore codebase (Python, Rust, Go, TypeScript, C++) | Switch to the standalone `spore-verify` skill |
 
 ## Inner Loop
 
@@ -189,6 +197,7 @@ Verified, runnable templates in this repository (`examples/`):
 
 Read on demand when debugging or designing larger modules:
 
+- [references/proving.md](references/proving.md) — term-mode proof patterns, `Bool`/branch reduction workarounds, cubical path boundaries, and induction recipes.
 - [references/errors.md](references/errors.md) — compiler diagnostic codes, root causes, and exact fixes.
 - [references/stdlib.md](references/stdlib.md) — `builtin`, `os`, and `task` APIs, inductors, and path bridges.
-- [references/architecture.md](references/architecture.md) — layering pure core, refinements, tasks, state machines, and Platform hosts.
+- [references/architecture.md](references/architecture.md) — layering pure core, refinements, tasks, state machines, Platform hosts, and practical engineering boundaries.
