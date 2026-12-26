@@ -163,7 +163,8 @@ The compiler can combine two rows of a bounded pure expression using
 lanes whose inputs fit in signed 32 bits. A range check failure resumes
 scalar evaluation at the same row. Division, remainder and expressions
 exceeding the compiler's inlining budget use the scalar loop throughout.
-The last row of an odd batch also uses the scalar entry.
+After a scalar fallback the next row can pair with its successor.
+A single remaining row always uses the scalar entry.
 
 ## SemVer
 
