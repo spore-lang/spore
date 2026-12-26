@@ -301,6 +301,9 @@ impl Checker {
                 }),
             Select(v, k) => {
                 let owner = self.whnf(&self.neutral_type(env, v)?);
+                if let Sigma(fields) = &*owner {
+                    return v.tuple_field_type(fields, k.parse().ok()?);
+                }
                 let (q, view) = self.lookup_member(&owner, k)?;
                 let mut sub = self.member_subst(world::outer(&q), &view);
                 sub.insert(format!("{}#self", world::outer(&q)), v.clone());

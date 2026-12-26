@@ -4,7 +4,7 @@
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.2"
+# basic-cli = "=0.0.1-alpha.3"
 # ///
 
 import cli;
@@ -19,7 +19,8 @@ fn count(argv: List[Str]) -> Int {
 fn test_arguments() -> Bool { count(["argc.sp", "--help", "", "--"]) == 3 }
 
 fn main(argv: List[Str]) ~> cli.Exit {
-    if cli.number(false, count(argv)), cli.WriteResult.Written {} = cli.print("\n") {
-        cli.Exit.Success {}
-    } else { cli.Exit.Failure {} }
+    match cli.number(false, count(argv)) {
+        Bool.True {} when (cli.WriteResult.Written {} = cli.print("\n")) => cli.Exit.Success {},
+        _ => cli.Exit.Failure {},
+    }
 }

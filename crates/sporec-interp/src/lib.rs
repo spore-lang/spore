@@ -5,7 +5,6 @@ mod file_read;
 mod native;
 mod output;
 pub mod platform;
-mod product;
 mod task;
 mod values;
 
@@ -19,7 +18,7 @@ use sporec_exec::{
     Convention, Host, accelerated, coordinates, entry_name, executable_layout, script_entry,
 };
 use sporec_typeck::Layout;
-use sporec_typeck::core::{Alternatives, Arm, Form::*, Image, Pat, Slot, Subst, T};
+use sporec_typeck::core::{Alternatives, Form::*, Image, Pat, Slot, Subst, T};
 use std::{
     collections::{BTreeMap, VecDeque},
     rc::Rc,
@@ -55,8 +54,7 @@ enum Action {
 enum Frame {
     Task(Box<Executor<Value>>, After<Value>),
     Let(String, T, Context),
-    Product(Box<product::Trial>),
-    Guard(Box<product::Guard>),
+    Guard(Box<Guard>),
     AtLevels(Subst),
     Select(String),
     Match(Alternatives, Context),
@@ -72,6 +70,15 @@ enum Frame {
         motive: Value,
         step: Value,
     },
+}
+
+struct Guard {
+    subject: Value,
+    remaining: Alternatives,
+    outer: Context,
+    scope: Context,
+    tests: VecDeque<(Pat, T)>,
+    body: T,
 }
 
 struct Machine<'a> {
@@ -232,9 +239,6 @@ impl<'a> Machine<'a> {
                 }
                 self.inputs(Action::Construct(head, names), vec![], inputs, env)?
             }
-            Match(x, arms) if sporec_exec::product::direct(x).is_some() => {
-                self.advance_product(product::Trial::new(x, arms, env, self.layout), None)?
-            }
             Match(x, arms) => {
                 self.stack.push(Frame::Match(arms.clone(), env.clone()));
                 Eval(x.clone(), env)
@@ -276,7 +280,6 @@ impl<'a> Machine<'a> {
                 executor.returned(after, value)?;
                 self.advance_task(executor)?
             }
-            Frame::Product(trial) => self.advance_product(trial, Some(value))?,
             Frame::AtLevels(levels) => Return(value.at_levels(&levels)),
             Frame::Let(n, b, mut env) => {
                 env.locals.insert(n, value);
@@ -301,7 +304,14 @@ impl<'a> Machine<'a> {
                 }
             }
             Frame::Match(arms, env) => self.choose(value, arms, env)?,
-            Frame::Guard(guard) => self.resume_guard(guard, value)?,
+            Frame::Guard(mut guard) => {
+                let (pattern, _) = guard.tests.pop_front().unwrap();
+                if value.matches(&pattern, &mut guard.scope.locals, self.image, self.layout) {
+                    self.next_guard(guard)
+                } else {
+                    self.choose(guard.subject, guard.remaining, guard.outer)?
+                }
+            }
             Frame::Callee(args, env, mode) => self.inputs(
                 Action::Invoke {
                     target: value,
@@ -371,6 +381,15 @@ impl<'a> Machine<'a> {
         }
     }
 
+    fn next_guard(&mut self, guard: Box<Guard>) -> Control {
+        let Some((_, test)) = guard.tests.front() else {
+            return Eval(guard.body, guard.scope);
+        };
+        let step = Eval(test.clone(), guard.scope.clone());
+        self.stack.push(Frame::Guard(guard));
+        step
+    }
+
     fn choose(&mut self, value: Value, arms: Alternatives, mut env: Context) -> Result<Control> {
         let mut arms = arms.into_iter();
         while let Some((arm, body)) = arms.next() {
@@ -379,8 +398,16 @@ impl<'a> Machine<'a> {
                 continue;
             }
             if !arm.guards.is_empty() {
-                let retry = product::Trial::saved(value, arms, env);
-                return Ok(self.start_guard((arm, body), bindings, retry));
+                let mut scope = env.clone();
+                scope.locals.extend(bindings);
+                return Ok(self.next_guard(Box::new(Guard {
+                    subject: value,
+                    remaining: arms.collect(),
+                    outer: env,
+                    scope,
+                    tests: arm.guards.into(),
+                    body,
+                })));
             }
             env.locals.extend(bindings);
             return Ok(Eval(body, env));

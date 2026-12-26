@@ -38,8 +38,11 @@ fn valid(groups: List[Args], remaining: Int) -> Bool {
     match groups {
         List[Args].Empty {} => true,
         List[Args].Item { value: let cmd, rest: let tail } => {
-            if remaining > 0, List[Str].Item { value: let tool, ... } = cmd,
-            List[Int].Item { value: 47, ... } = Str.scalars(tool) { valid(tail, remaining - 1) } else { false }
+            match cmd {
+                List[Str].Item { value: let tool, ... }
+                    when (remaining > 0, List[Int].Item { value: 47, ... } = Str.scalars(tool)) => valid(tail, remaining - 1),
+                _ => false,
+            }
         },
     }
 }
@@ -88,9 +91,15 @@ fn publish(results: Results, index: Int, exit: cli.Exit) ~> cli.Exit {
                     if cli.write(false, out.bytes) { cli.write(true, err.bytes) } else { false },
                 _ => true,
             };
-            if sent, cli.error("[sprout "), cli.number(true, index), cli.error("] "), label(code), cli.error("\n") {
-                publish(rest, index + 1, if code == 0 { exit } else { cli.Exit.Failure {} })
-            } else { cli.Exit.Usage {} }
+            match sent {
+                Bool.False {} => cli.Exit.Usage {},
+                _ when (Bool.False {} = cli.error("[sprout ")) => cli.Exit.Usage {},
+                _ when (Bool.False {} = cli.number(true, index)) => cli.Exit.Usage {},
+                _ when (Bool.False {} = cli.error("] ")) => cli.Exit.Usage {},
+                _ when (Bool.False {} = label(code)) => cli.Exit.Usage {},
+                _ when cli.error("\n") => publish(rest, index + 1, if code == 0 { exit } else { cli.Exit.Failure {} }),
+                _ => cli.Exit.Usage {},
+            }
         },
     }
 }

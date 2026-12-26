@@ -31,8 +31,10 @@ fn standalone_results_agree_with_the_evaluator_without_sources_or_tools() {
             "fn choose(x: Int) -> Int {
                 match x {
                     0 when false => 99,
-                    let n when (Int.is_nonzero(n), let q = 12 / n, q > 2) => q,
-                    let n when n > 0 => n + 1,
+                    let n when Int.is_nonzero(n) => {
+                        let q = 12 / n;
+                        if q > 2 { q } else if n > 0 { n + 1 } else { 0 }
+                    },
                     _ => 0
                 }
              }
@@ -42,10 +44,22 @@ fn standalone_results_agree_with_the_evaluator_without_sources_or_tools() {
         (
             "static main = match 1 {
                 0 when 9223372036854775807 + 1 > 0 => 0,
-                _ when (false, 9223372036854775807 + 1 > 0) => 1,
+                _ when (false, 2 > 0) => 1,
                 _ => 2
             };",
             "2",
+        ),
+        (
+            "fn pick(n: Int) -> Int {
+                let p = (n, (true, n + 1));
+                match p {
+                    (0, _) => 0,
+                    (let x, (Bool.True {}, let y)) when (let z = y + 1, x > 0) => z,
+                    _ => n
+                }
+            }
+            static main = pick(5) + pick(0) + pick(-1);",
+            "6",
         ),
         (
             "fn f(x: Int, erased h: when (Int.is_nonzero(x))) -> Int { -7 / x }
@@ -92,6 +106,22 @@ fn standalone_results_agree_with_the_evaluator_without_sources_or_tools() {
         assert!(out.status.success(), "{source}: {out:?}");
         assert_eq!(out.stdout, reference.stdout);
         assert!(out.stderr.is_empty(), "{out:?}");
+    }
+}
+
+#[test]
+fn scalar_products_check_overflow_before_the_first_comparison() {
+    for source in [
+        "static main = match 1 { _ when (false, 9223372036854775807 + 1 > 0) => 1, _ => 2 };",
+        "static main = if (false, 9223372036854775807 + 1 > 0) { 1 } else { 2 };",
+        "static main = match (0, 9223372036854775807 + 1) { (1, 2) => 1, _ => 2 };",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let built = build(dir.path(), source);
+        assert!(built.status.success(), "{source}: {built:?}");
+        let out = Command::new(dir.path().join("app")).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{source}: {out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains("64-bit"));
     }
 }
 

@@ -247,7 +247,6 @@ services! {
             None => Ok(false),
         }
     }
-    Ready(s,i,_y,_z) { Ok(s.slots[i as usize].is_some()) }
     Tag(s,i,keys,_z) { Ok(s.data.keys[keys as usize].iter().any(|&k| s.get(i).tag() == Some(s.text(k)))) }
     IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
     IsInt(s,i,n,_z) { Ok(s.get(i).integer()? == Value::decimal(s.text(n))?.integer()?) }

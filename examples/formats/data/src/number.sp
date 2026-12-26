@@ -18,7 +18,10 @@ pub type Number {
 fn digit(c: Int) -> Bool { if c >= 48 { c <= 57 } else { false } }
 
 fn digits(xs: text.Text) -> text.Text {
-    if List.Item { value: let x, rest: let tail } = xs, digit(x) { digits(tail) } else { xs }
+    match xs {
+        List.Item { value: let x, rest: let tail } when digit(x) => digits(tail),
+        _ => xs,
+    }
 }
 
 fn unsigned(xs: text.Text) -> text.Text {
@@ -41,8 +44,9 @@ fn exponent(xs: text.Text) -> Bool {
 
 fn suffix(xs: text.Text) -> Bool {
     match xs {
-        List.Item { value: 46, rest: let tail } => {
-            if List.Item { value: let x, rest: let rest } = tail, digit(x) { exponent(digits(rest)) } else { false }
+        List.Item { value: 46, rest: let tail } => match tail {
+            List.Item { value: let x, rest: let rest } when digit(x) => exponent(digits(rest)),
+            _ => false,
         },
         _ => exponent(xs),
     }
@@ -58,27 +62,29 @@ fn parse_digits(xs: text.Text, rev: text.Text, negative: Bool, span: text.Span) 
                 spelling: if negative, n != 0 { text.push(45, plain) } else { plain },
             })
         },
-        List.Item { value: let c, rest: let tail } => {
-            if digit(c) { parse_digits(tail, text.push(c, rev), negative, span) }
-            else if c == 95, List.Item { value: let x, rest: let rest } = tail, digit(x) {
-                parse_digits(rest, text.push(x, rev), negative, span)
-            } else { text.fail[Number](span, "unsupported TOML value or invalid integer") }
-        },
+        List.Item { value: let c, rest: let tail } when digit(c) =>
+            parse_digits(tail, text.push(c, rev), negative, span),
+        List.Item { value: 95, rest: List.Item { value: let x, rest: let rest } } when digit(x) =>
+            parse_digits(rest, text.push(x, rev), negative, span),
+        _ => text.fail[Number](span, "unsupported TOML value or invalid integer"),
     }
 }
 
 pub fn parse(raw: text.Text, span: text.Span, json: Bool) -> text.Result[Number] {
     let xs = unsigned(raw);
     let negative = match raw { List.Item { value: 45, ... } => true, _ => false };
-    if json, List.Item { value: 43, ... } = raw { text.fail[Number](span, "unexpected plus sign") }
-    else if List.Item { value: let first, rest: let tail } = xs, digit(first) {
-        let rest = digits(tail);
-        if first == 48, List.Item { value: let c, ... } = tail, digit(c) {
-            text.fail[Number](span, "leading zero")
-        } else if json, List.Item { ... } = rest {
-            if suffix(rest) { text.ok[Number](Number.Decimal { spelling: raw }) }
-            else { text.fail[Number](span, "invalid JSON number") }
-        } else if first == 48, List.Item { ... } = tail { text.fail[Number](span, "invalid zero") }
-        else { parse_digits(tail, [first], negative, span) }
-    } else { text.fail[Number](span, "unsupported literal") }
+    match xs {
+        _ when (json, List.Item { value: 43, ... } = raw) => text.fail[Number](span, "unexpected plus sign"),
+        List.Item { value: 48, rest: List.Item { value: let c, ... } } when digit(c) =>
+            text.fail[Number](span, "leading zero"),
+        List.Item { value: let first, rest: let tail } when digit(first) => {
+            let rest = digits(tail);
+            if json, List.Item { ... } = rest {
+                if suffix(rest) { text.ok[Number](Number.Decimal { spelling: raw }) }
+                else { text.fail[Number](span, "invalid JSON number") }
+            } else if first == 48, List.Item { ... } = tail { text.fail[Number](span, "invalid zero") }
+            else { parse_digits(tail, [first], negative, span) }
+        },
+        _ => text.fail[Number](span, "unsupported literal"),
+    }
 }

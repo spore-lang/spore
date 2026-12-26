@@ -57,7 +57,7 @@ fn inferred_branches_return_the_projected_value() {
 }
 
 #[test]
-fn evaluates_ref_mutation_and_short_circuit_tuple_matching() {
+fn evaluates_ref_mutation_before_matching_tuples() {
     let src = r#"
         fn seen(log: Ref[Int], n: Int) ~> Bool {
             Ref.set(log, Ref.get(log) * 10 + n);
@@ -78,7 +78,7 @@ fn evaluates_ref_mutation_and_short_circuit_tuple_matching() {
             (Ref.get(direct), Ref.get(strict), Ref.get(shared))
         }
     "#;
-    assert_eq!(run_entry(src, "#root.main"), "(1, 12, 12)");
+    assert_eq!(run_entry(src, "#root.main"), "(12, 12, 12)");
 }
 
 #[test]

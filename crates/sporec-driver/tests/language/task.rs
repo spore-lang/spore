@@ -95,8 +95,8 @@ fn sequential_and_conditional_awaits_respect_the_selected_path() {
         ),
         (
             "task { match (await ask(1),await ask(2)) { (2,_) => 0, _ when true => await ask(3), _ => 4 } }",
-            "[1,3]",
-            "(13, 3)",
+            "[1,2,3]",
+            "(123, 3)",
         ),
         (
             "task { match (await ask(1),await ask(2)) { _ when false => 0, (let a, let b) => a+b } }",
@@ -105,8 +105,8 @@ fn sequential_and_conditional_awaits_respect_the_selected_path() {
         ),
         (
             "task { match (await ask(1),await ask(2)) { _ when true => await ask(3), _ => 4 } }",
-            "[3]",
-            "(3, 3)",
+            "[1,2,3]",
+            "(123, 3)",
         ),
         (
             "task { await ask(1) * 10 + await ask(2) }",
@@ -115,13 +115,18 @@ fn sequential_and_conditional_awaits_respect_the_selected_path() {
         ),
         (
             "task { if (0 = await ask(1), 2 = await ask(2)) {5} else {await ask(3)} }",
-            "[1,3]",
-            "(13, 3)",
+            "[1,2,3]",
+            "(123, 3)",
+        ),
+        (
+            "task { if h: 1 = await ask(1) { let proof = h; await ask(2) } else { await ask(3) } }",
+            "[1,2]",
+            "(12, 2)",
         ),
         (
             "task { match (await ask(1),await ask(2)) { (2,_) => 4, _ => await ask(3) } }",
-            "[1,3]",
-            "(13, 3)",
+            "[1,2,3]",
+            "(123, 3)",
         ),
         (
             "task { match (await ask(1),await ask(2)) { (2,_) => 4, (1,let n) => n, _ => await ask(3) } }",
@@ -130,8 +135,8 @@ fn sequential_and_conditional_awaits_respect_the_selected_path() {
         ),
         (
             "task { match ((await ask(1),await ask(2)),await ask(3)) { ((1,3),_) => 5, _ => 4 } }",
-            "[1,2]",
-            "(12, 4)",
+            "[1,2,3]",
+            "(123, 4)",
         ),
         (
             "task { let x=8; if (let x = await ask(1),0 = await ask(2)) {x} else {x} }",
@@ -377,12 +382,32 @@ fn planned() -> task.Task[Int, Reply, Job] { task { let n = await issue(1); issu
 }
 
 #[test]
+fn strict_condition_warning_points_to_the_original_suspension() {
+    let source = program(
+        DRIVER,
+        "task { if h: (false, 2 = await ask(2)) {1} else {0} }",
+        "[2]",
+    );
+    let warnings = check(&source).warnings;
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].code, "W_STRICT_CONDITION");
+    let span = warnings[0].primary_span.as_ref().unwrap();
+    assert_eq!(&source[span.byte_range().unwrap()], "await ask(2)");
+    let no_skip = program(
+        DRIVER,
+        "task { let u = (); if (u, 2 = await ask(2)) {1} else {0} }",
+        "[2]",
+    );
+    assert!(check(&no_skip).warnings.is_empty());
+}
+
+#[test]
 fn await_does_not_cross_a_new_binding_or_type_scope() {
     for body in [
         "await ask(1)",
         "task { let f=() => await ask(1); 0 }",
         "task { fn f() -> Int { await ask(1) } 0 }",
-        "task { if h: 1 = await ask(1) {1} else {2} }",
+        "task { match 1 { _ when (1 = await ask(1)) => 1, _ => 2 } }",
         "task { let n: await ask(1) = 0; n }",
     ] {
         reject(

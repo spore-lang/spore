@@ -190,7 +190,7 @@ pub enum Term {
 pub enum Statement {
     Let {
         levels: Vec<String>,
-        pattern: Pattern,
+        pattern: Located<Pattern>,
         annotation: Option<Expr>,
         initializer: Option<Expr>,
     },
@@ -225,26 +225,6 @@ impl Test {
             pattern: Pattern::Tuple(patterns),
             subject: expr(Term::Tuple(values), span),
         }
-    }
-
-    /// Follow the pattern tree only while its subject is a direct product.
-    /// Stored pairs and arbitrary computations each remain one observation.
-    pub fn components(&self) -> Vec<(&Pattern, &Expr)> {
-        fn visit<'a>(p: &'a Pattern, x: &'a Expr, out: &mut Vec<(&'a Pattern, &'a Expr)>) {
-            if let (Pattern::Tuple(ps), Term::Tuple(xs)) = (p, &x.node)
-                && ps.len() == xs.len()
-                && !ps.is_empty()
-            {
-                for (field, value) in ps.iter().zip(xs) {
-                    visit(field, value, out);
-                }
-            } else {
-                out.push((p, x));
-            }
-        }
-        let mut out = Vec::new();
-        visit(&self.pattern, &self.subject, &mut out);
-        out
     }
 }
 

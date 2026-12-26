@@ -162,11 +162,13 @@ fn statement(xs: lex.Tokens, doc: Document) -> text.Result[Document] {
         List.Empty {} => text.ok[Document](doc),
         List.Item { value: let t, rest: let tail } => {
             if lex.Kind.Group { open: 91, items: let items } = t.kind, List.Empty {} = tail {
-                if List.Item { value: let inner, rest: List.Empty {} } = items,
-                lex.Kind.Group { open: 91, items: let path } = inner.kind,
-                t.span.start + 1 == inner.span.start, t.span.end == inner.span.end + 1 {
-                    keys(path, [], Line.Row {}, doc, inner.span)
-                } else { keys(items, [], Line.Header {}, doc, t.span) }
+                match items {
+                    List.Item { value: let inner, rest: List.Empty {} }
+                        when (lex.Kind.Group { open: 91, items: let path } = inner.kind,
+                            t.span.start + 1 == inner.span.start, t.span.end == inner.span.end + 1) =>
+                        keys(path, [], Line.Row {}, doc, inner.span),
+                    _ => keys(items, [], Line.Header {}, doc, t.span),
+                }
             } else { keys(xs, [], Line.Pair {}, doc, t.span) }
         },
     }

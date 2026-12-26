@@ -1,10 +1,10 @@
 format = 1
 
 [root]
-basic-cli = "=0.0.1-alpha.2"
+basic-cli = "=0.0.1-alpha.3"
 
 [packages.basic-cli]
-version = "0.0.1-alpha.2"
+version = "0.0.1-alpha.3"
 git = "https://github.com/spore-lang/basic-cli"
-rev = "ef3c7a017d99075f33daa91bd6f4d39d21758228"
-sha256 = "e7f89b463400454a0827dd428050b137fe1a22d286a1c0ae0c22222d1c9be779"
+rev = "374c3e62413bb585899aa035c803948cc1ab354a"
+sha256 = "d9e75a2be04a719e558bad6acfb6c2c3530c35ea363906bc36074cbb8f0048eb"

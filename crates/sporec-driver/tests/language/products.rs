@@ -18,18 +18,22 @@ fn trace(body: &str, expected: &str) {
 }
 
 #[test]
-fn a_direct_product_only_runs_the_reached_prefix() {
+fn tuple_construction_is_strict_in_every_position() {
     for condition in [
         "mark(log,1), mark(log,2)",
         "(mark(log,1), mark(log,2))",
         "(Bool.True {}, _) = (mark(log,1), mark(log,2))",
-        "((mark(log,1), mark(log,2)), mark(log,3))",
     ] {
-        trace(&format!("if {condition} {{1}} else {{2}}"), "1");
+        trace(&format!("if {condition} {{1}} else {{2}}"), "12");
     }
     trace(
+        "if ((mark(log,1), mark(log,2)), mark(log,3)) {1} else {2}",
+        "123",
+    );
+    trace("if mark(log,1) { mark(log,2) } else { false }", "1");
+    trace(
         "if (mark(log,2), mark(log,1), mark(log,3)) {0} else {1}",
-        "21",
+        "213",
     );
     trace(
         "if (_,Bool.True {}) = (mark(log,1), mark(log,2)) {0} else {1}",
@@ -52,12 +56,13 @@ fn failed_arms_reuse_evaluations_but_discard_bindings() {
             expected,
         );
     };
-    match_pair("(Bool.True {}, _) => 0, _ => 1", "1");
+    match_pair("(Bool.True {}, _) => 0, _ => 1", "123");
+    match_pair("_ => 1", "123");
     match_pair(
         "(Bool.True {}, _) => 0, let whole => if whole.0 {2} else {1}",
         "123",
     );
-    match_pair("(Bool.False {}, (Bool.False {}, _)) => 0, _ => 1", "12");
+    match_pair("(Bool.False {}, (Bool.False {}, _)) => 0, _ => 1", "123");
     match_pair(
         "(Bool.False {}, (Bool.False {}, _)) => 0, (let b, (_, _)) => 1",
         "123",
@@ -87,7 +92,7 @@ fn guards_resume_with_the_same_inputs_and_fresh_bindings() {
         _ when mark(log,6) => 3,
         _ => 4
     }",
-        "215",
+        "2145",
     );
     trace(
         "match (mark(log,1), mark(log,2)) {
@@ -95,7 +100,7 @@ fn guards_resume_with_the_same_inputs_and_fresh_bindings() {
         _ when mark(log,3) => 1,
         (_,_) => 2
     }",
-        "13",
+        "123",
     );
     trace(
         "match (mark(log,2), mark(log,3)) {
@@ -113,7 +118,7 @@ fn guards_contribute_evidence_but_never_coverage_or_pattern_refutations() {
         run(r#"
         fn divide(x: Int, y: Int) -> Int {
             match y {
-                let d when (Int.is_nonzero(d), let q = x / d, q > 0) => q,
+                let d when Int.is_nonzero(d) => { let q = x / d; if q > 0 { q } else { 0 } },
                 _ => 0
             }
         }
@@ -179,22 +184,135 @@ fn guarded_conditions_do_not_turn_into_unconditional_arithmetic_rules() {
 }
 
 #[test]
+fn warn_only_about_effects_that_a_prefix_might_appear_to_skip() {
+    for (body, expected) in [
+        ("if b, read() {1} else {0}", true),
+        ("if h: ((b, read()), true) {1} else {0}", true),
+        ("match b { _ when (b, read()) => 1, _ => 0 }", true),
+        ("if (read(), b) {1} else {0}", false),
+        ("if (let x = 1, read()) {x} else {0}", false),
+        ("if ((let x = 1, let y = 2), read()) {x+y} else {0}", false),
+        ("if ((), read()) {1} else {0}", false),
+        ("let u = (); if (u, read()) {1} else {0}", false),
+        ("if b { if read() {1} else {0} } else {0}", false),
+        ("let pair = (b, read()); if pair {1} else {0}", false),
+    ] {
+        let source = format!("fn f(b:Bool,read:() ~> Bool) ~> Int {{ {body} }}");
+        let warnings = check(&source).warnings;
+        assert_eq!(warnings.len(), usize::from(expected), "{body}");
+        if expected {
+            assert_eq!(warnings[0].code, "W_STRICT_CONDITION");
+            let range = warnings[0]
+                .primary_span
+                .as_ref()
+                .unwrap()
+                .byte_range()
+                .unwrap();
+            assert_eq!(&source[range], "read()");
+        }
+    }
+}
+
+#[test]
+fn effects_in_a_sibling_preserve_only_stable_subjects() {
+    for branch in [
+        "if h: (Int.is_nonzero(d), Ref.get(r)) { 1/d } else { 0 }",
+        "let pair = (d!=0, Ref.get(r)); if pair { 1/d } else { 0 }",
+        "let pair = (d!=0, Ref.get(r)); if pair.0 { 1/d } else { 0 }",
+        "let (let ok, _) = (d!=0, Ref.get(r)); if ok { 1/d } else { 0 }",
+        "let (let ok, _) = ((d!=0, Ref.get(r)), 1); if ok { 1/d } else { 0 }",
+        "if ({(d!=0, Ref.get(r))}) { 1/d } else { 0 }",
+        "if ((let n = d, Int.is_nonzero(d)), Ref.get(r)) { 1/n } else { 0 }",
+        "match (Int.is_nonzero(d), Ref.get(r)) { (Bool.True {}, _) => 1/d, _ => 0 }",
+        "match d { _ when (Int.is_nonzero(d), Ref.get(r)) => 1/d, _ => 0 }",
+    ] {
+        check(&format!("fn f(d:Int,r:Ref[Bool]) ~> Int {{ {branch} }}"));
+    }
+    reject(
+        "fn f(b:Bool,r:Ref[when(b)]) ~> when(b) { match Ref.get(r) { _ => _ } }",
+        "missing_evidence",
+    );
+    check("fn f(b:Bool,r:Ref[when(b)]) ~> when(b) { match Ref.get(r) { let h => _ } }");
+    reject(
+        "fn f(r:Ref[Int]) ~> Int { let (let d, _) = (Ref.get(r), 0); if d!=0 { 1 / Ref.get[Int](r) } else { 0 } }",
+        "missing_evidence",
+    );
+    reject(
+        "fn f(r:Ref[Int]) ~> Int { if 0 = Ref.get(r) { 0 } else { 1 / Ref.get[Int](r) } }",
+        "missing_evidence",
+    );
+}
+
+#[test]
+fn projected_proofs_follow_the_saved_record_through_a_tuple() {
+    let source = r#"
+        type Divisor { pub field y: Int; pub field ok: when(y != 0); }
+        fn divide(p: (: Divisor, : Int)) -> Int { p.1 / p.0.y }
+        fn main() ~> (: Int, : Int, : Int) {
+            let r = Ref.new(Divisor { y: 5, ok: () });
+            let pair = (Ref.get(r), 10);
+            let (let d, _) = (Ref.get(r), 0);
+            (divide(pair), 15 / pair.0.y, 20 / d.y)
+        }
+    "#;
+    assert_eq!(run(source), "(2, 3, 4)");
+    reject(
+        &source.replace("20 / d.y", "20 / Ref.get[Divisor](r).y"),
+        "missing_evidence",
+    );
+}
+
+#[test]
+fn repacking_preserves_but_does_not_create_a_decrease() {
+    check(
+        "fn length(xs:List[Int]) -> Int {
+        let pair = (true, xs);
+        match pair { (_, List.Item {rest:let tail,...}) => 1 + length(tail), _ => 0 }
+    }",
+    );
+    reject(
+        "fn loop(xs:List[Int]) -> Int {
+        match (true,xs) { (_,let same) => loop(same) }
+    }",
+        "purity_mismatch",
+    );
+}
+
+#[test]
 fn products_supply_evidence_only_on_success() {
     assert_eq!(
         run(r#"
         fn divides(n:Int,d:Int) -> Bool {
-            if (Int.is_nonzero(d),n % d == 0) {true} else {false}
+            if Int.is_nonzero(d) {n % d == 0} else {false}
         }
         static main=(divides(7,0),divides(8,2),divides(9,2));
     "#),
         "(false, true, false)"
     );
+    for test in [
+        "n % d == 0, Int.is_nonzero(d)",
+        "Int.is_nonzero(d), n % d == 0",
+        "(Int.is_nonzero(d), n % d == 0)",
+    ] {
+        reject(
+            &format!("fn f(n:Int,d:Int) -> Bool {{ if {test} {{true}} else {{false}} }}"),
+            "missing_evidence",
+        );
+    }
     reject(
-        "fn f(n:Int,d:Int) -> Bool { if (n % d == 0, Int.is_nonzero(d)) {true} else {false} }",
+        "fn f(d:Int) -> Int { match d { _ when (Int.is_nonzero(d), 1 / d > 0) => 1, _ => 0 } }",
         "missing_evidence",
     );
     reject(
-        "fn f() -> Int {if (let x = 4, x == 4) {1} else {x}}",
+        "fn f(d:Int) -> Type { when (Int.is_nonzero(d), 1 / d > 0) }",
+        "missing_evidence",
+    );
+    assert_eq!(
+        run("static main = { let x = 0; if (let x = 4, x == 0) { x } else { 2 } };"),
+        "4"
+    );
+    reject(
+        "fn f() -> Int {if (let x = 4, x == 4) {x} else {0}}",
         "unknown_value",
     );
     reject(

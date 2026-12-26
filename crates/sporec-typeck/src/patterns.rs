@@ -210,14 +210,18 @@ impl Checker {
                         "incomplete field pattern, use ... for remaining fields",
                     ));
                 }
-                if matches!(&**subject, Local(_)) && self.world.defs[n].item.kind == Kind::Case {
-                    self.refine_subject(env, subject, &tag, &parts);
-                }
                 Ok(match n {
                     "builtin.Bool.True" => Pat::Bool(true),
                     "builtin.Bool.False" => Pat::Bool(false),
                     "builtin.Unit" => Pat::Any,
-                    _ => Pat::Record(n.to_owned(), parts),
+                    _ => {
+                        if matches!(&**subject, Local(_))
+                            && self.world.defs[n].item.kind == Kind::Case
+                        {
+                            self.refine_subject(env, subject, &tag, &parts);
+                        }
+                        Pat::Record(n.to_owned(), parts)
+                    }
                 })
             }
         }
@@ -335,6 +339,13 @@ impl Checker {
         span: Span,
     ) -> Result<(core::Alternatives, T, Purity)> {
         let mut view = env.clone();
+        let subject = if subject.flow.is_pure() {
+            subject.clone()
+        } else {
+            let slot = Slot::new(self.key("#subject"), subject.ty.clone());
+            view.insert(&slot.key, &slot);
+            Value::new(stable(&subject.term, slot.term()), subject.ty.clone())
+        };
         let mut ty = want.cloned();
         let mut patterns = vec![];
         let mut bodies = vec![];
@@ -347,16 +358,13 @@ impl Checker {
         {
             let mut scope = view.clone();
             let mut seen = BTreeSet::new();
-            let pat = self.pattern(&mut scope, pattern, subject, false, &mut seen, span)?;
-            if subject.flow.is_pure() {
-                let proof = T::from(Predicate(vec![(pat.clone(), subject.term.clone())]));
-                scope.proofs.push((proof.clone(), Unit.into()));
-                assume(&mut scope, &subject.term, &pat, true);
-                // A guard can fail even when the pattern succeeded.
-                if guard.is_none() {
-                    assume(&mut view, &subject.term, &pat, false);
-                    view.proofs.push((negative(proof), refutation()));
-                }
+            let pat = self.pattern(&mut scope, pattern, &subject, false, &mut seen, span)?;
+            let proof = scope.positive(&pat, view.subject(&subject.term));
+            assume(&mut scope, &subject.term, &pat, true);
+            // A guard can fail even when the pattern succeeded.
+            if guard.is_none() {
+                assume(&mut view, &subject.term, &pat, false);
+                view.proofs.push((negative(proof), refutation()));
             }
             let guards = if let Some(test) = guard {
                 self.guard(&mut scope, test, &mut seen, &mut flow)?
@@ -517,34 +525,31 @@ impl Checker {
         Err(error())
     }
 
-    fn successful_test(
-        &mut self,
-        scope: &mut Env,
-        pattern: &Pattern,
-        value: &Value,
-        seen: &mut BTreeSet<String>,
-        span: Span,
-    ) -> Result<Pat> {
-        let pat = self.pattern(scope, pattern, value, false, seen, span)?;
-        assume(scope, &value.term, &pat, true);
-        scope.proofs.push((
-            Predicate(vec![(pat.clone(), value.term.clone())]).into(),
-            Unit.into(),
-        ));
-        Ok(pat)
-    }
-
     pub(super) fn predicate(&mut self, env: &Env, test: &ast::Test) -> Result<T> {
         let mut ctx = env.logic();
-        let mut seen = BTreeSet::new();
-        let mut tests = vec![];
-        for (pat, subject) in test.components() {
-            let v = self.infer(&ctx, subject, None)?;
-            v.flow.pure(subject.span)?;
-            let p = self.successful_test(&mut ctx, pat, &v, &mut seen, subject.span)?;
-            tests.push((p, v.term));
+        let value = self.infer(&ctx, &test.subject, None)?;
+        value.flow.pure(test.subject.span)?;
+        let pat = self.pattern(
+            &mut ctx,
+            &test.pattern,
+            &value,
+            false,
+            &mut BTreeSet::new(),
+            test.subject.span,
+        )?;
+        Ok(Predicate(vec![(pat, value.term)]).into())
+    }
+
+    fn warn_strict(&mut self, env: &Env, pat: &Pat, subject: &Expr, action: &T) {
+        if !env.trusted
+            && let Some(span) = late_effect(pat, subject, action)
+        {
+            self.report.warnings.push(error(
+                span,
+                "W_STRICT_CONDITION",
+                "tuple conditions evaluate every component; use a nested if to skip later effects",
+            ).at(env.file));
         }
-        Ok(Predicate(tests).into())
     }
 
     fn guard(
@@ -554,21 +559,20 @@ impl Checker {
         seen: &mut BTreeSet<String>,
         flow: &mut Purity,
     ) -> Result<Vec<(Pat, T)>> {
-        let mut tests = vec![];
-        for (p, subject) in test.components() {
-            let mut value = self.infer(scope, subject, None)?;
-            let action = value.term.clone();
-            if !value.flow.is_pure() {
-                // Evidence describes this observation, never a second invocation.
-                let slot = Slot::new(self.key("#guard"), value.ty.clone());
-                scope.insert(&slot.key, &slot);
-                value.term = slot.term();
-            }
-            let pat = self.successful_test(scope, p, &value, seen, subject.span)?;
-            tests.push((pat, action));
-            flow.merge(value.flow);
+        let mut value = self.infer(scope, &test.subject, None)?;
+        let action = value.term.clone();
+        if !value.flow.is_pure() {
+            let slot = Slot::new(self.key("#guard"), value.ty.clone());
+            scope.insert(&slot.key, &slot);
+            value.term = stable(&action, slot.term());
         }
-        Ok(tests)
+        let subject = scope.subject(&value.term);
+        let pat = self.pattern(scope, &test.pattern, &value, false, seen, test.subject.span)?;
+        self.warn_strict(scope, &pat, &test.subject, &action);
+        scope.positive(&pat, subject);
+        assume(scope, &value.term, &pat, true);
+        flow.merge(value.flow);
+        Ok(vec![(pat, action)])
     }
 
     pub(super) fn conditional(
@@ -582,66 +586,50 @@ impl Checker {
     ) -> Result<Value> {
         let mut success = env.clone();
         let mut failure = env.clone();
-        let mut flow = Purity::default();
-        let mut tests = vec![];
-        let mut saved = vec![];
+        let mut value = self.infer(env, &test.subject, None)?;
+        let mut flow = value.flow.clone();
+        // The complete subject dominates both continuations. Neither proof
+        // may refer to an action which would repeat its effects.
+        let saved = if flow.is_pure() {
+            None
+        } else {
+            let slot = Slot::new(self.key("#condition"), value.ty.clone());
+            success.insert(&slot.key, &slot);
+            failure.insert(&slot.key, &slot);
+            let action = value.term.clone();
+            value.term = stable(&action, slot.term());
+            Some((slot.key, action))
+        };
         let mut seen = BTreeSet::new();
-        let mut common = true;
-        let components = test.components();
-        let single = components.len() == 1;
-        for (i, (pattern, subject)) in components.into_iter().enumerate() {
-            let mut value = self.infer(&success, subject, None)?;
-            let binding = if value.flow.is_pure() {
-                None
-            } else {
-                // The first subject dominates both continuations. A later
-                // effect is reached only on success, so its saved name
-                // cannot occur in the group's common refutation.
-                if i > 0 {
-                    if name.is_some() {
-                        return Err(error(
-                            subject.span,
-                            "effectful_index",
-                            "a later component of a named test must be pure and total",
-                        ));
-                    }
-                    common = false;
-                }
-                let slot = Slot::new(self.key("#condition"), value.ty.clone());
-                success.insert(&slot.key, &slot);
-                if i == 0 {
-                    failure.insert(&slot.key, &slot);
-                }
-                let action = std::mem::replace(&mut value.term, slot.term());
-                Some((slot.key, action.argument(true, false)))
-            };
-            let pat =
-                self.successful_test(&mut success, pattern, &value, &mut seen, subject.span)?;
-            if single {
-                assume(&mut failure, &value.term, &pat, false);
+        let pat = self.pattern(
+            &mut success,
+            &test.pattern,
+            &value,
+            false,
+            &mut seen,
+            test.subject.span,
+        )?;
+        let action = saved.as_ref().map_or(&value.term, |(_, t)| t);
+        self.warn_strict(env, &pat, &test.subject, action);
+        let proof = success.positive(&pat, env.subject(&value.term));
+        let contra = negative(proof.clone());
+        assume(&mut success, &value.term, &pat, true);
+        assume(&mut failure, &value.term, &pat, false);
+        failure.proofs.push((contra.clone(), refutation()));
+        if let Some(n) = name {
+            if seen.contains(n) {
+                return Err(error(
+                    yes.span,
+                    "duplicate_parameter",
+                    "evidence name already bound",
+                ));
             }
-            tests.push((pat, value.term));
-            saved.push(binding);
-            flow.merge(value.flow);
-        }
-        if common {
-            let proof = T::from(Predicate(tests.clone()));
-            let contra = negative(proof.clone());
-            success.proofs.push((proof.clone(), Unit.into()));
-            failure.proofs.push((contra.clone(), refutation()));
-            if let Some(n) = name {
-                if seen.contains(n) {
-                    return Err(error(
-                        yes.span,
-                        "duplicate_parameter",
-                        "evidence name already bound",
-                    ));
-                }
-                success.locals.insert(n.into(), Value::new(Unit, proof));
-                failure
-                    .locals
-                    .insert(n.into(), Value::new(refutation(), contra));
-            }
+            success.local_order.retain(|key| key != n);
+            failure.local_order.retain(|key| key != n);
+            success.locals.insert(n.into(), Value::new(Unit, proof));
+            failure
+                .locals
+                .insert(n.into(), Value::new(refutation(), contra));
         }
         let mut good = self.infer(&success, yes, want)?;
         self.branch_scope(env, &success, &good, want, yes.span)?;
@@ -657,24 +645,83 @@ impl Checker {
         };
         flow.merge(good.flow);
         flow.merge(bad.flow);
-        let term = tests
-            .into_iter()
-            .zip(saved)
-            .rev()
-            .fold(good.term, |then, ((p, s), binding)| {
-                let choose = Match(
-                    s,
-                    vec![plain_arm(p, then), plain_arm(Pat::Any, bad.term.clone())],
-                )
-                .into();
-                if let Some((k, action)) = binding {
-                    Let(k, action, choose).into()
-                } else {
-                    choose
-                }
-            });
+        let input = saved.as_ref().map_or(value.term, |(key, _)| T::local(key));
+        let mut term = T::from(Match(
+            input,
+            vec![plain_arm(pat, good.term), plain_arm(Pat::Any, bad.term)],
+        ));
+        if let Some((key, action)) = saved {
+            term = Let(key, action.argument(true, false), term).into();
+        }
         Ok(Value::new(term, ty).with(flow))
     }
+}
+
+// A runtime component has a fresh identity, but packing it alongside a pure
+// expression does not hide the latter's definition from the successful arm.
+pub(super) fn stable(action: &T, saved: T) -> T {
+    stable_tuple(action, &saved).unwrap_or(saved)
+}
+
+pub(super) fn stable_tuple(action: &T, saved: &T) -> Option<T> {
+    let Record(ty, fields) = &**action.unblock() else {
+        return None;
+    };
+    if !ty.is("#tuple") {
+        return None;
+    }
+    let fields = fields
+        .iter()
+        .map(|(k, field)| {
+            let x = match &**field {
+                Argument {
+                    execute: true,
+                    value,
+                    ..
+                } => stable(value, saved.select(k)),
+                _ => field.clone(),
+            };
+            (k.clone(), x)
+        })
+        .collect();
+    Some(Record(ty.clone(), fields).into())
+}
+
+fn irrefutable(p: &Pat) -> bool {
+    wildcard(p)
+        || matches!(p, Pat::Record(tag, parts) if tag == "#tuple" && parts.iter().all(|(_, p)| irrefutable(p)))
+}
+
+fn late_effect(pattern: &Pat, x: &Expr, term: &T) -> Option<Span> {
+    let (Term::Tuple(xs), Pat::Record(tag, ps), Record(_, fields)) = (&x.node, pattern, &**term)
+    else {
+        return None;
+    };
+    if tag != "#tuple" {
+        return None;
+    }
+    let mut can_fail = false;
+    for ((item, (_, p)), (_, field)) in xs.iter().zip(ps).zip(fields) {
+        let inner = match &**field {
+            Argument {
+                execute: true,
+                value,
+                ..
+            } => Some(value),
+            _ if task::suspends(item) => Some(field),
+            _ => None,
+        };
+        if let Some(value) = inner {
+            if can_fail {
+                return Some(item.span);
+            }
+            if let Some(span) = late_effect(p, item, value) {
+                return Some(span);
+            }
+        }
+        can_fail |= !irrefutable(p);
+    }
+    None
 }
 
 fn negative(ty: T) -> T {
@@ -689,19 +736,74 @@ fn refutation() -> T {
     let var = Slot::new("#impossible", T::builtin("Empty"));
     T::from(Match(var.term().argument(false, true), vec![])).lambda(&[var])
 }
-fn assume(env: &mut Env, t: &T, p: &Pat, success: bool) {
-    match p {
-        Pat::Bool(b) => env.facts.push((t.clone(), Bool(*b == success).into())),
-        Pat::Integer(n) if success => env.facts.push((t.clone(), Integer(n.clone()).into())),
-        Pat::Integer(_) => env.facts.push((
-            Predicate(vec![(p.clone(), t.clone())]).into(),
-            T::builtin("Empty"),
-        )),
-        Pat::Record(_, fields) if success => {
-            for (key, p) in fields {
-                assume(env, &t.select(key), p, true)
+impl Env {
+    // Keep each successful test before specialization turns its subject
+    // into `true`. A failed product has only the refutation of the whole.
+    fn positive(&mut self, pattern: &Pat, subject: T) -> T {
+        let tests = if let Some(parts) = subject.tuple_tests(pattern) {
+            for (p, x) in &parts {
+                self.positive(p, self.subject(x));
+            }
+            parts
+        } else {
+            vec![(pattern.clone(), subject)]
+        };
+        let proof = T::from(Predicate(tests));
+        self.proofs.push((proof.clone(), Unit.into()));
+        proof
+    }
+
+    // Follow pure bindings before branch facts specialize the local name.
+    // Do not unfold the decision itself: conversions need its original test.
+    pub(super) fn subject(&self, t: &T) -> T {
+        let mut term = t.unblock().clone();
+        for (key, body) in self.facts.iter().rev() {
+            if !matches!(&*term, Local(_)) {
+                break;
+            }
+            if term == *key {
+                term = body.unblock().clone();
             }
         }
-        _ => {}
+        if let Select(root, k) = &*term
+            && let Record(_, fields) = &*self.subject(root)
+            && let Some((_, field)) = fields.iter().find(|(name, _)| name == k)
+        {
+            return field.clone();
+        }
+        term
     }
+}
+
+fn assume(env: &mut Env, t: &T, p: &Pat, success: bool) {
+    let subject = env.subject(t);
+    let value: T = match p {
+        Pat::Bool(b) => Bool(*b == success).into(),
+        Pat::Integer(n) if success => Integer(n.clone()).into(),
+        Pat::Integer(_) => {
+            env.facts.push((
+                Predicate(vec![(p.clone(), subject)]).into(),
+                T::builtin("Empty"),
+            ));
+            return;
+        }
+        Pat::Record(_, fields) if success => {
+            for (key, p) in fields {
+                let field = match &*subject {
+                    Record(_, values) => values
+                        .iter()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.clone()),
+                    _ => None,
+                };
+                assume(env, &field.unwrap_or_else(|| t.select(key)), p, true);
+            }
+            return;
+        }
+        _ => return,
+    };
+    if subject != *t && !matches!(&*subject, Bool(_) | Integer(_)) {
+        env.facts.push((subject, value.clone()));
+    }
+    env.facts.push((t.clone(), value));
 }

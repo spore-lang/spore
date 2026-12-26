@@ -27,7 +27,13 @@ impl Checker {
         self.check_carriers()?;
         self.quantities()?;
         self.implicit_warnings();
+        self.report
+            .warnings
+            .extend(std::mem::take(&mut self.unused_evidence).into_values());
         self.report.warnings.sort_by_key(|p| (p.file, p.span.start));
+        self.report
+            .warnings
+            .dedup_by(|a, b| a.file == b.file && a.span == b.span && a.code == b.code);
         let mut report = std::mem::take(&mut self.report);
         self.close_levels(&mut report)?;
         Ok(report)
@@ -286,6 +292,16 @@ impl Checker {
         }
         generics.extend(self.params(&mut env, &inputs, true)?);
         let params = self.params(&mut env, &item.params, false)?;
+        if item.body.is_some() {
+            for (i, (param, slot)) in item.params.iter().zip(&params).enumerate() {
+                if !params[i + 1..]
+                    .iter()
+                    .any(|later| later.ty.contains(&slot.key))
+                {
+                    self.track_evidence(&env, slot, param.name.span);
+                }
+            }
+        }
         let purity = self.purity(&env, &item.purity)?;
         let mut result = item
             .annotation

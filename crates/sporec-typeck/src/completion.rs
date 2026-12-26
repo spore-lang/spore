@@ -140,8 +140,8 @@ impl Checker {
             for (i, var) in holes {
                 let (k, q, view) = &fields[i];
                 let member = self.member_type_at(q, view, &term, to)?;
-                let expected = self.reduce(&ctx, &project_fields(&member, &term).solved(&solved));
-                if expected.open() {
+                let expected = project_fields(&member, &term).solved(&solved);
+                if expected.open() && self.reduce(&ctx, &expected).open() {
                     later.push((i, var));
                     continue;
                 }
