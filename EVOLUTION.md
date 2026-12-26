@@ -308,3 +308,17 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 接收者已经决定查找范围。派生成员的内部表示不应限制同名接口，也不应让新增的容器成员改变方法体中裸名的含义。
 
 库作者在模块内证明实现满足性质，调用方依赖导出定理而非实现细节；`pub open fn` 明确承诺计算行为，私有的 `open fn` 可以参与归约而不增加公共名字，展开一个函数不会顺带公开其余依赖的实现。例如 [UTF-8 解码器](examples/formats/text/src/utf8.sp) 用 `List.fold_left_append` 证明分块定律，不需要知道列表如何递归。
+
+## 2026-12-27
+
+### 触发
+
+同一段纯计算需要在本机程序和浏览器中接受运行时输入。已有的 C 接口依赖宿主目标文件，调用方无法直接装入 WebAssembly 引擎。
+
+### 变化
+
+[`sporec build --wasm`](examples/applications.md#export-a-scalar-function-to-webassembly) 复用标量后端的检查与降级规则，生成仅导出 `spore_main` 的无导入模块。函数接收有符号 64 位整数，分别返回状态和结果。算术溢出沿调用链返回失败状态。
+
+### 理由
+
+调用方可以逐次检查失败，也无需与模块共享线性内存。标量接口仍遵守相同的整数边界和非负余数约定。平台程序和任意精度计算继续使用原有执行路径。

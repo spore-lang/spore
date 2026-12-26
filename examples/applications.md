@@ -88,7 +88,7 @@ target/calendar
 with a writable result slot. Status 0 means success (`Bool` uses 0/1 and
 `Unit` uses 0); status 1 means arithmetic failure. Ignore the slot on failure.
 See the [external caller tests](../crates/spore/tests/native.rs).
-Without `--object`, `cc` links a no-argument entry. The scalar cache reuses
+The default scalar target links a no-argument entry with `cc`. The scalar cache reuses
 individual functions and resolves relocations for each new object.
 
 Only pure first-order `Int`, `Bool` and `Unit` computations are supported.
@@ -96,6 +96,30 @@ Out-of-range signed 64-bit constants fail compilation; out-of-range intermediate
 results fail at runtime. Remainders remain nonnegative. For unbounded integers
 use `spore build` or `sporec build --managed` for a script. `sporec run` is
 the reference evaluator.
+
+### Export a scalar function to WebAssembly
+
+`sporec build --wasm` uses the same pure scalar subset and checked arithmetic
+as `--object`. It emits a standalone module without imports, linear memory or
+a host linker. No Spore installation is needed to run the result.
+
+```sh
+target/debug/sporec build --wasm examples/calendar.sp -o target/calendar.wasm
+node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+const { instance } = await WebAssembly.instantiate(await readFile("target/calendar.wasm"))
+const [status, days] = instance.exports.spore_main()
+if (status !== 0) throw new Error("arithmetic failure")
+console.log(days.toString()) // 146097
+JS
+```
+
+The only export, `spore_main`, takes one `i64` for each explicit `Int` input
+and returns two values `(i32 status, i64 result)`. In JavaScript, pass
+`BigInt` inputs in the signed 64-bit range. Check the status before reading
+the result. On success (0), `Bool` uses 0 or 1 and `Unit` uses 0. Overflow
+returns status 1, including inside a helper or a comparison. This target
+does not compile managed applications or expose platform capabilities.
 
 ## SemVer
 
