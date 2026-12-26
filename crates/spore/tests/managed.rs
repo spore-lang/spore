@@ -5,6 +5,44 @@ use std::{fs, path::Path, process::Command};
 const COMPILER: &str = env!("CARGO_BIN_EXE_sporec");
 
 #[test]
+fn byte_maps_preserve_aliases_captures_and_strict_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        import os;
+        open static Chunk = List[os.Byte];
+        fn expand(xs: List[Byte]) -> List[Byte] {
+            let a = List.append[Byte](xs, xs);
+            let b = List.append[Byte](a, a);
+            let c = List.append[Byte](b, b);
+            List.append[Byte](c, c)
+        }
+        fn first(xs: List[Byte]) -> List[Byte] {
+            match xs {
+                List.Item { value: let x, ... } => [x, 2],
+                List.Empty {} => [],
+            }
+        }
+        fn inputs(log: Ref[Int]) ~> List[Chunk] {
+            Ref.set(log, Ref.get(log) + 1);
+            let big = expand(expand(expand([1, 2, 3, 4])));
+            [big, big, big, big]
+        }
+        fn main() ~> (: List[Chunk], : List[Chunk], : Int) {
+            let log = Ref.new(0);
+            let closed = List.parallel_map[List[Byte], List[Byte]](first, inputs(log));
+            let n = Ref.get(log);
+            let captured = List.parallel_map[Chunk, Chunk](x => if n == 1 { first(x) } else { [] }, inputs(log));
+            (closed, captured, Ref.get(log))
+        }
+        "#,
+    );
+    assert_eq!(output.matches("List[Chunk].Item").count(), 8);
+    assert!(output.ends_with(", 2)\n"));
+}
+
+#[test]
 fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

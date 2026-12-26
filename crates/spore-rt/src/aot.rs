@@ -1,5 +1,6 @@
 //! Private, same-build calling convention. Generated functions own control
 //! flow; only the runtime knows the representation or lifetime of a Value.
+mod parallel;
 mod primitives;
 use super::{Hint, Label, Next, Node, Result, Runtime, Value};
 pub use primitives::primitive;
@@ -251,4 +252,10 @@ services! {
     IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
     IsInt(s,i,n,_z) { Ok(s.get(i).integer()? == Value::decimal(s.text(n))?.integer()?) }
     Fail(s,msg,_y,_z) { Err(s.text(msg).into()) }
+    MapBytes(s,d,i,_z) {
+        let f = s.get(i).clone();
+        let args = s.take();
+        let result = parallel::map(s.vm, f, args)?;
+        s.put(d, result)
+    }
 }

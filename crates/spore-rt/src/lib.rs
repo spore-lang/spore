@@ -276,6 +276,7 @@ impl Value {
 
 #[derive(Default)]
 pub struct Runtime {
+    map_workers: Option<usize>,
     host: Option<Box<dyn std::any::Any>>,
     program: Option<aot::Program>,
     closed_functions: Vec<Option<Value>>,

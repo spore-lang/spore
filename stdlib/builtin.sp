@@ -561,6 +561,14 @@ pub type@<u> List[A: Type@<u>] {
         List.fold_right[X, List[Y]]((x, tail) => List[Y].Item { value: step(x), rest: tail }, [], xs)
     }
 
+    ## Returns the same results as `List.map` and permits parallel evaluation of independent elements.
+    ## Native builds may use up to eight workers for closed functions from `List[Byte]` to `List[Byte]`.
+    ## Use this for substantial work per chunk. Small batches and unsupported representations run sequentially.
+    @doc.example("list-map#lengths")
+    pub open fn@<i, v> parallel_map[X: Type@<i>, Y: Type@<v>](step: X -> Y, xs: List[X]) -> List[Y] {
+        List.map[X, Y](step, xs)
+    }
+
     ## Returns the elements of `xs` followed by those of `ys`, preserving the order of both lists.
     pub open fn@<i> append[X: Type@<i>](xs: List[X], ys: List[X]) -> List[X] {
         List.fold_right[X, List[X]]((x, rest) => List[X].Item { value: x, rest: rest }, ys, xs)

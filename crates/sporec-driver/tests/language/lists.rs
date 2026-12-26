@@ -27,6 +27,37 @@ fn map_keeps_positions_and_requires_a_pure_callback() {
 }
 
 #[test]
+fn parallel_map_has_the_same_pure_definition_for_any_element_types() {
+    check(
+        r#"
+        fn same[X: Type, Y: Type](step: X -> Y, xs: List[X]) -> (
+            List.parallel_map[X, Y](step, xs) ~= List.map[X, Y](step, xs)
+        ) { refl(List.map[X, Y](step, xs)) }
+        "#,
+    );
+    reject(
+        "fn write(xs: List[Byte]) ~> List[Byte] { xs }
+         static bad = List.parallel_map[List[Byte], List[Byte]](write, [[1]]);",
+        "type_mismatch",
+    );
+    reject(
+        r#"
+        import os;
+        fn observe(fs: os.FileRead) ~> List[Byte] {
+            let _path = os.current_dir(fs);
+            []
+        }
+        fn main(fs: os.FileRead) ~> List[List[Byte]] {
+            List.parallel_map[List[Byte], List[Byte]](
+                xs => List.append[Byte](xs, observe(fs)), [[1]]
+            )
+        }
+        "#,
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn array_indexing_computes_on_known_inputs_and_respects_the_element_type() {
     check(
         r#"

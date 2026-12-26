@@ -488,8 +488,17 @@ text = "将每个元素与其尾部列表的折叠结果合并。对 `[x, y]` �
 [[entry]]
 kind = "fn"
 name = "builtin.List.map"
-based_on = "v1:sha256:d88311e294802702493c070e8a55b5a9d64f2103a59cfd23a39c4b46f5456096"
+based_on = "v1:sha256:9c59ef59b4aa3d895798deba72efa14fb70b50c3731ab8fe68813b083980e94c"
 text = "对 `xs` 的每个元素应用纯函数 `step`，按输入顺序返回结果。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.parallel_map"
+based_on = "v1:sha256:9e3baf30ba8896f6fa681b0c28f150ecef4269ee1a1ab635b9676df941b558c4"
+text = '''
+返回与 `List.map` 相同的结果，允许并行计算相互独立的元素。
+对于从 `List[Byte]` 到 `List[Byte]` 的无捕获函数，原生构建最多可使用八个工作线程。
+适合每个分块计算量较大的场景。批量较小或数据表示不受支持时，按顺序计算。'''
 
 [[entry]]
 kind = "fn"
