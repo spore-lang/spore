@@ -56,6 +56,7 @@ enum Frame {
     Let(String, T, Context),
     Guard(Box<Guard>),
     AtLevels(Subst),
+    ArrayIndex(String),
     Select(String),
     Match(Alternatives, Context),
     Callee(Vec<T>, Context, Convention),
@@ -221,12 +222,23 @@ impl<'a> Machine<'a> {
                 Eval(x.clone(), env)
             }
             Call(f, args) | Instantiate(f, args) => {
+                let direct = self.image.direct_parameters(f, accelerated);
+                let implicit = matches!(&*t, Instantiate(..));
+                // Let the source helper determine which captures and fields
+                // survive erasure. Index its result only after the call.
+                if !implicit
+                    && let Instantiate(g, _) = &**f
+                    && matches!(&**g, Global(q, _) if q == "builtin.Array.index")
+                    && let Some([xs]) = direct
+                {
+                    self.stack.push(Frame::ArrayIndex(xs.key.clone()));
+                }
                 self.stack.push(Frame::Callee(
                     args.clone(),
                     env.clone(),
                     Convention {
-                        direct: self.image.direct_parameters(f, accelerated).is_some(),
-                        implicit: matches!(&*t, Instantiate(..)),
+                        direct: direct.is_some(),
+                        implicit,
                     },
                 ));
                 Eval(f.clone(), env)
@@ -288,6 +300,7 @@ impl<'a> Machine<'a> {
                 self.advance_task(executor)?
             }
             Frame::AtLevels(levels) => Return(value.at_levels(&levels)),
+            Frame::ArrayIndex(xs) => Return(value.indexed(xs)),
             Frame::Let(n, b, mut env) => {
                 env.locals.insert(n, value);
                 Eval(b, env)

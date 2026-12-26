@@ -8,6 +8,21 @@ fn run_entry(source: &str, name: &str) -> String {
 }
 
 #[test]
+fn array_getters_specialize_their_elements_at_each_level() {
+    let src = r#"
+        fn main() -> (: Type@<1>, : Type@<3>, : Type@<1>) {
+            let@<v> get = Array.from_list[Type@<v+1>]([Type@<v>]).get_or;
+            (get@<0>(0, Type@<0> -> Type@<0>), get@<2>(0, Type@<2> -> Type@<2>),
+             get@<0>(0, Type@<0> -> Type@<0>))
+        }
+    "#;
+    assert_eq!(
+        run_entry(src, "#root.main"),
+        "(Type@<0>, Type@<2>, Type@<0>)"
+    );
+}
+
+#[test]
 fn evaluates_pure_arithmetic_and_builtin_stdlib() {
     let src = r#"
         pub static answer: Int = (19 + 23) - 1;

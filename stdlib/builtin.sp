@@ -595,7 +595,7 @@ pub type@<u> Array[A: Type@<u>] {
     ## Returns the element at `index`, or `fallback` for a negative or out-of-range index.
     pub field get_or: (index: Int, fallback: A) -> A;
 
-    ## Preserves input order. Native code builds a dense index once for constant-time reads.
+    ## Preserves input order. Native code and the interpreter build an index once for constant-time reads.
     pub open fn@<i> from_list[X: Type@<i>](xs: List[X]) -> Array[X] {
         Array[X] { length: List.length[X](xs), get_or: Array.index[X](xs) }
     }

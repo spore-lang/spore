@@ -24,6 +24,11 @@ pub(super) enum Data {
     Natural(BigInt),
     Record(T, Vec<(String, Value)>),
     Closure(Vec<Slot>, T, Bindings),
+    ArrayIndex {
+        closure: Value,
+        key: String,
+        index: ListIndex,
+    },
     Mapper {
         recur: String,
         input: String,
@@ -64,6 +69,44 @@ impl Drop for Data {
     }
 }
 
+// Host byte lists may have an ordinary prefix and a compact suffix.
+// Only the prefix needs an index. Keep the suffix in its original storage.
+pub(super) struct ListIndex {
+    items: Vec<Value>,
+    tail: Value,
+}
+
+impl ListIndex {
+    fn new(mut tail: Value) -> Option<Self> {
+        let mut items = Vec::new();
+        while !matches!(&*tail, Data::Bytes(..)) {
+            match tail.tag()? {
+                "builtin.List.Empty" => break,
+                "builtin.List.Item" => {
+                    items.push(tail.field("value")?);
+                    tail = tail.field("rest")?;
+                }
+                _ => return None,
+            }
+        }
+        Some(Self { items, tail })
+    }
+
+    fn get(&self, index: BigInt) -> Option<Value> {
+        let i = usize::try_from(index).ok()?;
+        if let Some(item) = self.items.get(i) {
+            return Some(item.clone());
+        }
+        let Data::Bytes(bytes, start) = &*self.tail else {
+            return None;
+        };
+        bytes[*start..]
+            .get(i - self.items.len())
+            .copied()
+            .map(native::byte)
+    }
+}
+
 impl Value {
     pub(super) fn record(tag: T, fields: Vec<(String, Value)>) -> Self {
         if tag.is("builtin.Nat.Zero") {
@@ -89,9 +132,27 @@ impl Value {
             })
     }
 
+    // Keep the source closure for reflection and level specialization.
+    // Uncalled closures may have no capture or an erased list spine.
+    pub(super) fn indexed(self, key: String) -> Self {
+        let Data::Closure(_, _, env) = &*self else {
+            return self;
+        };
+        let Some(index) = env.get(&key).cloned().and_then(ListIndex::new) else {
+            return self;
+        };
+        Data::ArrayIndex {
+            closure: self,
+            key,
+            index,
+        }
+        .into()
+    }
+
     pub(super) fn slot(&self, i: usize) -> Option<&Slot> {
         match &**self {
             Data::Closure(slots, ..) => slots.get(i),
+            Data::ArrayIndex { closure, .. } => closure.slot(i),
             _ => None,
         }
     }
@@ -121,6 +182,7 @@ impl Value {
                 body.sub(levels),
                 captured(env),
             ),
+            Data::ArrayIndex { closure, key, .. } => return value(closure).indexed(key.clone()),
             Data::Mapper {
                 recur,
                 input,
@@ -149,6 +211,7 @@ impl Value {
     pub(super) fn reflect(&self) -> Option<T> {
         match &**self {
             Data::Atom(t) => Some(t.clone()),
+            Data::ArrayIndex { closure, .. } => closure.reflect(),
             Data::Natural(n) => Some(Natural(n.clone()).into()),
             Data::Closure(ps, b, closed) => {
                 let t = b.lambda(ps);
@@ -271,6 +334,15 @@ impl Machine<'_> {
         mode: Convention,
     ) -> Result<Control> {
         match &*f {
+            Data::ArrayIndex { closure, index, .. } => {
+                if let [i, fallback] = args.as_slice()
+                    && let Ok(i) = native::integer(i)
+                {
+                    Ok(Return(index.get(i).unwrap_or_else(|| fallback.clone())))
+                } else {
+                    Ok(Apply(closure.clone(), args, mode))
+                }
+            }
             Data::Closure(ps, body, closed) => {
                 let mut env = Context {
                     locals: closed.clone(),
@@ -333,6 +405,53 @@ impl Machine<'_> {
                 "runtime value {} cannot be called",
                 f.display(self.image, None)?
             )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn array_index_shares_the_compact_tail_and_reflects_the_source_closure() {
+        let source = r#"
+            fn getter(xs: List[Byte]) -> ((Int, Byte) -> Byte) {
+                Array.from_list[Byte](xs).get_or
+            }
+            fn main(xs: List[Byte], i: Int, d: Byte) -> Byte { getter(xs)(i, d) }
+        "#;
+        let checked = sporec_typeck::check(&[sporec_parser::parse(source).unwrap()]).unwrap();
+        let image = &checked.image;
+        let layout = image.layout("#root.main", accelerated);
+        let mut machine = Machine::new(image, &layout);
+        let mut eval = |state| match machine.drive(state).unwrap() {
+            Boundary::Returned(value) => value,
+            Boundary::Request(..) => panic!("unexpected host request"),
+        };
+        let tail: Value = Data::Bytes(vec![31, 41, 255].into(), 1).into();
+        let xs = Value::record(
+            Nominal("builtin.List.Item".into(), vec![T::global("builtin.Byte")]).into(),
+            vec![
+                ("value".into(), native::byte(7)),
+                ("rest".into(), tail.clone()),
+            ],
+        );
+        let build = eval(Eval(T::global("#root.getter"), Context::default()));
+        let getter = eval(Apply(build, vec![xs], Convention::default()));
+        let Data::ArrayIndex { closure, index, .. } = &*getter else {
+            panic!("array getter still traverses the source list")
+        };
+        assert!(Rc::ptr_eq(&index.tail.0, &tail.0));
+        assert_eq!(index.items.len(), 1);
+        assert_eq!(getter.reflect().unwrap(), closure.reflect().unwrap());
+        for (i, want) in [7, 41, 255, 99].into_iter().enumerate() {
+            let args = vec![
+                Data::Atom(Integer(i.into()).into()).into(),
+                native::byte(99),
+            ];
+            let value = eval(Apply(getter.clone(), args, Convention::default()));
+            assert_eq!(native::integer(&value).unwrap(), BigInt::from(want));
         }
     }
 }

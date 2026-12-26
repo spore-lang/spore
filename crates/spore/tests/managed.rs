@@ -86,6 +86,31 @@ fn arrays_preserve_order_captures_bounds_and_strict_inputs() {
 }
 
 #[test]
+fn array_getters_preserve_aliases_and_user_defined_indexing() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Shadow {
+            pub fn index[A: Type](xs: List[A]) -> ((Int, A) -> A) {
+                (i, d) => if i == 0 { d } else { List.fold_left[A, A]((_, x) => x, d, xs) }
+            }
+        }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let a = Ref.new(1);
+            let b = Ref.new(2);
+            let get = Array.from_list[Ref[Int]]([a, a, b]).get_or;
+            Ref.set(get(0, b), 8);
+            Ref.set(get(9, b), 13);
+            let custom = Array[Int] { length: 2, get_or: Shadow.index[Int]([4, 9]) };
+            (Ref.get(get(1, b)), Ref.get(get(2, a)), custom.get_or(0, 10), custom.get_or(2, 30))
+        }
+        "#,
+    );
+    assert_eq!(output, "(8, 13, 10, 9)\n");
+}
+
+#[test]
 fn global_functions_keep_calls_and_level_specializations_independent() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
