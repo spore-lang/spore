@@ -31,7 +31,7 @@ tempfile = "3"
 toml = { workspace = true, features = ["preserve_order"] }
 
 [dev-dependencies]
-wasmi = { version = "2", default-features = false, features = ["portable-dispatch", "stable", "std", "validate"] }
+wasmi = { version = "2", default-features = false, features = ["portable-dispatch", "simd", "stable", "std", "validate"] }
 
 [target."cfg(unix)".dependencies]
 spore-batch = { path = "../spore-batch" }

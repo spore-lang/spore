@@ -6,8 +6,8 @@ use crate::{CheckedFiles, Host, cli};
 pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
 use spore_rt::aot::text::{self, CAPACITY};
-pub use sporec_codegen::aot::Program;
 use sporec_codegen::aot::{Object, Scalar};
+pub use sporec_codegen::aot::{Program, Wasm};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
@@ -25,7 +25,7 @@ pub enum Target {
     Executable,
     Object,
     Managed,
-    Wasm,
+    Wasm(Wasm),
 }
 
 pub fn build(file: &str, output: &Path, target: Target) -> ExitCode {
@@ -36,8 +36,8 @@ pub fn build(file: &str, output: &Path, target: Target) -> ExitCode {
     cli::report_warnings(&checked.sources, &checked.warnings, false);
     let result = publish(output, false, |dir| match target {
         Target::Managed => stage(dir, checked.native(Host::Pure)?),
-        Target::Wasm => {
-            fs::write(dir.join("program.wasm"), checked.wasm_module()?)?;
+        Target::Wasm(mode) => {
+            fs::write(dir.join("program.wasm"), checked.wasm_module(mode)?)?;
             Ok("program.wasm")
         }
         Target::Executable | Target::Object => scalar(
@@ -47,7 +47,7 @@ pub fn build(file: &str, output: &Path, target: Target) -> ExitCode {
         ),
     });
     report(
-        if matches!(target, Target::Wasm) {
+        if matches!(target, Target::Wasm(_)) {
             "wasm"
         } else {
             "native"

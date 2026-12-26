@@ -103,6 +103,7 @@ spore doc -f html -o stdlib.html
 One install provides six commands. `sp` is `spore`, `spx` and `sporex` are `spore x`, and `spc` is [the compiler `sporec`](examples/applications.md#export-a-scalar-function-to-c). The shortcuts launch their installed companions, not shell aliases or programs found on `PATH`. Keep them together. To install **only** `spore`, add `--bin spore` to the install command. `spore x` works either way.
 
 The [WebAssembly target](examples/applications.md#export-a-scalar-function-to-webassembly) exports pure scalar functions from `sporec build --wasm`.
+Use [`--wasm-batch`](examples/applications.md#process-columns-of-inputs-in-webassembly) to supply columns of inputs and read a status and result for each row.
 
 ```sh
 sp c examples/grow.sp         # check
