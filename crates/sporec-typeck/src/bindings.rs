@@ -100,6 +100,9 @@ impl Checker {
             if d.trusted {
                 continue;
             }
+            if instance(d.item.kind) {
+                self.record_instance_member(d.file, d.span(), q);
+            }
             let r = match d.item.kind {
                 Kind::Fn
                 | Kind::Method

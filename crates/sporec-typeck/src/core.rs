@@ -2,6 +2,7 @@
 //! evaluator consumes this checked tree, never a reparse of the caller's file.
 use num_bigint::{BigInt, BigUint};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fmt,
     ops::Deref,
@@ -654,8 +655,13 @@ pub fn name(key: &str) -> &str {
 pub(super) fn unqualify(n: &str) -> &str {
     n.strip_prefix("#root.").unwrap_or(n)
 }
-pub fn show(n: &str) -> &str {
-    n.strip_prefix("builtin.").unwrap_or_else(|| unqualify(n))
+pub fn show(n: &str) -> Cow<'_, str> {
+    let base = n.strip_prefix("builtin.").unwrap_or_else(|| unqualify(n));
+    if base.contains(".#instance:") {
+        Cow::Owned(base.replace(".#instance:", "."))
+    } else {
+        Cow::Borrowed(base)
+    }
 }
 
 fn display_list<T: fmt::Display>(
@@ -756,7 +762,7 @@ impl fmt::Display for T {
                 )
             }
             Nominal(n, ts) => {
-                f.write_str(show(n))?;
+                f.write_str(&show(n))?;
                 let ts = if let Some((h, rest)) = ts.split_last()
                     && h.is("#levels")
                 {
@@ -787,7 +793,7 @@ impl fmt::Display for T {
                 Ok(())
             }
             Local(n) => f.write_str(name(n)),
-            Global(n, _) => f.write_str(show(n)),
+            Global(n, _) => f.write_str(&show(n)),
             Meta(n) => write!(f, "?{}", name(n)),
             Integer(n) => write!(f, "{n}"),
             Natural(n) => write!(f, "Nat({n})"),

@@ -143,11 +143,13 @@ fn recursive_child(c: &Checker, tag: &str, name: &str) -> bool {
     } else {
         tag
     };
-    let Some(ty) = c
-        .headers
-        .get(&world::join(tag, name))
-        .and_then(|h| h.result.as_ref())
-    else {
+    let Some((key, _)) = c.lookup_member(&T::named(tag), name) else {
+        return false;
+    };
+    if c.world.defs[&key].item.kind != Kind::Field {
+        return false;
+    }
+    let Some(ty) = c.headers.get(&key).and_then(|h| h.result.as_ref()) else {
         return false;
     };
     c.whnf(ty)

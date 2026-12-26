@@ -294,12 +294,39 @@ impl Checker {
         ))
     }
 
+    fn implicit_receiver<'a>(&self, env: &'a Env, name: &str) -> Option<&'a Value> {
+        let receiver = env.receiver.as_ref()?;
+        let view = env.upper(&receiver.ty);
+        let owner = view.head()?;
+        // The owner's parameters are outside the receiver scope. New parameters,
+        // pattern bindings and block declarations are inside it.
+        if let Some(local) = env.locals.get(name)
+            && self
+                .headers
+                .get(owner)?
+                .env
+                .locals
+                .get(name)
+                .is_none_or(|outer| outer.term != local.term)
+        {
+            return None;
+        }
+        self.lookup_member(view, name)?;
+        if let Some(q) = self.world.resolve(&env.scope, name)
+            && outer(&q)
+                .strip_prefix(owner)
+                .is_some_and(|rest| rest.starts_with('.'))
+            && self.local_scope(outer(&q))
+        {
+            return None;
+        }
+        Some(receiver)
+    }
+
     pub(super) fn path(&self, env: &Env, x: &Expr) -> Option<String> {
         match &x.node {
             Term::Name(n, _) if !env.locals.contains_key(n) && !env.pending.contains(n) => {
-                if let Some(r) = &env.receiver
-                    && self.lookup_member(env.upper(&r.ty), n).is_some()
-                {
+                if self.implicit_receiver(env, n).is_some() {
                     return None;
                 }
                 self.world.resolve(&env.scope, n)
@@ -402,6 +429,9 @@ impl Checker {
                     format!("'{n}' needs an initializer before this use"),
                 ));
             }
+            if let Some(obj) = self.implicit_receiver(env, n) {
+                return self.select(env, obj.clone(), n, x.span);
+            }
             if let Some(v) = env.locals.get(n) {
                 if v.ty.is("Purity") {
                     return Err(error(
@@ -432,11 +462,6 @@ impl Checker {
                 value.ty = value.ty.sub(&sub);
                 value.term = value.term.at_levels(sub);
                 return Ok(value);
-            }
-            if let Some(obj) = &env.receiver
-                && self.lookup_member(env.upper(&obj.ty), n).is_some()
-            {
-                return self.select(env, obj.clone(), n, x.span);
             }
         }
         if let Some((q, alias)) = self.member_path(env, x)? {

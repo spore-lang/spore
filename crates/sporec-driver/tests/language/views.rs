@@ -174,6 +174,128 @@ fn derived_members_share_the_receiver_in_signatures_and_captured_bodies() {
 }
 
 #[test]
+fn instance_and_container_members_never_retry_a_failed_selection() {
+    let members = r#"
+        type T {
+            pub property n: Int = 1;
+            pub fn n() -> Int { 2 }
+            pub static read = 3;
+            pub method read() -> Int { n + T.n() }
+        }
+        static t = T {};
+    "#;
+    assert_eq!(
+        run(&format!("{members} static main = t.read() + T.read;")),
+        "6"
+    );
+    reject(&format!("{members} static bad = t.n();"), "not_callable");
+    reject(&format!("{members} static bad = T.read();"), "not_callable");
+    reject(
+        "type T { pub fn n(t: T) { 1 } } static bad = T {}.n();",
+        "unknown_member",
+    );
+    reject(
+        "type T { pub method n() { 1 } } static bad = T.n(T {});",
+        "unknown_member",
+    );
+    reject("type T { static n = 1; fn n() { 2 } }", "duplicate_name");
+    reject(
+        "type T { static n = 1; method n() { 2 } property n: Int = 3; }",
+        "duplicate_name",
+    );
+}
+
+#[test]
+fn bare_names_in_methods_follow_lexical_depth_even_inside_local_functions() {
+    assert_eq!(
+        run(r#"
+        static n = 1;
+        type T[value: Int] {
+            static n = 2;
+            property value: Int = 3;
+            method get() -> Int { 4 }
+            pub method read() -> Int {
+                fn get() -> Int { 5 }
+                fn inner() -> Int { n * 100 + value * 10 + get() }
+                inner()
+            }
+        }
+        static main = T[6] {}.read();
+        "#),
+        "135"
+    );
+    reject(
+        "type T { static n = 2; method read() -> Int { fn inner() -> Int { n } inner() } }",
+        "unknown_value",
+    );
+    assert_eq!(
+        run(r#"
+        static n = 1;
+        type Outer {
+            static n = 2;
+            cases {
+                Inner {
+                    pub method read() -> Int { n }
+                }
+            }
+        }
+        static main = Outer.Inner {}.read();
+        "#),
+        "1"
+    );
+    reject(
+        "type Outer { static n = 2; cases { Inner { method read() -> Int { n } } } }",
+        "unknown_value",
+    );
+    reject(
+        "type Outer { static n = 2; fn f() -> Int { n } }",
+        "unknown_value",
+    );
+    reject(
+        "type Outer { static n = 2; field x: Int = n; }",
+        "unknown_value",
+    );
+    assert_eq!(
+        run(r#"
+        type Outer {
+            static x = 99;
+            pub type Inner {
+                pub property x: Int = 3;
+                pub method m() -> Int {
+                    fn h() -> Int { x }
+                    h()
+                }
+            }
+        }
+        static main = Outer.Inner {}.m();
+        "#),
+        "3"
+    );
+}
+
+#[test]
+fn cases_and_owner_shadowing_follow_separate_member_namespaces() {
+    reject("type T { field T: Int; }", "receiver_shadow");
+    reject("type T { field n: Int; cases { n; } }", "receiver_shadow");
+    reject("type T { cases { n; } field n: Int; }", "receiver_shadow");
+    reject(
+        "type T { property n: Int = 1; cases { n; } }",
+        "receiver_shadow",
+    );
+    reject("type T { static n = 1; cases { n; } }", "duplicate_name");
+    assert_eq!(
+        run(r#"
+        type T {
+            pub field n: Int;
+            pub type n { pub static v = 4; }
+        }
+        static main = T { n: 2 }.n + T.n.v;
+        "#),
+        "6"
+    );
+}
+
+#[test]
 fn self_specialization_reaches_nested_results_inputs_and_aliases() {
     let library = r#"
         type Base {

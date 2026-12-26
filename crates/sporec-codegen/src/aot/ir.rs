@@ -66,7 +66,10 @@ struct Lower<'a> {
 pub(super) fn lower(image: &Image, entry: &str) -> Result<Vec<Function>> {
     let layout = image.layout(entry, accelerated);
     if !layout.assumptions.is_empty() {
-        return Err(format!("'{entry}' depends on a runtime axiom"));
+        return Err(format!(
+            "'{}' depends on a runtime axiom",
+            sporec_typeck::core::show(entry)
+        ));
     }
     let mut lower = Lower {
         image,
@@ -79,7 +82,7 @@ pub(super) fn lower(image: &Image, entry: &str) -> Result<Vec<Function>> {
     let mut functions = vec![];
     while let Some(&name) = lower.names.get(functions.len()) {
         let f = lower.function(name).map_err(|e| {
-            let label = name.strip_prefix("#root.").unwrap_or(name);
+            let label = sporec_typeck::core::show(name);
             format!("in '{label}': {e}")
         })?;
         functions.push(f);
@@ -118,11 +121,12 @@ impl<'a> Lower<'a> {
     }
 
     fn function(&mut self, name: &str) -> Result<Function> {
-        let def = self
-            .image
-            .definitions
-            .get(name)
-            .ok_or_else(|| format!("missing definition or unsupported primitive '{name}'"))?;
+        let def = self.image.definitions.get(name).ok_or_else(|| {
+            format!(
+                "missing definition or unsupported primitive '{}'",
+                sporec_typeck::core::show(name)
+            )
+        })?;
         if !def.levels.is_empty() {
             return Err("level-polymorphic definitions are not supported".into());
         }
@@ -339,7 +343,10 @@ impl<'a> Lower<'a> {
             }
             _ => {
                 let Some(slots) = self.image.direct_parameters(f, accelerated) else {
-                    return Err(format!("unsupported native call '{name}'"));
+                    return Err(format!(
+                        "unsupported native call '{}'",
+                        sporec_typeck::core::show(name)
+                    ));
                 };
                 let mut inputs = vec![];
                 for (p, arg) in slots.iter().zip(args) {

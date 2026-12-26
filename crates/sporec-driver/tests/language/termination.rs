@@ -338,3 +338,49 @@ fn transporting_a_callback_is_distinct_from_calling_it() {
         "type_mismatch",
     );
 }
+
+#[test]
+fn recursive_field_termination_reads_instance_namespace_on_collision() {
+    assert_eq!(
+        run(r#"
+        type Tree {
+            cases {
+                Done;
+                Fork {
+                    pub field grow: Int -> Tree;
+                    pub static grow = 0;
+                }
+            }
+        }
+        fn depth(t: Tree) -> Int {
+            match t {
+                Tree.Done {} => 0,
+                Tree.Fork { grow: let f } => 1 + depth(f(0)),
+            }
+        }
+        static main = depth(Tree.Fork { grow: _ => Tree.Done {} }) + Tree.Fork.grow;
+    "#),
+        "1"
+    );
+    assert_eq!(
+        run(r#"
+        type Tree {
+            cases {
+                Done;
+                Fork {
+                    pub field next: Tree;
+                    pub static next: Int -> Tree = _ => Tree.Done {};
+                }
+            }
+        }
+        fn size(t: Tree) -> Int {
+            match t {
+                Tree.Done {} => 0,
+                Tree.Fork { next: let child } => 1 + size(child),
+            }
+        }
+        static main = size(Tree.Fork { next: Tree.Fork.next(0) });
+    "#),
+        "1"
+    );
+}

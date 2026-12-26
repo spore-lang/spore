@@ -210,6 +210,13 @@ impl<'s> Parser<'s> {
             Err(self.error("expected an identifier"))
         }
     }
+    fn located_name(&mut self) -> Result<Located<String>> {
+        let span = self.span();
+        Ok(Located {
+            node: self.name()?,
+            span,
+        })
+    }
     fn param_name(&mut self) -> Result<String> {
         if self.eat("_") {
             Ok("_".into())

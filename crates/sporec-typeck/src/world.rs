@@ -24,10 +24,7 @@ pub(super) fn special(k: Kind) -> &'static str {
     }
 }
 pub(super) fn instance(k: Kind) -> bool {
-    matches!(
-        k,
-        Kind::Field | Kind::Property | Kind::Method | Kind::AsType | Kind::AsFn
-    )
+    k.is_instance()
 }
 pub(super) fn callable(k: Kind) -> bool {
     matches!(k, Kind::Fn | Kind::Method)
@@ -44,6 +41,17 @@ pub(super) fn local_name(d: &Item) -> String {
         Kind::AsType | Kind::AsFn | Kind::DefaultMatch => special(d.kind).into(),
         _ => d.name.node.clone(),
     }
+}
+fn has_container_member(items: &[Item], name: &str) -> bool {
+    items.iter().any(|other| {
+        if other.kind == Kind::Cases {
+            has_container_member(&other.members, name)
+        } else {
+            !instance(other.kind)
+                && !matches!(other.kind, Kind::AsSuper | Kind::Refines | Kind::Assertion)
+                && local_name(other) == name
+        }
+    })
 }
 #[derive(Clone)]
 pub(super) struct Decl {
@@ -207,11 +215,7 @@ impl World {
                 ));
             }
             let mut short = local_name(item);
-            if instance(k)
-                && items
-                    .iter()
-                    .any(|other| !instance(other.kind) && local_name(other) == short)
-            {
+            if instance(k) && has_container_member(items, &short) {
                 short = format!("#instance:{short}");
             }
             let q = join(scope, &short);

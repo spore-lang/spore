@@ -141,7 +141,13 @@ impl Checker {
                 if self.world.branches.contains_key(q) || d.item.source != Source::Ordinary {
                     return Err(a.error("invalid_projection", "field rules require a leaf record"));
                 }
-                let Some(Term::Name(field, levels)) = a.item.body.as_ref().map(|x| &x.node) else {
+                let Some(body) = a.item.body.as_ref() else {
+                    return Err(a.error(
+                        "invalid_projection",
+                        "a super projection names one independent field",
+                    ));
+                };
+                let Term::Name(field, levels) = &body.node else {
                     return Err(a.error(
                         "invalid_projection",
                         "a super projection names one independent field",
@@ -150,6 +156,9 @@ impl Checker {
                 let Some((key, base)) = self.lookup_member(&target, field) else {
                     return Err(a.error("invalid_projection", "unknown field"));
                 };
+                if !a.trusted {
+                    self.record_instance_member(a.file, body.span, &key);
+                }
                 let slot = &self.world.defs[&key];
                 if !levels.is_empty()
                     || slot.item.kind != Kind::Field
@@ -436,6 +445,9 @@ impl Checker {
                 format!("cannot read erased field '{key}'"),
             ));
         }
+        if !env.trusted {
+            self.record_instance_member(env.file, span, &key);
+        }
         let ty = self.member_signature(env, &key, &owner, &obj.term, &complete, &view)?;
         let term = if decl.item.kind == Kind::Field {
             obj.term.select(n)
@@ -526,12 +538,29 @@ impl Checker {
         }
         Ok(Some(selected))
     }
+    pub(super) fn record_instance_member(&mut self, file: usize, span: Span, key: &str) {
+        let Some(decl) = self.world.defs.get(key) else {
+            return;
+        };
+        if !instance(decl.item.kind) || matches!(decl.item.kind, Kind::AsType | Kind::AsFn) {
+            return;
+        }
+        let target = (!decl.trusted).then_some((decl.file, decl.span()));
+        self.report.instance_members.insert(
+            (file, span.end),
+            InstanceMember {
+                key: core::unqualify(key).to_owned(),
+                target,
+            },
+        );
+    }
+
     pub(super) fn construct(
         &mut self,
         env: &Env,
         x: &Expr,
         ty: &T,
-        fields: &[(String, Expr)],
+        fields: &[(ast::Located<String>, Expr)],
     ) -> Result<Value> {
         let ty = self.whnf(ty);
         let Some(q) = ty.head() else {
@@ -568,7 +597,8 @@ impl Checker {
         }
         let mut pending = self.fields(&ty);
         let mut inputs = vec![];
-        for (n, y) in fields {
+        for (field, y) in fields {
+            let n = &field.node;
             let Some(i) = pending.iter().position(|(name, _, _)| name == n) else {
                 return Err(error(
                     y.span,
@@ -583,6 +613,9 @@ impl Checker {
                     "private_member",
                     format!("'{key}' is private"),
                 ));
+            }
+            if !env.trusted {
+                self.record_instance_member(env.file, field.span, &key);
             }
             inputs.push((n.clone(), key, view, Some(y)));
         }
