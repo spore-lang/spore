@@ -108,8 +108,23 @@ pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -
         inputs: vec![],
         result: None,
     };
-    (program.invoke)(f.offset, &mut frame);
-    frame.result.ok_or("missing native result")?
+    loop {
+        (program.invoke)(f.offset, &mut frame);
+        match frame.result.take().ok_or("missing native result")?? {
+            // A function id alone does not identify a closure. Only a closed
+            // self call can start over without replacing the environment.
+            Next::Tail(target, inputs) if env.is_empty() && is_closed_call(&target, id) => {
+                frame.inputs = std::mem::replace(&mut frame.args, inputs);
+                frame.inputs.clear();
+                frame.slots.fill(None);
+            }
+            next => return Ok(next),
+        }
+    }
+}
+
+fn is_closed_call(target: &Value, id: u32) -> bool {
+    matches!(&*target.0, Node::Compiled(next, captures) if *next == id && captures.is_empty())
 }
 
 impl Frame<'_> {
@@ -251,4 +266,63 @@ services! {
     IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
     IsInt(s,i,n,_z) { Ok(s.get(i).integer()? == Value::decimal(s.text(n))?.integer()?) }
     Fail(s,msg,_y,_z) { Err(s.text(msg).into()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::LazyLock;
+
+    #[test]
+    fn self_tail_calls_reuse_storage_but_never_a_different_environment() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec![],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 1,
+            }],
+        });
+
+        fn invoke(_: usize, f: &mut Frame<'_>) {
+            assert!(f.slots[0].is_none() && f.inputs.is_empty());
+            if !f.env.is_empty() {
+                f.result = Some(Ok(Next::Tail(compiled(0, vec![]), vec![])));
+            } else if f.args[0].is_bool(false) {
+                f.slots[0] = Some(f.args[1].clone());
+                f.result = Some(Ok(Next::Tail(
+                    compiled(0, vec![]),
+                    vec![Value::boolean(true)],
+                )));
+            } else {
+                assert!(f.args[0].is_bool(true));
+                assert_eq!(f.args.len(), 1);
+                assert!(f.inputs.capacity() >= 2);
+                f.result = Some(Ok(Next::Tail(compiled(0, vec![Value::int(17)]), vec![])));
+            }
+        }
+
+        let mut vm = Runtime {
+            program: Some(Program {
+                data: &DATA,
+                invoke,
+                request: |_, _, _| unreachable!(),
+            }),
+            ..Runtime::default()
+        };
+        let old = Value::handle(());
+        let args = vec![Value::boolean(false), old.clone()];
+        let Next::Tail(target, args) = call(&mut vm, 0, &[], args).unwrap() else {
+            panic!("expected a transfer to a different closure")
+        };
+        assert!(args.is_empty());
+        assert_eq!(Rc::strong_count(&old.0), 1);
+        let Node::Compiled(0, env) = &*target.0 else {
+            panic!("expected a compiled closure")
+        };
+        assert_eq!(env[0].render().unwrap(), "17");
+        assert!(matches!(call(&mut vm, 0, env, args), Ok(Next::Tail(..))));
+    }
 }
