@@ -61,6 +61,11 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 > 只填 `examples/grow.sp` 里的洞，保留所有签名和证明。运行 `cargo run --locked -p spore -- check examples/grow.sp`，把改动给我看。
 
+`skills/` 下提供两个面向用户的 Skill：
+
+- [`skills/spore`](skills/spore/SKILL.md) — 编写、调试与证明 Spore 程序（`*.sp`、`spore.toml`、`# /// script`、证明与 `@{}` 填洞）。
+- [`skills/spore-verify`](skills/spore-verify/SKILL.md) — 将 Spore 作为面向非 Spore 代码库的独立形式化规格与 L1/L2 批量差分验证工具。
+
 也可以[只验证候选表达式，不改文件](docs/hole-report.md)。先从 `spore check --json examples/grow.sp` 取出洞的 ID，再运行 `spore check-fill examples/grow.sp --hole ID --expr 'n + 1'`。
 
 审阅改动时，别忘了核对原来的要求。哪怕有人[把要求改成了「结果等于它自己」](docs/verification.md#what-if-the-specification-is-wrong)，证明也能通过。

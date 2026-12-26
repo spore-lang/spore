@@ -54,3 +54,12 @@ In multi-file applications:
 2. Keep the Platform's native operations in its private host module (`native.sp`), exposing only checked safe APIs in `exposes` and wiring the entry point through a pure `connect(app)` adapter (`bridge.sp`).
 3. Represent host-owned resources with `HostHandle` and check `HandleResult.StaleHandle {}` at call sites so expired or closed resources can never crash or silently misbehave (see [../../../examples/services/src/main.sp](../../../examples/services/src/main.sp)).
 4. Test applications deterministically by swapping in a pure Spore `task.Driver` or mock capability record before running against the real host.
+
+## 4. Practical Engineering Boundaries
+
+Keep architectural expectations aligned with what the current toolchain implements:
+
+- **Standard library scope:** The bundled standard library ships three experimental modules (`builtin`, `os`, `task`); `basic-cli` is a separate platform package. Built-in `Str` provides `Str.same` and `Str.scalars` without built-in decimal parsing/formatting or JSON, YAML, HTTP, or SQLite modules. For local format-parsing examples written in Spore, inspect `examples/formats` inside the repository.
+- **`basic-cli` write helpers:** Check exact helper return signatures in the `basic-cli` package source (`spore doc` covers the bundled standard library only, not external platform packages) before chaining calls. When combining a `WriteResult`-returning call with a `Bool`-returning helper inside `if`, wrap `WriteResult` in a small `~> Bool` adapter that explicitly matches `WriteResult.Written {}` and `WriteResult.Failed { ... }`.
+- **Arithmetic & native backend limits:** `Int` is arbitrary-precision (BigInt) and loops are expressed recursively, so scalar integer loops run slower than fixed-width machine integers. Default `spore build` targets a prelinked managed runtime with a fixed 4 MiB text reservation and no general aggregate C ABI or in-process FFI yet (the separate experimental `sporec build --object` backend supports pure first-order `Int`, `Bool`, and `Unit` only). For high-frequency calls from another language, avoid per-call subprocess forks; batch inputs/outputs or use Spore as an offline verification oracle (`spore-verify`).
+- **Package cache consistency:** Keep `SPORE_HOME` and `HOME` consistent between `spore fetch --locked` and subsequent `spore check`/`spore build` runs so cached packages (stored under `$SPORE_HOME`, defaulting to `$HOME/.spore`) resolve cleanly; native build caching is configured separately via `SPORE_NATIVE_CACHE`.
