@@ -82,6 +82,53 @@ fn evaluates_ref_mutation_before_matching_tuples() {
 }
 
 #[test]
+fn pending_arguments_and_failed_guards_keep_their_own_bindings() {
+    let src = r#"
+        fn mark(log: Ref[Int], digit: Int) ~> Int {
+            Ref.set(log, 10 * Ref.get(log) + digit);
+            digit
+        }
+        fn apply(f: Int -> Int, n: Int) -> Int { f(n) }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let x = 40;
+            let log = Ref.new(0);
+            let a = apply(n => x + n, mark(log, 1));
+            let b = match (mark(log, 2), mark(log, 3)) {
+                (let x, 0) => x,
+                (let x, _) when ((let a, 0) = (mark(log, 4), x)) => a,
+                (_, let y) when ((let z, 5) = (y, mark(log, 5))) => apply(n => x + n, z),
+                _ => 0,
+            };
+            (a, b, x, Ref.get(log))
+        }
+    "#;
+    assert_eq!(run_entry(src, "#root.main"), "(41, 43, 40, 12345)");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closure_can_only_capture_a_file_capability_granted_to_this_run() {
+    use sporec_exec::Host;
+    use sporec_interp::run_with;
+
+    let src = r#"
+        import os;
+        fn main(fs: os.FileRead) ~> Bool {
+            let current = () => fs.current_dir();
+            match current() {
+                os.Result[os.Path].Ok { ... } => true,
+                os.Result[os.Path].Err { ... } => false,
+            }
+        }
+    "#;
+    let module = parser::parse(src).expect("source should parse");
+    let checked = typeck::check(&[module]).expect("source should type-check");
+    let run = |host| run_with(&checked.image, "#root.main", host);
+    assert_eq!(run(Host::FileRead).unwrap(), "true");
+    assert!(run(Host::Pure).unwrap_err().contains("--allow-file-read"));
+}
+
+#[test]
 fn evaluates_pure_structured_task_and_driver() {
     let src = r#"
         import task;
