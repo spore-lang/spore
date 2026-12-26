@@ -594,13 +594,17 @@ impl Checker {
             .zip(values)
             .map(|((n, ..), v)| (n, v.unwrap()))
             .collect();
-        let term = match q {
-            "builtin.Bool.True" => Bool(true),
-            "builtin.Bool.False" => Bool(false),
-            "builtin.Unit" => Unit,
-            _ => Record(ty.clone(), values),
-        };
+        let term = constructor(&ty, values);
         Ok(Value::new(term, ty).with(flow))
+    }
+}
+
+pub(super) fn constructor(ty: &T, fields: Vec<(String, T)>) -> core::Form {
+    match ty.head() {
+        Some("builtin.Bool.True") => Bool(true),
+        Some("builtin.Bool.False") => Bool(false),
+        Some("builtin.Unit") => Unit,
+        _ => Record(ty.clone(), fields),
     }
 }
 
