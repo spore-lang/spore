@@ -33,6 +33,14 @@ fn commit(dir: &Path) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
+fn sha256(bytes: &[u8]) -> String {
+    let mut hex = String::new();
+    for b in Sha256::digest(bytes) {
+        write!(hex, "{b:02x}").unwrap();
+    }
+    hex
+}
+
 fn read(path: &Path) -> toml::Table {
     fs::read_to_string(path).unwrap().parse().unwrap()
 }
@@ -110,10 +118,6 @@ impl Project {
             &cache,
             &["clone", "--bare", "--local", repo.to_str().unwrap(), &rev],
         );
-        let mut sha = String::new();
-        for b in Sha256::digest(bytes) {
-            write!(sha, "{b:02x}").unwrap();
-        }
         let kind = if directory.is_some() {
             "tools"
         } else {
@@ -126,7 +130,7 @@ impl Project {
             version = (version)
             git = (format!("https://github.com/example/{name}"))
             rev = (rev)
-            sha256 = (sha)
+            sha256 = (sha256(&bytes))
         };
         if let Some(deps) = manifest.get("dependencies") {
             metadata.insert("dependencies".into(), deps.clone());
@@ -181,7 +185,7 @@ impl Project {
         )
     }
 
-    fn register(&self, subject: &str, role: &str) {
+    fn register(&self, subject: &str, role: &str, fingerprint: &str) {
         fs::write(
             self.registry.join("publish.toml"),
             "format=1\nregistry='local'\n",
@@ -189,7 +193,6 @@ impl Project {
         .unwrap();
         let path = self.registry.join(format!("publishers/{subject}.toml"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let fingerprint = "A".repeat(40);
         let rule = format!(
             "repository='example/console'\nrepository-id=12\nowner-id=34\n{role}\n[publish]\nkeys=['{fingerprint}']\n"
         );
@@ -229,7 +232,7 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
     git(&console, &["init", "--template=", "-q"]);
     let rev = commit(&console);
     commit(&p.registry);
-    p.register("packages/console", "type='platform'");
+    p.register("packages/console", "type='platform'", &"A".repeat(40));
     p.reject(&["publish", "console"], "not enabled");
     commit(&p.registry);
     let inspect = |flag: &str, code| {
@@ -274,10 +277,118 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
 }
 
 #[test]
+fn signed_publication_reuses_only_the_request_for_the_current_registration() {
+    let p = Project::new();
+    let console = p.app.join("console");
+    git(&console, &["init", "--template=", "-q"]);
+    let rev = commit(&console);
+    let keys = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(keys.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let run = |mut cmd: Command, args: &[&str]| {
+        cmd.current_dir(&console)
+            .env("HOME", keys.path())
+            .env("GNUPGHOME", keys.path())
+            .env("GIT_CONFIG_GLOBAL", keys.path().join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_COMMITTER_NAME", "Example")
+            .env("GIT_COMMITTER_EMAIL", "example@example.org")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let key = run(
+        Command::new("gpg"),
+        &[
+            "--batch",
+            "--status-fd=1",
+            "--passphrase",
+            "",
+            "--quick-generate-key",
+            "Example <example@example.org>",
+            "ed25519",
+            "sign",
+            "1d",
+        ],
+    );
+    assert!(key.status.success(), "{key:?}");
+    let status = String::from_utf8(key.stdout).unwrap();
+    let fingerprint = status
+        .lines()
+        .find_map(|line| line.strip_prefix("[GNUPG:] KEY_CREATED P "))
+        .unwrap();
+    p.register("packages/console", "type='platform'", fingerprint);
+    let policy = commit(&p.registry);
+    let rule = fs::read(p.registry.join("publishers/packages/console.toml")).unwrap();
+
+    let submit = run(p.command(), &["publish", "--json"]);
+    assert_eq!(submit.status.code(), Some(3), "{submit:?}");
+    let request: serde_json::Value = serde_json::from_slice(&submit.stdout).unwrap();
+    assert_eq!(request["status"], "pending");
+    let tag = request["tag"].as_str().unwrap();
+    let oid = git(&console, &["rev-parse", tag]);
+    let verified = run(Command::new("git"), &["verify-tag", &oid]);
+    assert!(verified.status.success(), "{verified:?}");
+    assert_eq!(
+        git(&console, &["rev-parse", &format!("{tag}^{{commit}}")]),
+        rev
+    );
+    let object = git(&console, &["cat-file", "tag", &oid]);
+    let (_, body) = object.split_once("\n\n").unwrap();
+    assert_eq!(
+        body.split_once("-----BEGIN PGP SIGNATURE-----").unwrap().0,
+        format!(
+            "spore-publish-v1\nregistry local\nregistration {}\nsource {}\n",
+            sha256(&rule),
+            request["sha256"].as_str().unwrap()
+        )
+    );
+
+    // Retrying a transport failure must not need access to the private key again.
+    git(
+        &console,
+        &["config", "user.signingkey", "absent@example.org"],
+    );
+    let retry = run(p.command(), &["publish"]);
+    assert_eq!(retry.status.code(), Some(3), "{retry:?}");
+    assert_eq!(git(&console, &["rev-parse", tag]), oid);
+    assert_eq!(git(&p.registry, &["rev-parse", "HEAD"]), policy);
+
+    p.register("packages/console", "type='platform'", &"B".repeat(40));
+    commit(&p.registry);
+    let stale = run(p.command(), &["publish"]);
+    assert_eq!(stale.status.code(), Some(1), "{stale:?}");
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("conflicting publication tag"));
+    assert_eq!(git(&console, &["rev-parse", tag]), oid);
+
+    let path = console.join("spore.toml");
+    let mut manifest = read(&path);
+    manifest["package"]["version"] = "1.0.0".into();
+    fs::write(path, toml::to_string(&manifest).unwrap()).unwrap();
+    commit(&console);
+    git(&console, &["config", "user.signingkey", fingerprint]);
+    let revoked = run(p.command(), &["publish"]);
+    assert_eq!(revoked.status.code(), Some(1), "{revoked:?}");
+    assert!(String::from_utf8_lossy(&revoked.stderr).contains("not signed by a registered"));
+    assert!(
+        run(Command::new("gpgconf"), &["--kill", "gpg-agent"])
+            .status
+            .success()
+    );
+}
+
+#[test]
 fn tool_publication_checks_the_registered_directory_entry_and_active_pins() {
     let p = Project::new();
     let platform = p.console();
-    p.register("tools/echo", "type='application'\ndirectory='apps/echo'");
+    p.register(
+        "tools/echo",
+        "type='application'\ndirectory='apps/echo'",
+        &"A".repeat(40),
+    );
     commit(&p.registry);
     git(&p.app, &["init", "--template=", "-q"]);
     let tool = p.app.join("apps/echo");

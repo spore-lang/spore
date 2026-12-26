@@ -231,6 +231,8 @@ spore cache gc --dry-run
 
 [编译器](crates/sporec-driver)的[原生后端](crates/sporec-codegen)和 [Rust 解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。本仓库还包含[命令行工具](crates/spore)、[语言服务器](crates/spore-lsp)和[标准库](stdlib/)。[语言规范](https://github.com/spore-lang/spore-spec)独立维护。[自举目录](bootstrap/README.md)包含用 Spore 编写的实验性 Core 解释器。最初的引导编译器保存在 `archive/bootstrap-v0` 标签下。
 
+包索引集成测试需要 Git 和 GnuPG（`gpg`、`gpgconf`）。测试使用临时签名密钥，不需要个人密钥或索引账号。
+
 ```sh
 mise install
 mise run setup

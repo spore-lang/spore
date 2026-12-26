@@ -231,6 +231,8 @@ See [verification results and assumptions](docs/verification.md). If a check sur
 
 The [compiler](crates/sporec-driver) connects the [native backend](crates/sporec-codegen) and [Rust interpreter](crates/sporec-interp) to the same [execution contracts](crates/sporec-exec). This repository also contains the [CLI](crates/spore), [language server](crates/spore-lsp) and [standard library](stdlib/). The [language specification](https://github.com/spore-lang/spore-spec) lives separately. The [bootstrap directory](bootstrap/README.md) contains the experimental Core interpreter written in Spore. The original bootstrap compiler is archived at `archive/bootstrap-v0`.
 
+The registry integration tests use Git and GnuPG (`gpg` and `gpgconf`) with a temporary signing key. No personal key or registry account is needed.
+
 ```sh
 mise install
 mise run setup

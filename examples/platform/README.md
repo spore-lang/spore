@@ -101,7 +101,8 @@ Registry packages can only depend on registry versions. Git and path projects
 without registry dependencies need no lock. Keep pinned commits reachable;
 there is no fallback to a branch, tag or different source.
 
-For a project, only `add`, `fetch` and `update` may use Git. Spore reads regular Git blobs
+Project dependency resolution may use Git during `add`, `fetch` and `update`.
+[Publication](#signed-publication) also uses Git. Spore reads regular Git blobs
 for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
 or build scripts. It verifies the registry digest and the source manifest's
 name, version and dependencies before accepting a release. `check`, `test`,
