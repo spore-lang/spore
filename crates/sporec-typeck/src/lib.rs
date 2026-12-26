@@ -76,7 +76,10 @@ fn error(span: Span, code: &'static str, message: impl Into<String>) -> Problem 
         file: None,
         span,
         code,
-        message: message.into().replace("#root.", ""),
+        message: message
+            .into()
+            .replace("#root.", "")
+            .replace(".#instance:", "."),
         hole: None,
     }
 }
@@ -89,9 +92,20 @@ impl Problem {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstanceMember {
+    /// Declaration key in `signatures`, without any internal `#root.` prefix.
+    pub key: String,
+    /// User-file declaration location `(file_index, name_span)`, or `None` for stdlib.
+    pub target: Option<(usize, Span)>,
+}
+
 #[derive(Default, Debug)]
 pub struct Report {
     pub signatures: BTreeMap<String, T>,
+    /// Instance declarations, selections, and record field labels in user files,
+    /// keyed by file index and byte end.
+    pub instance_members: BTreeMap<(usize, usize), InstanceMember>,
     pub warnings: Vec<Problem>,
     pub image: Image,
 }

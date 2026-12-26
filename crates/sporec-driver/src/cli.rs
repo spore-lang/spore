@@ -41,7 +41,11 @@ pub fn report_files(
 ) -> ExitCode {
     if verbose && !json {
         for (name, ty) in &checked.signatures {
-            println!("{name}: {ty}");
+            if let Some((owner, member)) = name.rsplit_once(".#instance:") {
+                println!("instance {owner}.{member}: {ty}");
+            } else {
+                println!("{name}: {ty}");
+            }
         }
     }
     report_check(&checked.sources, &checked.warnings, json, deny_warnings)

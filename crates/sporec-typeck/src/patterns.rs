@@ -185,7 +185,8 @@ impl Checker {
                     ));
                 }
                 let mut pending = self.fields(&tag);
-                for (key, pat) in fields {
+                for (field, pat) in fields {
+                    let key = &field.node;
                     let Some(i) = pending.iter().position(|(k, _, _)| k == key) else {
                         return Err(error(
                             span,
@@ -196,6 +197,9 @@ impl Checker {
                     let (_, q, view) = pending.remove(i);
                     if !self.world.visible(&q, &env.scope) {
                         return Err(error(span, "private_member", format!("'{q}' is private")));
+                    }
+                    if !env.trusted {
+                        self.record_instance_member(env.file, field.span, &q);
                     }
                     let expected = self.member_type(env, &q, &view, subject)?;
                     let erased = self.world.defs[&q].item.erased;

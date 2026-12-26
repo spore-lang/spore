@@ -4,7 +4,8 @@ use sporec_diagnostics::{
 };
 use sporec_driver::{CheckFailure, CheckedFiles, source_file};
 use sporec_parser::{
-    CONTEXTUAL_KEYWORDS, HARD_KEYWORDS, Item, Kind, Module, Span, is_identifier_part,
+    CONTEXTUAL_KEYWORDS, Expr, HARD_KEYWORDS, Item, Kind, Module, Pattern, Span, Statement, Term,
+    is_identifier_part,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
@@ -21,6 +22,13 @@ struct DeclEntry {
 }
 
 #[derive(Debug, Clone)]
+struct InstanceTarget {
+    key: String,
+    location: Option<(String, LspRange)>,
+    decl: Option<DeclEntry>,
+}
+
+#[derive(Debug, Clone)]
 struct DocumentState {
     uri: String,
     version: Option<i64>,
@@ -28,7 +36,9 @@ struct DocumentState {
     hole: Option<Box<HoleReport>>,
     module: Option<Module>,
     decls: Vec<DeclEntry>,
+    checked_ok: bool,
     signatures: BTreeMap<String, String>,
+    instance_members: BTreeMap<usize, InstanceTarget>,
 }
 
 #[derive(Debug, Default)]
@@ -208,9 +218,62 @@ impl Server {
                 &mut decls,
             );
         }
+        let mut checked_ok = false;
         let mut signatures = BTreeMap::new();
+        let mut instance_members = BTreeMap::new();
         let mut diagnostics = match checked {
             Ok(checked) => {
+                checked_ok = true;
+                let mut file_decls: BTreeMap<usize, (String, Vec<DeclEntry>)> = BTreeMap::new();
+                for ((file, end), member) in checked.instance_members {
+                    if file != 0 {
+                        continue;
+                    }
+                    let (location, decl) = match member.target {
+                        Some((0, span)) => (
+                            Some((uri.clone(), source.lsp_range(span.start..span.end))),
+                            decls.iter().find(|d| d.span == span).cloned(),
+                        ),
+                        Some((target_file, span)) => {
+                            let target_source = &checked.sources[target_file];
+                            let (target_uri, target_decls) =
+                                file_decls.entry(target_file).or_insert_with(|| {
+                                    if let Some(open) = self
+                                        .documents
+                                        .values()
+                                        .find(|doc| doc.source.name() == target_source.name())
+                                    {
+                                        (open.uri.clone(), open.decls.clone())
+                                    } else {
+                                        let mut collected = Vec::new();
+                                        if let Ok(parsed) =
+                                            sporec_parser::parse(target_source.contents())
+                                        {
+                                            collect_decls(
+                                                target_source.contents(),
+                                                &module_stem(target_source.name()),
+                                                &parsed.items,
+                                                &mut collected,
+                                            );
+                                        }
+                                        (display_path_to_uri(target_source.name()), collected)
+                                    }
+                                });
+                            let range = target_source.lsp_range(span.start..span.end);
+                            let entry = target_decls.iter().find(|d| d.span == span).cloned();
+                            (Some((target_uri.clone(), range)), entry)
+                        }
+                        None => (None, self.stdlib_instance_decl(&member.key).cloned()),
+                    };
+                    instance_members.insert(
+                        end,
+                        InstanceTarget {
+                            key: member.key,
+                            location,
+                            decl,
+                        },
+                    );
+                }
                 signatures = checked
                     .signatures
                     .into_iter()
@@ -237,7 +300,9 @@ impl Server {
                 hole: diagnostics.iter().find_map(|d| d.data.clone()),
                 module,
                 decls,
+                checked_ok,
                 signatures,
+                instance_members,
             },
         );
 
@@ -289,8 +354,22 @@ impl Server {
         };
 
         let mut parts = Vec::new();
-        let entry = self.lookup_decl(doc, symbol);
-        if let Some(sig) = lookup_signature(doc, symbol) {
+        let (entry, signature) = if let Some(target) = doc.instance_members.get(&range.end) {
+            (
+                target.decl.as_ref(),
+                doc.signatures.get(&target.key).cloned(),
+            )
+        } else {
+            let local = self.resolve_declaration(doc, symbol, &range);
+            let entry = local.or_else(|| self.stdlib_decl(symbol));
+            let signature = if local.is_some_and(|d| d.kind.is_instance()) {
+                None
+            } else {
+                lookup_signature(doc, local.map_or(symbol, |d| &d.qualified))
+            };
+            (entry, signature)
+        };
+        if let Some(sig) = signature {
             parts.push(format!("```spore\n{symbol}: {sig}\n```"));
         } else if let Some(entry) = entry {
             parts.push(if entry.kind == Kind::Case {
@@ -317,7 +396,7 @@ impl Server {
                 "kind": "markdown",
                 "value": parts.join("\n\n")
             },
-            "range": range
+            "range": doc.source.lsp_range(range)
         })
     }
 
@@ -383,14 +462,19 @@ impl Server {
         let Some((doc, offset)) = self.doc_and_offset(params) else {
             return Value::Null;
         };
-        let Some((symbol, _)) = symbol_at_offset(&doc.source, offset) else {
+        let Some((symbol, range)) = symbol_at_offset(&doc.source, offset) else {
             return Value::Null;
         };
-
-        let found = doc.decls.iter().find(|d| {
-            d.name == symbol || d.qualified == symbol || ends_with_segment(&d.qualified, symbol)
-        });
-        let Some(entry) = found else {
+        if let Some(target) = doc.instance_members.get(&range.end) {
+            let Some((uri, loc_range)) = &target.location else {
+                return Value::Null;
+            };
+            return json!({
+                "uri": uri,
+                "range": loc_range
+            });
+        }
+        let Some(entry) = self.resolve_declaration(doc, symbol, &range) else {
             return Value::Null;
         };
 
@@ -411,7 +495,8 @@ impl Server {
         if let Some(qualifier) = dot_qualifier_before(doc.source.contents(), offset) {
             // Member completions from current document declarations.
             for decl in &doc.decls {
-                if let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
+                if !decl.kind.is_instance()
+                    && let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
                     && seen.insert(member.to_owned())
                 {
                     items.push(completion_item(
@@ -426,7 +511,8 @@ impl Server {
             // Member completions from bundled stdlib modules (`builtin`, `os`, `task`).
             for entries in self.stdlib_index.values() {
                 for decl in entries {
-                    if let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
+                    if !decl.kind.is_instance()
+                        && let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
                         && seen.insert(member.to_owned())
                     {
                         items.push(completion_item(
@@ -443,7 +529,7 @@ impl Server {
 
         // In-file declarations.
         for decl in &doc.decls {
-            if !decl.name.is_empty() && seen.insert(decl.name.clone()) {
+            if !decl.kind.is_instance() && !decl.name.is_empty() && seen.insert(decl.name.clone()) {
                 items.push(completion_item(
                     &decl.name,
                     lsp_completion_kind(decl.kind),
@@ -506,23 +592,118 @@ impl Server {
         Some((doc, offset(&doc.source, params.get("position")?)?))
     }
 
-    fn lookup_decl<'a>(&'a self, doc: &'a DocumentState, symbol: &str) -> Option<&'a DeclEntry> {
-        if let Some(entry) = doc.decls.iter().find(|d| {
-            d.name == symbol || d.qualified == symbol || ends_with_segment(&d.qualified, symbol)
-        }) {
-            return Some(entry);
-        }
+    fn stdlib_decl(&self, symbol: &str) -> Option<&DeclEntry> {
         for (module, entries) in &self.stdlib_index {
             if let Some(entry) = entries.iter().find(|d| {
-                d.qualified == symbol
-                    || (module == "builtin"
-                        && (d.name == symbol
-                            || d.qualified.strip_prefix("builtin.") == Some(symbol)))
+                !d.kind.is_instance()
+                    && (d.qualified == symbol
+                        || (module == "builtin"
+                            && (d.name == symbol
+                                || d.qualified.strip_prefix("builtin.") == Some(symbol))))
             }) {
                 return Some(entry);
             }
         }
         None
+    }
+
+    fn stdlib_instance_decl(&self, key: &str) -> Option<&DeclEntry> {
+        let normalized = key.replace(".#instance:", ".");
+        self.stdlib_index
+            .values()
+            .flatten()
+            .find(|d| d.kind.is_instance() && d.qualified == normalized)
+    }
+
+    fn is_container_qualifier(&self, doc: &DocumentState, qualifier: &str) -> bool {
+        let local = format!("{}.{qualifier}", module_stem(doc.source.name()));
+        if doc.decls.iter().any(|d| {
+            matches!(
+                d.kind,
+                Kind::Type | Kind::Case | Kind::Module | Kind::Import
+            ) && (d.qualified == local || ends_with_segment(&d.qualified, qualifier))
+        }) {
+            return true;
+        }
+        if self.stdlib_index.contains_key(qualifier) {
+            return true;
+        }
+        self.stdlib_index.values().flatten().any(|d| {
+            matches!(d.kind, Kind::Type | Kind::Case | Kind::Module)
+                && (d.qualified == qualifier
+                    || d.qualified.strip_prefix("builtin.") == Some(qualifier)
+                    || ends_with_segment(&d.qualified, qualifier))
+        })
+    }
+
+    fn resolve_declaration<'a>(
+        &'a self,
+        doc: &'a DocumentState,
+        symbol: &str,
+        range: &std::ops::Range<usize>,
+    ) -> Option<&'a DeclEntry> {
+        if let Some(entry) = doc.decls.iter().find(|d| d.span.end == range.end) {
+            return Some(entry);
+        }
+        let stem = module_stem(doc.source.name());
+        let mut skip_owner: Option<String> = None;
+
+        if !doc.checked_ok {
+            let field_owner = doc
+                .module
+                .as_ref()
+                .and_then(|m| record_field_owner(m, range.end))
+                .or_else(|| {
+                    (doc.module.is_none() && syntactic_record_field(doc.source.contents(), range))
+                        .then_some(None)
+                });
+            if let Some(owner) = field_owner {
+                return find_instance_decl(&doc.decls, symbol, owner.as_deref(), true);
+            }
+            if let Some((qualifier, member)) = symbol.rsplit_once('.') {
+                if !self.is_container_qualifier(doc, qualifier) {
+                    let owner = doc
+                        .module
+                        .as_ref()
+                        .and_then(|m| receiver_param_type(m, qualifier, range.start));
+                    return find_instance_decl(&doc.decls, member, owner.as_deref(), false);
+                }
+            } else if doc.source.contents()[..range.start]
+                .trim_end()
+                .ends_with('.')
+            {
+                return find_instance_decl(&doc.decls, symbol, None, false);
+            } else if let Some(owner) = doc
+                .module
+                .as_ref()
+                .and_then(|m| enclosing_receiver_owner(m, &stem, range.start))
+            {
+                if let Some(entry) = doc.decls.iter().find(|d| {
+                    d.kind.is_instance()
+                        && member_of_qualifier(&d.qualified, &owner) == Some(symbol)
+                }) {
+                    return Some(entry);
+                }
+                skip_owner = Some(owner);
+            }
+        }
+
+        let allowed = |d: &&DeclEntry| {
+            !d.kind.is_instance()
+                && skip_owner.as_deref().is_none_or(|owner| {
+                    !(matches!(d.kind, Kind::Fn | Kind::Static | Kind::Overload)
+                        && member_of_qualifier(&d.qualified, owner) == Some(symbol))
+                })
+        };
+        let local = format!("{stem}.{symbol}");
+        doc.decls
+            .iter()
+            .find(|d| allowed(d) && d.qualified == local)
+            .or_else(|| {
+                doc.decls
+                    .iter()
+                    .find(|d| allowed(d) && ends_with_segment(&d.qualified, symbol))
+            })
     }
 }
 
@@ -622,6 +803,22 @@ fn uri_to_display_path(uri: &str) -> String {
     } else {
         uri.to_owned()
     }
+}
+
+fn display_path_to_uri(path: &str) -> String {
+    if path.starts_with("file://") {
+        return path.to_owned();
+    }
+    let mut encoded = String::from("file://");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
+            encoded.push(byte as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 fn percent_decode(input: &str) -> String {
@@ -762,6 +959,230 @@ fn item_to_document_symbol(sf: &SourceFile, item: &Item) -> Option<Value> {
     }))
 }
 
+fn find_instance_decl<'a>(
+    decls: &'a [DeclEntry],
+    name: &str,
+    owner: Option<&str>,
+    prefer_field: bool,
+) -> Option<&'a DeclEntry> {
+    let matches_owner = |d: &&DeclEntry| {
+        owner.is_some_and(|qual| member_of_qualifier(&d.qualified, qual) == Some(name))
+    };
+    if prefer_field
+        && let Some(found) = decls
+            .iter()
+            .find(|d| d.kind == Kind::Field && matches_owner(d))
+            .or_else(|| {
+                decls
+                    .iter()
+                    .find(|d| d.kind == Kind::Field && d.name == name)
+            })
+    {
+        return Some(found);
+    }
+    decls
+        .iter()
+        .find(|d| d.kind.is_instance() && matches_owner(d))
+        .or_else(|| {
+            decls
+                .iter()
+                .find(|d| d.kind.is_instance() && d.name == name)
+        })
+}
+
+fn syntactic_record_field(text: &str, range: &std::ops::Range<usize>) -> bool {
+    let before = text[..range.start].trim_end();
+    let after = text[range.end..].trim_start();
+    matches!(before.chars().last(), Some('{' | ','))
+        && after.starts_with(':')
+        && !after.starts_with("::")
+}
+
+fn record_field_owner(module: &Module, end: usize) -> Option<Option<String>> {
+    fn in_pattern(pat: &Pattern, end: usize) -> Option<Option<String>> {
+        match pat {
+            Pattern::Record(head, fields, _) => {
+                for (field, inner) in fields {
+                    if field.span.end == end {
+                        return Some(head.path());
+                    }
+                    if let Some(found) = in_pattern(inner, end) {
+                        return Some(found);
+                    }
+                }
+                in_expr(head, end)
+            }
+            Pattern::Tuple(items) => items.iter().find_map(|p| in_pattern(p, end)),
+            _ => None,
+        }
+    }
+    fn in_expr(expr: &Expr, end: usize) -> Option<Option<String>> {
+        match &expr.node {
+            Term::Record(head, fields) => {
+                for (field, value) in fields {
+                    if field.span.end == end {
+                        return Some(head.path());
+                    }
+                    if let Some(found) = in_expr(value, end) {
+                        return Some(found);
+                    }
+                }
+                in_expr(head, end)
+            }
+            Term::Member(root, ..)
+            | Term::Project(root, _)
+            | Term::Task(root)
+            | Term::Await(root) => in_expr(root, end),
+            Term::Apply(f, args) | Term::Specialize(f, args) => {
+                in_expr(f, end).or_else(|| args.iter().find_map(|a| in_expr(a, end)))
+            }
+            Term::List(xs) | Term::Tuple(xs) | Term::Operator(_, xs) | Term::PurityJoin(xs) => {
+                xs.iter().find_map(|x| in_expr(x, end))
+            }
+            Term::TupleType(ps) => ps
+                .iter()
+                .filter_map(|p| p.ty.as_ref())
+                .find_map(|t| in_expr(t, end)),
+            Term::Lambda { params, body, .. } => params
+                .iter()
+                .filter_map(|p| p.ty.as_ref())
+                .find_map(|t| in_expr(t, end))
+                .or_else(|| in_expr(body, end)),
+            Term::Arrow { params, result, .. } => params
+                .iter()
+                .filter_map(|p| p.ty.as_ref())
+                .find_map(|t| in_expr(t, end))
+                .or_else(|| in_expr(result, end)),
+            Term::Dimension { body, boundary, .. } => {
+                in_expr(body, end).or_else(|| boundary.iter().find_map(|(_, b)| in_expr(b, end)))
+            }
+            Term::Refine(base, test) => in_expr(base, end)
+                .or_else(|| in_pattern(&test.pattern, end))
+                .or_else(|| in_expr(&test.subject, end)),
+            Term::Evidence(test) => {
+                in_pattern(&test.pattern, end).or_else(|| in_expr(&test.subject, end))
+            }
+            Term::Block(stmts, tail) => stmts
+                .iter()
+                .find_map(|stmt| match stmt {
+                    Statement::Let {
+                        pattern,
+                        annotation,
+                        initializer,
+                        ..
+                    } => in_pattern(&pattern.node, end)
+                        .or_else(|| annotation.as_ref().and_then(|t| in_expr(t, end)))
+                        .or_else(|| initializer.as_ref().and_then(|e| in_expr(e, end))),
+                    Statement::Decl(item) => in_item(item, end),
+                    Statement::Do(e) => in_expr(e, end),
+                })
+                .or_else(|| tail.as_ref().and_then(|e| in_expr(e, end))),
+            Term::If(_, test, then_branch, else_branch) => in_pattern(&test.pattern, end)
+                .or_else(|| in_expr(&test.subject, end))
+                .or_else(|| in_expr(then_branch, end))
+                .or_else(|| in_expr(else_branch, end)),
+            Term::Match(subject, arms) => in_expr(subject, end).or_else(|| {
+                arms.iter().find_map(|arm| {
+                    in_pattern(&arm.pattern, end)
+                        .or_else(|| {
+                            arm.guard.as_ref().and_then(|g| {
+                                in_pattern(&g.pattern, end).or_else(|| in_expr(&g.subject, end))
+                            })
+                        })
+                        .or_else(|| in_expr(&arm.body, end))
+                })
+            }),
+            _ => None,
+        }
+    }
+    fn in_item(item: &Item, end: usize) -> Option<Option<String>> {
+        item.annotation
+            .as_ref()
+            .and_then(|e| in_expr(e, end))
+            .or_else(|| item.body.as_ref().and_then(|e| in_expr(e, end)))
+            .or_else(|| item.pattern.as_ref().and_then(|p| in_pattern(p, end)))
+            .or_else(|| item.members.iter().find_map(|m| in_item(m, end)))
+    }
+    module.items.iter().find_map(|item| in_item(item, end))
+}
+
+fn enclosing_receiver_owner(module: &Module, stem: &str, offset: usize) -> Option<String> {
+    fn span_contains(span: Span, offset: usize) -> bool {
+        span.start <= offset && offset <= span.end
+    }
+    fn walk_items(
+        items: &[Item],
+        prefix: &str,
+        owner: Option<&str>,
+        offset: usize,
+    ) -> Option<String> {
+        for item in items {
+            if item.kind == Kind::Cases {
+                if let Some(found) = walk_items(&item.members, prefix, owner, offset) {
+                    return Some(found);
+                }
+                continue;
+            }
+            let qualified = if item.name.node.is_empty() {
+                prefix.to_owned()
+            } else if prefix.is_empty() {
+                item.name.node.clone()
+            } else {
+                format!("{prefix}.{}", item.name.node)
+            };
+            if matches!(item.kind, Kind::Type | Kind::Case) {
+                if let Some(found) = walk_items(&item.members, &qualified, Some(&qualified), offset)
+                {
+                    return Some(found);
+                }
+            } else if item.kind == Kind::Module {
+                if let Some(found) = walk_items(&item.members, &qualified, None, offset) {
+                    return Some(found);
+                }
+            } else if let Some(owner_qual) = owner {
+                let in_annotation = item
+                    .annotation
+                    .as_ref()
+                    .is_some_and(|e| span_contains(e.span, offset));
+                let in_body = item
+                    .body
+                    .as_ref()
+                    .is_some_and(|e| span_contains(e.span, offset));
+                if item.kind == Kind::Field && in_annotation
+                    || matches!(
+                        item.kind,
+                        Kind::Property | Kind::Method | Kind::AsType | Kind::AsFn
+                    ) && (in_annotation || in_body)
+                {
+                    return Some(owner_qual.to_owned());
+                }
+            }
+        }
+        None
+    }
+    walk_items(&module.items, stem, None, offset)
+}
+
+fn receiver_param_type(module: &Module, name: &str, offset: usize) -> Option<String> {
+    fn walk(items: &[Item], name: &str, offset: usize) -> Option<String> {
+        for item in items {
+            if let Some(body) = &item.body
+                && body.span.start <= offset
+                && offset <= body.span.end
+                && let Some(param) = item.params.iter().find(|p| p.name.node == name)
+                && let Some(ty) = param.ty.as_ref().and_then(|e| e.path())
+            {
+                return Some(ty);
+            }
+            if let Some(found) = walk(&item.members, name, offset) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    walk(&module.items, name, offset)
+}
+
 fn qualified_tail(text: &str) -> &str {
     text.rsplit(|c| c != '.' && !is_identifier_part(c))
         .next()
@@ -769,7 +1190,7 @@ fn qualified_tail(text: &str) -> &str {
         .trim_start_matches('.')
 }
 
-fn symbol_at_offset(sf: &SourceFile, offset: usize) -> Option<(&str, LspRange)> {
+fn symbol_at_offset(sf: &SourceFile, offset: usize) -> Option<(&str, std::ops::Range<usize>)> {
     let text = sf.contents();
     let (before, after) = text.split_at(offset);
     if !before.ends_with(is_identifier_part) && !after.starts_with(is_identifier_part) {
@@ -777,7 +1198,7 @@ fn symbol_at_offset(sf: &SourceFile, offset: usize) -> Option<(&str, LspRange)> 
     }
     let start = offset - qualified_tail(before).len();
     let end = text.len() - after.trim_start_matches(is_identifier_part).len();
-    Some((&text[start..end], sf.lsp_range(start..end)))
+    Some((&text[start..end], start..end))
 }
 
 fn dot_qualifier_before(text: &str, offset: usize) -> Option<&str> {
@@ -811,6 +1232,11 @@ fn lookup_signature(doc: &DocumentState, symbol: &str) -> Option<String> {
         return Some(sig.clone());
     }
     let stem = module_stem(doc.source.name());
+    if let Some(local) = symbol.strip_prefix(&stem).and_then(|s| s.strip_prefix('.'))
+        && let Some(sig) = doc.signatures.get(local)
+    {
+        return Some(sig.clone());
+    }
     let prefixed = format!("{stem}.{symbol}");
     if let Some(sig) = doc.signatures.get(&prefixed) {
         return Some(sig.clone());

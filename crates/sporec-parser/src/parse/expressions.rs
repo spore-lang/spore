@@ -262,7 +262,7 @@ impl Parser<'_> {
                 "{" if mode == Mode::Full => {
                     self.bump();
                     let fields = self.list("}", false, |p| {
-                        let name = p.name()?;
+                        let name = p.located_name()?;
                         p.need(":")?;
                         Ok((name, p.full()?))
                     })?;

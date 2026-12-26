@@ -44,6 +44,16 @@ pub enum Kind {
     Overload,
     Operator,
 }
+
+impl Kind {
+    pub fn is_instance(self) -> bool {
+        matches!(
+            self,
+            Self::Field | Self::Property | Self::Method | Self::AsType | Self::AsFn
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Source {
     #[default]
@@ -153,7 +163,7 @@ pub enum Term {
     Member(Expr, String, Vec<Level>),
     Apply(Expr, Vec<Expr>),
     Specialize(Expr, Vec<Expr>),
-    Record(Expr, Vec<(String, Expr)>),
+    Record(Expr, Vec<(Located<String>, Expr)>),
     List(Vec<Expr>),
     Tuple(Vec<Expr>),
     TupleType(Vec<Param>),
@@ -216,7 +226,7 @@ pub enum Pattern {
     Any,
     Number(String),
     Tuple(Vec<Pattern>),
-    Record(Expr, Vec<(String, Pattern)>, bool),
+    Record(Expr, Vec<(Located<String>, Pattern)>, bool),
 }
 impl Test {
     pub fn tuple(items: Vec<Self>, span: Span) -> Self {

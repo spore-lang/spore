@@ -3,7 +3,7 @@ use crate::files::{read_source, read_sources};
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
 pub use sporec_exec::Host;
 use sporec_parser::{Item, Kind, Module};
-use sporec_typeck::{Problem, Type, core::Image};
+use sporec_typeck::{InstanceMember, Problem, Type, core::Image};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -38,6 +38,7 @@ pub struct CheckedFiles {
     pub sources: Vec<SourceFile>,
     pub warnings: Vec<Diagnostic>,
     pub signatures: BTreeMap<String, Type>,
+    pub instance_members: BTreeMap<(usize, usize), InstanceMember>,
 }
 
 /// Parsing discovers imports. The checker and native cache use these same bytes.
@@ -174,6 +175,7 @@ impl CheckedFiles {
                     entry,
                     warnings,
                     signatures: report.signatures,
+                    instance_members: report.instance_members,
                 })
             }
         }

@@ -42,7 +42,7 @@ impl Parser<'_> {
                     self.need("}")?;
                     break;
                 }
-                let name = self.name()?;
+                let name = self.located_name()?;
                 self.need(":")?;
                 fields.push((name, self.pattern()?));
                 if self.eat("}") {

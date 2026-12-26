@@ -144,7 +144,7 @@ impl<'a> Lower<'a> {
             }
             lower
                 .term(&def.body, &mut scope, &mut out, None)
-                .map_err(|e| format!("in '{name}': {e}"))?;
+                .map_err(|e| format!("in '{}': {e}", sporec_typeck::core::show(&name)))?;
             lower.program.functions[lower.globals[&name] as usize] = out;
         }
         Ok(lower)
@@ -292,7 +292,10 @@ impl<'a> Lower<'a> {
                     || !self.image.definitions.contains_key(name)
                 {
                     if aot::primitive(name).is_none() {
-                        return Err(format!("unsupported native primitive '{name}'"));
+                        return Err(format!(
+                            "unsupported native primitive '{}'",
+                            sporec_typeck::core::show(name)
+                        ));
                     }
                     out.call(Api::Primitive, d, self.string(name), 0);
                 } else {

@@ -206,6 +206,235 @@ fn branch_hover_and_keyword_completion_use_the_group_syntax() {
 }
 
 #[test]
+fn same_named_members_keep_their_own_docs_definitions_and_completions() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/members.sp";
+    let text = "type T {
+    ## Instance count
+    pub property count: Int = 1;
+    ## Container count
+    pub fn count() -> Int { 2 }
+    pub method only() -> Int { count }
+}
+fn read(t: T) -> Int { t.count }
+static result = T.count();
+## File count
+static count = true;
+static outside = count;";
+    let opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "text": text}}
+    }));
+    assert_eq!(opened[0]["params"]["diagnostics"], json!([]));
+    let mut query = |method: &str, line: usize| {
+        let character = text.lines().nth(line).unwrap().find("count").unwrap();
+        server.handle_message(&json!({
+            "id": 1, "method": format!("textDocument/{method}"),
+            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+        }))[0]["result"].clone()
+    };
+    for (line, target, ty, doc) in [
+        (2, 2, "Int", "Instance count"),
+        (4, 4, "() -> Int", "Container count"),
+        (5, 2, "Int", "Instance count"),
+        (7, 2, "Int", "Instance count"),
+        (8, 4, "() -> Int", "Container count"),
+        (11, 10, "Bool", "File count"),
+    ] {
+        let hover = query("hover", line);
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(
+            value.contains(&format!("count: {ty}")) && value.ends_with(doc),
+            "{value}"
+        );
+        assert_eq!(query("definition", line)["range"]["start"]["line"], target);
+    }
+    let completions = query("completion", 8);
+    let items = completions.as_array().unwrap();
+    assert!(!items.iter().any(|item| item["label"] == "only"));
+    let count = items.iter().find(|item| item["label"] == "count").unwrap();
+    assert_eq!(count["kind"], 3);
+    assert_eq!(count["detail"], "() -> Int");
+}
+
+#[test]
+fn colliding_field_record_construction_and_pattern_labels_resolve_to_instance_field() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/fields.sp";
+    let text = "type T {
+    ## Instance field count
+    pub field count: Int;
+    ## Container fn count
+    pub fn count() -> Int { 2 }
+}
+fn read(t: T) -> Int { t.count }
+static called = T.count();
+static built = T { count: 1 };
+fn matched(t: T) -> Int { match t { T { count: let x } => x } }";
+    let opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "text": text}}
+    }));
+    assert_eq!(opened[0]["params"]["diagnostics"], json!([]));
+    let mut query = |method: &str, line: usize| {
+        let character = text.lines().nth(line).unwrap().find("count").unwrap();
+        server.handle_message(&json!({
+            "id": 1, "method": format!("textDocument/{method}"),
+            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+        }))[0]["result"].clone()
+    };
+    for (line, target, ty, doc) in [
+        (6, 2, "Int", "Instance field count"),
+        (7, 4, "() -> Int", "Container fn count"),
+        (8, 2, "Int", "Instance field count"),
+        (9, 2, "Int", "Instance field count"),
+    ] {
+        let hover = query("hover", line);
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(
+            value.contains(&format!("count: {ty}")) && value.ends_with(doc),
+            "line {line}: {value}"
+        );
+        let def = query("definition", line);
+        assert_eq!(def["uri"], uri, "line {line}: {def}");
+        assert_eq!(def["range"]["start"]["line"], target, "line {line}: {def}");
+    }
+}
+
+#[test]
+fn instance_hover_and_definition_survive_unrelated_type_errors() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/broken.sp";
+    let text = "type T {
+    ## Instance field count
+    pub field count: Int;
+    ## Container fn count
+    pub fn count() -> Int { 2 }
+    pub method self_read() -> Int { count }
+}
+fn read(t: T) -> Int { t.count }
+fn make() -> T { T { count: 1 } }
+static from_call = make().count;
+static from_type = T.count();
+fn matched(t: T) -> Int { match t { T { count: let x } => x } }
+static broken: Bool = 1;";
+    let opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "text": text}}
+    }));
+    assert_eq!(
+        opened[0]["params"]["diagnostics"][0]["code"],
+        "type_mismatch"
+    );
+    let mut query = |method: &str, line: usize| {
+        let character = text.lines().nth(line).unwrap().find("count").unwrap();
+        server.handle_message(&json!({
+            "id": 1, "method": format!("textDocument/{method}"),
+            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+        }))[0]["result"].clone()
+    };
+    for (line, target, doc) in [
+        (5, 2, "Instance field count"),
+        (7, 2, "Instance field count"),
+        (8, 2, "Instance field count"),
+        (9, 2, "Instance field count"),
+        (10, 4, "Container fn count"),
+        (11, 2, "Instance field count"),
+    ] {
+        let hover = query("hover", line);
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(value.ends_with(doc), "line {line}: {value}");
+        let def = query("definition", line);
+        assert_eq!(def["uri"], uri, "line {line}: {def}");
+        assert_eq!(def["range"]["start"]["line"], target, "line {line}: {def}");
+    }
+}
+
+#[test]
+fn cross_file_instance_selections_resolve_to_imported_decl_not_local_static() {
+    let mut server = Server::new();
+    let api_uri = "file:///workspace/api.sp";
+    let main_uri = "file:///workspace/main.sp";
+    let api_text = "pub type T {
+    ## API instance count
+    pub field count: Int;
+    ## API container count
+    pub fn count() -> Int { 2 }
+}";
+    let main_text = "import api;
+## Local static count
+static count = true;
+fn read(t: api.T) -> Int { t.count }
+fn make() -> api.T { api.T { count: 1 } }
+fn matched(t: api.T) -> Int { match t { api.T { count: let x } => x } }
+static chained = make().count;
+static local = count;";
+    let api_opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": api_uri, "text": api_text}}
+    }));
+    assert_eq!(api_opened[0]["params"]["diagnostics"], json!([]));
+    let main_opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": main_uri, "text": main_text}}
+    }));
+    assert_eq!(main_opened[0]["params"]["diagnostics"], json!([]));
+    let mut query = |method: &str, line: usize| {
+        let character = main_text.lines().nth(line).unwrap().find("count").unwrap();
+        server.handle_message(&json!({
+            "id": 1, "method": format!("textDocument/{method}"),
+            "params": {"textDocument": {"uri": main_uri}, "position": {"line": line, "character": character}}
+        }))[0]["result"].clone()
+    };
+    for line in [3, 4, 5, 6] {
+        let hover = query("hover", line);
+        let value = hover["contents"]["value"].as_str().unwrap();
+        assert!(
+            value.contains("count: Int") && value.ends_with("API instance count"),
+            "line {line}: {value}"
+        );
+        let def = query("definition", line);
+        assert_eq!(def["uri"], api_uri, "line {line}: {def}");
+        assert_eq!(def["range"]["start"]["line"], 2, "line {line}: {def}");
+    }
+    let local_hover = query("hover", 7);
+    let local_value = local_hover["contents"]["value"].as_str().unwrap();
+    assert!(
+        local_value.contains("count: Bool") && local_value.ends_with("Local static count"),
+        "{local_value}"
+    );
+    let local_def = query("definition", 7);
+    assert_eq!(local_def["uri"], main_uri);
+    assert_eq!(local_def["range"]["start"]["line"], 2);
+}
+
+#[test]
+fn hole_hover_strips_internal_instance_keys_for_colliding_members() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/hole_member.sp";
+    let text = "type T {
+    pub property step: Int = 1;
+    pub static step = 10;
+    pub method law(p: (step ~= 0)) -> (step ~= 0) { if step == 0 { @{} } else { p } }
+}";
+    let opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "text": text}}
+    }));
+    let diag = &opened[0]["params"]["diagnostics"][0];
+    assert_eq!(diag["code"], "unsolved_hole");
+    let hole_pos = text.lines().nth(3).unwrap().find("@{}").unwrap();
+    let hover = server.handle_message(&json!({
+        "id": 1, "method": "textDocument/hover",
+        "params": {"textDocument": {"uri": uri}, "position": {"line": 3, "character": hole_pos + 1}}
+    }))[0]["result"]
+        .clone();
+    let value = hover["contents"]["value"].as_str().unwrap();
+    assert!(value.contains("T.step"), "{value}");
+    assert!(!value.contains("#instance:"), "{value}");
+}
+
+#[test]
 fn discovers_transitive_unsaved_imports_before_checking_the_entry() {
     let mut server = Server::new();
     let mut open = |name: &str, text: &str| {

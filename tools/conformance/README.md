@@ -7,7 +7,7 @@ observation replay harness against a local checkout of
 [Conformance CI](../../.github/workflows/ci-conformance.yml) runs the complete
 catalog with `observe` on pull requests, merge groups and pushes to `main`.
 Each push to `main` also runs `observe_native` (built with `--release`) against
-the same pin (`6881c163206ef2cdac8b5d5aa5df2beee3dbc22b`), and either or both
+the same pin (`d39cbe941b31079f4a3c585b42c19e681f49a721`), and either or both
 observers can be triggered on demand via `workflow_dispatch`. An empty catalog,
 a failed claim or an uncovered claim fails the job. Download the
 `conformance-<observer>` artifact for the individual observations. These jobs
