@@ -1,5 +1,6 @@
-//! Host-native output. The compiler, application runtime and provider ABI are
-//! one distribution unit. A project cannot supply a linker, library or grant.
+//! Standalone scalar modules and host-native output. The compiler, application
+//! runtime and provider ABI are one distribution unit. A project cannot supply
+//! a linker, library or grant.
 mod cache;
 use crate::{CheckedFiles, Host, cli};
 pub use cache::Prepared;
@@ -19,33 +20,51 @@ static RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime"));
 const OFFSET: usize = include!(concat!(env!("OUT_DIR"), "/offset"));
 const APP: &str = if cfg!(windows) { "app.exe" } else { "app" };
 
-pub fn build(file: &str, output: &Path, object: bool, managed: bool) -> ExitCode {
+#[derive(Clone, Copy, Debug)]
+pub enum Target {
+    Executable,
+    Object,
+    Managed,
+    Wasm,
+}
+
+pub fn build(file: &str, output: &Path, target: Target) -> ExitCode {
     let checked = match CheckedFiles::check(&[file]) {
         Ok(checked) => checked,
         Err(err) => return cli::report_failure(err, false),
     };
     cli::report_warnings(&checked.sources, &checked.warnings, false);
-    report(publish(output, false, |dir| {
-        if managed {
-            if object {
-                return Err("--object requires the scalar backend".into());
-            }
-            stage(dir, checked.native(Host::Pure)?)
-        } else {
-            scalar(dir, cache::object(&checked)?, object)
+    let result = publish(output, false, |dir| match target {
+        Target::Managed => stage(dir, checked.native(Host::Pure)?),
+        Target::Wasm => {
+            fs::write(dir.join("program.wasm"), checked.wasm_module()?)?;
+            Ok("program.wasm")
         }
-    }))
+        Target::Executable | Target::Object => scalar(
+            dir,
+            cache::object(&checked)?,
+            matches!(target, Target::Object),
+        ),
+    });
+    report(
+        if matches!(target, Target::Wasm) {
+            "wasm"
+        } else {
+            "native"
+        },
+        result,
+    )
 }
 
-fn report(result: Result<()>) -> ExitCode {
+fn report(kind: &str, result: Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => sporec_diagnostics::exit_with_message_error(&format!("native build: {e}"), false),
+        Err(e) => sporec_diagnostics::exit_with_message_error(&format!("{kind} build: {e}"), false),
     }
 }
 
 pub fn inspect_cache(remove: bool) -> ExitCode {
-    report(cache::inspect(remove))
+    report("native", cache::inspect(remove))
 }
 
 pub fn executable(program: impl Into<Prepared>, output: &Path) -> Result<()> {
@@ -163,7 +182,8 @@ fn link(dir: &Path, program: Program) -> Result<()> {
 fn scalar(dir: &Path, code: Object, object: bool) -> Result<&'static str> {
     if !object && code.params != 0 {
         return Err(
-            "executable entry must take no arguments; use --object for Int parameters".into(),
+            "executable entry must take no arguments; use --object or --wasm for Int parameters"
+                .into(),
         );
     }
     fs::write(dir.join("program.o"), code.bytes)?;
