@@ -1,3 +1,15 @@
+[list-map]
+file = "stdlib/local-examples.toml"
+stop = "dynamic/ok"
+rules = []
+source = '''
+fn size(text: Str) -> Int { List.length[Int](Str.scalars(text)) }
+static sizes = List.map[Str, Int](size, ["ab", "", "葉"]);
+static empty = List.map[Str, Int](size, []);
+'''
+bindings.sizes = { type = "List[Int]", value = "List[Int].Item { value: 2, rest: List[Int].Item { value: 0, rest: List[Int].Item { value: 1, rest: List[Int].Empty {} } } }" }
+bindings.empty = { type = "List[Int]", value = "List[Int].Empty {}" }
+
 [os-path-bytes]
 file = "stdlib/local-examples.toml"
 stop = "dynamic/ok"

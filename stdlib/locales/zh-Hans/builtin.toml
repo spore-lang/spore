@@ -487,6 +487,12 @@ text = "将每个元素与其尾部列表的折叠结果合并。对 `[x, y]` �
 
 [[entry]]
 kind = "fn"
+name = "builtin.List.map"
+based_on = "v1:sha256:d88311e294802702493c070e8a55b5a9d64f2103a59cfd23a39c4b46f5456096"
+text = "对 `xs` 的每个元素应用纯函数 `step`，按输入顺序返回结果。"
+
+[[entry]]
+kind = "fn"
 name = "builtin.List.append"
 based_on = "v1:sha256:7ca6ec93abaae9116f5716b05ab086123ba7277b0f34545b69987dc43fe5b31d"
 text = "把 `ys` 接在 `xs` 后面，保留两个列表各自的元素顺序。"

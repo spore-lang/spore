@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn map_keeps_positions_and_requires_a_pure_callback() {
+    check(
+        r#"
+        static kinds = List.map[Bool, Type@<0>](b => if b { Int } else { Str }, [true, false]);
+        static first: Array.from_list[Type@<0>](kinds).get_or(0, Bool) ~= Int = refl(Int);
+        static none: List.length[Int](List.map[Str, Int](_ => 1, [])) ~= 0 = refl(0);
+        "#,
+    );
+    assert_eq!(
+        run(r#"
+            fn render(n: Int) -> Int {
+                let map = List.map[Bool, Int];
+                let xs = map(b => if b { n } else { 0 }, [true, true, false]);
+                List.fold_left[Int, Int]((a, x) => 10 * a + x, 0, xs)
+            }
+            static main = render(7);
+        "#),
+        "770"
+    );
+    reject(
+        "fn effect(x: Int) ~> Int { x } static bad = List.map[Int, Int](effect, [1]);",
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn array_indexing_computes_on_known_inputs_and_respects_the_element_type() {
     check(
         r#"

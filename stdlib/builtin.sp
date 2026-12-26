@@ -554,6 +554,13 @@ pub type@<u> List[A: Type@<u>] {
         List.induct[X](_ => S, initial, (x, _, rest) => step(x, rest), xs)
     }
 
+    ## Applies the pure function `step` to each element of `xs` and returns the results in input order.
+    @doc.example("list-map#sizes")
+    @doc.example("list-map#empty")
+    pub open fn@<i, v> map[X: Type@<i>, Y: Type@<v>](step: X -> Y, xs: List[X]) -> List[Y] {
+        List.fold_right[X, List[Y]]((x, tail) => List[Y].Item { value: step(x), rest: tail }, [], xs)
+    }
+
     ## Returns the elements of `xs` followed by those of `ys`, preserving the order of both lists.
     pub open fn@<i> append[X: Type@<i>](xs: List[X], ys: List[X]) -> List[X] {
         List.fold_right[X, List[X]]((x, rest) => List[X].Item { value: x, rest: rest }, ys, xs)
