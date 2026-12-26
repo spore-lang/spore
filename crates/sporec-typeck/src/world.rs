@@ -280,6 +280,25 @@ impl World {
             name.clone()
         }
     }
+    pub(super) fn check_local(&self, mut scope: &str, name: &str, span: Span) -> Result<()> {
+        while !scope.is_empty() {
+            if let Some(owner) = self.defs.get(scope)
+                && matches!(owner.item.kind, Kind::Type | Kind::Case)
+            {
+                if name == owner.item.name.node {
+                    return Err(error(
+                        span,
+                        "receiver_shadow",
+                        "a binding hides its enclosing type",
+                    ));
+                }
+                break;
+            }
+            scope = outer(scope);
+        }
+        Ok(())
+    }
+
     pub fn resolve(&self, scope: &str, n: &str) -> Option<String> {
         // Sugar is hygienic, even under a local binding named task.
         if let Some(function) = n.strip_prefix("#Task.") {
@@ -290,6 +309,11 @@ impl World {
             let candidate = join(path, n);
             if let Some(d) = self.defs.get(&candidate)
                 && !instance(d.item.kind)
+                && !(matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload)
+                    && self
+                        .defs
+                        .get(path)
+                        .is_some_and(|owner| matches!(owner.item.kind, Kind::Type | Kind::Case)))
             {
                 return Some(self.binding(candidate, d));
             }

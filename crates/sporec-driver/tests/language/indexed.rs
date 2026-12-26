@@ -44,6 +44,70 @@ fn subtype_propositions_distinguish_case_indices() {
 }
 
 #[test]
+fn a_default_crosses_every_case_edge_but_not_nested_types() {
+    check("type A { match _; type Inner { match _; } }");
+    check("type A { cases { B { cases { C { match _; } } } } }");
+    reject(
+        "type A { match A.B.C {}; cases { B { cases { C { match _; } } } } }",
+        "default_match",
+    );
+    reject(
+        "type Box[A:Type] { pub field x:A; match Box[A] { x:(A).Tag {} }; }",
+        "default_match",
+    );
+}
+
+#[test]
+fn opening_an_existential_restores_the_conversions_of_its_hidden_type() {
+    let defs = "type P { pub field x:Int; } type Q { pub field y:Int; }
+        type Pair where Pair <: P, Pair <: Q;
+        type Wrapped { pub field pair:Pair; as super = pair; }
+        static w = Wrapped {pair:Pair{x:1,y:2}};";
+    for (bounds, body, expected) in [
+        ("T <: P", "v.x", "1"),
+        ("T <: P, T <: Q", "v.x * 10 + v.y", "12"),
+        ("T <: Wrapped, T <: Q", "v.pair.x * 10 + v.y", "12"),
+    ] {
+        let source = format!(
+            "{defs} type K {{ cases {{ Item[T] where {bounds} {{ pub field elem:T; }} }} }}
+            fn read(k:K) -> Int {{ match k {{ K.Item {{elem:let v}} => {body} }} }}
+            static main = read(K.Item[Wrapped] {{elem:w}});"
+        );
+        assert_eq!(run(&source), expected);
+    }
+}
+
+#[test]
+fn inherited_and_widened_branches_preserve_the_hidden_bound() {
+    let defs = "type P { pub field x:Int; }
+        type Wrapped { pub field p:P; as super = p; }
+        static w = Wrapped {p:P{x:4}};";
+    assert_eq!(
+        run(&format!(
+            "{defs}
+        type K {{ cases {{ Item[T <: P] {{ pub field elem:T; cases {{ Sub; }} }} }} }}
+        fn read(k:K) -> Int {{ match k {{ K.Item {{elem:let v}} => v.x }} }}
+        static main = read(K.Item[Wrapped].Sub {{elem:w}});"
+        )),
+        "4"
+    );
+    assert_eq!(
+        run(&format!(
+            "{defs}
+        type Base {{ pub field y:Int; }} type Child <: Base;
+        type K[+A:Type] {{ cases {{ Item[T <: P] {{ pub field elem:T; pub field num:A; }} }} }}
+        fn widen(k:K[Child]) -> K[Base] {{ k }}
+        fn read(k:K[Base]) -> Int {{
+            match k {{ K.Item {{elem:let v, num:let b}} => v.x + b.y }}
+        }}
+        type Extra <: K[Child].Item[Wrapped];
+        static main = read(widen(Extra {{elem:w, num:Child{{y:2}}}}));"
+        )),
+        "6"
+    );
+}
+
+#[test]
 fn a_pattern_cannot_specialize_a_rigid_parameter_even_through_an_alias() {
     for bad in [
         "fn bad[A](xs: List[A]) -> Int { match xs { List[Int].Item { value: let v, ... } => v, _ => 0 } }",

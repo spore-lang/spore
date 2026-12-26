@@ -6,9 +6,21 @@ impl Checker {
         params: &[Param],
         generic: bool,
     ) -> Result<Vec<Slot>> {
+        self.constrained_params(env, params, generic, &[])
+    }
+
+    pub(super) fn constrained_params(
+        &mut self,
+        env: &mut Env,
+        params: &[Param],
+        generic: bool,
+        constraints: &[(Expr, bool, Expr)],
+    ) -> Result<Vec<Slot>> {
         let mut seen = BTreeSet::new();
         let mut slots = vec![];
         for p in params {
+            self.world
+                .check_local(&env.scope, &p.name.node, p.name.span)?;
             let s = p.ty.as_ref().map_or(Span::new(0, 0), |x| x.span);
             if p.name.node != "_" && !seen.insert(p.name.node.clone()) {
                 return Err(error(
@@ -23,33 +35,113 @@ impl Checker {
             } else {
                 self.params(&mut inner, &p.generics, true)?
             };
-            let ty = if let Some(x) = &p.ty {
+            let mut memberships = vec![];
+            let mut bounds = vec![];
+            let clauses = p.ty.iter().map(|x| (p.upper, x)).chain(
+                constraints
+                    .iter()
+                    .filter(|(subject, _, _)| subject.name() == Some(&p.name.node))
+                    .map(|(_, upper, target)| (*upper, target)),
+            );
+            for (upper, x) in clauses {
                 if x.name() == Some("Purity") {
                     if !generic
                         || p.erased
-                        || p.upper
+                        || upper
                         || !matches!(&x.node,Term::Name(_,ls) if ls.is_empty())
                     {
                         return Err(error(s, "invalid_purity", "Purity is a single static sort"));
                     }
-                    T::named("Purity")
+                    memberships.push(T::named("Purity"));
+                } else if upper {
+                    bounds.push(self.type_term(&inner, x)?);
                 } else {
-                    self.type_term(&inner, x)?
+                    memberships.push(self.type_term(&inner, x)?);
                 }
+            }
+            let key = self.key(&p.name.node);
+            let upper = !bounds.is_empty();
+            let membership = match self.principal_view(&inner, &memberships, p.name.span)? {
+                Some(i) => Some(self.resolve_levels(&memberships[i])),
+                None if memberships.is_empty() => None,
+                None => {
+                    return Err(error(
+                        p.name.span,
+                        "incompatible_constraint",
+                        format!("conflicting declarations of {}", p.name.node),
+                    ));
+                }
+            };
+            let ty = if upper {
+                let universe = membership.as_ref().map(|kind| self.whnf(kind));
+                if let Some(kind) = &universe
+                    && !matches!(&**kind, Universe(_))
+                {
+                    return Err(error(
+                        p.name.span,
+                        "incompatible_constraint",
+                        "a type bound requires a type parameter",
+                    ));
+                }
+                let principal = self.principal_view(&inner, &bounds, p.name.span)?;
+                let ty = bounds.remove(principal.unwrap_or(0));
+                // Projected bounds can expose members absent on the source.
+                bounds.retain(|other| !self.directly_compatible(&inner, &ty, other));
+                if universe.is_some() || !bounds.is_empty() {
+                    let bounds = bounds
+                        .into_iter()
+                        .map(|ty| (self.key("coerce"), ty))
+                        .collect();
+                    env.premises
+                        .insert(key.clone(), Premises { universe, bounds });
+                }
+                ty
             } else {
-                T::unknown(&format!(":input:{}", self.key(&p.name.node)))
+                membership.unwrap_or_else(|| T::unknown(&format!(":input:{key}")))
             };
             self.telescope(&inner, &p.generics, &implicit, &ty, None);
             let slot = Slot {
-                key: self.key(&p.name.node),
+                key,
                 erased: p.erased,
-                upper: p.upper,
+                upper,
                 ty: ty.abstract_over(&sub_slots(&implicit, &self.input_kinds)),
             };
             env.insert(&p.name.node, &slot);
             slots.push(slot)
         }
         Ok(slots)
+    }
+
+    fn principal_view(&mut self, env: &Env, types: &[T], span: Span) -> Result<Option<usize>> {
+        let [first, others @ ..] = types else {
+            return Ok(None);
+        };
+        if others.is_empty() {
+            return Ok(Some(0));
+        }
+        // A later declaration can supply the view that makes a premise redundant.
+        for ty in types {
+            if let Nominal(q, _) = &*self.whnf(ty)
+                && self.world.defs.contains_key(q)
+                && !self.rebuilding.contains(q)
+            {
+                self.layout(q)?;
+            }
+        }
+        for ty in others {
+            if let (Universe(a), Universe(b)) = (&*self.whnf(first), &*self.whnf(ty)) {
+                self.equate_levels(a, b, span)?;
+            }
+        }
+        let mut candidates = types
+            .iter()
+            .enumerate()
+            .filter(|(_, ty)| types.iter().all(|t| self.compatible(env, ty, t)));
+        Ok(candidates.next().and_then(|(index, principal)| {
+            candidates
+                .all(|(_, ty)| self.equal(env, principal, ty))
+                .then_some(index)
+        }))
     }
 
     pub(super) fn type_term(&mut self, env: &Env, x: &Expr) -> Result<T> {
@@ -174,6 +266,10 @@ impl Checker {
             (Predicate(_), Predicate(_)) => self.equal(env, &a, &b),
             (Local(n), _) if env.bounds.contains_key(n) => {
                 self.subtype(env, &env.bounds[n], &b, seen, true)
+                    || env
+                        .other_bounds(n)
+                        .iter()
+                        .any(|(_, view)| self.subtype(env, view, &b, seen, true))
             }
             (Pi(xs, e, r), Pi(ys, f, s)) => {
                 let mut names = Subst::new();

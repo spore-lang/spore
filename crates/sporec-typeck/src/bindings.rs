@@ -108,7 +108,7 @@ impl Checker {
                 | Kind::Field
                 | Kind::AsType
                 | Kind::AsFn => self.definition(q).map(|_| ()),
-                Kind::Operator | Kind::Overload => self.choices(q, &[]).map(|_| ()),
+                Kind::Operator | Kind::Overload => self.choices(q, Subst::new()).map(|_| ()),
                 _ => Ok(()),
             };
             r.map_err(|e| e.at(d.file))?;
@@ -266,31 +266,17 @@ impl Checker {
                 return Err(d.error("duplicate_level", "repeated level binder"));
             }
         }
-        let mut inputs = item.generics.clone();
-        let mut declared = BTreeMap::new();
-        for (s, upper, t) in &item.constraints {
-            if !upper
-                && let Some(n) = s.name()
-                && let Some(prev) = declared.insert(n, t)
-                && prev != t
-            {
-                return Err(d.error(
-                    "incompatible_constraint",
-                    format!("conflicting declarations of {n}"),
-                ));
+        if matches!(item.kind, Kind::Type | Kind::Case) {
+            for p in &item.generics {
+                self.world.check_local(q, &p.name.node, p.name.span)?;
             }
         }
-        for (subject, upper, target) in &item.constraints {
-            if let Some(p) = inputs
-                .iter_mut()
-                .find(|p| subject.name() == Some(p.name.node.as_str()))
-                && (*upper || p.ty.is_none())
-            {
-                p.ty = Some(target.clone());
-                p.upper = *upper;
-            }
-        }
-        generics.extend(self.params(&mut env, &inputs, true)?);
+        generics.extend(self.constrained_params(
+            &mut env,
+            &item.generics,
+            true,
+            &item.constraints,
+        )?);
         let params = self.params(&mut env, &item.params, false)?;
         if item.body.is_some() {
             for (i, (param, slot)) in item.params.iter().zip(&params).enumerate() {
@@ -325,18 +311,13 @@ impl Checker {
                     if !matches!(&*r, Universe(_)) {
                         return Err(d.error("E_TYPE_UNIVERSE", "a type requires a universe"));
                     }
-                    if let Some(previous) = &result
-                        && !self.compatible(&env, previous, &r)
-                    {
-                        return Err(
-                            d.error("universe_mismatch", "incompatible universe constraints")
-                        );
+                    if let (Some(Universe(previous)), Universe(level)) = (result.as_deref(), &*r) {
+                        self.equate_levels(previous, level, t.span)?;
                     }
                     result = Some(r);
                 }
             }
         }
-        let _ = q;
         let generics = sub_slots(&generics, &self.input_kinds);
         Ok(Header {
             env,

@@ -212,7 +212,7 @@ impl<'s> Scanner<'s> {
                     }
                     if lines
                         .iter()
-                        .any(|s: &&str| !s.trim().is_empty() && !s.starts_with(indent))
+                        .any(|s: &&str| !s.starts_with(indent) && !indent.starts_with(*s))
                     {
                         return Err("block string line does not match closing indentation");
                     }

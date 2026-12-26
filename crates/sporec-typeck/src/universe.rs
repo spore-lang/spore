@@ -104,6 +104,14 @@ impl Checker {
     pub(super) fn level_parameters(&self, q: &str, header: &Header) -> Vec<String> {
         let mut names = self.world.defs[q].item.levels.clone();
         for p in header.generics.iter().chain(&header.params) {
+            if let Some(extra) = header.env.premises.get(&p.key) {
+                if let Some(kind) = &extra.universe {
+                    self.input_levels(kind, &mut names);
+                }
+                for (_, ty) in &extra.bounds {
+                    self.input_levels(ty, &mut names);
+                }
+            }
             self.input_levels(&p.ty, &mut names);
         }
         if self.world.defs[q].item.kind == Kind::Static

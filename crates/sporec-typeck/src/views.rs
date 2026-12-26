@@ -264,7 +264,7 @@ impl Checker {
                 }
                 if implementation.item.kind == Kind::Field && owner != *target {
                     let next = if requirement.item.body.is_some() {
-                        Some(self.default_value(&key, &view)?)
+                        Some(self.default_value(env, &key, &view)?)
                     } else {
                         None
                     };

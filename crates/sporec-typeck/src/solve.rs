@@ -91,6 +91,59 @@ impl Checker {
         T::unknown(&self.key(n))
     }
 
+    pub(super) fn check_premises(
+        &mut self,
+        env: &Env,
+        header: &Header,
+        inherited: usize,
+        values: &[T],
+        levels: &Subst,
+        application: &Expr,
+    ) -> Result<()> {
+        let span = application.span;
+        let (_, written) = data::split_args(application);
+        let hole = |x: &Expr| matches!(x.node, Term::Hole(false));
+        if header.env.premises.is_empty()
+            && written.len() + inherited == values.len()
+            && !written.iter().any(hole)
+        {
+            return Ok(());
+        }
+        let mut sub = levels.clone();
+        sub.extend(bind(&header.generics, values));
+        // The family prefix was checked in its own level instance. Only
+        // arguments introduced by this branch can be inferred here.
+        for (i, (p, actual)) in header
+            .generics
+            .iter()
+            .zip(values)
+            .skip(inherited)
+            .enumerate()
+        {
+            if written.get(i).is_none_or(hole) && !actual.open() {
+                let expected = p.ty.sub(&sub);
+                if p.upper {
+                    self.require_bound(env, actual, &expected, span)?;
+                } else {
+                    self.inferred_input(env, actual, &expected, span)?;
+                }
+            }
+            let Some(premises) = header.env.premises.get(&p.key) else {
+                continue;
+            };
+            for (_, bound) in &premises.bounds {
+                self.require_bound(env, actual, &bound.sub(&sub), span)?;
+            }
+            if let Some(kind) = &premises.universe {
+                let Universe(level) = &*kind.sub(&sub) else {
+                    unreachable!()
+                };
+                self.equate_levels(&self.height(env, actual), level, span)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn static_args(
         &mut self,
         env: &Env,

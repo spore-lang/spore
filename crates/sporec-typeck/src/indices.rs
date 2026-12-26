@@ -2,7 +2,7 @@
 //! telescopes. The declared injection is the only equation between them.
 use super::*;
 
-fn supplied(x: &Expr) -> bool {
+pub(super) fn supplied(x: &Expr) -> bool {
     let (head, args) = data::split_args(x);
     !args.is_empty()
         || match &head.node {
@@ -12,7 +12,31 @@ fn supplied(x: &Expr) -> bool {
         }
 }
 
+fn view_key(index: &str, i: usize) -> String {
+    format!("{index}:view:{i}")
+}
+
 impl Checker {
+    // Matching opens a branch's own indices without knowing the concrete
+    // types. Pack their conversions with the same hidden, erasable payload.
+    pub(super) fn indexed_record(
+        &mut self,
+        env: &Env,
+        tag: &T,
+        mut fields: Vec<(String, T)>,
+        span: Span,
+    ) -> Result<T> {
+        let q = tag.head().unwrap();
+        if let Some(bounds) = self.case_bounds.get(q) {
+            let sub = self.member_subst(q, tag);
+            for (key, actual, bound) in bounds.clone() {
+                let witness = self.bound_witness(env, &actual.sub(&sub), &bound.sub(&sub), span)?;
+                fields.push((key, witness));
+            }
+        }
+        Ok(Record(tag.clone(), fields).into())
+    }
+
     /// An external subtype can be observed through a case just like that
     /// case's direct constructor. Keep the instantiated arguments on
     /// every such route, rejecting inconsistent views of one branch.
@@ -20,6 +44,7 @@ impl Checker {
         let mut todo = vec![target.clone()];
         let mut seen = BTreeSet::new();
         let mut entries = BTreeMap::new();
+        let mut views = vec![];
         while let Some(t) = todo.pop() {
             if !seen.insert(t.clone()) {
                 continue;
@@ -28,24 +53,32 @@ impl Checker {
             let d = &self.world.defs[n];
             if d.item.kind == Kind::Case {
                 let first = self.headers[&d.scope].generics.len();
-                for (i, x) in t
-                    .args()
-                    .iter()
-                    .skip(first)
-                    .take(d.item.generics.len())
-                    .enumerate()
-                {
-                    if let Some(y) = entries.insert(core::index_name(n, i), x.clone())
-                        && !self.equal(&self.headers[q].env, x, &y)
-                    {
-                        return Err(self.world.defs[q].error(
-                            "case_index",
-                            "the same branch is inherited at conflicting indices",
-                        ));
+                let h = &self.headers[n];
+                let sub = self.member_subst(n, &t);
+                for (i, (p, x)) in h.generics.iter().zip(t.args()).skip(first).enumerate() {
+                    let index = core::index_name(n, i);
+                    if let Some(y) = entries.insert(index.clone(), x.clone()) {
+                        if !self.equal(&self.headers[q].env, x, &y) {
+                            return Err(self.world.defs[q].error(
+                                "case_index",
+                                "the same branch is inherited at conflicting indices",
+                            ));
+                        }
+                        continue;
+                    }
+                    if p.upper {
+                        let bounds = std::iter::once(&p.ty)
+                            .chain(h.env.other_bounds(&p.key).iter().map(|(_, t)| t));
+                        for (j, bound) in bounds.enumerate() {
+                            views.push((view_key(&index, j), x.clone(), bound.sub(&sub)));
+                        }
                     }
                 }
             }
             todo.extend(self.parents(&t));
+        }
+        if !views.is_empty() {
+            self.case_bounds.insert(q.into(), views);
         }
         if !entries.is_empty() {
             self.report
@@ -54,6 +87,40 @@ impl Checker {
                 .insert(q.into(), entries.into_iter().collect());
         }
         Ok(())
+    }
+
+    // Source patterns and generated case maps open the same telescope.
+    pub(super) fn open_index(
+        &mut self,
+        env: &mut Env,
+        index: String,
+        p: &Slot,
+        extra: Option<&Premises>,
+        apply: impl Fn(&T) -> T,
+        bindings: &mut Vec<(String, Pat)>,
+    ) -> T {
+        let slot = Slot {
+            key: self.key("#index"),
+            ty: apply(&p.ty),
+            ..p.clone()
+        };
+        if slot.upper {
+            bindings.push((view_key(&index, 0), Pat::Bind(slot.coercion_key())));
+        }
+        if let Some(extra) = extra {
+            let mut bounds = vec![];
+            for (j, (_, ty)) in extra.bounds.iter().enumerate() {
+                let key = self.key("coerce");
+                bindings.push((view_key(&index, j + 1), Pat::Bind(key.clone())));
+                bounds.push((key, apply(ty)));
+            }
+            let universe = extra.universe.as_ref().map(apply);
+            env.premises
+                .insert(slot.key.clone(), Premises { universe, bounds });
+        }
+        env.insert(&slot.key, &slot);
+        bindings.push((index, Pat::Bind(slot.key.clone())));
+        slot.term()
     }
 
     pub(super) fn case_view(
@@ -154,17 +221,15 @@ impl Checker {
                 if let Meta(k) = &**v
                     && !solutions.contains_key(k)
                 {
-                    // An unconstrained branch parameter is existential.
-                    // No source spelling is introduced by the pattern.
-                    let key = self.key("#index");
-                    let slot = Slot {
-                        key,
-                        ty: p.ty.sub(&params).solved(&solutions),
-                        ..p.clone()
-                    };
-                    env.insert(&slot.key, &slot);
-                    bindings.push((core::index_name(q, i), Pat::Bind(slot.key.clone())));
-                    solutions.insert(k.clone(), slot.term());
+                    let value = self.open_index(
+                        env,
+                        core::index_name(q, i),
+                        &h.generics[count + i],
+                        h.env.premises.get(&p.key),
+                        |ty| ty.sub(&sub).sub(&params).solved(&solutions),
+                        bindings,
+                    );
+                    solutions.insert(k.clone(), value);
                 }
                 params.insert(p.key.clone(), v.solved(&solutions));
             }
@@ -215,6 +280,7 @@ impl Checker {
             }
             values.push(v);
         }
+        self.check_premises(env, &h, count, &values, &sub, x)?;
         let tag = self.nominal(q, values, &sub);
         if pattern && let Some(ty) = hint {
             let mut view = tag.clone();

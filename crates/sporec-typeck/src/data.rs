@@ -181,10 +181,14 @@ impl Checker {
             }
             if let Some(rule) = self.world.defs.get(&join(q, "match")).cloned() {
                 let p = rule.item.pattern.as_ref().unwrap();
-                if self.world.defs.contains_key(&join(&d.scope, "match"))
-                    && d.item.kind == Kind::Case
-                {
-                    return Err(rule.error("default_match", "a case inherits its family's default"));
+                let mut owner = &d;
+                while owner.item.kind == Kind::Case {
+                    if self.world.defs.contains_key(&join(&owner.scope, "match")) {
+                        return Err(
+                            rule.error("default_match", "a case inherits its family's default")
+                        );
+                    }
+                    owner = &self.world.defs[&owner.scope];
                 }
                 self.default_pattern(env, p, &target, rule.span())?;
             }
@@ -324,7 +328,29 @@ impl Checker {
     }
     pub(super) fn select(&mut self, env: &Env, obj: Value, n: &str, span: Span) -> Result<Value> {
         let complete = self.whnf(&obj.ty);
-        let view = env.upper(&complete).clone();
+        let mut view = env.upper(&complete).clone();
+        if let Local(key) = &*complete
+            && !env.other_bounds(key).is_empty()
+        {
+            let mut selected = self.lookup_member(&view, n);
+            for (_, bound) in env.other_bounds(key) {
+                let candidate = env.upper(bound);
+                if let Some(member) = self.lookup_member(candidate, n) {
+                    if selected
+                        .as_ref()
+                        .is_some_and(|existing| *existing != member)
+                    {
+                        return Err(error(
+                            span,
+                            "ambiguous_member",
+                            format!("multiple bounds provide '{n}'"),
+                        ));
+                    }
+                    selected = Some(member);
+                    view = candidate.clone();
+                }
+            }
+        }
         // An abstract upper bound may be supplied by a stored
         // projection. Only its converted view has the owner's members.
         if view != complete && env.receiver.as_ref().is_none_or(|r| r.ty != complete) {
@@ -395,13 +421,16 @@ impl Checker {
         if let Some(h) = self.headers.get(base)
             && h.generics.iter().any(|p| p.upper)
         {
-            let ps = h.generics.clone();
-            sub.extend(self.coercion_arguments(
-                env,
-                &ps,
-                view.args(),
-                self.world.defs[key].span(),
-            )?);
+            let span = self.world.defs[key].span();
+            let h = h.clone();
+            let ps = sub_slots(&h.generics, &sub);
+            sub.extend(self.coercion_arguments(env, &ps, view.args(), span)?);
+            for (p, ty) in ps.iter().zip(view.args()) {
+                for (key, bound) in h.env.other_bounds(&p.key) {
+                    let witness = self.bound_witness(env, ty, &bound.sub(&sub), span)?;
+                    sub.insert(key.clone(), witness);
+                }
+            }
         }
         Ok(sub)
     }
@@ -568,7 +597,7 @@ impl Checker {
                     }
                     v.term.argument(execute, erased)
                 } else {
-                    let term = self.default_value(key, view)?;
+                    let term = self.default_value(env, key, view)?;
                     known.insert(keys[i].clone(), term.clone());
                     term.argument(false, erased)
                 };
@@ -588,7 +617,10 @@ impl Checker {
             .zip(values)
             .map(|((n, ..), v)| (n, v.unwrap()))
             .collect();
-        let term = constructor(&ty, values);
+        let term = match constructor(&ty, values) {
+            Record(_, values) => self.indexed_record(env, &ty, values, x.span)?,
+            form => form.into(),
+        };
         Ok(Value::new(term, ty).with(flow))
     }
 }

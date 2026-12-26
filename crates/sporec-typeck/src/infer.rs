@@ -302,21 +302,7 @@ impl Checker {
                 {
                     return None;
                 }
-                let q = self.world.resolve(&env.scope, n)?;
-                if env.receiver.is_some()
-                    && outer(&q) == env.scope
-                    && self
-                        .world
-                        .defs
-                        .get(&env.scope)
-                        .is_some_and(|d| matches!(d.item.kind, Kind::Type | Kind::Case))
-                    && self.world.defs.get(&q).is_some_and(|d| {
-                        matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload)
-                    })
-                {
-                    return None;
-                }
-                Some(q)
+                self.world.resolve(&env.scope, n)
             }
             Term::Member(root, n, _) => {
                 let q = self.path(env, root)?;
@@ -346,6 +332,65 @@ impl Checker {
             Term::Specialize(t, _) => self.path(env, t),
             _ => None,
         }
+    }
+
+    pub(super) fn member_path(
+        &mut self,
+        env: &Env,
+        x: &Expr,
+    ) -> Result<Option<(String, Option<T>)>> {
+        if let Some(q) = self.path(env, x) {
+            return Ok(Some((q, None)));
+        }
+        let Term::Member(parent, name, _) = &data::split_args(x).0.node else {
+            return Ok(None);
+        };
+        // Only a transparent type binding names a container. Never retry a
+        // failed instance selection on the type of the receiver.
+        let local_alias = parent
+            .name()
+            .and_then(|n| env.locals.get(n))
+            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains_key(key)));
+        if !local_alias
+            && !self.path(env, parent).is_some_and(|alias| {
+                self.world
+                    .defs
+                    .get(&alias)
+                    .is_some_and(|d| d.item.kind == Kind::Static)
+            })
+        {
+            return Ok(None);
+        }
+        let value = self.infer(env, parent, None)?;
+        if !matches!(&*self.whnf(&value.ty), Universe(_)) {
+            return Ok(None);
+        }
+        let view = self.reduce(env, &value.term);
+        let Nominal(owner, _) = &*view else {
+            return Ok(None);
+        };
+        let member = join(owner, name);
+        Ok(self
+            .world
+            .defs
+            .get(&member)
+            .filter(|d| matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload))
+            .map(|_| (member, Some(view))))
+    }
+
+    pub(super) fn applied_owner(
+        &mut self,
+        env: &Env,
+        head: &Expr,
+        alias: Option<T>,
+    ) -> Result<Option<T>> {
+        if let Term::Member(parent, _, _) = &head.node
+            && alias.is_none()
+            && indices::supplied(parent)
+        {
+            return self.type_term(env, parent).map(Some);
+        }
+        Ok(alias)
     }
 
     fn reference(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
@@ -394,7 +439,7 @@ impl Checker {
                 return self.select(env, obj.clone(), n, x.span);
             }
         }
-        if let Some(q) = self.path(env, x) {
+        if let Some((q, alias)) = self.member_path(env, x)? {
             let d = self
                 .world
                 .defs
@@ -414,16 +459,6 @@ impl Checker {
                 _ => &[],
             };
 
-            let (outer_args, outer_levels) = if let Term::Member(parent, _, _) = &head.node {
-                let (container, es) = data::split_args(parent);
-                let ls = match &container.node {
-                    Term::Name(_, ls) | Term::Member(_, _, ls) => ls.as_slice(),
-                    _ => &[],
-                };
-                (es, ls)
-            } else {
-                (&[][..], &[][..])
-            };
             match d.item.kind {
                 Kind::Type | Kind::Case => {
                     let h = self.header(&q)?;
@@ -438,6 +473,7 @@ impl Checker {
                             x.span,
                             true,
                         )?;
+                        self.check_premises(env, &h, 0, &args, &sub, x)?;
                         self.nominal(&q, args, &sub)
                     };
                     if q == "builtin.Path" {
@@ -465,27 +501,9 @@ impl Checker {
                     let owner_name = outer(&q);
                     if let Some(owner) = self.headers.get(owner_name).cloned() {
                         let owner_levels = self.level_parameters(owner_name, &owner);
-                        if !outer_args.is_empty() || !outer_levels.is_empty() {
-                            let mut sub =
-                                self.instantiate_levels(env, owner_levels, outer_levels, x.span)?;
-                            let parameters: Vec<_> = owner
-                                .generics
-                                .iter()
-                                .map(|p| Slot {
-                                    ty: self.resolve_levels(&p.ty).sub(&sub),
-                                    ..p.clone()
-                                })
-                                .collect();
-                            let values =
-                                self.static_args(env, &parameters, outer_args, x.span, true)?;
-                            self.kan_member(env, &q, &values, None, x.span);
-                            sub.extend(bind(&parameters, &values));
-                            sub.extend(self.coercion_arguments(
-                                env,
-                                &parameters,
-                                &values,
-                                x.span,
-                            )?);
+                        if let Some(view) = self.applied_owner(env, head, alias)? {
+                            self.kan_member(env, &q, view.args(), None, x.span);
+                            let sub = self.instance_substitution(env, &q, &view)?;
                             ty = self.resolve_levels(&ty.sub(&sub));
                             if let Some(def) = self.report.image.definitions.get(&q) {
                                 t = self
@@ -601,6 +619,8 @@ impl Checker {
                 self.params(&mut ctx, std::slice::from_ref(p), implicit)?
                     .remove(0)
             } else {
+                self.world
+                    .check_local(&env.scope, &p.name.node, p.name.span)?;
                 Slot::new(self.key(&p.name.node), slots[i].ty.sub(&names))
             };
             if slot.key == "_" && slots.get(i).is_some_and(|p| p.key != "_") {

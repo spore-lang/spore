@@ -2,19 +2,24 @@
 //! not automatically a constructor that can be tested from that view.
 use super::*;
 
-fn simple(x: &Expr) -> bool {
+fn simple(env: &Env, x: &Expr, argument: bool) -> bool {
     match &x.node {
-        Term::Name(..) | Term::Number(_) => true,
-        Term::Member(root, ..) => simple(root),
-        Term::Specialize(root, xs) => simple(root) && xs.iter().all(simple),
+        Term::Name(n, _) => argument || !env.locals.contains_key(n),
+        Term::Number(_) => argument,
+        Term::Member(root, ..) => simple(env, root, false),
+        Term::Specialize(root, xs) => {
+            simple(env, root, false) && xs.iter().all(|x| simple(env, x, true))
+        }
         _ => false,
     }
 }
-fn fixed(p: &Pattern) -> bool {
+fn fixed(env: &Env, p: &Pattern) -> bool {
     match p {
         Pattern::Bind(_) | Pattern::Default => false,
-        Pattern::Record(t, fields, _) => simple(t) && fields.iter().all(|(_, p)| fixed(p)),
-        Pattern::Tuple(xs) => xs.iter().all(fixed),
+        Pattern::Record(t, fields, _) => {
+            simple(env, t, false) && fields.iter().all(|(_, p)| fixed(env, p))
+        }
+        Pattern::Tuple(xs) => xs.iter().all(|p| fixed(env, p)),
         Pattern::Any | Pattern::Number(_) => true,
     }
 }
@@ -30,7 +35,7 @@ impl Checker {
         ty: &T,
         span: Span,
     ) -> Result<()> {
-        if !fixed(p) {
+        if !fixed(env, p) {
             return Err(error(
                 span,
                 "default_match",
@@ -64,6 +69,7 @@ impl Checker {
             ty, term: subject, ..
         } = input;
         if let Pattern::Bind(n) = p {
+            self.world.check_local(&env.scope, n, span)?;
             if !seen.insert(n.clone()) {
                 return Err(error(
                     span,
@@ -617,6 +623,7 @@ impl Checker {
         assume(&mut failure, &value.term, &pat, false);
         failure.proofs.push((contra.clone(), refutation()));
         if let Some(n) = name {
+            self.world.check_local(&env.scope, n, yes.span)?;
             if seen.contains(n) {
                 return Err(error(
                     yes.span,

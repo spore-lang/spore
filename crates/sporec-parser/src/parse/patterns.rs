@@ -12,7 +12,12 @@ impl Parser<'_> {
             if self.text().starts_with(|c: char| c.is_ascii_digit()) {
                 return Ok(Pattern::Number(self.bump().into()));
             }
-            if self.text() == "(" && self.at(self.mate[self.pos] + 1) != "{" {
+            if self.text() == "("
+                && !matches!(
+                    self.at(self.mate[self.pos] + 1),
+                    "{" | "(" | "[" | "." | "@"
+                )
+            {
                 self.bump();
                 if self.eat(")") {
                     return Ok(Pattern::Tuple(vec![]));

@@ -33,13 +33,16 @@ impl Checker {
         let mut witnesses = Subst::new();
         for (p, ty) in ps.iter().zip(args).filter(|(p, _)| p.upper) {
             let to = p.ty.sub(&subst);
-            self.require_bound(env, ty, &to, span)?;
-            let arg = Slot::new(self.key("input"), ty.clone());
-            let v = Value::new(arg.term(), ty.clone());
-            let body = self.restrict_view(env, &v, ty, &to, span)?;
-            witnesses.insert(p.coercion_key(), body.lambda(&[arg]));
+            witnesses.insert(p.coercion_key(), self.bound_witness(env, ty, &to, span)?);
         }
         Ok(witnesses)
+    }
+
+    pub(super) fn bound_witness(&mut self, env: &Env, ty: &T, to: &T, span: Span) -> Result<T> {
+        self.require_bound(env, ty, to, span)?;
+        let arg = Slot::new(self.key("input"), ty.clone());
+        let v = Value::new(arg.term(), ty.clone());
+        Ok(self.restrict_view(env, &v, ty, to, span)?.lambda(&[arg]))
     }
 
     pub(super) fn instantiate(
@@ -102,6 +105,15 @@ impl Conversion<'_> {
             && let Some(upper) = self.env.bounds.get(n)
             && self.env.receiver.as_ref().is_none_or(|r| r.ty != source)
         {
+            if let Some((key, bound)) = self
+                .env
+                .other_bounds(n)
+                .iter()
+                .find(|(_, ty)| c.compatible(self.env, ty, &b))
+            {
+                let coerced = T::local(key).call(vec![value.clone()]);
+                return self.translate(c, &coerced, bound, &b, execute);
+            }
             let coerced = T::local(&format!("{n}#coerce")).call(vec![value.clone()]);
             return self.translate(c, &coerced, upper, &b, execute);
         }
@@ -244,10 +256,25 @@ impl Conversion<'_> {
                     c.layout(&q)?;
                     let mut pattern = vec![];
                     let mut indices = vec![];
-                    for i in 0..c.world.defs[&q].item.generics.len() {
-                        let k = c.key("#index");
-                        pattern.push((core::index_name(&q, i), Pat::Bind(k.clone())));
-                        indices.push(T::local(&k));
+                    let mut env = self.env.clone();
+                    let h = c.header(&q)?;
+                    let mut sub = c.member_subst(n, &a);
+                    for (i, p) in h
+                        .generics
+                        .iter()
+                        .skip(c.headers[n].generics.len())
+                        .enumerate()
+                    {
+                        let value = c.open_index(
+                            &mut env,
+                            core::index_name(&q, i),
+                            p,
+                            h.env.premises.get(&p.key),
+                            |t| t.sub(&sub),
+                            &mut pattern,
+                        );
+                        sub.insert(p.key.clone(), value.clone());
+                        indices.push(value);
                     }
                     let instance = |root: &T| {
                         let mut args = root.args()[..c.headers[n].generics.len()].to_vec();
@@ -256,7 +283,12 @@ impl Conversion<'_> {
                     };
                     let input = instance(&a);
                     let output = if n == m { instance(&b) } else { b.clone() };
-                    let v = self.translate(c, &local, &input, &output, false)?;
+                    let v = Conversion {
+                        env: &env,
+                        span: self.span,
+                        maps: self.maps.clone(),
+                    }
+                    .translate(c, &local, &input, &output, false)?;
                     arms.push(plain_arm(Pat::Record(q, pattern), v));
                 }
                 self.maps.remove(&(a, b));
@@ -336,6 +368,6 @@ impl Conversion<'_> {
             let v = self.translate(c, &source, &actual, &target, false)?;
             fields.push((name, v.argument(false, c.world.defs[&field].item.erased)));
         }
-        Ok(Record(to.clone(), fields).into())
+        c.indexed_record(self.env, to, fields, self.span)
     }
 }

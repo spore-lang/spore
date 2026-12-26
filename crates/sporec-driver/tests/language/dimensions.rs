@@ -171,7 +171,7 @@ fn an_owners_parameter_is_constrained_only_by_the_selected_member() {
                     pub method line(a:A) -> A { Path.refl(a)@0 }
                     pub method keep(a:A) -> A { a }
                     pub fn strip(a:A) -> A { Path.refl(a)@0 }
-                    pub fn forward(a:A) -> A { strip(a) }
+                    pub fn forward(a:A) -> A { P[A].strip(a) }
                 }
                 fn use(p:P[Ref[Int]], a:Ref[Int]) -> Ref[Int]";
     check(&format!("{defs} {{ p.keep(a) }}"));
