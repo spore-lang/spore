@@ -3,7 +3,8 @@
 Spore publishes versioned native binary archives (`spore`, `sp`, `sporec`,
 `spc`, `sporex`, `spx`, `spore-lsp`) together with PyPI wheels and an sdist
 from one workflow: [`.github/workflows/cd-publish.yml`](../.github/workflows/cd-publish.yml),
-driven by [`scripts/release.py`](../scripts/release.py).
+driven by [`scripts/release.py`](../scripts/release.py) and
+[`scripts/smoke.py`](../scripts/smoke.py).
 
 ## Supported Targets
 
@@ -31,16 +32,21 @@ Windows builds are intentionally excluded for now.
    ancestry, template manifest parsing, `cargo check --workspace --all-targets --locked`,
    and `cargo test --workspace --locked`.
 2. **Build & Smoke**: Compiles each of the 3 platforms once (`linux-x86_64`,
-   `linux-aarch64`, `macos-arm64`) plus 1 `sdist` job, verifies static musl
-   linkage on Linux (`PT_INTERP`/`DT_NEEDED` absent), packages both the native
+   `linux-aarch64`, `macos-arm64`) plus 1 `sdist` job, packages both the native
    archive (including `spore-lsp`) and the PyPI wheel from the same target build
    (dual-tagged `manylinux_2_17` + `musllinux_1_1` on Linux, `MACOSX_DEPLOYMENT_TARGET=11.0`
-   on macOS), and smoke-tests every artifact offline (including `spore build`,
-   companion launchers, scaffold round-trip, and `spore-lsp` JSON-RPC handshake).
+   on macOS), and validates every artifact through [`scripts/smoke.py`](../scripts/smoke.py)
+   (static musl linkage on Linux, archive/wheel/sdist metadata, isolated
+   `PATH=""` CLI surface checks for all shipped binaries, self-contained
+   `check`/`run`/`build` round-trip, and `spore-lsp` CLI + JSON-RPC handshake).
+   Full scaffold and example regression coverage lives in `CI - Tests`
+   (`cargo test --workspace --locked`) rather than being repeated across
+   packaging jobs.
 3. **Assemble**: Produces `release-manifest.json`, `SHA256SUMS`, and a
-   checksum-pinned `install.sh`, verifies every local digest, and tests
-   `install.sh` via `file://`. Pull requests and `workflow_dispatch` rehearsals
-   stop cleanly here.
+   checksum-pinned `install.sh`, verifies every local digest, and validates both
+   `install.sh` (`file://`) and `spore-lang/setup-spore` (`PATH` resolution) via
+   the same [`scripts/smoke.py`](../scripts/smoke.py) suite. Pull requests and
+   `workflow_dispatch` rehearsals stop cleanly here.
 4. **Publish (`v*` tags only)**:
    - Reconciles local digests against remote PyPI and GitHub Releases state so
      retries are idempotent and refuse mismatched digests or moved tags.
@@ -54,8 +60,8 @@ Windows builds are intentionally excluded for now.
      pre-releases).
 5. **Post-Publish Distribution Check**: Downloads published assets from GitHub
    Releases on all 3 platforms, checks `SHA256SUMS`, runs the published
-   `install.sh`, smoke-tests the installed binaries, and verifies live PyPI
-   installation via `uv tool run`.
+   `install.sh` and `spore-lang/setup-spore`, and verifies live PyPI wheel
+   installation — all through [`scripts/smoke.py`](../scripts/smoke.py).
 
 ## Consuming Published Releases
 
@@ -77,7 +83,7 @@ Windows builds are intentionally excluded for now.
 ## Rehearsing and Cutting a Release
 
 - **Rehearse without publishing**: trigger `CD - Publish` manually via
-  `workflow_dispatch` on `main` (or open a PR).
+  `workflow_dispatch` on `main` (or open a PR touching packaging/release files).
 - **Cut a release**: ensure `[workspace.package].version` in `Cargo.toml` is
   merged on `main`, then push the matching tag:
 
