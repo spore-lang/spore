@@ -26,14 +26,49 @@ impl Checker {
             return true;
         }
         let Some(d) = self.report.image.definitions.get(q) else {
-            return false;
+            let Some(decl) = self.world.defs.get(q) else {
+                return false;
+            };
+            if decl.item.source == Source::Axiom {
+                return true;
+            }
+            let Some(body) = &decl.item.body else {
+                return false;
+            };
+            let owner_names: BTreeSet<&str> = vars
+                .iter()
+                .map(|p| core::name(&p.key))
+                .filter(|n| {
+                    !decl.item.generics.iter().any(|g| g.name.node == *n)
+                        && !decl.item.params.iter().any(|p| p.name.node == *n)
+                })
+                .collect();
+            let owner_levels: BTreeSet<&str> = levels
+                .iter()
+                .map(String::as_str)
+                .filter(|l| !decl.item.levels.iter().any(|n| n == *l))
+                .collect();
+            let mut siblings = BTreeSet::new();
+            if ast_uses_owner(
+                body,
+                &owner_names,
+                &owner_levels,
+                outer(q),
+                &self.world,
+                &mut siblings,
+            ) {
+                return true;
+            }
+            return siblings
+                .iter()
+                .any(|n| self.owner_dependency(n, vars, levels, seen));
         };
         if depends(&d.body) {
             return true;
         }
         let mut deps = vec![];
         fn names(t: &T, out: &mut Vec<String>) {
-            if let Global(n, _) = &**t {
+            if let Global(n, _) | Specialized(n, _, _) = &**t {
                 out.push(n.clone());
             }
             t.map(&mut |child| {
@@ -317,5 +352,166 @@ impl Checker {
             }
         }
         Ok(())
+    }
+}
+
+fn level_uses_owner(level: &ast::Level, levels: &BTreeSet<&str>) -> bool {
+    match level {
+        ast::Level::Var(v) => levels.contains(v.as_str()),
+        ast::Level::Number(_) => false,
+        ast::Level::Add(l, _) => level_uses_owner(l, levels),
+        ast::Level::Join(ls) => ls.iter().any(|l| level_uses_owner(l, levels)),
+    }
+}
+
+fn ast_uses_owner(
+    x: &Expr,
+    names: &BTreeSet<&str>,
+    levels: &BTreeSet<&str>,
+    owner: &str,
+    world: &World,
+    siblings: &mut BTreeSet<String>,
+) -> bool {
+    let check = |e: &Expr, siblings: &mut BTreeSet<String>| {
+        ast_uses_owner(e, names, levels, owner, world, siblings)
+    };
+    let check_levels = |ls: &[ast::Level]| ls.iter().any(|l| level_uses_owner(l, levels));
+    let check_pattern = |p: &Pattern, siblings: &mut BTreeSet<String>| {
+        fn walk_pat(
+            p: &Pattern,
+            names: &BTreeSet<&str>,
+            levels: &BTreeSet<&str>,
+            owner: &str,
+            world: &World,
+            siblings: &mut BTreeSet<String>,
+        ) -> bool {
+            match p {
+                Pattern::Record(t, fields, _) => {
+                    ast_uses_owner(t, names, levels, owner, world, siblings)
+                        || fields
+                            .iter()
+                            .any(|(_, p)| walk_pat(p, names, levels, owner, world, siblings))
+                }
+                Pattern::Tuple(ps) => ps
+                    .iter()
+                    .any(|p| walk_pat(p, names, levels, owner, world, siblings)),
+                _ => false,
+            }
+        }
+        walk_pat(p, names, levels, owner, world, siblings)
+    };
+    match &x.node {
+        Term::Number(_) | Term::Str(_) | Term::Hole(_) => false,
+        Term::Name(n, ls) => {
+            if names.contains(n.as_str()) || check_levels(ls) {
+                return true;
+            }
+            let candidate = world::join(owner, n);
+            if world.defs.contains_key(&candidate) {
+                siblings.insert(candidate);
+            }
+            false
+        }
+        Term::Member(root, n, ls) => {
+            if check_levels(ls) || check(root, siblings) {
+                return true;
+            }
+            if let Some(path) = data::split_args(root).0.path()
+                && world.resolve(owner, &path).as_deref() == Some(owner)
+            {
+                let candidate = world::join(owner, n);
+                if world.defs.contains_key(&candidate) {
+                    siblings.insert(candidate);
+                }
+            }
+            false
+        }
+        Term::Apply(f, args) | Term::Specialize(f, args) => {
+            check(f, siblings) || args.iter().any(|a| check(a, siblings))
+        }
+        Term::Record(t, fields) => {
+            check(t, siblings) || fields.iter().any(|(_, e)| check(e, siblings))
+        }
+        Term::List(xs) | Term::Tuple(xs) | Term::Operator(_, xs) | Term::PurityJoin(xs) => {
+            xs.iter().any(|e| check(e, siblings))
+        }
+        Term::TupleType(ps) => ps
+            .iter()
+            .any(|p| p.ty.as_ref().is_some_and(|t| check(t, siblings))),
+        Term::Lambda { params, body, .. } => {
+            let shadowed: BTreeSet<&str> = names
+                .iter()
+                .copied()
+                .filter(|n| !params.iter().any(|p| p.name.node == *n))
+                .collect();
+            params
+                .iter()
+                .any(|p| p.ty.as_ref().is_some_and(|t| check(t, siblings)))
+                || ast_uses_owner(body, &shadowed, levels, owner, world, siblings)
+        }
+        Term::Arrow {
+            params,
+            purity,
+            result,
+            ..
+        } => {
+            let shadowed: BTreeSet<&str> = names
+                .iter()
+                .copied()
+                .filter(|n| !params.iter().any(|p| p.name.node == *n))
+                .collect();
+            params
+                .iter()
+                .any(|p| p.ty.as_ref().is_some_and(|t| check(t, siblings)))
+                || matches!(purity, ast::ArrowPurity::Explicit(xs) if xs.iter().any(|e| ast_uses_owner(e, &shadowed, levels, owner, world, siblings)))
+                || ast_uses_owner(result, &shadowed, levels, owner, world, siblings)
+        }
+        Term::Dimension { body, boundary, .. } => {
+            check(body, siblings) || boundary.iter().any(|(_, e)| check(e, siblings))
+        }
+        Term::Project(e, _) | Term::Task(e) | Term::Await(e) => check(e, siblings),
+        Term::Refine(t, test) => {
+            check(t, siblings)
+                || check(&test.subject, siblings)
+                || check_pattern(&test.pattern, siblings)
+        }
+        Term::Evidence(test) => {
+            check(&test.subject, siblings) || check_pattern(&test.pattern, siblings)
+        }
+        Term::Block(stmts, tail) => {
+            stmts.iter().any(|s| match s {
+                Statement::Let {
+                    pattern,
+                    annotation,
+                    initializer,
+                    ..
+                } => {
+                    check_pattern(&pattern.node, siblings)
+                        || annotation.as_ref().is_some_and(|t| check(t, siblings))
+                        || initializer.as_ref().is_some_and(|e| check(e, siblings))
+                }
+                Statement::Decl(item) => {
+                    item.annotation.as_ref().is_some_and(|t| check(t, siblings))
+                        || item.body.as_ref().is_some_and(|e| check(e, siblings))
+                }
+                Statement::Do(e) => check(e, siblings),
+            }) || tail.as_ref().is_some_and(|e| check(e, siblings))
+        }
+        Term::If(_, test, yes, no) => {
+            check(&test.subject, siblings)
+                || check_pattern(&test.pattern, siblings)
+                || check(yes, siblings)
+                || check(no, siblings)
+        }
+        Term::Match(subject, branches) => {
+            check(subject, siblings)
+                || branches.iter().any(|b| {
+                    check_pattern(&b.pattern, siblings)
+                        || b.guard.as_ref().is_some_and(|g| {
+                            check(&g.subject, siblings) || check_pattern(&g.pattern, siblings)
+                        })
+                        || check(&b.body, siblings)
+                })
+        }
     }
 }

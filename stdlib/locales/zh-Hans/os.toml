@@ -11,7 +11,7 @@ text = "实验阶段。Unix 字节路径和只读目录访问。显式 `import o
 [[entry]]
 kind = "static"
 name = "os.Byte"
-based_on = "v1:sha256:56e9f8b311a9451a71077379828c9ba1d9b782421069c90bd20e1fc159f2b54b"
+based_on = "v1:sha256:2c4e636fb403ad6d22d2696c7cd02ea6f6fe54a754b7ba60ff7a850a9b259023"
 text = "为兼容已有代码保留的预加载类型 `Byte` 的别名。"
 
 [[entry]]

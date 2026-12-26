@@ -1,6 +1,6 @@
 import text;
 
-static Chars = text.Text;
+open static Chars = text.Text;
 
 pub type StringToken {
     pub field value: Chars;
@@ -16,7 +16,7 @@ type Style {
     pub field json: Bool;
 }
 
-static Read = text.Result[StringToken];
+open static Read = text.Result[StringToken];
 
 fn error(start: Int, end: Int, reason: Str) -> Read {
     text.fail[StringToken](text.Span { start: start, end: end }, reason)

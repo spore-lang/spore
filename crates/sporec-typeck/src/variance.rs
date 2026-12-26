@@ -56,57 +56,62 @@ impl Checker {
             if d.trusted {
                 continue;
             }
-            let h = self.headers[&q].clone();
-            let inherited = h.generics.len() - d.item.generics.len();
-            for (i, p) in d.item.generics.iter().enumerate() {
-                if p.variance == 0 {
-                    continue;
+            self.in_scope(&q, |c| c.check_type_variance(&q, &d))?;
+        }
+        Ok(())
+    }
+
+    fn check_type_variance(&self, q: &str, d: &Decl) -> Result<()> {
+        let h = &self.headers[q];
+        let inherited = h.generics.len() - d.item.generics.len();
+        for (i, p) in d.item.generics.iter().enumerate() {
+            if p.variance == 0 {
+                continue;
+            }
+            let index = inherited + i;
+            let slot = &h.generics[index];
+            let mut pending = vec![q.to_owned()];
+            while let Some(name) = pending.pop() {
+                if let Some(children) = self.world.branches.get(&name) {
+                    pending.extend(children.iter().cloned());
                 }
-                let index = inherited + i;
-                let slot = &h.generics[index];
-                let mut pending = vec![q.clone()];
-                while let Some(name) = pending.pop() {
-                    if let Some(children) = self.world.branches.get(&name) {
-                        pending.extend(children.iter().cloned());
-                    }
-                    let invalid = |member: &str| {
-                        d.error(
-                            "invalid_variance",
-                            format!(
-                                "{} occurs with incompatible polarity in {member}",
-                                p.name.node
-                            ),
-                        )
-                    };
-                    if let Some(bases) = self.bases.get(&name) {
-                        for parent in bases {
-                            if self.world.defs[&name].item.kind == Kind::Case
-                                && parent.head() == Some(world::outer(&name))
-                                && parent.args().get(index) != Some(&slot.term())
-                            {
-                                return Err(invalid(&name));
-                            }
-                            if !self.allowed(parent, &slot.key, p.variance) {
-                                return Err(invalid(&name));
-                            }
-                        }
-                    }
-                    for member in self.world.children_of(&name) {
-                        let k = self.world.defs[member].item.kind;
-                        if !world::instance(k) {
-                            continue;
-                        }
-                        if let Some(ty) = self
-                            .report
-                            .image
-                            .definitions
-                            .get(member)
-                            .map(|d| d.ty.clone())
-                            .or_else(|| self.headers.get(member)?.ty(k == Kind::Method))
-                            && !self.allowed(&ty, &slot.key, p.variance)
+                let invalid = |member: &str| {
+                    d.error(
+                        "invalid_variance",
+                        format!(
+                            "{} occurs with incompatible polarity in {member}",
+                            p.name.node
+                        ),
+                    )
+                };
+                if let Some(bases) = self.bases.get(&name) {
+                    for parent in bases {
+                        if self.world.defs[&name].item.kind == Kind::Case
+                            && parent.head() == Some(world::outer(&name))
+                            && parent.args().get(index) != Some(&slot.term())
                         {
-                            return Err(invalid(member));
+                            return Err(invalid(&name));
                         }
+                        if !self.allowed(parent, &slot.key, p.variance) {
+                            return Err(invalid(&name));
+                        }
+                    }
+                }
+                for member in self.world.children_of(&name) {
+                    let k = self.world.defs[member].item.kind;
+                    if !world::instance(k) {
+                        continue;
+                    }
+                    if let Some(ty) = self
+                        .report
+                        .image
+                        .definitions
+                        .get(member)
+                        .map(|d| d.ty.clone())
+                        .or_else(|| self.headers.get(member)?.ty(k == Kind::Method))
+                        && !self.allowed(&ty, &slot.key, p.variance)
+                    {
+                        return Err(invalid(member));
                     }
                 }
             }

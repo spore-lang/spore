@@ -44,10 +44,13 @@ impl Keys<'_> {
             return t.clone();
         }
         let head = match &**t {
-            Global(n, _) => Some(n.as_str()),
+            Global(n, _) | Specialized(n, _, _) => Some(n.as_str()),
             Call(f, _) | Instantiate(f, _) => match &**f {
-                Global(n, _) => Some(n.as_str()),
-                Instantiate(g, _) => g.head(),
+                Global(n, _) | Specialized(n, _, _) => Some(n.as_str()),
+                Instantiate(g, _) => match &**g {
+                    Global(n, _) | Specialized(n, _, _) => Some(n.as_str()),
+                    _ => g.head(),
+                },
                 _ => None,
             },
             _ => None,
@@ -64,6 +67,11 @@ impl Keys<'_> {
             && matches!(&*d.body, Lambda(..))
         {
             v = d.at_levels(levels);
+        } else if let Specialized(q, args, body) = &*v
+            && let Some(resolved) = self.image.specialize_body(q, args, body)
+            && matches!(&*resolved, Lambda(..))
+        {
+            v = resolved;
         }
         let result = self.components(&v, depth);
         if let Some(n) = opening {
@@ -153,7 +161,7 @@ impl Keys<'_> {
             }
             // A stuck eliminator retains its declared head. Only its
             // parameters are compared structurally.
-            Call(f, xs) | Instantiate(f, xs) if matches!(&**f, Global(..)) => {
+            Call(f, xs) | Instantiate(f, xs) if matches!(&**f, Global(..) | Specialized(..)) => {
                 let args = xs.iter().map(|x| self.normal(x, inner)).collect();
                 if matches!(&**t, Call(..)) {
                     f.call(args)

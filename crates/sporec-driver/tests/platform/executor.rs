@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 // I/O operations and has no knowledge of continuation, race or scope state.
 const DRIVER: &str = r#"import native;
 import task;
-pub static App = () ~> Int;
+pub open static App = () ~> Int;
 fn Reply(q: Int) -> Type { Int }
 static T = task.Ticket[Int,Reply];
 static Event = task.Poll[Int,Reply];

@@ -1,5 +1,5 @@
 ## Unicode scalar sequences, not grapheme clusters or encoded bytes.
-pub static Text = List[Int];
+pub open static Text = List[Int];
 
 ## A zero-based, half-open byte range in the original UTF-8 input.
 pub type Span {

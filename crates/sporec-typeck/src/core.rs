@@ -177,6 +177,10 @@ pub enum Form {
     At(T, Vec<String>, T),
     /// Unification variables cannot appear in executable entries.
     Meta(String),
+    /// Conversion and signature readback use the owner view followed by
+    /// member levels or the complete receiver type, never fresh solver keys.
+    /// Execution uses the substituted body.
+    Specialized(String, Vec<T>, T),
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Face {
@@ -250,6 +254,35 @@ impl Image {
             .iter()
             .map(|(k, x)| (k.clone(), x.sub(&sub)))
             .collect()
+    }
+
+    pub fn specialize_body(&self, q: &str, args: &[T], body: &T) -> Option<T> {
+        let Global(n, _) = &**body else {
+            return Some(body.clone());
+        };
+        if n != q {
+            return Some(body.clone());
+        }
+        let d = self.definitions.get(q)?;
+        let (view, rest) = args.split_first()?;
+        let owner = view.head()?;
+        let slots = self.types.get(owner)?;
+        // Bounded type parameters carry coercion witnesses and explicit
+        // owner levels require the declaring header's level names.
+        if slots.iter().any(|p| p.upper) || view.args().last().is_some_and(|t| t.is("#levels")) {
+            return None;
+        }
+        let mut sub = bind(slots, view.args());
+        let is_method = self.methods.values().any(|m| m == q);
+        let term = if is_method {
+            if let [complete] = rest {
+                sub.insert(format!("{owner}#Self"), complete.clone());
+            }
+            d.body.clone()
+        } else {
+            d.at_levels(rest)
+        };
+        Some(term.sub(&sub))
     }
 }
 
@@ -554,6 +587,9 @@ impl T {
             ),
             Let(n, x, y) => Let(n.clone(), f(x), f(y)),
             Block(t) => Block(f(t)),
+            Specialized(q, args, body) => {
+                Specialized(q.clone(), args.iter().map(&mut *f).collect(), f(body))
+            }
             AtLevels(t, levels) => AtLevels(
                 f(t),
                 levels.iter().map(|(k, v)| (k.clone(), f(v))).collect(),
@@ -793,7 +829,7 @@ impl fmt::Display for T {
                 Ok(())
             }
             Local(n) => f.write_str(name(n)),
-            Global(n, _) => f.write_str(&show(n)),
+            Global(n, _) | Specialized(n, ..) => f.write_str(&show(n)),
             Meta(n) => write!(f, "?{}", name(n)),
             Integer(n) => write!(f, "{n}"),
             Natural(n) => write!(f, "Nat({n})"),

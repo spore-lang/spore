@@ -1,6 +1,6 @@
 import task;
 
-pub fn Reply(code: Int) -> Type { Int }
+pub open fn Reply(code: Int) -> Type { Int }
 pub fn issue(code: Int) -> task.Task[Int, Reply, Int] {
     task.Task.request[Int, Reply](code)
 }

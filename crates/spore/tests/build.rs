@@ -73,6 +73,25 @@ fn the_builder_no_longer_accepts_an_external_compiler() {
 }
 
 #[test]
+fn native_build_rejects_cross_module_unfolding_before_emitting_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("api.sp"), "pub fn next(n: Int) -> Int { n + 1 }").unwrap();
+    fs::write(
+        root.join("main.sp"),
+        "import api; static invalid: api.next(41) ~= 42 = refl(42); static main = 42;",
+    )
+    .unwrap();
+    let out = spore(root).args(["main.sp", "-o", "app"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("type_mismatch"),
+        "{out:?}"
+    );
+    assert!(!root.join("app").exists());
+}
+
+#[test]
 fn a_relocated_cli_builds_and_runs_offline_and_the_interpreter_is_explicit() {
     let dir = tempfile::tempdir().unwrap();
     let cli = dir.path().join(format!("spore{EXE_SUFFIX}"));

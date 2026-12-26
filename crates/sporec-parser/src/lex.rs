@@ -18,6 +18,7 @@ pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "infix",
     "infixl",
     "infixr",
+    "open",
     "overload",
     "prefix",
     "primitive",

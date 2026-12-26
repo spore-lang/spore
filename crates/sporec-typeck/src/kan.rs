@@ -127,7 +127,11 @@ impl Checker {
         for (lhs, rhs) in env.facts.iter().rev() {
             let Some(key) = local_root(&value) else { break };
             if matches!(&**lhs, Local(k) if k == key) {
-                value = self.whnf(&value.sub(&Subst::from([(key.into(), rhs.clone())])));
+                value = self.whnf_in(
+                    &env.scope,
+                    &value.sub(&Subst::from([(key.into(), rhs.clone())])),
+                    &Subst::new(),
+                );
             }
         }
         value.sub(&env.kan_binders)
@@ -144,14 +148,15 @@ impl Checker {
     // Several unrelated values can have the very same arrow alias. If we
     // know which function is called, use its binders, not the alias's.
     fn kan_params<'a>(&'a self, target: &'a T, implicit: bool) -> Option<&'a [Slot]> {
-        let term = if let Global(q, _) = &**target {
-            let h = self.headers.get(q)?;
-            if self.world.defs[q].item.kind == Kind::Fn {
-                return Some(if implicit { &h.generics } else { &h.params });
+        let term = match &**target {
+            Global(q, _) | Specialized(q, _, _) => {
+                let h = self.headers.get(q)?;
+                if self.world.defs[q].item.kind == Kind::Fn {
+                    return Some(if implicit { &h.generics } else { &h.params });
+                }
+                &self.report.image.definitions.get(q)?.body
             }
-            &self.report.image.definitions.get(q)?.body
-        } else {
-            target
+            _ => target,
         };
         if let Lambda(ps, _) = &**term {
             Some(ps)
@@ -194,8 +199,8 @@ impl Checker {
         if actual == expected {
             return;
         }
-        let actual = self.whnf(actual);
-        let expected = self.whnf(expected);
+        let actual = self.reduce(env, actual);
+        let expected = self.reduce(env, expected);
         if actual == expected {
             return;
         }
@@ -266,7 +271,7 @@ impl Checker {
             return;
         }
         let next = Callback {
-            target: self.whnf(&call.target.sub(sub)),
+            target: self.whnf_in(&origin.scope, &call.target.sub(sub), &Subst::new()),
             implicit: call.implicit,
             params: call.params.clone(),
             args: call.args.iter().map(|arg| arg.sub(sub)).collect(),
@@ -340,8 +345,10 @@ impl Checker {
             scope: origin.scope.clone(),
             ..Env::default()
         };
-        self.kan(&env, ty, origin.span, &mut BTreeMap::new())
-            .map_err(|p| p.at(origin.file))
+        self.in_scope(&origin.scope, |c| {
+            c.kan(&env, ty, origin.span, &mut BTreeMap::new())
+        })
+        .map_err(|p| p.at(origin.file))
     }
 
     fn kan(
@@ -359,8 +366,11 @@ impl Checker {
         }
         // Termination on concrete indices does not imply that unfolding a
         // family at a neutral index generates a finite set of distinct types.
-        let family = spine(input).last();
-        if let Some(Global(q, _)) = family
+        let family = match spine(input).last() {
+            Some(Global(q, _) | Specialized(q, _, _)) => Some(q),
+            _ => None,
+        };
+        if let Some(q) = family
             && active.insert(q.clone(), ty.clone()).is_some()
         {
             return Err(error(
@@ -370,7 +380,7 @@ impl Checker {
             ));
         }
         descend(|| self.kan_shape(env, &ty, span, active))?;
-        if let Some(Global(q, _)) = family {
+        if let Some(q) = family {
             active.remove(q);
         }
         Ok(())
@@ -454,7 +464,7 @@ impl Checker {
                     _ => {}
                 }
                 if let Some(previous) = active.get(q)
-                    && !self.descending(previous, ty)
+                    && !self.descending(env, previous, ty)
                 {
                     return Err(invalid());
                 }

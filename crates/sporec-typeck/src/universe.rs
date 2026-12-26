@@ -454,6 +454,36 @@ impl Checker {
 }
 
 impl Checker {
+    fn neutral_signature(&self, env: &Env, name: &str, owner: Option<&T>, args: &[T]) -> Option<T> {
+        let decl = self.world.defs.get(name)?;
+        let kind = decl.item.kind;
+        let header = self.headers.get(name)?;
+        let mut ty = self
+            .report
+            .image
+            .definitions
+            .get(name)
+            .map(|def| def.ty.clone())
+            .or_else(|| header.ty(world::callable(kind)))?;
+        let mut sub = owner
+            .map(|view| self.member_subst_in(env, &decl.scope, view))
+            .unwrap_or_default();
+        if world::instance(kind) {
+            // Bound members take their receiver before the source arguments.
+            // A default value has already discarded that binder.
+            if kind != Kind::Field {
+                ty = header.with_receiver(ty);
+            }
+            if let [complete] = args {
+                sub.insert(format!("{}#Self", decl.scope), complete.clone());
+            }
+        } else if !args.is_empty() {
+            let keys = self.level_parameters(name, header);
+            sub.extend(keys.into_iter().zip(args.iter().cloned()));
+        }
+        Some(self.resolve_levels(&ty).sub(&sub))
+    }
+
     /// Read back the classifier of a neutral index without re-running a
     /// source-level expression. In particular F(x) has F's codomain level.
     pub(super) fn neutral_type(&self, env: &Env, t: &T) -> Option<T> {
@@ -465,25 +495,13 @@ impl Checker {
                 .chain(env.receiver.iter())
                 .find(|v| v.term.head() == Some(n))
                 .map(|v| v.ty.solved(&self.input_kinds)),
-            Global(n, levels) => self
-                .report
-                .image
-                .definitions
-                .get(n)
-                .map(|d| d.ty.clone())
-                .or_else(|| {
-                    let d = self.world.defs.get(n)?;
-                    self.headers.get(n)?.ty(world::callable(d.item.kind))
-                })
-                .map(|ty| {
-                    if levels.is_empty() {
-                        return ty;
-                    }
-                    let keys = self.level_parameters(n, &self.headers[n]);
-                    ty.sub(&keys.into_iter().zip(levels.iter().cloned()).collect())
-                }),
+            Global(n, levels) => self.neutral_signature(env, n, None, levels),
+            Specialized(n, args, _) => {
+                let (owner, rest) = args.split_first()?;
+                self.neutral_signature(env, n, Some(owner), rest)
+            }
             Select(v, k) => {
-                let owner = self.whnf(&self.neutral_type(env, v)?);
+                let owner = self.reduce(env, &self.neutral_type(env, v)?);
                 if let Sigma(fields) = &*owner {
                     return v.tuple_field_type(fields, k.parse().ok()?);
                 }
@@ -498,7 +516,7 @@ impl Checker {
                 Some(self.resolve_levels(&ty).sub(&sub))
             }
             Call(f, args) | Instantiate(f, args) => {
-                let target = self.whnf(&self.neutral_type(env, f)?);
+                let target = self.reduce(env, &self.neutral_type(env, f)?);
                 match &*target {
                     Pi(xs, _, r) | Forall(xs, r) => Some(r.sub(&bind(xs, args))),
                     _ => None,
@@ -520,7 +538,7 @@ impl Checker {
     }
 
     fn height_in(&self, env: &Env, t: &T, seen: &mut BTreeSet<String>) -> Height {
-        let ty = self.whnf(t);
+        let ty = self.reduce(env, t);
         match &*ty {
             Universe(h) => h.clone().shift(&1u32.into()),
             Nominal(q, args) if q == core::SUBTYPE => {
@@ -581,9 +599,21 @@ impl Checker {
             Cube(_, b, _) => self.height_in(env, b, seen),
             _ => self
                 .neutral_type(env, &ty)
-                .and_then(|kind| match &*kind {
-                    Universe(h) => Some(h.clone()),
-                    _ => None,
+                .and_then(|kind| {
+                    let kind = self.reduce(env, &kind);
+                    match &*kind {
+                        Universe(h) => Some(h.clone()),
+                        _ if kind != ty && seen.len() < 64 => {
+                            let tag = format!("#kind:{ty}");
+                            if !seen.insert(tag.clone()) {
+                                return None;
+                            }
+                            let level = self.height_in(env, &kind, seen).minus(&1u32.into());
+                            seen.remove(&tag);
+                            level
+                        }
+                        _ => None,
+                    }
                 })
                 .unwrap_or_default(),
         }

@@ -111,8 +111,10 @@ fn delayed_immediate_and_raw_submissions_all_check_the_actual_arguments() {
             let a = process.run(cmd);
             let b = jobs.execute[jobs.Outcome](process.capture(cmd));
             let bad = process.command("echo", ["--write"], []);
-            let raw = task.Task.request[Q, P](jobs.Request.Capture { command: bad });
-            let c = jobs.execute[jobs.Outcome](raw);
+            let request = jobs.Request.Capture { command: bad };
+            let raw = task.Task.request[Q, P](request);
+            let reply = jobs.execute[P(request)](raw);
+            let c = Id.transport[Type, P(request), jobs.Outcome](t => t, jobs.capture_reply(bad), reply);
             value(a) + value(b) + value(c)
         }
     "#,

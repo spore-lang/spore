@@ -187,7 +187,7 @@ fn branch_hover_and_keyword_completion_use_the_group_syntax() {
             .iter()
             .any(|item| item["label"] == word && item["kind"] == 14)
     };
-    assert!(keyword("cases") && keyword("as") && keyword("super"));
+    assert!(keyword("cases") && keyword("as") && keyword("super") && keyword("open"));
     assert!(!keyword("case") && !keyword("prefix"));
     assert!(
         items
@@ -432,6 +432,25 @@ fn hole_hover_strips_internal_instance_keys_for_colliding_members() {
     let value = hover["contents"]["value"].as_str().unwrap();
     assert!(value.contains("T.step"), "{value}");
     assert!(!value.contains("#instance:"), "{value}");
+}
+
+#[test]
+fn array_completion_offers_public_operations_not_open_helpers() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/array.sp";
+    let text = "static xs = Array.";
+    server.handle_message(&json!({
+        "jsonrpc":"2.0", "method":"textDocument/didOpen",
+        "params":{"textDocument":{"uri":uri,"text":text}}
+    }));
+    let reply = server.handle_message(&json!({
+        "jsonrpc":"2.0", "id":1, "method":"textDocument/completion",
+        "params":{"textDocument":{"uri":uri},"position":{"line":0,"character":text.len()}}
+    }));
+    let items = reply[0]["result"].as_array().unwrap();
+    let offers = |name: &str| items.iter().any(|item| item["label"] == name);
+    assert!(offers("from_list"));
+    assert!(!offers("index") && !offers("lookup"));
 }
 
 #[test]

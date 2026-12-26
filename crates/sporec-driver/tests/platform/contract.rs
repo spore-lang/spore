@@ -77,7 +77,7 @@ fn an_app_can_be_a_private_record_and_only_public_fields_are_exported() {
     p.write(
         "third-party/src/api.sp",
         &API.replace(
-            "pub static App = Str ~> Int;",
+            "pub open static App = Str ~> Int;",
             "pub type App { pub field on_message: Str ~> Int; pub field ready: () -> Bool; }",
         ),
     );
@@ -208,6 +208,22 @@ fn reject_private_import_wrong_app_impure_connect_and_malformed_exports() {
         p.write("third-party/src/bridge.sp", &src);
         p.reject(reason);
     }
+}
+
+#[test]
+fn link_does_not_reveal_a_third_modules_abstract_entry_type() {
+    let p = Project::new();
+    p.write(
+        "third-party/src/api.sp",
+        &API.replace("pub open static App", "pub static App"),
+    );
+    p.write(
+        "third-party/src/bridge.sp",
+        r#"import api;
+        type Exports { pub field send: Str ~> Int; }
+        fn connect(app: api.App) -> Exports { Exports { send: api.print } }"#,
+    );
+    p.reject("platform_entry");
 }
 
 #[test]

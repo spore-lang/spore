@@ -86,6 +86,7 @@ pub struct Item {
     pub kind: Kind,
     pub name: Located<String>,
     pub public: Option<String>,
+    pub open: bool,
     pub source: Source,
     pub erased: bool,
     pub levels: Vec<String>,

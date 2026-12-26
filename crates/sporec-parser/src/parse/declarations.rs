@@ -9,6 +9,7 @@ impl Item {
                 span,
             },
             public: None,
+            open: false,
             source: Source::Ordinary,
             erased: false,
             levels: vec![],
@@ -282,9 +283,13 @@ impl Parser<'_> {
             self.bump();
             d.erased = true;
         }
-        d.source = self.source_modifier(self.pos);
-        if d.source != Source::Ordinary {
-            self.bump();
+        if matches!(self.ahead(1), "fn" | "static") && self.eat("open") {
+            d.open = true;
+        } else {
+            d.source = self.source_modifier(self.pos);
+            if d.source != Source::Ordinary {
+                self.bump();
+            }
         }
         match self.text() {
             "module" if scope == Scope::Module => {

@@ -60,6 +60,7 @@ impl Server {
                     module.source,
                     module.logical_name,
                     &parsed.items,
+                    true,
                     &mut decls,
                 );
                 server
@@ -215,6 +216,7 @@ impl Server {
                 source.contents(),
                 &module_stem(source.name()),
                 &parsed.items,
+                false,
                 &mut decls,
             );
         }
@@ -253,6 +255,7 @@ impl Server {
                                                 target_source.contents(),
                                                 &module_stem(target_source.name()),
                                                 &parsed.items,
+                                                false,
                                                 &mut collected,
                                             );
                                         }
@@ -855,13 +858,21 @@ fn diagnostic_matches_file(diag: &sporec_diagnostics::Diagnostic, file_name: &st
         .is_none_or(|span| span.file == file_name || span.file == "<batch>")
 }
 
-fn collect_decls(source: &str, prefix: &str, items: &[Item], out: &mut Vec<DeclEntry>) {
+fn collect_decls(
+    source: &str,
+    prefix: &str,
+    items: &[Item],
+    public_only: bool,
+    out: &mut Vec<DeclEntry>,
+) {
     for item in items {
-        if item.kind == Kind::Cases {
-            collect_decls(source, prefix, &item.members, out);
+        if public_only
+            && !matches!(item.kind, Kind::Case | Kind::Cases)
+            && item.public.as_deref() != Some("")
+        {
             continue;
         }
-        if !item.name.node.is_empty() {
+        if item.kind != Kind::Cases && !item.name.node.is_empty() {
             let qualified = if prefix.is_empty() {
                 item.name.node.clone()
             } else {
@@ -875,9 +886,9 @@ fn collect_decls(source: &str, prefix: &str, items: &[Item], out: &mut Vec<DeclE
                 span: item.name.span,
                 doc,
             });
-            collect_decls(source, &qualified, &item.members, out);
+            collect_decls(source, &qualified, &item.members, public_only, out);
         } else {
-            collect_decls(source, prefix, &item.members, out);
+            collect_decls(source, prefix, &item.members, public_only, out);
         }
     }
 }

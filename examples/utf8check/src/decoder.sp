@@ -82,7 +82,7 @@ fn finish(state: State) -> Result {
     }
 }
 
-static Read = () ~> HandleResult[List[os.Byte]];
+open static Read = () ~> HandleResult[List[os.Byte]];
 
 fn check(read: Read, state: State) ~> Result {
     match read() {

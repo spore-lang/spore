@@ -1,7 +1,7 @@
 import queue;
 import task;
 
-pub static App = Str ~> Unit;
+pub open static App = Str ~> Unit;
 
 fn Reply(text: Str) -> Type { Unit }
 

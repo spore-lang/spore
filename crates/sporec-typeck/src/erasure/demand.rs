@@ -428,6 +428,22 @@ impl Graph<'_> {
                     let value = self.term(x);
                     self.forward(at, value);
                 }
+                Specialized(_, args, x) => {
+                    if matches!(&**x, Global(..))
+                        && let Some(view) = args.first()
+                        && let Some(owner) = view.head()
+                        && let Some(slots) = self.image.types.get(owner)
+                    {
+                        for (slot, arg) in slots.iter().zip(view.args()) {
+                            if !slot.erased {
+                                let a = self.term(arg);
+                                self.require(at, a, Need::Whole);
+                            }
+                        }
+                    }
+                    let value = self.term(x);
+                    self.forward(at, value);
+                }
                 Let(k, v, b) => {
                     let body = self.term(b);
                     self.forward(at, body);

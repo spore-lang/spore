@@ -116,6 +116,7 @@ pub fn check(
     let adapter = assembly.adapter.clone();
     let world = World::assemble(modules, names, Some(assembly))?;
     let mut checker = elaborate(world)?;
+    checker.module = host.clone();
     let mut operations = BTreeMap::new();
     for q in checker.world.children_of(&host) {
         let d = &checker.world.defs[q];
@@ -132,6 +133,9 @@ pub fn check(
         }
         operations.insert(d.item.name.node.clone(), signature);
     }
+    // The implicit call may unfold the adapter's own aliases, not those
+    // of the application or a third module that supplied an abstract type.
+    checker.module = checker.world.module(world::outer(&adapter)).to_owned();
     let definition = |q: &str| {
         let decl = checker
             .world

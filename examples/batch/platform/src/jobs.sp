@@ -2,7 +2,7 @@ import os;
 import native;
 import task;
 
-pub static Bytes = List[os.Byte];
+pub open static Bytes = List[os.Byte];
 
 ## Read one argument vector supplied by this instance. An empty list ends the batch.
 pub fn next_command() ~> List[Str] { native.next_command() }
@@ -65,6 +65,19 @@ pub fn Reply(q: Request) -> Type {
         Request.Capture { ... } => Outcome,
         Request.SumSquares { ... } => Sum,
     }
+}
+
+## A raw capture request returns an Outcome, independently of the other services.
+pub fn capture_reply(cmd: Command) -> (Reply(Request.Capture { command: cmd }) ~= Outcome) {
+    refl(Outcome)
+}
+
+pub(process) fn capture(cmd: Command) -> task.Task[Request, Reply, Outcome] {
+    task.Task.request[Request, Reply](Request.Capture { command: cmd })
+}
+
+pub(workers) fn sum_squares(input: Bytes) -> task.Task[Request, Reply, Sum] {
+    task.Task.request[Request, Reply](Request.SumSquares { input: input })
 }
 
 fn submit(q: Request) ~> Int {

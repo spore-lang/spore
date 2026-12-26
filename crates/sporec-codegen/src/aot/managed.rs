@@ -330,7 +330,9 @@ impl<'a> Lower<'a> {
                 out.inputs(&args);
                 out.call(Api::Specialize, d, reg, self.keys(keys));
             }
-            Block(body) | Argument { value: body, .. } => return self.term(body, scope, out, dest),
+            Block(body) | Specialized(_, _, body) | Argument { value: body, .. } => {
+                return self.term(body, scope, out, dest);
+            }
             Lambda(..) if self.layout.uncalled(t) => out.call(Api::Unit, d, 0, 0),
             Lambda(slots, body) => {
                 let keys = slots.iter().map(|p| (!p.erased).then_some(p.key.as_str()));

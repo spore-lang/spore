@@ -87,7 +87,7 @@ struct Sum {
 }
 
 impl Sum {
-    fn collect(c: &Checker, t: &T) -> Option<Self> {
+    fn collect(c: &Checker, scope: &str, t: &T) -> Option<Self> {
         let mut sum = Self::default();
         let mut pending = vec![t.clone()];
         // The checker may still be validating the function that computes
@@ -105,7 +105,7 @@ impl Sum {
             let t = if matches!(&*t, Record(..)) {
                 t
             } else {
-                c.whnf(&t)
+                c.whnf_in(scope, &t, &Subst::new())
             };
             match &*t {
                 Natural(n) => sum.constant += n,
@@ -122,9 +122,9 @@ impl Sum {
         }
         Some(sum)
     }
-    fn compare(c: &Checker, old: &T, new: &T) -> Option<Change> {
-        let before = Self::collect(c, old)?;
-        let after = Self::collect(c, new)?;
+    fn compare(c: &Checker, scope: &str, old: &T, new: &T) -> Option<Change> {
+        let before = Self::collect(c, scope, old)?;
+        let after = Self::collect(c, scope, new)?;
         // Every remaining summand is a natural number. A non-increase
         // in an earlier component suffices for lexicographic descent.
         if after
@@ -182,7 +182,7 @@ impl Checker {
             let mut terms = vec![];
             for part in parts {
                 let v = self
-                    .infer(&env, part, Some(&T::builtin("Nat")))
+                    .in_scope(&d.scope, |c| c.infer(&env, part, Some(&T::builtin("Nat"))))
                     .map_err(|_| invalid())?;
                 let mut names = BTreeSet::new();
                 flow::references(&v.term, &mut names);
@@ -246,10 +246,11 @@ impl Checker {
         } else if receiver.is_some() {
             return;
         }
+        let scope = &self.world.defs[caller].scope;
         for (i, (a, b)) in before.iter().zip(after).enumerate() {
             let index = Parameter::Measure(i);
             if let Some(change) =
-                Sum::compare(self, &facts.rewrite(a), &facts.rewrite(&b.sub(&sub)))
+                Sum::compare(self, scope, &facts.rewrite(a), &facts.rewrite(&b.sub(&sub)))
             {
                 pairs.insert((index, index), change);
             }

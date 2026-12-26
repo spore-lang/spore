@@ -3,7 +3,7 @@ import ordered;
 import text;
 import value;
 
-static Chars = text.Text;
+open static Chars = text.Text;
 static Field = ordered.Entry[Chars];
 
 ## Reject duplicate decoded keys and extra top-level values.

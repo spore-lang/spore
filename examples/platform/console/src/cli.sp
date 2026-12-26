@@ -15,7 +15,7 @@ pub type WriteResult {
     }
 }
 
-pub static App = List[Str] ~> Exit;
+pub open static App = List[Str] ~> Exit;
 
 pub fn print(text: Str) ~> WriteResult {
     let status = native.stdout_write(text);

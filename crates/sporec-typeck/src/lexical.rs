@@ -156,7 +156,7 @@ impl Checker {
     }
     pub(super) fn direct_name<'t>(&self, term: &'t T) -> Option<&'t str> {
         match &**term {
-            Global(q, _) => Some(q),
+            Global(q, _) | Specialized(q, _, _) => Some(q),
             Instantiate(f, _) if matches!(&**f,Global(q, _) if self.captures.contains_key(q)) => {
                 f.head()
             }

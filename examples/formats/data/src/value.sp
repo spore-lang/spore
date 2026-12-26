@@ -19,8 +19,8 @@ pub type Syntax {
     pub method json() -> Bool { match self { Syntax.Toml {} => false, _ => true } }
 }
 
-pub static Members = List[ordered.Entry[Value]];
-static Parsed = text.Result[Value];
+pub open static Members = List[ordered.Entry[Value]];
+open static Parsed = text.Result[Value];
 
 pub fn key(token: lex.Token, json: Bool) -> text.Result[text.Text] {
     match token.kind {

@@ -198,6 +198,13 @@ impl<'a> Machine<'a> {
             }
             | Witness(_) => Return(Value::unit()),
             Argument { value, .. } | Block(value) => Eval(value.clone(), env),
+            Specialized(q, args, value) => {
+                let next = self
+                    .image
+                    .specialize_body(q, args, value)
+                    .unwrap_or_else(|| value.clone());
+                Eval(next, env)
+            }
             Let(k, x, b) => {
                 if !self.layout.variables.contains(k)
                     && !matches!(&**x, Argument { execute: true, .. })
