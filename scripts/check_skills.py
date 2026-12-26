@@ -255,9 +255,11 @@ def check_spore_verify_script(spore_bin: Path) -> list[str]:
         tmp_dir = Path(tmp)
         sandbox = tmp_dir / "sandbox"
         sandbox.mkdir()
+        clean_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         subprocess.run(
             ["git", "init", "-q"],
             cwd=sandbox,
+            env=clean_env,
             check=True,
             capture_output=True,
             text=True,
