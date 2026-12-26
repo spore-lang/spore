@@ -1,6 +1,63 @@
 use super::*;
 
 #[test]
+fn map_keeps_positions_and_requires_a_pure_callback() {
+    check(
+        r#"
+        static kinds = List.map[Bool, Type@<0>](b => if b { Int } else { Str }, [true, false]);
+        static first: Array.from_list[Type@<0>](kinds).get_or(0, Bool) ~= Int = refl(Int);
+        static none: List.length[Int](List.map[Str, Int](_ => 1, [])) ~= 0 = refl(0);
+        "#,
+    );
+    assert_eq!(
+        run(r#"
+            fn render(n: Int) -> Int {
+                let map = List.map[Bool, Int];
+                let xs = map(b => if b { n } else { 0 }, [true, true, false]);
+                List.fold_left[Int, Int]((a, x) => 10 * a + x, 0, xs)
+            }
+            static main = render(7);
+        "#),
+        "770"
+    );
+    reject(
+        "fn effect(x: Int) ~> Int { x } static bad = List.map[Int, Int](effect, [1]);",
+        "type_mismatch",
+    );
+}
+
+#[test]
+fn parallel_map_has_the_same_pure_definition_for_any_element_types() {
+    check(
+        r#"
+        fn same[X: Type, Y: Type](step: X -> Y, xs: List[X]) -> (
+            List.parallel_map[X, Y](step, xs) ~= List.map[X, Y](step, xs)
+        ) { refl(List.map[X, Y](step, xs)) }
+        "#,
+    );
+    reject(
+        "fn write(xs: List[Byte]) ~> List[Byte] { xs }
+         static bad = List.parallel_map[List[Byte], List[Byte]](write, [[1]]);",
+        "type_mismatch",
+    );
+    reject(
+        r#"
+        import os;
+        fn observe(fs: os.FileRead) ~> List[Byte] {
+            let _path = os.current_dir(fs);
+            []
+        }
+        fn main(fs: os.FileRead) ~> List[List[Byte]] {
+            List.parallel_map[List[Byte], List[Byte]](
+                xs => List.append[Byte](xs, observe(fs)), [[1]]
+            )
+        }
+        "#,
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn array_indexing_computes_on_known_inputs_and_respects_the_element_type() {
     check(
         r#"

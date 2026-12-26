@@ -70,6 +70,28 @@ against the cache key. `spore run` keeps the verified entry in use until the
 child exits. `spore build` always writes an
 independent file, so editing the output cannot change a later run.
 
+### Map independent byte chunks
+
+Use `List.map(step, xs)` for ordinary list transformations. For expensive
+independent work, `List.parallel_map(step, xs)` has the same pure definition
+and returns results in input order. Both reject effectful callbacks. The
+interpreter evaluates the source definition. Native code can run a direct
+call on separate workers when `step` is a compiled function with no captures
+and both element types are `List[Byte]`. Each worker has a private runtime
+without host capabilities. Calls inside a worker run sequentially.
+
+The current implementation considers 2 to 128 chunks totaling at least 64 KiB.
+The runtime checks available parallelism once and uses at most eight workers
+or one per chunk, whichever is smaller. In each direction the transfer limit
+per call is 8 MiB of compact bytes plus 131,072 linked list cells. Workers
+split the output allowance evenly. These limits cover data transfer only.
+The callback can allocate more memory while computing a result.
+
+With one slot, unsupported representations, or insufficient transfer space,
+the call uses the source definition. A fallback can repeat pure work after
+the workers finish. Errors follow the same right-to-left evaluation order
+as `List.fold_right`.
+
 ### Export a scalar function to C
 
 For compiler development, the separate `sporec` binary also exposes an

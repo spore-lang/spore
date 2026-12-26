@@ -237,6 +237,23 @@ impl<'a> Lower<'a> {
         Ok(reg)
     }
 
+    // Inspect the two checked type arguments before erasure. The source
+    // definition still determines demand and remains callable as a fallback.
+    fn maps_bytes(&self, f: &T) -> bool {
+        let Instantiate(target, types) = &**f else {
+            return false;
+        };
+        if !matches!(&**target, Global(name, _) if name == "builtin.List.parallel_map") {
+            return false;
+        }
+        let byte = self.image.whnf(&T::global("builtin.Byte"));
+        types.len() == 2
+            && types.iter().all(|t| {
+                matches!(&*self.image.whnf(t), Nominal(n, args)
+                if n == "builtin.List" && args.len() == 1 && self.image.whnf(&args[0]) == byte)
+            })
+    }
+
     // No destination means the expression is in tail position. Every branch
     // either fills the same destination or returns a result/tail transfer.
     fn term(
@@ -384,11 +401,14 @@ impl<'a> Lower<'a> {
                     });
                 }
                 out.inputs(&inputs);
-                if dest.is_none() && !mode.implicit {
+                if !mode.implicit && self.maps_bytes(f) {
+                    out.call(Api::MapBytes, d, callee, 0);
+                } else if dest.is_none() && !mode.implicit {
                     out.call(Api::Tail, callee, 0, 0);
                     return Ok(());
+                } else {
+                    out.call(Api::Call, d, callee, u32::from(mode.implicit));
                 }
-                out.call(Api::Call, d, callee, u32::from(mode.implicit));
             }
             Record(tag, fields) => {
                 let name = tag.head().ok_or("expected a concrete record type")?;
