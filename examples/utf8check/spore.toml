@@ -1,6 +1,6 @@
 [package]
 name = "utf8check"
-version = "0.0.1-alpha.1"
+version = "0.0.1-alpha.2"
 type = "application"
 
 [project]
