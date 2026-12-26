@@ -28,9 +28,10 @@ with normative rules owned by `spore-spec`.
   `stdlib/builtin.sp` (`add`, `multiply`, `same`, and built-in prefix/infix
   operators) aligned with `spore-spec/spec/grammar/prelude.sp`.
 - Keep `@doc`, `##`, and `"""` block strings intact in `stdlib/*.sp` so parser
-  and checker coverage exercises real documented modules, and update
+  and checker coverage exercises real documented modules, update
   `stdlib/{README,builtin,os,task}.md` and `stdlib/docs.toml` when public
-  interfaces change.
+  interfaces change, and keep spec-backed examples (`stdlib/examples.json`)
+  separate from library-only examples (`stdlib/local-examples.toml`).
 - Whenever primitive signatures or trusted platform contracts (`os.encode_utf8`,
   `task.run`) change, update the compiler's primitive/platform contract checks
   and add negative tests rejecting unauthorized or mismatched declarations.
@@ -39,18 +40,27 @@ with normative rules owned by `spore-spec`.
 
 When a sibling `../spore-spec` checkout is available:
 
-1. Record the exact `spore-spec` revision (`git -C ../spore-spec rev-parse --short HEAD`)
+1. Record the exact `spore-spec` revision (`git -C ../spore-spec rev-parse HEAD`)
    and `spore` revision being tested.
-2. Build the observer and platform examples:
-   `cargo build --locked -p sporec-driver --example observe --example platform_events --example platform_resources`.
+2. Build both the interpreter and native observers plus platform examples:
+   `cargo build --locked -p sporec-driver --example observe --example platform_events --example platform_resources`
+   and `cargo build --release --locked -p sporec-driver --example observe_native`.
 3. Run [`tools/conformance/rust_observer.py`](../../../tools/conformance/rust_observer.py)
    against `--spec ../spore-spec/spec` using `spore-spec`'s Python environment
-   and check the verdict summary (passes, failures, unknowns, crashes).
+   for **both** `target/debug/examples/observe` and
+   `target/release/examples/observe_native`, and check both verdict summaries
+   (passes, failures, unknowns, uncovered, crashes).
 4. Run [`tools/conformance/replay_rust.py`](../../../tools/conformance/replay_rust.py)
    with `--spec-repo ../spore-spec` when arithmetic, UTF-8 encoding, state
    machines, tuple matching, cancellation/cleanup, racing, or platform
-   isolation changed.
-5. Never commit generated observation artifacts into either repository unless
+   isolation changed, and run
+   `uv run --project ../spore-spec python -m unittest discover -s tools/conformance`
+   to verify observer and documentation-evidence tests.
+5. When advancing the synced `spore-spec` baseline, update the pinned
+   `spore-spec` commit SHA in
+   [`.github/workflows/ci-conformance.yml`](../../../.github/workflows/ci-conformance.yml)
+   and [`tools/conformance/README.md`](../../../tools/conformance/README.md).
+6. Never commit generated observation artifacts into either repository unless
    explicitly requested.
 
 If `../spore-spec` or Agda is unavailable in the current environment, state that

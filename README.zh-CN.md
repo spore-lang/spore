@@ -61,7 +61,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 > 只填 `examples/grow.sp` 里的洞，保留所有签名和证明。运行 `cargo run --locked -p spore -- check examples/grow.sp`，把改动给我看。
 
-`skills/` 下提供两个面向用户的 Skill：
+`skills/` 下提供两个自包含的用户 Skill（可直接复制或安装到编程助手的 skills 目录；仓库内部的维护者 Skill 单独放在 `.agents/skills/` 下）：
 
 - [`skills/spore`](skills/spore/SKILL.md) — 编写、调试与证明 Spore 程序（`*.sp`、`spore.toml`、`# /// script`、证明与 `@{}` 填洞）。
 - [`skills/spore-verify`](skills/spore-verify/SKILL.md) — 将 Spore 作为面向非 Spore 代码库的独立形式化规格与 L1/L2 批量差分验证工具。

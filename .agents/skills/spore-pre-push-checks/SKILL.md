@@ -1,6 +1,6 @@
 ---
 name: spore-pre-push-checks
-description: Run final pre-submit verification for a Spore branch or PR stack, including diff hygiene, mise static/test/packaging gates, commit and PR policy compliance, and stacked branch consistency. Use right before pushing or updating a PR, not during early design or routine edits.
+description: Run final pre-submit hygiene, `mise` static/test/packaging gates, commit and PR policy compliance, and stacked branch consistency checks for a Spore branch or PR stack. Use right before pushing or updating a PR; not for early design, routine edits, or deep soundness/defect code review (use `spore-code-review`).
 ---
 
 # Spore Pre-Push Checks
@@ -23,8 +23,9 @@ Run checks via [`mise.toml`](../../../mise.toml) and record exact results:
 
 - `mise run check` — validates `mise.toml`, `prek.toml`, and all read-only
   pre-commit hooks (Rust fmt/clippy, TOML, GitHub Actions `zizmor`, Markdown
-  `rumdl`/`lychee`, `gitleaks`, `typos`); CI also runs the official
-  `jdx/arbitre` action for GitHub Actions workflow linting.
+  `rumdl`/`lychee`, `shellcheck`, skill self-containment and code-block checks,
+  `gitleaks`, `typos`); CI also runs the official `jdx/arbitre` action for
+  GitHub Actions workflow linting.
 - `mise run msrv` — verifies workspace compilation against Rust 1.95 with
   `--locked`.
 - `mise run test` — runs the full workspace Rust test suite with `--locked`.

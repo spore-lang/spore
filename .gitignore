@@ -6,6 +6,9 @@
 .learnings/
 .cursor/
 
+# Local agent runtime state (keep .agents/skills/ and .agents/notes/ versioned)
+/.agents/worktrees/
+
 # Rust
 **/*.rs.bk
 
