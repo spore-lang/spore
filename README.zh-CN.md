@@ -168,7 +168,7 @@ spore build hello-app
 
 升级前，用 `sp why basic-cli hello-app` 查看谁依赖了这个包，用 `sp update --dry-run hello-app` 预览选版变化。两者都支持 `--json`，结果写到标准输出。预览会查询索引，但不下载包源码，也不改项目文件。
 
-索引启用[签名发布](examples/platform/README.md#signed-publication)后，已登记的包和工具可以用 `spore publish --dry-run` 预览已提交的版本。签名标签只是发布请求，用 `spore publish --status` 确认索引是否已收录。
+索引启用[签名发布](examples/platform/README.md#signed-publication)后，已登记的包和工具可以用 `spore publish --dry-run` 预览当前提交。`spore publish` 推送签名标签，另行提交签名请求并等待验收。只有索引收录才算发布。没收到回执时，用 `spore publish --status` 查询。
 
 ### 不添加依赖，直接运行工具
 

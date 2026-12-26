@@ -157,6 +157,8 @@ fn main() -> ExitCode {
             };
             if json {
                 sporec_diagnostics::print_json(&report);
+            } else if let Some(message) = &report.message {
+                eprintln!("error: {message}");
             } else {
                 println!(
                     "{} ({}): {}\n{}@{}\nSHA-256: {}",
@@ -168,18 +170,17 @@ fn main() -> ExitCode {
                     report.sha256
                 );
                 if report.status == "pending" {
-                    if report.registry == "local" {
-                        println!("Local tag only; nothing was pushed.");
-                    }
+                    println!("Local tag only; nothing was pushed.");
+                } else if report.status == "accepted" {
                     println!(
                         "Not yet indexed. Check again with `spore publish --status` at this commit."
                     );
                 }
             }
-            if matches!(report.status, "pending" | "unpublished") {
-                ExitCode::from(3)
-            } else {
-                ExitCode::SUCCESS
+            match report.status {
+                "published" | "preview" => ExitCode::SUCCESS,
+                "accepted" | "pending" | "unpublished" => ExitCode::from(3),
+                _ => ExitCode::FAILURE,
             }
         }
         Cmd::Test { file, script } => exec::check::exec_test(&file, script),
