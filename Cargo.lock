@@ -1145,6 +1145,7 @@ version = "0.0.1-alpha.3"
 dependencies = [
  "blake3",
  "num-bigint",
+ "num-traits",
  "postcard",
  "serde",
  "stacker",

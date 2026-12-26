@@ -5,6 +5,7 @@ pub mod display;
 mod effects;
 #[cfg(unix)]
 mod file;
+pub mod float;
 mod integer;
 mod levels;
 mod list;
@@ -37,6 +38,7 @@ enum Node {
     Unit,
     Bool(bool),
     Int(BigInt),
+    Float(float::Float),
     Natural(BigInt),
     Text(String),
     Type(Label),
@@ -55,7 +57,7 @@ enum Node {
     },
     Compiled(u32, Vec<Value>),
     Closure(Code, Vec<Value>),
-    Primitive(Code),
+    Primitive(aot::Primitive),
 }
 
 impl Node {
@@ -120,7 +122,7 @@ impl Value {
         };
         h.downcast_ref().ok_or_else(|| "wrong handle type".into())
     }
-    pub fn primitive(code: Code) -> Self {
+    pub fn primitive(code: aot::Primitive) -> Self {
         Self(Rc::new(Node::Primitive(code)))
     }
     pub fn closure(code: Code, captures: Vec<Self>) -> Self {
@@ -206,6 +208,7 @@ impl Value {
             };
             match &*value.0 {
                 Node::Int(n) => text.push_str(&n.to_string()),
+                Node::Float(x) => text.push_str(&x.to_string()),
                 Node::Natural(n) => render_nat(&mut text, n)?,
                 Node::Type(label) => text.push_str(&label.render()),
                 Node::Level(_) => return Err("unexpected standalone level".into()),
@@ -307,7 +310,8 @@ impl Runtime {
             let next = stacker::maybe_grow(256 * 1024, 2 * 1024 * 1024, || match &*f.0 {
                 Node::Compiled(id, env) => aot::call(self, *id, env, args),
                 Node::Closure(code, env) => code(self, env, args),
-                Node::Primitive(code) => code(self, &[], args),
+                Node::Primitive(aot::Primitive::Native(code)) => code(self, &[], args),
+                Node::Primitive(aot::Primitive::Float(op)) => op(&args).map(Next::Done),
                 _ => Err("not a function".into()),
             })?;
             match next {

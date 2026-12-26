@@ -2,7 +2,7 @@
 //! flow; only the runtime knows the representation or lifetime of a Value.
 mod primitives;
 use super::{Hint, Label, Next, Node, Result, Runtime, Value};
-pub use primitives::primitive;
+pub use primitives::{Primitive, primitive};
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 

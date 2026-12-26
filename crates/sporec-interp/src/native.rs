@@ -2,6 +2,7 @@
 //! user spelling can install a primitive or obtain ambient host resources.
 use super::*;
 use num_bigint::{BigInt, Sign};
+use spore_rt::float::{self, Float, FloatValue};
 
 fn atom(t: impl Into<T>) -> Value {
     Data::Atom(t.into()).into()
@@ -79,6 +80,27 @@ impl Value {
             Data::Reference(i) => Ok(*i),
             _ => Err("invalid reference".into()),
         }
+    }
+}
+
+impl FloatValue for Value {
+    fn float(&self) -> Result<Float> {
+        match &**self {
+            Data::Float(x) => Ok(*x),
+            _ => Err("not a float".into()),
+        }
+    }
+    fn int_input(&self) -> Result<BigInt> {
+        integer(self)
+    }
+    fn from_float(x: Float) -> Self {
+        Data::Float(x).into()
+    }
+    fn from_word(bits: u64) -> Self {
+        atom(Integer(bits.into()))
+    }
+    fn from_bool(x: bool) -> Self {
+        atom(Bool(x))
     }
 }
 
@@ -195,7 +217,10 @@ impl Machine<'_> {
                 T::builtin("Int"),
                 text(s)?.chars().map(|c| atom(Integer(u32::from(c).into()))),
             ),
-            _ => return Ok(Control::Request(name.into(), args)),
+            _ => match float::primitive(name) {
+                Some(op) => op(&args)?,
+                None => return Ok(Control::Request(name.into(), args)),
+            },
         };
         Ok(Return(out))
     }
@@ -212,4 +237,19 @@ fn host_byte_lists_reflect_the_builtin_byte_type() {
         };
         assert_eq!(tag.args(), [T::global("builtin.Byte")]);
     }
+}
+
+#[test]
+fn reflected_float_indices_reconstruct_the_original_unsigned_encoding() {
+    for (name, bits) in [
+        ("builtin.F32.from_bits", 0x8000_0000u64),
+        ("builtin.F64.from_bits", 0xfff0_0000_0000_0042),
+    ] {
+        let from_bits = float::primitive::<Value>(name).unwrap();
+        let value = from_bits(&[atom(Integer(bits.into()))]).unwrap();
+        let expected = T::global(name).call(vec![Integer(bits.into()).into()]);
+        assert_eq!(value.reflect(), Some(expected));
+    }
+    let bits = float::primitive::<Value>("builtin.F32.bits").unwrap();
+    assert!(bits(&[atom(Bool(false))]).is_err());
 }

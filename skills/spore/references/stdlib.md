@@ -29,6 +29,11 @@ Ordinary definitions unfold within their module. Across modules, `pub` controls 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.induct`).
 - `Byte` — an `Int` refined to `0..=255`. Host channels carry `List[Byte]` without text conversion.
+- `F32` and `F64` — IEEE 754 binary32 and binary64. Use explicit calls such as `F64.divide(F64.from_int(1), F64.from_int(10))`.
+  - `from_bits` reads the low 32 or 64 bits of an `Int`. `bits` returns the unsigned encoding. Both preserve signed zeros and NaN payloads. `negate` flips only the sign bit.
+  - `from_int`, `add`, `subtract`, `multiply`, `divide`, `sqrt` and `F32.from_f64` round to nearest with ties to even. `F64.from_f32` widens exactly for non-NaNs. Numerical operations return a canonical quiet NaN for NaN results.
+  - Use `next_down` and `next_up` for adjacent values, `F32.from_f64_down` and `F32.from_f64_up` for outward bounds.
+  - `same`, `lt` and `le` all return false for a NaN operand. Both zeros compare equal. `is_finite` excludes infinities and NaNs. These predicates run at runtime. Use a guard to obtain evidence. `~=` still expresses identity.
 - `Str` — Unicode scalar sequences (`Str.same`, `Str.scalars(text: Str) -> List[Int]`).
 - `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.induct`.
   - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.

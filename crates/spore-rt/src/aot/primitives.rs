@@ -1,12 +1,18 @@
-use crate::{Code, Next, Value as V, divide};
+use crate::{Code, Next, Value as V, divide, float};
 
-pub fn primitive(name: &str) -> Option<Code> {
+#[derive(Clone, Copy)]
+pub enum Primitive {
+    Native(Code),
+    Float(float::Operation<V>),
+}
+
+pub fn primitive(name: &str) -> Option<Primitive> {
     macro_rules! op {
         ($vm:ident, $a:ident, $value:expr) => {
             |$vm, _, $a| Ok(Next::Done($value))
         };
     }
-    Some(match name {
+    let code: Code = match name {
         "builtin.Ref.new" => op!(vm, a, vm.allocate(a[0].clone())),
         "builtin.Ref.get" => op!(vm, a, vm.cell(&a[0])?.clone()),
         "builtin.Ref.set" => op!(vm, a, {
@@ -55,6 +61,7 @@ pub fn primitive(name: &str) -> Option<Code> {
         "builtin.Int.ge" => op!(_vm, a, V::boolean(a[0].integer()? >= a[1].integer()?)),
         "builtin.Int.lt" => op!(_vm, a, V::boolean(a[0].integer()? < a[1].integer()?)),
         "builtin.Int.gt" => op!(_vm, a, V::boolean(a[0].integer()? > a[1].integer()?)),
-        _ => return None,
-    })
+        _ => return float::primitive(name).map(Primitive::Float),
+    };
+    Some(Primitive::Native(code))
 }

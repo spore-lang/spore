@@ -25,6 +25,7 @@ impl Value {
             match &**value {
                 Data::Atom(t) => out.push_str(&t.to_string()),
                 Data::Natural(n) => spore_rt::render_nat(&mut out, n)?,
+                Data::Float(x) => out.push_str(&x.to_string()),
                 Data::Record(ty, fields) => {
                     let hint = hint.map(|t| image.whnf(&t));
                     if ty.is("#tuple") {

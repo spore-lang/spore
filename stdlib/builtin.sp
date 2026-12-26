@@ -276,6 +276,120 @@ pub primitive type Int {
 ## A byte value from zero up to but excluding 256. Host byte channels carry `List[Byte]`.
 pub open static Byte: Type@<0> = Int when (Int.le(0, self), Int.lt(self, 256));
 
+## IEEE 754 binary32 values. Use `bits` to observe the representation, including NaN payloads.
+pub primitive type F32 {
+    ## Interprets the low 32 bits of any integer as a binary32 encoding.
+    pub primitive fn from_bits(bits: Int) -> F32;
+
+    ## Returns the unsigned 32-bit encoding, including the sign of zero.
+    pub primitive fn bits(x: F32) -> Int;
+
+    ## Rounds an integer to the nearest binary32 value, breaking ties to even.
+    pub primitive fn from_int(x: Int) -> F32;
+
+    ## Rounds to binary32 with ties to even. A NaN becomes the canonical quiet NaN.
+    pub primitive fn from_f64(x: F64) -> F32;
+
+    ## Adds with one rounding to nearest, ties to even.
+    pub primitive fn add(x: F32, y: F32) -> F32;
+
+    ## Subtracts with one rounding to nearest, ties to even.
+    pub primitive fn subtract(x: F32, y: F32) -> F32;
+
+    ## Multiplies with one rounding to nearest, ties to even.
+    pub primitive fn multiply(x: F32, y: F32) -> F32;
+
+    ## Divides with one rounding to nearest, ties to even. Zero divisors follow IEEE 754.
+    pub primitive fn divide(x: F32, y: F32) -> F32;
+
+    ## Returns the correctly rounded square root, preserving signed zeros.
+    pub primitive fn sqrt(x: F32) -> F32;
+
+    ## Flips only the sign bit, even for a NaN.
+    pub primitive fn negate(x: F32) -> F32;
+
+    ## Steps toward positive infinity. A NaN becomes the canonical quiet NaN.
+    pub primitive fn next_up(x: F32) -> F32;
+
+    ## Steps toward negative infinity. A NaN becomes the canonical quiet NaN.
+    pub primitive fn next_down(x: F32) -> F32;
+
+    ## Compares numerically. Signed zeros compare equal. A NaN never compares equal.
+    pub primitive fn same(x: F32, y: F32) -> Bool;
+
+    ## Tests strict numerical order. Returns false if either operand is a NaN.
+    pub primitive fn lt(x: F32, y: F32) -> Bool;
+
+    ## Tests non-strict numerical order. Returns false if either operand is a NaN.
+    pub primitive fn le(x: F32, y: F32) -> Bool;
+
+    ## Returns false for infinities and NaNs, true for all other values.
+    pub primitive fn is_finite(x: F32) -> Bool;
+
+    ## Rounds toward negative infinity. A NaN becomes the canonical quiet NaN.
+    pub fn from_f64_down(x: F64) -> F32 {
+        let nearest = F32.from_f64(x);
+        if F64.lt(x, F64.from_f32(nearest)) { F32.next_down(nearest) } else { nearest }
+    }
+
+    ## Rounds toward positive infinity. A NaN becomes the canonical quiet NaN.
+    pub fn from_f64_up(x: F64) -> F32 {
+        let nearest = F32.from_f64(x);
+        if F64.lt(F64.from_f32(nearest), x) { F32.next_up(nearest) } else { nearest }
+    }
+}
+
+## IEEE 754 binary64 values. Use `bits` to observe the representation, including NaN payloads.
+pub primitive type F64 {
+    ## Interprets the low 64 bits of any integer as a binary64 encoding.
+    pub primitive fn from_bits(bits: Int) -> F64;
+
+    ## Returns the unsigned 64-bit encoding, including the sign of zero.
+    pub primitive fn bits(x: F64) -> Int;
+
+    ## Rounds an integer to the nearest binary64 value, breaking ties to even.
+    pub primitive fn from_int(x: Int) -> F64;
+
+    ## Widens exactly except that a NaN becomes the canonical quiet NaN.
+    pub primitive fn from_f32(x: F32) -> F64;
+
+    ## Adds with one rounding to nearest, ties to even.
+    pub primitive fn add(x: F64, y: F64) -> F64;
+
+    ## Subtracts with one rounding to nearest, ties to even.
+    pub primitive fn subtract(x: F64, y: F64) -> F64;
+
+    ## Multiplies with one rounding to nearest, ties to even.
+    pub primitive fn multiply(x: F64, y: F64) -> F64;
+
+    ## Divides with one rounding to nearest, ties to even. Zero divisors follow IEEE 754.
+    pub primitive fn divide(x: F64, y: F64) -> F64;
+
+    ## Returns the correctly rounded square root, preserving signed zeros.
+    pub primitive fn sqrt(x: F64) -> F64;
+
+    ## Flips only the sign bit, even for a NaN.
+    pub primitive fn negate(x: F64) -> F64;
+
+    ## Steps toward positive infinity. A NaN becomes the canonical quiet NaN.
+    pub primitive fn next_up(x: F64) -> F64;
+
+    ## Steps toward negative infinity. A NaN becomes the canonical quiet NaN.
+    pub primitive fn next_down(x: F64) -> F64;
+
+    ## Compares numerically. Signed zeros compare equal. A NaN never compares equal.
+    pub primitive fn same(x: F64, y: F64) -> Bool;
+
+    ## Tests strict numerical order. Returns false if either operand is a NaN.
+    pub primitive fn lt(x: F64, y: F64) -> Bool;
+
+    ## Tests non-strict numerical order. Returns false if either operand is a NaN.
+    pub primitive fn le(x: F64, y: F64) -> Bool;
+
+    ## Returns false for infinities and NaNs, true for all other values.
+    pub primitive fn is_finite(x: F64) -> Bool;
+}
+
 ## Unicode strings.
 pub primitive type Str {
     ## Tests equality of Unicode scalar sequences without normalization.
