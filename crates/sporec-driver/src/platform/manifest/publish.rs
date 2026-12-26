@@ -62,9 +62,35 @@ fn run(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 impl Publication {
+    // A shallow checkout may not have the tag pushed by a previous CI job.
+    fn remote_tag(&self, git_dir: &Path) -> Result<Option<String>, String> {
+        let reference = format!("refs/tags/{}", self.tag);
+        let target = format!("{reference}^{{}}");
+        let refs = git::git(
+            git_dir,
+            &["ls-remote", "--tags", &self.git, &reference, &target],
+        )?;
+        if refs.is_empty() {
+            return Ok(None);
+        }
+        let refs = std::str::from_utf8(&refs).map_err(|e| e.to_string())?;
+        let lookup = |name: &str| {
+            refs.lines().find_map(|line| {
+                let (oid, path) = line.split_once('\t')?;
+                (path == name).then_some(oid)
+            })
+        };
+        let Some(oid) = lookup(&reference).filter(|_| lookup(&target) == Some(&self.rev)) else {
+            return Err(format!("conflicting publication tag '{}'", self.tag));
+        };
+        git::validate(&self.git, oid)?;
+        Ok(Some(oid.to_owned()))
+    }
+
     fn sign(
         &self,
         root: &Path,
+        git_dir: &Path,
         rule: &Registration,
         policy: &str,
     ) -> Result<(String, String), String> {
@@ -82,7 +108,31 @@ impl Publication {
             registry::hex(Sha256::digest(policy)),
             self.sha256
         );
-        if run(root, &["tag", "--list", &self.tag])?.is_empty() {
+        let local = run(
+            root,
+            &["tag", "--list", &self.tag, "--format=%(objectname)"],
+        )?;
+        let oid = if !local.is_empty() {
+            local
+        } else if self.registry != "local"
+            && let Some(oid) = self.remote_tag(git_dir)?
+        {
+            // Verify the advertised object without installing a ref or changing FETCH_HEAD.
+            git::git(
+                git_dir,
+                &[
+                    "fetch",
+                    "--no-tags",
+                    "--no-recurse-submodules",
+                    "--no-write-fetch-head",
+                    "--no-prune",
+                    "--refmap=",
+                    &self.git,
+                    &oid,
+                ],
+            )?;
+            oid
+        } else {
             run(
                 root,
                 &[
@@ -97,9 +147,8 @@ impl Publication {
                     &self.rev,
                 ],
             )?;
-        }
-        // Retry the same signed request after a transport error. Never replace a tag.
-        let oid = run(root, &["rev-parse", "--verify", &reference])?;
+            run(root, &["rev-parse", "--verify", &reference])?
+        };
         let tag = run(root, &["cat-file", "tag", &oid])
             .map_err(|_| format!("expected a signed annotated tag '{}'", self.tag))?;
         let header = format!(
@@ -283,7 +332,7 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         let document = policy
             .document
             .as_deref()
-            .ok_or_else(|| format!("no registered publisher for '{subject}'"))?;
+            .ok_or_else(|| format!("no registered publisher for '{subject}'; register the repository and signing key by registry PR first"))?;
         let rule: Registration =
             toml::from_str(document).map_err(|e| format!("invalid publisher: {e}"))?;
         if rule.repository_id == 0
@@ -364,7 +413,7 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         return Ok(result);
     }
     let (oid, receipt) = if let (Publish::Submit, Some((rule, document))) = (mode, authorization) {
-        let (oid, signer) = result.sign(root, &rule, document)?;
+        let (oid, signer) = result.sign(root, &source.root, &rule, document)?;
         if policy.registry == "local" {
             result.status = "pending";
             return Ok(result);
@@ -386,10 +435,15 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
                 "--format=%(objecttype):%(objectname)",
             ],
         )?;
-        let Some(oid) = tag.strip_prefix("tag:") else {
+        let oid = if let Some(oid) = tag.strip_prefix("tag:") {
+            oid.to_owned()
+        } else if let Some(oid) = result.remote_tag(&source.root)? {
+            oid
+        } else {
             return Ok(result);
         };
-        (oid.to_owned(), submission::status(&result.tag, oid)?)
+        let receipt = submission::status(&result.tag, &oid)?;
+        (oid, receipt)
     };
     result.oid = Some(oid);
     match receipt {

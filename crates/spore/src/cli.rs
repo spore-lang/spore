@@ -303,6 +303,7 @@ fn build_parser() -> OptionParser<Cmd> {
         construct!(Cmd::Publish { mode, json, file })
             .to_options()
             .descr("Sign, submit and wait for the registry to index the release at HEAD")
+            .footer("Register the source repository and signing key by registry PR first.\n  Exit 0: published or preview. Exit 3: not yet indexed. Exit 1: error or uncertain result.\n  After an interruption, run spore publish --status at the same commit before retrying.")
             .command("publish")
     };
     let test_cmd = {
