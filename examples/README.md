@@ -11,8 +11,10 @@ in the table contains its own entry point. For multi-file applications
 see [Platform projects and event loops](platform/README.md) and the
 [Unix process and CPU report](batch/README.md). The report imports a
 [reusable stream package](streams/src/stream.sp).
-The [format example](formats/README.md) uses four local Spore packages to decode UTF-8,
+The [format examples](formats/README.md) use local Spore packages to decode UTF-8,
 parse TOML and JSON, and audit translation identities against a documentation report.
+The [binary field tests](formats/src/binary_test.sp) read a little-endian triangle count
+and check the expected size of a binary STL file.
 
 ```sh
 cargo run --locked -p spore -- check --verbose examples/algebra.sp

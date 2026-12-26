@@ -12,6 +12,7 @@ path = "main.sp"
 binding = "convert"
 
 [dependencies]
+binary = { path = "binary" }
 data = { path = "data" }
 filter = { path = "filter" }
 json = { path = "json" }
