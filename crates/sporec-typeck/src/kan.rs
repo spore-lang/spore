@@ -458,7 +458,9 @@ impl Checker {
             }
             Nominal(q, args) => {
                 match q.as_str() {
-                    "builtin.Ref" | "builtin.HostHandle" => return Err(invalid()),
+                    "builtin.Ref" | "builtin.HostHandle" | "builtin.ByteBuffer" => {
+                        return Err(invalid());
+                    }
                     "builtin.Id" => return Ok(()),
                     "builtin.Path" => return self.kan(env, &args[0], span, active),
                     _ => {}

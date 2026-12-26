@@ -156,6 +156,7 @@ fn canonical_examples_check_and_run_with_expected_values() {
         ("cancellation.sp", "(19, 197)"),
         ("plan.sp", "(125, 1253, 3)"),
         ("counter.sp", "1"),
+        ("byte_buffer.sp", "(255, 256)"),
         ("projection.sp", "7"),
         ("paths.sp", "9"),
         ("algebra.sp", "41"),

@@ -1,6 +1,7 @@
 //! Runtime for native functions. No source, checker, or expression tree is needed.
 #![forbid(unsafe_code)]
 pub mod aot;
+pub mod buffer;
 pub mod display;
 mod effects;
 #[cfg(unix)]
@@ -41,7 +42,8 @@ enum Node {
     Text(String),
     Type(Label),
     Level(levels::Level),
-    Bytes(Rc<[u8]>, usize),
+    Bytes(Rc<Vec<u8>>, usize),
+    Buffer(buffer::ByteBuffer),
     Handle(Box<dyn std::any::Any>),
     Reference(usize),
     Ticket {
@@ -212,15 +214,16 @@ impl Value {
                 Node::Text(s) => text.push_str(&format!("{s:?}")),
                 Node::Bytes(bytes, i) => text.push_str(
                     &Self::list(
-                        "List[os.Byte].Empty",
-                        "List[os.Byte].Item",
+                        "List[Byte].Empty",
+                        "List[Byte].Item",
                         bytes[*i..].iter().copied().map(Self::byte),
                     )
-                    .render()?,
+                    .render_with(hint, labels)?,
                 ),
                 Node::Handle(_) => text.push_str("<host handle>"),
                 Node::Ticket { .. } => text.push_str("<ticket>"),
                 Node::Reference(_) => text.push_str("<ref>"),
+                Node::Buffer(_) => text.push_str("<byte buffer>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
                 Node::Compiled(..) | Node::Closure(..) | Node::Primitive(_) => {
