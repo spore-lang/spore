@@ -105,6 +105,29 @@ fn pending_arguments_and_failed_guards_keep_their_own_bindings() {
     assert_eq!(run_entry(src, "#root.main"), "(41, 43, 40, 12345)");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_closure_can_only_capture_a_file_capability_granted_to_this_run() {
+    use sporec_exec::Host;
+    use sporec_interp::run_with;
+
+    let src = r#"
+        import os;
+        fn main(fs: os.FileRead) ~> Bool {
+            let current = () => fs.current_dir();
+            match current() {
+                os.Result[os.Path].Ok { ... } => true,
+                os.Result[os.Path].Err { ... } => false,
+            }
+        }
+    "#;
+    let module = parser::parse(src).expect("source should parse");
+    let checked = typeck::check(&[module]).expect("source should type-check");
+    let run = |host| run_with(&checked.image, "#root.main", host);
+    assert_eq!(run(Host::FileRead).unwrap(), "true");
+    assert!(run(Host::Pure).unwrap_err().contains("--allow-file-read"));
+}
+
 #[test]
 fn evaluates_pure_structured_task_and_driver() {
     let src = r#"
