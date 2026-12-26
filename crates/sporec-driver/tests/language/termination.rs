@@ -125,6 +125,39 @@ fn composition_must_keep_a_strict_path_through_a_permutation() {
 }
 
 #[test]
+fn nested_folds_keep_their_step_callbacks_separate() {
+    let source = r#"
+        fn sum[A: Type@<0>](xs: List[A], f: A -> Nat) -> Nat {
+            List.induct[A](_ => Nat, Nat.Zero {}, (x, _, rest) => f(x) + rest, xs)
+        }
+        fn pairs(xs: List[Nat], ys: List[Nat]) -> Nat {
+            sum(xs, x => sum(ys, y => x + y))
+        }
+        static one = Nat.Succ { previous: Nat.Zero {} };
+        static main = Int.of_nat(pairs([one, one], [one, Nat.Zero {}]));
+    "#;
+    assert_eq!(run(source), "6");
+    reject(&source.replace("x + y", "pairs(xs, ys)"), "type_mismatch");
+}
+
+#[test]
+fn a_fold_can_call_a_function_stored_in_its_previous_result() {
+    let source = r#"
+        type Step { pub field apply: Int -> Int; }
+        fn build(n: Nat) -> Step {
+            Nat.induct(_ => Step, Step { apply: x => x },
+                (_, prev) => Step { apply: x => prev.apply(x) + 1 }, n)
+        }
+        static main = build(Nat.Succ { previous: Nat.Zero {} }).apply(41);
+    "#;
+    assert_eq!(run(source), "42");
+    reject(
+        &source.replace("prev.apply", "build(n).apply"),
+        "purity_mismatch",
+    );
+}
+
+#[test]
 fn nested_applications_receive_independent_callbacks() {
     let nested = r#"
         fn invoke(f: () -> Int) -> Int { f() }

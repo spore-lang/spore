@@ -7,6 +7,7 @@ use crate::library::CallablePrimitive;
 mod safety;
 
 type Point = usize;
+type Site = *const core::Form;
 type Fields = BTreeMap<String, Point>;
 
 struct Apply {
@@ -33,7 +34,8 @@ struct Graph {
     globals: BTreeMap<String, Point>,
     fold_inputs: BTreeSet<String>,
     contextual: BTreeSet<String>,
-    instances: BTreeMap<*const core::Form, Point>,
+    context: Option<Site>,
+    instances: BTreeMap<(Option<Site>, Site), Point>,
     active: BTreeMap<String, Point>,
     locals: BTreeMap<String, Point>,
     links: BTreeSet<(Point, Point)>,
@@ -444,20 +446,20 @@ impl Routine<'_> {
             match &**term {
                 Local(n) => g.local(n),
                 Global(n, _) => {
-                    // A nonrecursive higher-order helper called with two
-                    // distinct callbacks should not connect those callbacks
-                    // to each other. Allocate one context per reference in
-                    // the immutable program, including references in helpers.
+                    // A nested sum shares the reference to induct inside sum,
+                    // but not the callback passed by each caller. Include one
+                    // enclosing site without growing an unbounded call string.
                     if let Some(p) = g.active.get(n) {
                         return *p;
                     }
                     if n != self.owner && g.contextual.contains(n) {
                         let site = Rc::as_ptr(&term.0);
-                        if let Some(p) = g.instances.get(&site) {
+                        if let Some(p) = g.instances.get(&(g.context, site)) {
                             return *p;
                         }
                         let entry = g.point();
-                        g.instances.insert(site, entry);
+                        g.instances.insert((g.context, site), entry);
+                        let context = g.context.replace(site);
                         g.active.insert(n.clone(), entry);
                         let body = &self.checker.report.image.definitions[n].body;
                         let outer = std::mem::take(&mut g.locals);
@@ -470,6 +472,7 @@ impl Routine<'_> {
                         g.locals = outer;
                         g.link(p, entry);
                         g.active.remove(n);
+                        g.context = context;
                         return entry;
                     }
                     if let Some(primitive) = CallablePrimitive::lookup(n)
@@ -586,7 +589,13 @@ impl Routine<'_> {
                     // A functional induction hypothesis is a value built
                     // on the strictly smaller tail. In a fold returning
                     // closures, calling it can re-enter the same lambda.
-                    if let Local(key) = &**f
+                    // Stored fields are part of that result. Stop at any
+                    // intervening call: its output need not come from the tail.
+                    let mut base = f;
+                    while let Select(obj, _) = &**base {
+                        base = obj;
+                    }
+                    if let Local(key) = &**base
                         && g.fold_inputs.contains(key)
                     {
                         pairs.insert((Parameter::Fold, Parameter::Fold), Change::Smaller);
