@@ -50,6 +50,7 @@ pub(crate) fn compile(
             &bindings,
             Entry::Basic {
                 read: permissions.read_argv,
+                output_file: permissions.output_file,
                 terminal: permissions.terminal,
                 exec: permissions.exec_argv.clone(),
             },
@@ -106,18 +107,19 @@ impl Provider {
                     .exec_argv
                     .as_ref()
                     .map(|(n, sep)| (*n, sep.as_str()));
-                let host = spore_batch::cli::instance(
+                spore_batch::cli::launch(
                     args,
                     permissions.read_argv,
                     permissions.terminal,
                     commands,
-                );
-                program.instantiate(host).and_then(|mut instance| {
+                    permissions.output_file,
+                )
+                .and_then(|host| program.instantiate(host))
+                .and_then(|mut instance| {
                     let code = instance.run("run", vec![], spore_batch::Host::wait)?;
-                    if instance.state().outstanding() != 0 {
-                        return Err("unfinished platform work".into());
-                    }
                     instance.close()?;
+                    let success = matches!(&code, DataValue::Int(n) if *n == 0.into());
+                    spore_batch::cli::finish(instance.state_mut(), success)?;
                     Ok(code)
                 })
             }

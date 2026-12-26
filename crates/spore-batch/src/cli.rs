@@ -1,6 +1,9 @@
 //! Unix provider for the basic-cli package. Only invocation policy, never
 //! platform metadata or a Spore request, can authorize an OS operation.
+mod output;
+
 use super::{Grant, Host, Limits, bindings, worker::Job};
+use output::Output;
 use sporec_driver::platform::{Abi, Resources, Signature};
 pub use sporec_driver::platform::{Bindings, DataValue as Value, Handle};
 use std::{
@@ -16,8 +19,42 @@ use std::{
 pub(super) struct Io {
     argv: Vec<String>,
     inputs: Resources<RefCell<Box<dyn Read>>>,
+    output: Option<Output>,
     read: bool,
     terminal: bool,
+}
+
+/// Process the caller's prefix before argv can grant file or command access.
+pub fn launch(
+    mut argv: Vec<String>,
+    read: bool,
+    terminal: bool,
+    commands: Option<(usize, &str)>,
+    output_file: bool,
+) -> Result<Host, String> {
+    let output = if output_file {
+        Output::take(&mut argv)?
+    } else {
+        None
+    };
+    let mut host = instance(argv, read, terminal, commands);
+    host.cli.output = output;
+    Ok(host)
+}
+
+/// Called once the platform has returned its exit status and finished all work.
+pub fn finish(host: &mut Host, success: bool) -> Result<(), String> {
+    if host.outstanding() != 0 {
+        return Err("unfinished platform work".into());
+    }
+    if let Some(output) = host.cli.output.take()
+        && success
+    {
+        output
+            .publish()
+            .map_err(|e| format!("cannot publish output: {e}"))?;
+    }
+    Ok(())
 }
 
 /// The caller supplies the entire argv and, optionally, the exact portion
@@ -100,11 +137,9 @@ impl Io {
     }
 }
 
-fn send(mut stream: impl Write, bytes: &[u8]) -> bool {
-    stream
-        .write_all(bytes)
-        .and_then(|()| stream.flush())
-        .is_ok()
+fn send(mut stream: impl Write, bytes: &[u8]) -> io::Result<()> {
+    stream.write_all(bytes)?;
+    stream.flush()
 }
 
 fn line(mut input: impl BufRead) -> Vec<String> {
@@ -137,7 +172,7 @@ pub fn operations() -> Result<Bindings<Host>, String> {
             };
             let result = if host.cli.terminal
                 && let Ok(tty) = File::open("/dev/tty")
-                && send(io::stderr().lock(), label.as_bytes())
+                && send(io::stderr().lock(), label.as_bytes()).is_ok()
             {
                 line(io::BufReader::new(tty))
             } else {
@@ -154,7 +189,7 @@ pub fn operations() -> Result<Bindings<Host>, String> {
         host.operation(
             name,
             Signature::runtime([Abi::Bool, ty], Abi::Bool),
-            |_, args, _| {
+            |host, args, _| {
                 let [Value::Bool(stderr), data] = args.as_slice() else {
                     return Err("expected output channel and data".into());
                 };
@@ -169,9 +204,11 @@ pub fn operations() -> Result<Bindings<Host>, String> {
                     _ => return Err("expected text, bytes or an integer".into()),
                 };
                 let ok = if *stderr {
-                    send(io::stderr().lock(), bytes)
+                    send(io::stderr().lock(), bytes).is_ok()
+                } else if let Some(output) = &mut host.cli.output {
+                    output.write(bytes)
                 } else {
-                    send(io::stdout().lock(), bytes)
+                    send(io::stdout().lock(), bytes).is_ok()
                 };
                 Ok(Poll::Ready(Value::Bool(ok)))
             },
@@ -233,6 +270,27 @@ pub fn operations() -> Result<Bindings<Host>, String> {
 mod tests {
     use super::*;
     use crate::Request;
+
+    #[test]
+    fn destination_does_not_enter_argv_or_input_and_command_grants() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("result");
+        let path = target.to_str().unwrap();
+        let args = ["app", "--output-file", path, "--"].map(String::from);
+        let mut host = launch(args.to_vec(), true, false, Some((1, "--")), true).unwrap();
+        assert_eq!(host.cli.argv, ["app"]);
+        assert!(host.cli.open(path).unwrap_err().contains("not authorized"));
+        let request = Request {
+            tool: path.into(),
+            args: vec![],
+            input: vec![],
+        };
+        assert!((host.policy)(&request).is_none());
+        host.submit(Some(Job::Delay(Duration::ZERO))).unwrap();
+        assert!(finish(&mut host, true).is_err());
+        drop(host);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn grants_are_scoped_to_arguments_input_and_instance() {
@@ -300,7 +358,7 @@ mod tests {
             }
         }
         let mut stream = Sink::default();
-        assert!(!send(&mut stream, b"abc"));
+        assert!(send(&mut stream, b"abc").is_err());
         assert_eq!(stream.0, b"abc");
     }
 

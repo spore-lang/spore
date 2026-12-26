@@ -7,6 +7,7 @@ use crate::util::VERSION;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Permissions {
     pub read_argv: bool,
+    pub output_file: bool,
     pub terminal: bool,
     pub exec_argv: Option<(usize, String)>,
 }
@@ -14,6 +15,9 @@ pub(crate) struct Permissions {
 fn permissions() -> impl Parser<Permissions> {
     let read_argv = long("allow-argv-read")
         .help("Allow reading stdin and paths supplied as arguments")
+        .switch();
+    let output_file = long("allow-output-file")
+        .help("Let a basic-cli caller prefix arguments with --output-file PATH -- to save stdout to a new file on success")
         .switch();
     let terminal = long("allow-terminal")
         .help("Allow prompts on the controlling terminal")
@@ -25,6 +29,7 @@ fn permissions() -> impl Parser<Permissions> {
         }).optional();
     construct!(Permissions {
         read_argv,
+        output_file,
         terminal,
         exec_argv
     })
