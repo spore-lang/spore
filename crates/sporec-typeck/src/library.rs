@@ -210,6 +210,24 @@ mod tests {
     }
 
     #[test]
+    fn float_primitives_require_the_registered_width_and_name() {
+        let source = sporec_stdlib::MODULES[0].source;
+        for (signature, code) in [
+            ("sqrt(x: F64) -> F32", "primitive_signature"),
+            ("sqrt(x: F32) -> F64", "primitive_signature"),
+            ("square(x: F32) -> F32", "unknown_primitive"),
+        ] {
+            let input = ast::parse(&source.replace("sqrt(x: F32) -> F32", signature)).unwrap();
+            assert_eq!(
+                check_standard(StandardModule::Builtin, &input)
+                    .unwrap_err()
+                    .code,
+                code
+            );
+        }
+    }
+
+    #[test]
     fn path_transport_must_return_the_destination_fibre() {
         let source = r#"
             pub primitive type@<k> Path[T: Type@<k>, x: T, y: T] {

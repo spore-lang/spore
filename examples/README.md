@@ -22,6 +22,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 | File | Expected value | What to inspect |
 | --- | --- | --- |
 | [calendar.sp](calendar.sp) | `146097` | Days in a Gregorian cycle and the [scalar C interface](applications.md#export-a-scalar-function-to-c) |
+| [float_bounds.sp](float_bounds.sp) | `Enclosure[tenth].Bounds` with bit patterns `1036831948` and `1036831949` | Outward rounding from `F64` to `F32` and erased evidence that the bounds enclose the input |
 | [grow.sp](grow.sp) | `42` | A proof that the result is one greater than the input for every integer |
 | [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
 | [products.sp](products.sp) | `(12, 12, 12)` | Strict tuple construction and reuse across arms |

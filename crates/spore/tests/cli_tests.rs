@@ -148,6 +148,10 @@ fn canonical_examples_check_and_run_with_expected_values() {
             "exprc.sp",
             "(-41, List[Int].Item { value: -41, rest: List[Int].Empty {} })",
         ),
+        (
+            "float_bounds.sp",
+            "Enclosure[tenth].Bounds { lower: F32.from_bits(1036831948), upper: F32.from_bits(1036831949) }",
+        ),
         ("grow.sp", "42"),
         ("tick.sp", "23"),
         ("products.sp", "(12, 12, 12)"),

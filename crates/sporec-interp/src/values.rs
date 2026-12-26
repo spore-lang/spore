@@ -22,6 +22,7 @@ impl From<Data> for Value {
 pub(super) enum Data {
     Atom(T),
     Natural(BigInt),
+    Float(spore_rt::float::Float),
     Record(T, Vec<(String, Value)>),
     Closure(Vec<Slot>, T, Bindings),
     Mapper {
@@ -102,7 +103,8 @@ impl Value {
         let captured = |env: &Bindings| env.iter().map(|(k, v)| (k.clone(), value(v))).collect();
         let data = match &**self {
             Data::Atom(t) => Data::Atom(t.sub(levels)),
-            Data::Natural(_)
+            Data::Float(_)
+            | Data::Natural(_)
             | Data::Reference(_)
             | Data::Handle(_)
             | Data::Bytes(..)
@@ -150,6 +152,10 @@ impl Value {
         match &**self {
             Data::Atom(t) => Some(t.clone()),
             Data::Natural(n) => Some(Natural(n.clone()).into()),
+            Data::Float(x) => {
+                let (name, bits) = x.representation();
+                Some(T::global(name).call(vec![Integer(bits.into()).into()]))
+            }
             Data::Closure(ps, b, closed) => {
                 let t = b.lambda(ps);
                 Some(t.sub(&indices(&t, closed)))

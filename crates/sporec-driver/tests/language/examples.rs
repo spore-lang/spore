@@ -5,6 +5,14 @@ const UTF8: &str = include_str!("../../../../examples/utf8check/src/decoder.sp")
 const SEMVER: &str = include_str!("../../../../examples/semver/src/precedence.sp");
 
 #[test]
+fn float_bounds_require_evidence_for_the_stored_endpoints() {
+    let source = include_str!("../../../../examples/float_bounds.sp");
+    check(source);
+    let reversed = source.replace("lower: lo, upper: hi", "lower: hi, upper: lo");
+    reject(&reversed, "missing_evidence");
+}
+
+#[test]
 fn compiler_proof_allows_sharing_but_rejects_a_stack_order_bug() {
     let shared = EXPRC.replace(
         "compile(a, compile(b, Code.Apply { op: op, next: k }))",

@@ -4,7 +4,7 @@ translations = ["zh-Hans"]
 
 [groups.basic]
 title = "Basic types"
-members = ["builtin.Int", "builtin.Byte", "builtin.Str", "builtin.Unit", "builtin.Empty", "builtin.Refined", "builtin.Either", "builtin.Bool", "builtin.false", "builtin.true", "builtin.Ref", "builtin.HostHandle", "builtin.HandleResult"]
+members = ["builtin.Int", "builtin.Byte", "builtin.F32", "builtin.F64", "builtin.Str", "builtin.Unit", "builtin.Empty", "builtin.Refined", "builtin.Either", "builtin.Bool", "builtin.false", "builtin.true", "builtin.Ref", "builtin.HostHandle", "builtin.HandleResult"]
 
 [groups.operations]
 title = "Arithmetic and equality"

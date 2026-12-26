@@ -2,6 +2,7 @@
 //! user spelling can install a primitive or obtain ambient host resources.
 use super::*;
 use num_bigint::{BigInt, Sign};
+use spore_rt::float::{self, Float, FloatValue};
 
 fn atom(t: impl Into<T>) -> Value {
     Data::Atom(t.into()).into()
@@ -79,6 +80,27 @@ impl Value {
             Data::Reference(i) => Ok(*i),
             _ => Err("invalid reference".into()),
         }
+    }
+}
+
+impl FloatValue for Value {
+    fn float(&self) -> Result<Float> {
+        match &**self {
+            Data::Float(x) => Ok(*x),
+            _ => Err("not a float".into()),
+        }
+    }
+    fn int_input(&self) -> Result<BigInt> {
+        integer(self)
+    }
+    fn from_float(x: Float) -> Self {
+        Data::Float(x).into()
+    }
+    fn from_word(bits: u64) -> Self {
+        atom(Integer(bits.into()))
+    }
+    fn from_bool(x: bool) -> Self {
+        atom(Bool(x))
     }
 }
 
@@ -195,7 +217,10 @@ impl Machine<'_> {
                 T::builtin("Int"),
                 text(s)?.chars().map(|c| atom(Integer(u32::from(c).into()))),
             ),
-            _ => return Ok(Control::Request(name.into(), args)),
+            _ => match float::primitive(name) {
+                Some(op) => op(&args)?,
+                None => return Ok(Control::Request(name.into(), args)),
+            },
         };
         Ok(Return(out))
     }

@@ -207,3 +207,34 @@ fn scalar_reduction_is_public_but_the_utf8_encoder_is_not_a_primitive() {
         "type_mismatch",
     );
 }
+
+#[test]
+fn float_operations_are_explicit_and_opaque_to_proofs() {
+    check(
+        r#"
+        fn identity(x: F32) -> (x ~= x) { refl(x) }
+        fn constant(x: F64) -> (x ~~ x) { Path.refl(x) }
+    "#,
+    );
+    for bad in [
+        "static bad: F32 = 1;",
+        "static bad = F32.add(F32.from_int(1), F64.from_int(1));",
+        "static bad: F32.bits(F32.from_bits(1)) ~= 1 = refl(1);",
+        "static bad: F64.same(F64.from_int(0), F64.from_int(0)) ~= true = refl(true);",
+    ] {
+        reject(bad, "type_mismatch");
+    }
+    reject("static bad = F64 {};", "invalid_constructor");
+    reject("pub primitive type F32 {}", "unknown_primitive");
+    reject("fn f(x: F32) -> F32 { x + x }", "ambiguous_overload");
+    reject(
+        "static bad: F64 when F64.is_finite(self) = F64.from_int(1);",
+        "missing_evidence",
+    );
+    assert_eq!(
+        run(
+            "type F32 { pub fn from_int(x: Int) -> Int { x + 1 } } static main = F32.from_int(41);"
+        ),
+        "42"
+    );
+}
