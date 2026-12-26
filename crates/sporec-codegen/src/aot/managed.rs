@@ -5,10 +5,7 @@ mod labels;
 use super::Result;
 use serde::Serialize;
 use spore_rt::aot::{self, Api, Data, Entry};
-use sporec_exec::{
-    Convention, Host, constructor,
-    product::{self, Shape},
-};
+use sporec_exec::{Convention, Host, constructor};
 use sporec_typeck::{
     Layout,
     core::{Alternatives, Form::*, Image, Pat, T},
@@ -454,28 +451,12 @@ impl<'a> Lower<'a> {
         out: &mut Function,
         dest: Option<u32>,
     ) -> Result<()> {
-        let mut inputs = std::collections::VecDeque::new();
-        let shape;
-        let subject = if product::direct(subject).is_some() {
-            shape = Shape::collect(subject, &mut inputs, &self.layout);
-            let leaves = inputs.iter().map(|x| (out.slot(), x)).collect::<Vec<_>>();
-            Subject::Direct(&shape, leaves)
-        } else {
-            Subject::Stored(self.value(subject, scope, out)?)
-        };
+        let subject = self.value(subject, scope, out)?;
         let done = out.label();
         for (arm, body) in arms {
-            let pat = &arm.pattern;
             let mut inner = scope.clone();
             let fail = out.label();
-            if !matches!(pat, Pat::Any) {
-                match &subject {
-                    Subject::Direct(shape, leaves) => {
-                        self.direct(shape, leaves, pat, &mut inner, out, fail)?
-                    }
-                    Subject::Stored(i) => self.pattern(*i, pat, &mut inner, out, fail),
-                }
-            }
+            self.pattern(subject, &arm.pattern, &mut inner, out, fail);
             for (pattern, test) in &arm.guards {
                 let value = self.value(test, &mut inner, out)?;
                 self.pattern(value, pattern, &mut inner, out, fail);
@@ -487,62 +468,6 @@ impl<'a> Lower<'a> {
         out.call(Api::Fail, self.string("no arm covers this value"), 0, 0);
         out.body.push(Inst::Label(done));
         Ok(())
-    }
-
-    fn direct(
-        &mut self,
-        shape: &Shape,
-        leaves: &[(u32, &T)],
-        pat: &Pat,
-        scope: &mut Scope,
-        out: &mut Function,
-        fail: u32,
-    ) -> Result<()> {
-        if let (Shape::Product(parts), Pat::Record(_, fields)) = (shape, pat) {
-            for (part, (_, p)) in parts.iter().zip(fields) {
-                self.direct(part, leaves, p, scope, out, fail)?;
-            }
-        } else {
-            let reg = self.force(shape, leaves, scope, out)?;
-            self.pattern(reg, pat, scope, out, fail);
-        }
-        Ok(())
-    }
-
-    fn force(
-        &mut self,
-        shape: &Shape,
-        leaves: &[(u32, &T)],
-        scope: &Scope,
-        out: &mut Function,
-    ) -> Result<u32> {
-        match shape {
-            Shape::Leaf(i) => {
-                // A later arm must reuse the prefix evaluated by a failed arm.
-                let (slot, t) = leaves[*i];
-                let init = out.label();
-                let done = out.label();
-                out.test(Api::Ready, [slot, 0, 0], init);
-                out.body.push(Inst::Jump(done));
-                out.body.push(Inst::Label(init));
-                self.term(t, &mut scope.clone(), out, Some(slot))?;
-                out.body.push(Inst::Label(done));
-                Ok(slot)
-            }
-            Shape::Product(parts) => {
-                let tag = self.string("#tuple");
-                let mut keys = vec![tag, tag];
-                let mut args = vec![];
-                for (i, part) in parts.iter().enumerate() {
-                    keys.push(self.string(&i.to_string()));
-                    args.push(self.force(part, leaves, scope, out)?);
-                }
-                out.inputs(&args);
-                let reg = out.slot();
-                out.call(Api::Record, reg, self.keys(keys), 0);
-                Ok(reg)
-            }
-        }
     }
 
     fn pattern(&mut self, reg: u32, pat: &Pat, scope: &mut Scope, out: &mut Function, fail: u32) {
@@ -575,11 +500,6 @@ impl<'a> Lower<'a> {
             }
         }
     }
-}
-
-enum Subject<'a> {
-    Stored(u32),
-    Direct(&'a Shape, Vec<(u32, &'a T)>),
 }
 
 fn level_keys(t: &T, keys: &mut BTreeSet<String>) {

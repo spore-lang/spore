@@ -373,6 +373,9 @@ impl Checker {
                         format!("erased parameter '{n}' is required at runtime"),
                     ));
                 }
+                if let Local(key) = &*v.term {
+                    self.unused_evidence.remove(key);
+                }
                 let names = v
                     .term
                     .head()
@@ -609,6 +612,9 @@ impl Checker {
                 slot.upper = slots[i].upper;
             }
             slot.erased = p.erased || slots.get(i).is_some_and(|p| p.erased);
+            if !implicit && !p.name.node.starts_with(['_', '#']) {
+                self.track_evidence(&ctx, &slot, p.name.span);
+            }
             ctx.insert(&p.name.node, &slot);
             if let Some(formal) = slots.get(i)
                 && formal.key != "_"

@@ -69,10 +69,16 @@ impl Checker {
         Ok(self.cover(env, m, Some(0), &mut proof)?.then_some(proof))
     }
 
+    pub(super) fn uninhabited(&self, ty: &T) -> bool {
+        ty.head()
+            .and_then(|n| self.world.branches.get(n))
+            .is_some_and(Vec::is_empty)
+    }
+
     fn gap_proof(&self, env: &Env, m: &Matrix, support: &mut Support) -> bool {
         for (path, ty) in &m.evidence {
             let ty = self.reduce(env, &ty.sub(&m.subst));
-            let impossible = ty.is("builtin.Empty")
+            let impossible = self.uninhabited(&ty)
                 || matches!(&*ty,Predicate(cs) if cs.iter().any(|(p,x)|{
                     let Pat::Integer(k)=p else{return false};
                     let v=self.reduce(env,x);
@@ -105,7 +111,7 @@ impl Checker {
         let ty = env
             .pattern_view(&self.reduce(env, &cell.ty.sub(&m.subst)))
             .clone();
-        if ty.is("builtin.Empty") {
+        if self.uninhabited(&ty) {
             support.insert(cell.path);
             return Ok(true);
         }

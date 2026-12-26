@@ -74,26 +74,24 @@ fn object(xs: lex.Tokens, rev: Members, syntax: Syntax) -> Parsed {
         List.Empty {} => text.ok[Value](Value.Object { members: [] }),
         List.Item { value: let k, rest: let tail } => match key(k, syntax.json()) {
             text.Result.Err { error: let e } => text.err[Value](e),
-            text.Result.Ok { value: let name } => {
-                if duplicate(syntax, rev, name) {
-                    text.fail[Value](k.span, "duplicate key")
-                } else if List.Item { value: let sep, rest: List.Item { value: let token, rest: let more } } = tail,
-                lex.mark(sep, if syntax.json() { 58 } else { 61 }) {
-                    match parse(token, syntax) {
-                        text.Result.Err { error: let e } => text.err[Value](e),
-                        text.Result.Ok { value: let v } => {
-                            let item = ordered.Entry[Value] { key: name, value: v };
-                            let entries = List[ordered.Entry[Value]].Item { value: item, rest: rev };
-                            match more {
-                                List.Empty {} => text.ok[Value](Value.Object { members: text.reverse[ordered.Entry[Value]](entries) }),
-                                List.Item { value: let comma, rest: let rest } => {
-                                    if lex.mark(comma, 44), List.Item { ... } = rest { object(rest, entries, syntax) }
-                                    else { text.fail[Value](comma.span, "expected comma and key") }
-                                },
-                            }
-                        },
-                    }
-                } else { text.fail[Value](k.span, "expected key and value") }
+            text.Result.Ok { value: let name } => match tail {
+                _ when duplicate(syntax, rev, name) => text.fail[Value](k.span, "duplicate key"),
+                List.Item { value: let sep, rest: List.Item { value: let token, rest: let more } }
+                    when lex.mark(sep, if syntax.json() { 58 } else { 61 }) => match parse(token, syntax) {
+                    text.Result.Err { error: let e } => text.err[Value](e),
+                    text.Result.Ok { value: let v } => {
+                        let item = ordered.Entry[Value] { key: name, value: v };
+                        let entries = List[ordered.Entry[Value]].Item { value: item, rest: rev };
+                        match more {
+                            List.Empty {} => text.ok[Value](Value.Object { members: text.reverse[ordered.Entry[Value]](entries) }),
+                            List.Item { value: let comma, rest: let rest } => {
+                                if lex.mark(comma, 44), List.Item { ... } = rest { object(rest, entries, syntax) }
+                                else { text.fail[Value](comma.span, "expected comma and key") }
+                            },
+                        }
+                    },
+                },
+                _ => text.fail[Value](k.span, "expected key and value"),
             },
         },
     }

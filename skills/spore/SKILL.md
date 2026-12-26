@@ -1,11 +1,19 @@
 ---
 name: spore
-description: Write, check, format, debug, and structure Spore programs (`*.sp`, `spore.toml`), including filling explicit holes (`@{}`) under a fixed specification, dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring or fixing Spore code; do not use for editing the Rust compiler crates inside the `spore` repository itself.
+description: Write, check, format, debug, structure, and prove Spore programs (`*.sp`, `spore.toml`, `# /// script`), including filling explicit holes (`@{}`) under a fixed specification, dependent types, purity arrows (`->`, `~>`, `-[p]->`), refinements (`when`), identity and cubical path proofs (`~=`, `~~`), induction and termination (`decreases`), structured tasks (`task { ... }` / `await`), and Platform-hosted applications. Use when authoring, debugging, or proving Spore code. Do not use for editing the Rust compiler crates inside the `spore` repository itself, and do not use as an external formal-specification or differential-testing oracle for non-Spore codebases (use the `spore-verify` skill instead).
 ---
 
 # Writing Spore Programs
 
 Spore is a dependently typed language with strict purity separation (`->` pure/total vs. `~>` runtime effects), checked refinements (`when`), erased proofs (`erased`, `~=`, `~~`), pure structured task trees (`task.Task`), and explicit Platform boundaries (`spore.toml`).
+
+## Choose Your Focus
+
+| Goal | Where to read |
+| --- | --- |
+| Engineering apps, CLIs, scripts, tasks, and Platform hosts | [references/architecture.md](references/architecture.md), plus [references/stdlib.md](references/stdlib.md) and [references/errors.md](references/errors.md) |
+| Theorem proving and proof engineering (`~=`, `~~`, `funext`, inductors, `decreases`, stuck reductions, proof holes) | [references/proving.md](references/proving.md), plus [references/stdlib.md](references/stdlib.md) and [references/errors.md](references/errors.md) |
+| Formal contracts and L1/L2 differential verification for a non-Spore codebase (Python, Rust, Go, TypeScript, C++) | Switch to the standalone `spore-verify` skill |
 
 ## Inner Loop
 
@@ -138,12 +146,13 @@ console = { path = "console" }
 3. **Total elimination and no runtime failures.**
    - Declare branches directly: `type Flag { cases { Off; On; } }`. No `case`, `type` or `pub` prefix. Match with `match x { Flag.Off {} => false, Flag.On {} => true }`. Use `cases {}` for an empty family, not an empty record. `cases` is contextual; `case` is an ordinary name.
    - Integer `/` and `%` require `Int.NonZero` (`Int when Int.is_nonzero(self)`). Guard with `if Int.is_nonzero(y) { x / y } else { ... }` or pass `erased ok: when (Int.is_nonzero(y))`.
+   - On the development compiler, direct proof inputs are tried in declaration order. Supply `valid` explicitly if the choice matters. `W_UNUSED_EVIDENCE` flags unconsumed proofs; `W_STRICT_CONDITION` points to a later effect that still runs if an earlier component fails. Use nested conditions for conditional effects.
    - On the development compiler, `match d { let x when Int.is_nonzero(x) => n / x, _ => 0 }` tries the next arm if the guard fails. Use `when`, not `if`. Only unguarded patterns count for coverage; only successful guards supply evidence.
    - `let P = e;` requires an exhaustive pattern; use `if P = e { ... } else { ... }` or `match e { ... }` for fallible patterns.
    - Pattern bindings always introduce new variables with `let`: `Option.Some { value: let x } => x`.
-4. **Short-circuit tuple matching vs. strict tuple values.**
-   - `if (a(), b()) { ... } else { ... }` evaluates `b()` only if `a()` succeeds.
-   - `let p = (a(), b()); if p { ... } else { ... }` evaluates both components strictly when constructing `p`.
+4. **Tuples are data, not control flow.**
+   - On the development compiler, `if a(), b()` and `if (a(), b())` both evaluate the entire tuple once, left to right, just like `let p = (a(), b()); if p`.
+   - For a conditional second call or a dependency on a pattern binding, use nested `if` or a `match` guard. This also works with older compilers that skipped later components.
 5. **Proofs and erasure.**
    - Use `~=` for propositional identity (`Id`) and `~~` for cubical paths (`Path`, introduced with `@i => ...` and projected with `p@0` / `p@1` / `p@i`).
    - Mark proof-only parameters and record fields `erased` so they occupy zero runtime slots while still being fully checked.
@@ -173,7 +182,7 @@ Verified, runnable templates in this repository (`examples/`):
 | Need | Start from |
 | --- | --- |
 | Purity polymorphism & mutable `Ref` | [../../examples/tick.sp](../../examples/tick.sp) |
-| Short-circuit tuple `if` / `match` | [../../examples/products.sp](../../examples/products.sp) |
+| Strict tuple `if` / `match` | [../../examples/products.sp](../../examples/products.sp) |
 | Pure `task { ... }` block | [../../examples/tasks.sp](../../examples/tasks.sp) |
 | Bracketed `Task.with_resource` & custom `Driver` | [../../examples/driver.sp](../../examples/driver.sp) |
 | Staged task plans (`Task.request_then`) | [../../examples/plan.sp](../../examples/plan.sp) |
@@ -190,6 +199,7 @@ Verified, runnable templates in this repository (`examples/`):
 
 Read on demand when debugging or designing larger modules:
 
+- [references/proving.md](references/proving.md) — term-mode proof patterns, `Bool`/branch reduction workarounds, cubical path boundaries, and induction recipes.
 - [references/errors.md](references/errors.md) — compiler diagnostic codes, root causes, and exact fixes.
 - [references/stdlib.md](references/stdlib.md) — `builtin`, `os`, and `task` APIs, inductors, and path bridges.
-- [references/architecture.md](references/architecture.md) — layering pure core, refinements, tasks, state machines, and Platform hosts.
+- [references/architecture.md](references/architecture.md) — layering pure core, refinements, tasks, state machines, Platform hosts, and practical engineering boundaries.

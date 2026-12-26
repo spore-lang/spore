@@ -26,7 +26,7 @@ fn select(origin: &Origin, permissions: &Permissions) -> Result<Selected, String
             if origin.package == "basic-cli"
                 && matches!(
                     origin.version.as_str(),
-                    "0.0.1-alpha.2" | "0.0.1-alpha.1" | "0.2.0"
+                    "0.0.1-alpha.3" | "0.0.1-alpha.2" | "0.0.1-alpha.1" | "0.2.0"
                 ) =>
         {
             spore_batch::cli::operations().map(Selected::Basic)

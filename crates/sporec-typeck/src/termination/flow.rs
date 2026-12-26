@@ -7,6 +7,7 @@ use crate::library::CallablePrimitive;
 mod safety;
 
 type Point = usize;
+type Site = *const core::Form;
 type Fields = BTreeMap<String, Point>;
 
 struct Apply {
@@ -31,9 +32,9 @@ enum Object {
 #[derive(Default)]
 struct Graph {
     globals: BTreeMap<String, Point>,
-    fold_inputs: BTreeSet<String>,
     contextual: BTreeSet<String>,
-    instances: BTreeMap<*const core::Form, Point>,
+    context: Option<Site>,
+    instances: BTreeMap<(Option<Site>, Site), Point>,
     active: BTreeMap<String, Point>,
     locals: BTreeMap<String, Point>,
     links: BTreeSet<(Point, Point)>,
@@ -439,38 +440,44 @@ struct Routine<'a> {
     owner: &'a str,
 }
 impl Routine<'_> {
+    // Separate callbacks at distinct uses of a higher-order helper. A nested
+    // helper shares its inner reference to induct, so include one enclosing
+    // site without growing an unbounded call string; recursion shares the
+    // active instance.
+    fn instance(&self, g: &mut Graph, n: &str, site: &T) -> Point {
+        let site = Rc::as_ptr(&site.0);
+        if let Some(p) = g.instances.get(&(g.context, site)) {
+            return *p;
+        }
+        let entry = g.point();
+        g.instances.insert((g.context, site), entry);
+        let context = g.context.replace(site);
+        g.active.insert(n.to_owned(), entry);
+        let body = &self.checker.report.image.definitions[n].body;
+        let outer = std::mem::take(&mut g.locals);
+        let mut routine = Routine {
+            checker: self.checker,
+            name: n.to_owned(),
+            owner: n,
+        };
+        let p = routine.walk(g, body, &Locals::default());
+        g.locals = outer;
+        g.link(p, entry);
+        g.active.remove(n);
+        g.context = context;
+        entry
+    }
+
     fn walk(&mut self, g: &mut Graph, term: &T, env: &Locals) -> Point {
         descend(|| {
             match &**term {
                 Local(n) => g.local(n),
                 Global(n, _) => {
-                    // A nonrecursive higher-order helper called with two
-                    // distinct callbacks should not connect those callbacks
-                    // to each other. Allocate one context per reference in
-                    // the immutable program, including references in helpers.
                     if let Some(p) = g.active.get(n) {
                         return *p;
                     }
                     if n != self.owner && g.contextual.contains(n) {
-                        let site = Rc::as_ptr(&term.0);
-                        if let Some(p) = g.instances.get(&site) {
-                            return *p;
-                        }
-                        let entry = g.point();
-                        g.instances.insert(site, entry);
-                        g.active.insert(n.clone(), entry);
-                        let body = &self.checker.report.image.definitions[n].body;
-                        let outer = std::mem::take(&mut g.locals);
-                        let mut routine = Routine {
-                            checker: self.checker,
-                            name: n.clone(),
-                            owner: n,
-                        };
-                        let p = routine.walk(g, body, &Locals::default());
-                        g.locals = outer;
-                        g.link(p, entry);
-                        g.active.remove(n);
-                        return entry;
+                        return self.instance(g, n, term);
                     }
                     if let Some(primitive) = CallablePrimitive::lookup(n)
                         && let Some(h) = self.checker.headers.get(n)
@@ -502,25 +509,21 @@ impl Routine<'_> {
                         owner: self.owner,
                         checker: self.checker,
                     };
-                    let locals = params
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, p)| p.key != "_")
-                        .map(|(i, p)| {
-                            (
-                                p.key.clone(),
-                                Some(Origin::Value(Parameter::Input(i), Change::Same)),
-                            )
-                        })
-                        .collect();
-                    let result = routine.walk(
-                        g,
-                        body,
-                        &Locals {
-                            origins: locals,
-                            ..Locals::default()
-                        },
-                    );
+                    // Captured functions keep their identities, but a parent
+                    // routine's input positions are not this lambda's inputs.
+                    let mut scope = Locals::default();
+                    for (k, from) in &env.origins {
+                        if matches!(from, Some(Origin::Inductor(_) | Origin::Hypothesis)) {
+                            scope.origins.insert(k.clone(), from.clone());
+                        }
+                    }
+                    for (i, p) in params.iter().enumerate().filter(|(_, p)| p.key != "_") {
+                        scope
+                            .origins
+                            .entry(p.key.clone())
+                            .or_insert(Some(Origin::Value(Parameter::Input(i), Change::Same)));
+                    }
+                    let result = routine.walk(g, body, &scope);
                     g.locals = outer;
                     g.link(result, out);
                     p
@@ -566,7 +569,41 @@ impl Routine<'_> {
                     result
                 }
                 Call(f, args) | Instantiate(f, args) => {
-                    let target = self.walk(g, f, env);
+                    let mut target = self.walk(g, f, env);
+                    let callee = origin(self.checker, f, env);
+                    let induction = match (&**term, &callee) {
+                        (Call(..), Some(Origin::Inductor(n))) => Some(n),
+                        _ => None,
+                    };
+                    // Two uses of one alias must not feed each other's step
+                    // closures into the induction hypothesis. Keep the original
+                    // reference for safety dependencies, not callback flow.
+                    let head = match &**f {
+                        Instantiate(base, _) => base,
+                        _ => f,
+                    };
+                    if let Some(n) = induction
+                        && head.head() != Some(n)
+                        && n != self.owner
+                        && !g.active.contains_key(n)
+                        && g.contextual.contains(n)
+                    {
+                        let original = target;
+                        target = self.instance(g, n, term);
+                        if !self.checker.headers[n].generics.is_empty() {
+                            let result = g.point();
+                            g.sites.push(Apply {
+                                caller: self.name.clone(),
+                                target,
+                                args: vec![],
+                                result,
+                                pairs: Changes::new(),
+                                implicit: true,
+                            });
+                            target = result;
+                        }
+                        g.contributes.push((original, target));
+                    }
                     let out = g.point();
                     let mut pairs: Changes = args
                         .iter()
@@ -576,7 +613,7 @@ impl Routine<'_> {
                             _ => None,
                         })
                         .collect();
-                    if let Some(Origin::BoundMethod(i, c)) = origin(self.checker, f, env) {
+                    if let Some(Origin::BoundMethod(i, c)) = callee {
                         pairs.insert((i, Parameter::Receiver), c);
                     }
                     if matches!(&**term, Call(..)) {
@@ -585,33 +622,25 @@ impl Routine<'_> {
                     }
                     // A functional induction hypothesis is a value built
                     // on the strictly smaller tail. In a fold returning
-                    // closures, calling it can re-enter the same lambda.
-                    if let Local(key) = &**f
-                        && g.fold_inputs.contains(key)
-                    {
+                    // closures, calling it (or a function stored in its
+                    // fields) can re-enter the same lambda.
+                    if matches!(callee, Some(Origin::Hypothesis)) {
                         pairs.insert((Parameter::Fold, Parameter::Fold), Change::Smaller);
                     }
-                    let target_def = match &**f {
-                        Instantiate(g, _) => g,
-                        _ => f,
-                    };
-                    let induction = self.checker.direct_name(target_def).is_some_and(|n| {
-                        matches!(n, "builtin.List.induct" | "builtin.Nat.induct")
-                            && self.checker.world.defs[n].trusted
-                    });
                     let actuals: Vec<_> = args
                         .iter()
                         .enumerate()
                         .map(|(i, x)| {
-                            if induction
+                            if induction.is_some()
                                 && i == 2
                                 && let Lambda(ps, _) = &**x
                                 && let Some(ih) = ps.last()
+                                && ih.key != "_"
                             {
-                                g.fold_inputs.insert(ih.key.clone());
-                                let p = self.walk(g, x, env);
-                                g.fold_inputs.remove(&ih.key);
-                                p
+                                let mut step = env.clone();
+                                step.origins
+                                    .insert(ih.key.clone(), Some(Origin::Hypothesis));
+                                self.walk(g, x, &step)
                             } else {
                                 self.walk(g, x, env)
                             }

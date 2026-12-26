@@ -31,15 +31,18 @@ the Draft 2020-12 JSON Schemas for
 
 ```toml
 [dependencies]
-basic-cli = "=0.0.1-alpha.2"
+basic-cli = "=0.0.1-alpha.3"
 ```
 
-Pin the platform version that matches the source syntax. `basic-cli`
-0.0.1-alpha.2 uses bare branch names inside `cases`. To upgrade a project
-from 0.0.1-alpha.1, remove the `case` markers in your own branch declarations,
-change the dependency above and run `spore update --dry-run` before
-`spore update`. Do not edit the cached package or the old lock by hand. For
-ordinary libraries `"0.2.0"` and `"0.2"` accept compatible releases below
+`basic-cli` 0.0.1-alpha.3 uses explicit guards instead of reading a pattern
+binding in the same tuple condition. When upgrading from 0.0.1-alpha.2,
+move such dependencies and conditional effects into guards or nested `if`
+expressions. From 0.0.1-alpha.1, also remove the `case` markers inside `cases`.
+Set the requirement above and run `spore update --dry-run` before `spore update`
+against an index containing both the locked and requested versions. Do not
+edit the cached package or the old lock by hand.
+
+For ordinary libraries, `"0.2.0"` and `"0.2"` accept compatible releases below
 0.3.0. Requirements use Cargo's SemVer rules, including explicit opt-in for
 prereleases. The [Git index](https://github.com/spore-lang/spore-registry)
 contains version records, not executable installation instructions. To review
@@ -299,9 +302,9 @@ Both instances can suspend before the host starts draining the queue.
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
   `native`. On Unix it also implements `spore-basic-cli-v1` for
-  `basic-cli` 0.0.1-alpha.2. The provider also recognizes 0.0.1-alpha.1 and
-  0.2.0, but cannot make an older package's source parse. Other targets use
-  the Rust embedding API.
+  `basic-cli` 0.0.1-alpha.3. The provider also recognizes 0.0.1-alpha.2,
+  0.0.1-alpha.1 and 0.2.0, but their sources must still parse and type-check.
+  Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations

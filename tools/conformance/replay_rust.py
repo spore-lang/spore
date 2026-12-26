@@ -201,7 +201,7 @@ def machine_simulations(binary: Path) -> Iterator[tuple[str, str]]:
 def structured(binary: Path) -> Iterator[tuple[str, str]]:
     source = (Path(__file__).parent / "observers/structured.sp").read_text(encoding="utf-8")
     for binding, rows in (
-        ("short", "short"),
+        ("direct", "direct"),
         ("retry", "retry"),
         ("strict", "strict-pair"),
         ("guard", "guard"),

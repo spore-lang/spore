@@ -126,6 +126,7 @@ struct Choice {
 struct Env {
     scope: String,
     locals: BTreeMap<String, Value>,
+    local_order: Vec<String>,
     shadowed: BTreeMap<String, Value>,
     pending: BTreeSet<String>,
     local_levels: BTreeMap<String, Vec<String>>,
@@ -194,6 +195,10 @@ impl Env {
         if ty.is("builtin.Unit") {
             self.facts.push((p.term(), Unit.into()));
         }
+        if !n.contains('#') {
+            self.local_order.retain(|name| name != n);
+            self.local_order.push(n.to_owned());
+        }
         if let Some(old) = self.locals.insert(n.into(), Value::new(p.term(), ty))
             && let Local(k) = &*old.term
         {
@@ -249,6 +254,7 @@ struct Checker {
     inferred: BTreeMap<String, (Vec<Slot>, Purity)>,
     recheck: bool,
     sites: Vec<inferability::Site>,
+    unused_evidence: BTreeMap<String, Problem>,
     kan: kan::Obligations,
     input_kinds: Subst,
     level_solutions: Subst,

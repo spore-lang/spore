@@ -150,6 +150,29 @@ fn hidden_arguments_are_retained_only_if_opened_for_computation() {
 }
 
 #[test]
+fn matching_a_bound_bool_refines_the_enclosing_constructor() {
+    let source = r#"
+        type Box { cases { Wrap { pub field flag: Bool; } } }
+        fn get(b: Box) -> Bool {
+            match b { Box.Wrap { flag: let p } => p }
+        }
+        fn check(b: Box) -> (get(b) ~= get(b)) {
+            match b {
+                Box.Wrap { flag: let p } => match p {
+                    Bool.True {} => refl(true),
+                    Bool.False {} => refl(false)
+                }
+            }
+        }
+    "#;
+    check(source);
+    reject(
+        &source.replace("refl(false)", "refl(true)"),
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn coverage_checks_the_ordered_union_of_nested_patterns() {
     let prefix = r#"
         type Pair { pub field x: Bool; pub field y: Bool; }

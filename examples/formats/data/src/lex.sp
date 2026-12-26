@@ -54,17 +54,20 @@ type Run {
 }
 
 fn read_word(xs: text.Text, at: Int, json: Bool, rev: text.Text) -> Run {
-    if List.Item { value: let c, rest: let tail } = xs, word(c, json) {
-        read_word(tail, at + 1, json, text.push(c, rev))
-    } else { Run { raw: text.reverse[Int](rev), rest: xs, end: at } }
+    match xs {
+        List.Item { value: let c, rest: let tail } when word(c, json) =>
+            read_word(tail, at + 1, json, text.push(c, rev)),
+        _ => Run { raw: text.reverse[Int](rev), rest: xs, end: at },
+    }
 }
 
 fn printable(c: Int) -> Bool { if c == 9 { true } else if c == 127 { false } else { c >= 32 } }
 
 fn comment(xs: text.Text, at: Int) -> Run {
-    if List.Item { value: let c, rest: let tail } = xs, printable(c) {
-        comment(tail, at + text.width(c))
-    } else { Run { raw: [], rest: xs, end: at } }
+    match xs {
+        List.Item { value: let c, rest: let tail } when printable(c) => comment(tail, at + text.width(c)),
+        _ => Run { raw: [], rest: xs, end: at },
+    }
 }
 
 fn newline(rev: Tokens, at: Int, end: Int, json: Bool) -> Tokens {
@@ -119,10 +122,13 @@ fn scan(bound: text.Text, xs: text.Text, at: Int, json: Bool, frame: Frame, rev:
                         scan(next, tail, end, json, Frame.Nested { open: c, depth: depth, at: at, rev: rev, parent: frame }, [])
                     }
                 } else if either(c, 93, 125) {
-                    if Frame.Nested { open: let open, at: let start, rev: let before, parent: let outer, ... } = frame, open + 2 == c {
-                        let group = Kind.Group { open: open, items: text.reverse[Token](rev) };
-                        scan(next, tail, end, json, outer, push(before, start, end, group))
-                    } else { fail(at, end, "unmatched delimiter") }
+                    match frame {
+                        Frame.Nested { open: let open, at: let start, rev: let before, parent: let outer, ... } when open + 2 == c => {
+                            let group = Kind.Group { open: open, items: text.reverse[Token](rev) };
+                            scan(next, tail, end, json, outer, push(before, start, end, group))
+                        },
+                        _ => fail(at, end, "unmatched delimiter"),
+                    }
                 } else if symbol(c) {
                     scan(next, tail, end, json, frame, push(rev, at, end, Kind.Mark { code: c }))
                 } else { fail(at, at + text.width(c), "unexpected character") }

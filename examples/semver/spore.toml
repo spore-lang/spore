@@ -12,4 +12,4 @@ path = "main.sp"
 binding = "main"
 
 [dependencies]
-basic-cli = "=0.0.1-alpha.2"
+basic-cli = "=0.0.1-alpha.3"

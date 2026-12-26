@@ -206,21 +206,6 @@ impl Checker {
         let ty = self.resolve_levels(&self.whnf(&result.sub(&instantiated).solved(&solved)));
         flow.merge(purity.sub(&instantiated).sub(&solved));
         let callee = self.instantiate(env, &target.term, implicit, inputs, x.span)?;
-        // A contradictory branch may supply Empty for a refinement, but
-        // the integer primitives still forbid a known zero divisor.
-        if let [_, divisor] = completed.as_slice()
-            && matches!(
-                self.direct_name(&self.reduce(env, &callee)),
-                Some("builtin.Int.divide" | "builtin.Int.remainder")
-            )
-            && self.reduce(env, &divisor.select("value")) == T::from(Integer(0.into()))
-        {
-            return Err(error(
-                args[1].span,
-                "missing_evidence",
-                "the divisor is zero",
-            ));
-        }
         self.kan_call(env, &callee, false, slots, &completed, x.span);
         Ok(Value::new(callee.call(completed), ty).with(flow))
     }

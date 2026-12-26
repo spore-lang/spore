@@ -232,8 +232,8 @@ fn native_guards_keep_observations_but_discard_failed_bindings() {
             let log = Ref.new(0);
             let x = match read(log, 1) {
                 0 when read(log, 9) > 0 => 0,
-                let n when (let k = read(log, 2), k < n, read(log, 8) > 0) => k,
-                let n when (let k = read(log, 3), k > n) => n + k,
+                let n when (let k = read(log, 2), n < 1, read(log, 8) > 0) => k,
+                let n when (let k = read(log, 3), n > 0) => n + k,
                 _ => 0
             };
             let y = match (read(log, 4), read(log, 5)) {
@@ -245,11 +245,11 @@ fn native_guards_keep_observations_but_discard_failed_bindings() {
         }
         "#,
     );
-    assert_eq!(output, "(4, 1, 12346)\n");
+    assert_eq!(output, "(4, 1, 1283456)\n");
 }
 
 #[test]
-fn native_driver_releases_before_continuing_and_matches_product_prefixes_once() {
+fn native_driver_releases_before_continuing_and_builds_the_whole_product_once() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     fs::write(
@@ -288,7 +288,7 @@ fn native_driver_releases_before_continuing_and_matches_product_prefixes_once() 
     );
     assert_eq!(
         output,
-        "(12345, 6, List[Int].Item { value: 6, rest: List[Int].Item { value: 5, rest: List[Int].Empty {} } }, 12)\n"
+        "(12345, 6, List[Int].Item { value: 6, rest: List[Int].Item { value: 5, rest: List[Int].Empty {} } }, 123)\n"
     );
 }
 

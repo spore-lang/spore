@@ -87,11 +87,12 @@ fn escape(xs: Chars, at: Int, style: Style, rev: Chars) -> Read {
 
 # Of three to five closing quotes, only the last three are the delimiter.
 fn close(xs: Chars, at: Int, q: Int, rev: Chars) -> Read {
-    if List.Item { value: let a, rest: let tail } = xs, a == q {
-        if List.Item { value: let b, rest: let rest } = tail, b == q {
-            done(rest, at + 2, text.push(q, text.push(q, rev)), true)
-        } else { done(tail, at + 1, text.push(q, rev), true) }
-    } else { done(xs, at, rev, true) }
+    match xs {
+        List.Item { value: let a, rest: List.Item { value: let b, rest: let rest } } when (a == q, b == q) =>
+            done(rest, at + 2, text.push(q, text.push(q, rev)), true),
+        List.Item { value: let a, rest: let tail } when a == q => done(tail, at + 1, text.push(q, rev), true),
+        _ => done(xs, at, rev, true),
+    }
 }
 
 fn scan(xs: Chars, at: Int, style: Style, rev: Chars) -> Read {
@@ -99,10 +100,12 @@ fn scan(xs: Chars, at: Int, style: Style, rev: Chars) -> Read {
         List.Empty {} => error(style.start, at, "unterminated string"),
         List.Item { value: let c, rest: let tail } => {
             if c == style.quote {
-                if Bool.False {} = style.multi { done(tail, at + 1, rev, false) }
-                else if List.Item { value: let a, rest: List.Item { value: let b, rest: let after } } = tail, a == c, b == c {
-                    close(after, at + 3, c, rev)
-                } else { scan(tail, at + 1, style, text.push(c, rev)) }
+                match tail {
+                    _ when (Bool.False {} = style.multi) => done(tail, at + 1, rev, false),
+                    List.Item { value: let a, rest: List.Item { value: let b, rest: let after } } when (a == c, b == c) =>
+                        close(after, at + 3, c, rev),
+                    _ => scan(tail, at + 1, style, text.push(c, rev)),
+                }
             } else if c == 92, style.quote == 34 { escape(tail, at + 1, style, rev) }
             else if c == 13, style.multi, List.Item { value: 10, rest: let more } = tail {
                 scan(more, at + 2, style, text.push(10, rev))
@@ -116,12 +119,16 @@ fn scan(xs: Chars, at: Int, style: Style, rev: Chars) -> Read {
 }
 
 pub fn read(q: Int, tail: Chars, at: Int, json: Bool) -> Read {
-    if Bool.False {} = json, List.Item { value: let a, rest: List.Item { value: let b, rest: let body } } = tail, a == q, b == q {
-        let style = Style { start: at, quote: q, multi: true, json: false };
-        match body {
-            List.Item { value: 10, rest: let xs } => scan(xs, at + 4, style, []),
-            List.Item { value: 13, rest: List.Item { value: 10, rest: let xs } } => scan(xs, at + 5, style, []),
-            _ => scan(body, at + 3, style, []),
-        }
-    } else { scan(tail, at + 1, Style { start: at, quote: q, multi: false, json: json }, []) }
+    match tail {
+        List.Item { value: let a, rest: List.Item { value: let b, rest: let body } }
+            when (Bool.False {} = json, a == q, b == q) => {
+            let style = Style { start: at, quote: q, multi: true, json: false };
+            match body {
+                List.Item { value: 10, rest: let xs } => scan(xs, at + 4, style, []),
+                List.Item { value: 13, rest: List.Item { value: 10, rest: let xs } } => scan(xs, at + 5, style, []),
+                _ => scan(body, at + 3, style, []),
+            }
+        },
+        _ => scan(tail, at + 1, Style { start: at, quote: q, multi: false, json: json }, []),
+    }
 }

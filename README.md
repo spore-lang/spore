@@ -61,6 +61,11 @@ To try this with a coding agent, leave `@{}` in `grow`, give the agent the [Spor
 
 > Fill only the hole in `examples/grow.sp`. Keep the signatures and proof unchanged. Run `cargo run --locked -p spore -- check examples/grow.sp` and show me the diff.
 
+Two user-facing skills live under `skills/`:
+
+- [`skills/spore`](skills/spore/SKILL.md) — authoring, debugging, and proving Spore programs (`*.sp`, `spore.toml`, `# /// script`, proofs, and `@{}` hole filling).
+- [`skills/spore-verify`](skills/spore-verify/SKILL.md) — using Spore as a standalone formal specification and L1/L2 batch differential verification oracle for non-Spore codebases.
+
 To [check a proposed fill without writing files](docs/hole-report.md), take the hole ID from `spore check --json examples/grow.sp` and run `spore check-fill examples/grow.sp --hole ID --expr 'n + 1'`.
 
 Review the diff. The compiler checks the property you wrote. It cannot tell if someone [weakened the property](docs/verification.md#what-if-the-specification-is-wrong) to make a change pass.
@@ -122,7 +127,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.2"
+# basic-cli = "=0.0.1-alpha.3"
 # ///
 ```
 
@@ -146,7 +151,7 @@ Put host grants **before** the script path. Metadata cannot grant permissions. O
 
 ### Create a Unix project
 
-The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.2` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.3` and includes `spore.lock`. The first `fetch` needs Git and network access to restore the pinned sources, but does not query the [Spore registry](https://github.com/spore-lang/spore-registry). After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app

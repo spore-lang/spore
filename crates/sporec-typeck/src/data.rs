@@ -337,17 +337,11 @@ impl Checker {
                 .ok()
                 .or_else(|| fields.iter().position(|p| core::name(&p.key) == n))
                 .ok_or_else(|| error(span, "unknown_member", "unknown tuple member"))?;
-            let field = fields
-                .get(i)
+            let ty = obj
+                .term
+                .tuple_field_type(fields, i)
                 .ok_or_else(|| error(span, "unknown_member", "tuple index outside its arity"))?;
-            let values = (0..i)
-                .map(|j| obj.term.select(&j.to_string()))
-                .collect::<Vec<_>>();
-            return Ok(Value::new(
-                obj.term.select(&i.to_string()),
-                field.ty.sub(&bind(fields, &values)),
-            )
-            .with(obj.flow));
+            return Ok(Value::new(obj.term.select(&i.to_string()), ty).with(obj.flow));
         }
         if let Some(q) = view.head()
             && self
@@ -594,13 +588,17 @@ impl Checker {
             .zip(values)
             .map(|((n, ..), v)| (n, v.unwrap()))
             .collect();
-        let term = match q {
-            "builtin.Bool.True" => Bool(true),
-            "builtin.Bool.False" => Bool(false),
-            "builtin.Unit" => Unit,
-            _ => Record(ty.clone(), values),
-        };
+        let term = constructor(&ty, values);
         Ok(Value::new(term, ty).with(flow))
+    }
+}
+
+pub(super) fn constructor(ty: &T, fields: Vec<(String, T)>) -> core::Form {
+    match ty.head() {
+        Some("builtin.Bool.True") => Bool(true),
+        Some("builtin.Bool.False") => Bool(false),
+        Some("builtin.Unit") => Unit,
+        _ => Record(ty.clone(), fields),
     }
 }
 

@@ -13,7 +13,7 @@ evaluator, task executor, or host adapter.
 1. Reduce the failure to a small deterministic test program or driver trace
    (avoid relying on wall-clock timing or real filesystem state unless the bug
    is specifically in the OS host adapter).
-2. Check whether the failure occurs in pure reduction/evaluation, short-circuit
+2. Check whether the failure occurs in pure reduction/evaluation, strict
    tuple/pattern matching, `Task` suspension/resumption, cancellation/cleanup
    unwinding, or platform host linkage.
 3. Distinguish static elaboration bugs from runtime execution bugs by inspecting
@@ -24,9 +24,8 @@ evaluator, task executor, or host adapter.
 Inspect the exact sequence of observable events across suspension points:
 
 - **Evaluation order**: Arguments (including effectful arguments in erased
-  positions) evaluate once in source order; tuple pattern matching evaluates
-  components lazily from left to right and reuses already-evaluated components
-  across match arms.
+  positions) evaluate once in source order. Construct the entire tuple before
+  matching, reuse it across arms, and run guards only on pattern success.
 - **Structured tasks (`Task` / `Cleanup`)**:
   - `task { ... }` / `await` builds pure data; only `task.run` invokes driver
     operations.

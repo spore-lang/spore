@@ -19,11 +19,14 @@ enum Parameter {
 
 type Changes = BTreeMap<(Parameter, Parameter), Change>;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Origin {
     Value(Parameter, Change),
+    Fields(Rc<BTreeMap<String, Origin>>),
     Children(Parameter),
     BoundMethod(Parameter, Change),
+    Inductor(String),
+    Hypothesis,
 }
 #[derive(Default, Clone)]
 struct Locals {
@@ -75,7 +78,21 @@ impl Edge {
 fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
     let trace = |t: &T| origin(checker, t, locals);
     match &**x {
-        Local(n) => *locals.origins.get(n)?,
+        Local(n) => locals.origins.get(n)?.clone(),
+        // Packing a value and projecting it again is not a decrease.
+        Record(_, fields) => Some(Origin::Fields(Rc::new(
+            fields
+                .iter()
+                .filter_map(|(k, v)| trace(v).map(|from| (k.clone(), from)))
+                .collect(),
+        ))),
+        Select(t, k) => match trace(t)? {
+            Origin::Fields(fields) => fields.get(k).cloned(),
+            // Stored fields of an induction hypothesis are part of that result.
+            // Stop at any intervening call: its output need not come from the tail.
+            Origin::Hypothesis => Some(Origin::Hypothesis),
+            _ => None,
+        },
         Argument { value, .. } | AtLevels(value, _) | Block(value) => trace(value),
         Call(f, _) if let Some(Origin::Children(i)) = trace(f) => {
             Some(Origin::Value(i, Change::Smaller))
@@ -94,7 +111,22 @@ fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
         {
             Some(Origin::BoundMethod(i, c))
         }
-        Instantiate(f, _) if let Some(bound @ Origin::BoundMethod(..)) = trace(f) => Some(bound),
+        Instantiate(f, _)
+            if let Some(bound @ (Origin::BoundMethod(..) | Origin::Inductor(_))) = trace(f) =>
+        {
+            Some(bound)
+        }
+        Global(..) => {
+            let head = checker.whnf(x);
+            let target = match &*head {
+                Instantiate(f, _) => f,
+                _ => &head,
+            };
+            let name = checker.direct_name(target)?;
+            (matches!(name, "builtin.List.induct" | "builtin.Nat.induct")
+                && checker.world.defs[name].trusted)
+                .then(|| Origin::Inductor(name.to_owned()))
+        }
         _ => None,
     }
 }
@@ -130,12 +162,13 @@ fn pattern_origins(c: &Checker, p: &Pat, v: Option<Origin>, locals: &mut Locals)
         }
         Pat::Record(tag, fields) => {
             for (name, p) in fields {
-                let sub = match v {
+                let sub = match &v {
                     _ if core::is_index(name) => None,
+                    Some(Origin::Fields(fields)) => fields.get(name).cloned(),
                     Some(Origin::Value(i, _)) if recursive_child(c, tag, name) => {
-                        Some(Origin::Children(i))
+                        Some(Origin::Children(*i))
                     }
-                    Some(Origin::Value(i, _)) => Some(Origin::Value(i, Change::Smaller)),
+                    Some(Origin::Value(i, _)) => Some(Origin::Value(*i, Change::Smaller)),
                     _ => None,
                 };
                 pattern_origins(c, p, sub, locals);
