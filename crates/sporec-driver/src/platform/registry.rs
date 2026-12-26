@@ -19,7 +19,7 @@ const INDEX: &str = "https://github.com/spore-lang/spore-registry";
 
 pub(super) struct Policy {
     pub registry: &'static str,
-    pub document: String,
+    pub document: Option<String>,
 }
 
 pub(super) type Requirements = BTreeMap<String, Vec<VersionReq>>;
@@ -239,13 +239,14 @@ fn snapshot(
     if config.format != 1 || config.registry != registry {
         return Err("invalid publication scope or format".into());
     }
-    let rule = subject
-        .map(|name| {
-            document(repo, policy, &format!("publishers/{name}.toml"))?
-                .map(|document| Policy { registry, document })
-                .ok_or_else(|| format!("no registered publisher for '{name}'"))
+    let rule = if let Some(name) = subject {
+        Some(Policy {
+            registry,
+            document: document(repo, policy, &format!("publishers/{name}.toml"))?,
         })
-        .transpose()?;
+    } else {
+        None
+    };
     let revision = if local {
         policy
     } else {

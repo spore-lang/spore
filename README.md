@@ -168,7 +168,7 @@ Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to
 
 Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
 
-For a registered package or tool, `spore publish --dry-run` previews the committed release. [Signed publication](examples/platform/README.md#signed-publication) requires an opted-in registry. A signed tag is a request, not proof of publication; check `spore publish --status`.
+With [signed publication](examples/platform/README.md#signed-publication) enabled, preview a registered package or tool with `spore publish --dry-run`. `spore publish` pushes a signed tag, submits a separately signed request and waits for the release to appear in the Git index. If the reply is lost, check `spore publish --status`.
 
 ### Run a tool without adding a dependency
 

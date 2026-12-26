@@ -64,7 +64,7 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 - Installed CLI shortcuts: `sp` is `spore`; `spx` and `sporex` are `spore x`; `spc` is the compiler `sporec`.
 - `spore x` (`spx`) runs an explicit local path (`spx ./path`) or an already-prepared registry tool (`spx name`).
 - **Never add `--fetch` implicitly**: `spx --fetch` authorizes fetching **and executing** a tool with its own lock. An unversioned fetch prefers a stable release, falling back to the newest active prerelease if no stable release exists. Put host grants before the target, never in application arguments.
-- For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` signs and pushes/submits a release request. Do not treat submission alone as indexing confirmation; verify active publication with `spore publish --status` at the same commit.
+- For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` pushes a signed tag and submits a separate signed request. Only `published` confirms an active pin. On `accepted` or `unknown`, check `spore publish --status` at the same commit; never move the tag.
 
 ## Native Builds and Shared Cache
 
