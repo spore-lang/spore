@@ -209,6 +209,11 @@ and never pushes. A local signature is not valid for the public registry.
    be a record of callbacks. Every package supplies its name, version
    and type. The resolver reads local, Git or locked registry sources and flat
    `src/*.sp` modules. Local module names are ASCII identifiers.
+   Two importers share a declaration only when the resolver selects the
+   same package instance. Local paths resolve to canonical roots; changing
+   the spelling of a path does not create a new instance. Copying the same
+   module into a different package gives its types distinct identities.
+   Neither matching source bytes nor a common version grants platform access.
 2. The [platform manifest](console/spore.toml) selects a target, the
    contract module and adapter, the private host module and the public
    modules in `exposes`. A second platform or conflicting source for one

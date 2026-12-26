@@ -310,6 +310,53 @@ fn only_the_final_package_can_grant_libraries_platform_access() {
 }
 
 #[test]
+fn package_instances_not_identical_source_text_determine_type_identity() {
+    let p = Project::new();
+    p.write(
+        "spore.toml",
+        &format!("{APP}\nleft={{path='left'}}\nright={{path='right'}}"),
+    );
+    p.write(
+        "src/main.sp",
+        "import send; import receive; fn main(s: Str) ~> Int { receive.read(send.make()) }",
+    );
+    let package = |name: &str| format!("[package]\nname='{name}'\nversion='1'\ntype='package'");
+    let client = |name: &str, dep: &str, dir: &str| {
+        p.write(
+            &format!("{name}/spore.toml"),
+            &format!(
+                "{}\n[dependencies]\n{dep}={{path='../{dir}'}}",
+                package(name)
+            ),
+        );
+    };
+    for dir in ["shared", "copy"] {
+        p.write(&format!("{dir}/spore.toml"), &package("shared"));
+        p.write(
+            &format!("{dir}/src/model.sp"),
+            "pub type Token { pub field value: Int; }",
+        );
+    }
+    p.write(
+        "left/src/send.sp",
+        "import model; pub fn make() -> model.Token { model.Token { value: 7 } }",
+    );
+    p.write(
+        "right/src/receive.sp",
+        "import model; pub fn read(x: model.Token) -> Int { x.value }",
+    );
+    client("left", "shared", "shared");
+    client("right", "shared", "shared");
+    p.link(bindings()).unwrap();
+
+    client("right", "shared", "copy");
+    p.reject("conflicting sources");
+    p.write("copy/spore.toml", &package("copy"));
+    client("right", "copy", "copy");
+    p.reject("type_mismatch");
+}
+
+#[test]
 fn reject_conflicting_owners_and_invalid_manifest_selections() {
     let p = Project::new();
     p.write("other/spore.toml", &PLATFORM.replace("device", "alternate"));
