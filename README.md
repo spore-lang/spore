@@ -162,6 +162,8 @@ Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to
 
 Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
 
+For a registered package or tool, `spore publish --dry-run` previews the committed release. [Signed publication](examples/platform/README.md#signed-publication) requires an opted-in registry. A signed tag is a request, not proof of publication; check `spore publish --status`.
+
 ### Run a tool without adding a dependency
 
 `spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. The [registry tools](examples/platform/README.md#registry-tools) at `0.0.1-alpha.1` pin source files that use the old branch syntax. With this checkout's compiler, run the migrated examples by path on Unix:
@@ -228,6 +230,8 @@ See [verification results and assumptions](docs/verification.md). If a check sur
 ## Development
 
 The [compiler](crates/sporec-driver) connects the [native backend](crates/sporec-codegen) and [Rust interpreter](crates/sporec-interp) to the same [execution contracts](crates/sporec-exec). This repository also contains the [CLI](crates/spore), [language server](crates/spore-lsp) and [standard library](stdlib/). The [language specification](https://github.com/spore-lang/spore-spec) lives separately. The [bootstrap directory](bootstrap/README.md) contains the experimental Core interpreter written in Spore. The original bootstrap compiler is archived at `archive/bootstrap-v0`.
+
+The registry integration tests use Git and GnuPG (`gpg` and `gpgconf`) with a temporary signing key. No personal key or registry account is needed.
 
 ```sh
 mise install

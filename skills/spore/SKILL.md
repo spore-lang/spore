@@ -38,6 +38,11 @@ and `spore update` only to re-resolve versions deliberately. Inspect a pin
 with `spore why NAME --json` or preview changes with `spore update --dry-run --json`.
 The preview reads the index but does not install sources. See [package sources](../../examples/platform/README.md#package-sources).
 
+For [signed publication](../../examples/platform/README.md#signed-publication),
+use `spore publish --dry-run` to preview committed sources. Only submit on
+explicit request: `spore publish` signs and may push a source tag. Exit 3
+is not confirmation; check `spore publish --status` at the same commit.
+
 `sp` is `spore`; `spc` is the compiler `sporec`. `spore x` (`spx` or `sporex`)
 runs an explicit local path or a prepared [registry tool](../../examples/platform/README.md#registry-tools).
 Never add `--fetch` implicitly: it authorizes fetching **and running** a tool

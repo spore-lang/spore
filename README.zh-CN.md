@@ -162,6 +162,8 @@ spore build hello-app
 
 升级前，用 `sp why basic-cli hello-app` 查看谁依赖了这个包，用 `sp update --dry-run hello-app` 预览选版变化。两者都支持 `--json`，结果写到标准输出。预览会查询索引，但不下载包源码，也不改项目文件。
 
+索引启用[签名发布](examples/platform/README.md#signed-publication)后，已登记的包和工具可以用 `spore publish --dry-run` 预览已提交的版本。签名标签只是发布请求，用 `spore publish --status` 确认索引是否已收录。
+
 ### 不添加依赖，直接运行工具
 
 `spx ./name` 运行本地项目。`spx name` 只运行已准备好的索引工具，不会因为当前目录或 `PATH` 中有同名程序而改用它，也不会自动下载。[索引工具](examples/platform/README.md#registry-tools)的 `0.0.1-alpha.1` 版仍锁定旧语法的源码。使用本仓库的编译器时，在 Unix 下按路径运行已迁移的示例：
@@ -228,6 +230,8 @@ spore cache gc --dry-run
 ## 参与开发
 
 [编译器](crates/sporec-driver)的[原生后端](crates/sporec-codegen)和 [Rust 解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。本仓库还包含[命令行工具](crates/spore)、[语言服务器](crates/spore-lsp)和[标准库](stdlib/)。[语言规范](https://github.com/spore-lang/spore-spec)独立维护。[自举目录](bootstrap/README.md)包含用 Spore 编写的实验性 Core 解释器。最初的引导编译器保存在 `archive/bootstrap-v0` 标签下。
+
+包索引集成测试需要 Git 和 GnuPG（`gpg`、`gpgconf`）。测试使用临时签名密钥，不需要个人密钥或索引账号。
 
 ```sh
 mise install

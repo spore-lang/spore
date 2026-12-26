@@ -17,14 +17,19 @@ pub(super) use tool::load as tool;
 
 const INDEX: &str = "https://github.com/spore-lang/spore-registry";
 
+pub(super) struct Policy {
+    pub registry: &'static str,
+    pub document: String,
+}
+
 pub(super) type Requirements = BTreeMap<String, Vec<VersionReq>>;
 pub(super) type Releases = BTreeMap<String, Release>;
 pub(super) type Index = BTreeMap<String, Vec<Release>>;
 
 #[derive(Default)]
-struct Catalog {
-    packages: Index,
-    tools: Vec<Release>,
+pub(super) struct Catalog {
+    pub packages: Index,
+    pub tools: Vec<Release>,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -39,10 +44,10 @@ pub(super) struct Release {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dependencies: BTreeMap<String, String>,
     #[serde(default, skip_serializing)]
-    yanked: bool,
+    pub yanked: bool,
 }
 
-fn validate_name(name: &str) -> Result<(), String> {
+pub(super) fn validate_name(name: &str) -> Result<(), String> {
     if !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         || !name
             .bytes()
@@ -68,7 +73,7 @@ impl Release {
         source
     }
 
-    fn validate(&self, name: &str, tool: bool) -> Result<(), String> {
+    pub(super) fn validate(&self, name: &str, tool: bool) -> Result<(), String> {
         validate_name(name)?;
         if tool != self.directory.is_some()
             || self.directory.as_ref().is_some_and(|dir| {
@@ -133,7 +138,7 @@ impl Release {
 }
 
 // Hash the exact inputs in Git path order, independently of snapshot encoding.
-fn digest(pkg: &Package) -> String {
+pub(super) fn digest(pkg: &Package) -> String {
     let mut hash = Sha256::new();
     if pkg.lock.is_some() {
         hash.update(b"spore-tool-v1\0");
@@ -153,15 +158,38 @@ fn digest(pkg: &Package) -> String {
     for (module, text) in &pkg.sources {
         file(&format!("src/{module}.sp"), text);
     }
+    hex(hash.finalize())
+}
+
+pub(super) fn hex(bytes: impl IntoIterator<Item = u8>) -> String {
     use std::fmt::Write;
     let mut hex = String::with_capacity(64);
-    for byte in hash.finalize() {
+    for byte in bytes {
         write!(hex, "{byte:02x}").unwrap();
     }
     hex
 }
 
 fn index(tool: Option<&str>) -> Result<Catalog, String> {
+    catalog(tool, None).map(|(index, _)| index)
+}
+
+fn document(repo: &Path, rev: &str, path: &str) -> Result<Option<String>, String> {
+    let entry = git::git(repo, &["ls-tree", "-z", rev, "--", path])?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
+    let (object, _) = std::str::from_utf8(&entry)
+        .map_err(|e| e.to_string())?
+        .split_once('\t')
+        .ok_or("invalid registry document")?;
+    git::blob(repo, object, path).map(Some)
+}
+
+pub(super) fn catalog(
+    tool: Option<&str>,
+    subject: Option<&str>,
+) -> Result<(Catalog, Option<Policy>), String> {
     if let Some(path) = env::var_os("SPORE_REGISTRY") {
         let path = PathBuf::from(path);
         if !path.is_absolute() {
@@ -172,11 +200,59 @@ fn index(tool: Option<&str>) -> Result<Catalog, String> {
             &["--git-dir=.git", "rev-parse", "--absolute-git-dir"],
         )?;
         let dir = std::str::from_utf8(&dir).map_err(|e| e.to_string())?;
-        return read_index(Path::new(dir.trim_end()), "HEAD", tool);
+        return snapshot(Path::new(dir.trim_end()), true, tool, subject);
     }
     let repo = tempfile::tempdir().map_err(|e| e.to_string())?;
     git::fetch(repo.path(), INDEX, "refs/heads/main")?;
-    read_index(repo.path(), "FETCH_HEAD", tool)
+    snapshot(repo.path(), false, tool, subject)
+}
+
+fn snapshot(
+    repo: &Path,
+    local: bool,
+    tool: Option<&str>,
+    subject: Option<&str>,
+) -> Result<(Catalog, Option<Policy>), String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Publication {
+        format: u32,
+        registry: String,
+    }
+    let head = if local { "HEAD" } else { "FETCH_HEAD" };
+    let oid = git::git(repo, &["rev-parse", "--verify", head])?;
+    let policy = std::str::from_utf8(&oid)
+        .map_err(|e| e.to_string())?
+        .trim_end();
+    if local && subject.is_none() {
+        return Ok((read_index(repo, policy, tool)?, None));
+    }
+    // Only a reviewed opt-in on main can move public reads to the index branch.
+    let Some(config) = document(repo, policy, "publish.toml")? else {
+        if subject.is_some() {
+            return Err("signed publication is not enabled in this registry".into());
+        }
+        return Ok((read_index(repo, policy, tool)?, None));
+    };
+    let config: Publication = toml::from_str(&config).map_err(|e| format!("publish.toml: {e}"))?;
+    let registry = if local { "local" } else { INDEX };
+    if config.format != 1 || config.registry != registry {
+        return Err("invalid publication scope or format".into());
+    }
+    let rule = subject
+        .map(|name| {
+            document(repo, policy, &format!("publishers/{name}.toml"))?
+                .map(|document| Policy { registry, document })
+                .ok_or_else(|| format!("no registered publisher for '{name}'"))
+        })
+        .transpose()?;
+    let revision = if local {
+        policy
+    } else {
+        git::fetch(repo, INDEX, "refs/heads/index")?;
+        "FETCH_HEAD"
+    };
+    Ok((read_index(repo, revision, tool)?, rule))
 }
 
 fn read_index(repo: &Path, revision: &str, tool: Option<&str>) -> Result<Catalog, String> {
