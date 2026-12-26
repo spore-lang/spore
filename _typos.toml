@@ -15,3 +15,7 @@ typeck = "typeck"
 codegen = "codegen"
 # Rust compiler term: Typed High-level IR
 THIR = "THIR"
+
+[default.extend-identifiers]
+# POSIX write-only flag in rustix::fs::OFlags
+WRONLY = "WRONLY"

@@ -263,11 +263,14 @@ The launcher binds a fixed native interface to the selected Spore sources.
 Review those sources and the application before opting in: the permissions
 apply to the entire instance. There is no dynamic plugin loading. Console
 output, argv and cancellable monotonic delays are available by default.
-File input, terminal prompts and process execution are not.
+File input, file output, terminal prompts and process execution are off by default.
 
 - `spore run --allow-argv-read APP -- file1 file2` permits stdin (`-`) and
   the literal path arguments. This is not a directory sandbox: ordinary OS
   path resolution, including symlinks, still applies.
+- `--allow-output-file` lets the caller save stdout to one new file using
+  the [output prefix](#save-stdout-on-success). The application cannot select
+  the destination.
 - `--allow-terminal` permits reading a submitted line from `/dev/tty`, not a
   redirected stdin. EOF before a newline is not confirmation.
 - `--allow-argv-exec '1,:::'` skips one argument after the program name and
@@ -281,6 +284,32 @@ handles, reads at most 4096 bytes at a time and flushes each write. It shares
 nine worker slots between timers and captured processes. Losing a race wakes
 a parked timer without spawning a subprocess. The [batch limits](../batch/README.md)
 on capture and direct-child cancellation apply here too.
+
+### Save stdout on success
+
+Use a fresh filename for each run. The first `--` in the project command
+ends options for `spore run`. A standalone executable takes the prefix directly.
+
+```sh
+spore run --allow-output-file examples/semver -- --output-file first.txt -- validate 1.0.0
+spore build --allow-output-file examples/semver -o target/validator
+target/validator --output-file second.txt -- validate 1.0.0
+```
+
+With the grant, the launcher consumes only a leading `--output-file PATH --`
+before forming application argv and deriving read or command permissions.
+Supply a UTF-8 path in an existing trusted directory. Without the prefix,
+output goes to stdout. To pass a literal prefix as data, put an extra `--`
+before it. Without the grant, all these arguments go to the application
+unchanged. The executable and its cache key contain the grant alone.
+
+Text, integers and raw bytes share the same staged output. Stderr stays
+separate. The launcher publishes the file, even if empty, only after all
+output writes succeed and the application finishes with exit code zero.
+It follows parent symlinks once and keeps that directory open. The filesystem
+must support hard links. An existing destination, including a dangling symlink,
+causes failure even if it appears during execution. Ordinary failures discard
+the temporary file. Abrupt termination may leave it in the directory.
 
 ## Supply an event-driven host
 

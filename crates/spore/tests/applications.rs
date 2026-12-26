@@ -178,6 +178,169 @@ fn release_check_runs_all_three_products_with_no_tools_on_path() {
 }
 
 #[test]
+fn file_output_is_an_opt_in_prefix_and_the_destination_is_per_invocation() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/scripts/argc.sp");
+    let run = |options: &[&str], args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_spore"))
+            .current_dir(dir)
+            .env("SPORE_NATIVE_CACHE", dir.join("cache"))
+            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .args(["run", "--script"])
+            .args(options)
+            .arg(&script)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let args = ["--output-file", "one", "--", "a", "b"];
+    let plain = run(&[], &args);
+    assert_eq!(plain.stdout, b"5\n", "{plain:?}");
+    let late = run(&[], &["--allow-output-file", "--output-file", "one", "--"]);
+    assert_eq!(late.stdout, b"4\n", "{late:?}");
+    assert!(!dir.join("one").exists());
+    let allowed = ["--allow-output-file"];
+    let first = run(&allowed, &args);
+    assert!(
+        first.status.success() && first.stdout.is_empty(),
+        "{first:?}"
+    );
+    assert_eq!(fs::read(dir.join("one")).unwrap(), b"2\n");
+    let second = run(&allowed, &["--output-file", "two", "--"]);
+    assert!(String::from_utf8_lossy(&second.stderr).contains("hit project"));
+    assert_eq!(fs::read(dir.join("two")).unwrap(), b"0\n");
+    let interpreted = run(
+        &["--interpret", "--allow-output-file"],
+        &["--output-file", "three", "--", "a", "b"],
+    );
+    assert!(
+        interpreted.status.success() && interpreted.stdout.is_empty(),
+        "{interpreted:?}"
+    );
+    assert_eq!(fs::read(dir.join("three")).unwrap(), b"2\n");
+
+    build(dir, "scripts/argc.sp", &allowed);
+    let app = |args: &[&str]| app(dir, "argc").args(args).output().unwrap();
+    for first in ["--", "literal", "--allow-output-file"] {
+        let out = app(&[first, "--output-file", "literal", "--"]);
+        assert_eq!(
+            out.stdout,
+            if first == "--" { b"3\n" } else { b"4\n" },
+            "{out:?}"
+        );
+        assert!(!dir.join("literal").exists());
+    }
+    let bad = app(&["--output-file", "missing-separator", "a"]);
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+    assert!(!dir.join("missing-separator").exists());
+    let out = app(&["--output-file", "four", "--", "hello"]);
+    assert!(out.status.success() && out.stdout.is_empty(), "{out:?}");
+    assert_eq!(fs::read(dir.join("four")).unwrap(), b"1\n");
+}
+
+#[test]
+fn output_prefix_precedes_command_grants_and_only_success_publishes_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sprout");
+    fs::write(dir.join("input"), [0, 255, 10]).unwrap();
+    for interpret in [true, false] {
+        let run = |extra: &[&str]| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+            cmd.current_dir(dir)
+                .env_remove("SPORE_NATIVE_CACHE_REPORT")
+                .arg("run");
+            if interpret {
+                cmd.arg("--interpret");
+            }
+            cmd.args(["--allow-output-file", "--allow-argv-exec", "1,:::"])
+                .arg(&source)
+                .args([
+                    "--",
+                    "--output-file",
+                    "result",
+                    "--",
+                    "10",
+                    "/bin/cat",
+                    "input",
+                ])
+                .args(extra)
+                .output()
+                .unwrap()
+        };
+        let failed = run(&[":::", "/usr/bin/false"]);
+        assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+        assert!(failed.stdout.is_empty());
+        assert_eq!(failed.stderr, b"[sprout 1] status 0\n[sprout 2] status 1\n");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        let success = run(&[]);
+        assert!(
+            success.status.success() && success.stdout.is_empty(),
+            "{success:?}"
+        );
+        assert_eq!(success.stderr, b"[sprout 1] status 0\n");
+        assert_eq!(fs::read(dir.join("result")).unwrap(), [0, 255, 10]);
+        assert_eq!(run(&[]).status.code(), Some(2));
+        fs::remove_file(dir.join("result")).unwrap();
+    }
+}
+
+#[test]
+fn an_empty_success_publishes_but_an_invalid_status_discards_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/semver");
+    for file in ["spore.toml", "spore.lock"] {
+        fs::copy(example.join(file), dir.join(file)).unwrap();
+    }
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("src/main.sp"),
+        r#"import cli;
+fn main(args: List[Str]) ~> cli.Exit {
+    if List.length[Str](args) == 1 { cli.Exit.Success {} } else {
+        let _ = cli.print("discard");
+        cli.Exit.Status { code: 256 }
+    }
+}"#,
+    )
+    .unwrap();
+    for interpret in [false, true] {
+        let run = |args: &[&str]| {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+            cmd.current_dir(dir).arg("run");
+            if interpret {
+                cmd.arg("--interpret");
+            }
+            cmd.args([
+                "--allow-output-file",
+                ".",
+                "--",
+                "--output-file",
+                "result",
+                "--",
+            ])
+            .args(args)
+            .output()
+            .unwrap()
+        };
+        let failed = run(&["fail"]);
+        assert!(
+            !failed.status.success() && failed.stdout.is_empty(),
+            "{failed:?}"
+        );
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("outside 0..255"));
+        assert!(!dir.join("result").exists());
+        assert!(run(&[]).status.success());
+        assert!(fs::read(dir.join("result")).unwrap().is_empty());
+        fs::remove_file(dir.join("result")).unwrap();
+    }
+}
+
+#[test]
 fn native_run_and_build_share_code_without_sharing_grants_or_results() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();

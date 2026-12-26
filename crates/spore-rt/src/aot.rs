@@ -22,6 +22,7 @@ pub enum Entry {
     Console,
     Basic {
         read: bool,
+        output_file: bool,
         terminal: bool,
         exec: Option<(usize, String)>,
     },
