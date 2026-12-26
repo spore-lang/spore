@@ -55,7 +55,7 @@ impl Checker {
                     let p = &pattern.node;
                     let span = init.as_ref().or(ann.as_ref()).unwrap().span;
                     if let Pattern::Bind(n) = p {
-                        self.world.check_local(&ctx.scope, n, span)?;
+                        self.world.check_local(ctx.check_scope(), n, span)?;
                     }
                     let mut scope = ctx.clone();
                     let mut variables = vec![];

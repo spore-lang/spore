@@ -120,8 +120,11 @@ impl Checker {
             .skip(inherited)
             .enumerate()
         {
-            if written.get(i).is_none_or(hole) && !actual.open() {
-                let expected = p.ty.sub(&sub);
+            if actual.open() {
+                continue;
+            }
+            if written.get(i).is_none_or(hole) {
+                let expected = self.resolve_levels(&p.ty).sub(&sub);
                 if p.upper {
                     self.require_bound(env, actual, &expected, span)?;
                 } else {
@@ -132,10 +135,10 @@ impl Checker {
                 continue;
             };
             for (_, bound) in &premises.bounds {
-                self.require_bound(env, actual, &bound.sub(&sub), span)?;
+                self.require_bound(env, actual, &self.resolve_levels(bound).sub(&sub), span)?;
             }
             if let Some(kind) = &premises.universe {
-                let Universe(level) = &*kind.sub(&sub) else {
+                let Universe(level) = &*self.resolve_levels(kind).sub(&sub) else {
                     unreachable!()
                 };
                 self.equate_levels(&self.height(env, actual), level, span)?;
@@ -351,7 +354,7 @@ impl Checker {
             }
             (Record(t, fs), Record(u, gs)) if t.head() == u.head() => {
                 recur(t, u, solution)?;
-                for (n, x) in fs {
+                for (n, x) in fs.iter().filter(|(k, _)| !core::is_index(k)) {
                     if let Some((_, y)) = gs.iter().find(|(m, _)| m == n) {
                         recur(x, y, solution)?;
                     }

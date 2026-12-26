@@ -250,7 +250,7 @@ impl Checker {
         }
         let name = world::operator(op, args.len() == 1);
         let choice = if let Some(q) = self.world.resolve(&env.scope, &name) {
-            self.choices(&q, Subst::new())?
+            self.choices(&q, None)?
         } else {
             return Err(error(
                 x.span,
@@ -283,15 +283,14 @@ impl Checker {
                 "sets do not take implicit arguments",
             ));
         }
-        let subst = if let Some(view) = self.applied_owner(env, x, alias)? {
-            self.instance_substitution(env, &q, &view)?
-        } else {
-            Subst::new()
-        };
-        Ok(Some(self.choices(&q, subst)?))
+        let owner = self.applied_owner(env, x, alias)?;
+        Ok(Some(self.choices(
+            &q,
+            owner.as_ref().map(|view| (env, view, x.span)),
+        )?))
     }
 
-    pub(super) fn choices(&mut self, q: &str, subst: Subst) -> Result<Choice> {
+    pub(super) fn choices(&mut self, q: &str, owner: Option<(&Env, &T, Span)>) -> Result<Choice> {
         let d = self.world.defs[q].clone();
         if !self.resolving.insert(q.into()) {
             return Err(d.error("cyclic_overload", "recursive notation"));
@@ -310,12 +309,15 @@ impl Checker {
         let result = self.check_overload(&env, &d.item);
         self.resolving.remove(q);
         let mut set = result?;
-        if !subst.is_empty() {
-            for v in &mut set.targets {
-                v.ty = v.ty.sub(&subst);
-                v.term = v.term.sub(&subst);
+        if let Some((call_env, view, span)) = owner {
+            let subst = self.instance_substitution(call_env, q, view, span)?;
+            if !subst.is_empty() {
+                for v in &mut set.targets {
+                    v.ty = self.resolve_levels(&self.resolve_levels(&v.ty).sub(&subst));
+                    v.term = self.resolve_levels(&self.resolve_levels(&v.term).sub(&subst));
+                }
+                self.distinct(&env, &set.targets, d.span())?;
             }
-            self.distinct(&env, &set.targets, d.span())?;
         }
         Ok(set)
     }

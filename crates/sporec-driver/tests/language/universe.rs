@@ -290,3 +290,60 @@ fn a_symbolic_predecessor_must_work_at_every_valuation() {
         "(Type@<2>, Type@<4>)"
     );
 }
+
+#[test]
+fn generalized_owner_levels_stay_polymorphic_across_member_uses() {
+    let box_family = r#"
+        type Box[T: Type] {
+            pub static kind = T;
+            pub fn id(x: T) -> T { x }
+            pub fn expose() -> Type { T }
+            pub overload pick { Box[T].id; Box[T].expose; }
+        }
+        static Low = Box[Int];
+        static High = Box[Type@<0>];
+        fn@<u> lift[A: Type@<u>]() -> Type@<u> { Box[A].kind }
+    "#;
+    assert_eq!(
+        run(&format!(
+            "{box_family}
+            static a: Type@<0> = Box[Int].kind;
+            static b: Type@<1> = Box[Type@<0>].kind;
+            static c: Type@<0> = Low.kind;
+            static d: Type@<1> = High.kind;
+            static e: Type@<0> = Box[Int].pick();
+            static f: Type@<1> = Box[Type@<0>].pick();
+            static g: Type@<1> = lift@<1>[Type@<0>]();
+            static main = (a, b, c, d, e, f, g);"
+        )),
+        "(Int, Type@<0>, Int, Type@<0>, Int, Type@<0>, Type@<0>)"
+    );
+    reject(
+        &format!(
+            "{box_family} static a: Type@<0> = Box[Int].kind; static bad: Type@<0> = Box[Type@<0>].kind;"
+        ),
+        "universe_mismatch",
+    );
+    let defaults = r#"
+        type Holder[T: Type] {
+            pub field kind: Type = T;
+            pub property mirror: Type = T;
+        }
+        static low = Holder[Int] {};
+        static high = Holder[Type@<0>] {};
+        static a: Type@<0> = low.kind;
+        static b: Type@<1> = high.kind;
+        static c: Type@<0> = low.mirror;
+        static d: Type@<1> = high.mirror;
+        static main = (a, b, c, d);
+    "#;
+    assert_eq!(run(defaults), "(Int, Type@<0>, Int, Type@<0>)");
+    reject(
+        &defaults.replace("b: Type@<1>", "b: Type@<0>"),
+        "universe_mismatch",
+    );
+    reject(
+        &defaults.replace("d: Type@<1>", "d: Type@<0>"),
+        "universe_mismatch",
+    );
+}

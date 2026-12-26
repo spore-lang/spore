@@ -153,6 +153,27 @@ fn parameters_and_local_binders_cannot_hide_their_type() {
         "receiver_shadow",
     );
     check("type T; type U { fn f(T: Int) { T } } fn g(T: Int) { T }");
+    check(
+        r#"
+        type Outer {
+            type Inner[Outer: Type] { pub field x: Outer; }
+            type Higher[f: (Outer: Int) -> Int];
+            type Plain { pub fn f(Outer: Int) -> Int { Outer } }
+            cases {
+                Branch[Outer: Type] { pub field x: Outer; }
+            }
+        }
+    "#,
+    );
+    for bad in [
+        "type Outer { type Inner[Inner: Type]; }",
+        "type Outer { type Inner[f: (Inner: Int) -> Int]; }",
+        "type Outer { cases { Branch[Branch: Type]; } }",
+        "type Outer { fn f(Outer: Int) -> Int { Outer } }",
+        "type Outer { type Inner { fn f(Inner: Int) -> Int { Inner } } }",
+    ] {
+        reject(bad, "receiver_shadow");
+    }
 }
 
 #[test]

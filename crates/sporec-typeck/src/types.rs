@@ -18,13 +18,12 @@ impl Checker {
     ) -> Result<Vec<Slot>> {
         let mut seen = BTreeSet::new();
         let mut slots = vec![];
-        for p in params {
+        for (index, p) in params.iter().enumerate() {
             self.world
-                .check_local(&env.scope, &p.name.node, p.name.span)?;
-            let s = p.ty.as_ref().map_or(Span::new(0, 0), |x| x.span);
+                .check_local(env.check_scope(), &p.name.node, p.name.span)?;
             if p.name.node != "_" && !seen.insert(p.name.node.clone()) {
                 return Err(error(
-                    s,
+                    p.name.span,
                     "duplicate_parameter",
                     format!("duplicate parameter '{}'", p.name.node),
                 ));
@@ -35,28 +34,56 @@ impl Checker {
             } else {
                 self.params(&mut inner, &p.generics, true)?
             };
+            let mut where_env = inner.clone();
+            for later in &params[index..] {
+                if later.name.node != "_"
+                    && !p.generics.iter().any(|g| g.name.node == later.name.node)
+                {
+                    where_env.locals.remove(&later.name.node);
+                    where_env.pending.insert(later.name.node.clone());
+                }
+            }
             let mut memberships = vec![];
             let mut bounds = vec![];
-            let clauses = p.ty.iter().map(|x| (p.upper, x)).chain(
-                constraints
-                    .iter()
-                    .filter(|(subject, _, _)| subject.name() == Some(&p.name.node))
-                    .map(|(_, upper, target)| (*upper, target)),
-            );
-            for (upper, x) in clauses {
+            let mut clauses = Vec::new();
+            if let Some(x) = &p.ty {
+                clauses.push((false, p.upper, x));
+            }
+            for (subject, upper, target) in constraints {
+                if let Term::Name(name, ls) = &subject.node
+                    && name == &p.name.node
+                {
+                    if !ls.is_empty() {
+                        return Err(error(
+                            subject.span,
+                            "where_subject",
+                            "a where parameter subject cannot take level arguments",
+                        ));
+                    }
+                    clauses.push((true, *upper, target));
+                }
+            }
+            for (from_where, upper, x) in clauses {
                 if x.name() == Some("Purity") {
                     if !generic
                         || p.erased
                         || upper
-                        || !matches!(&x.node,Term::Name(_,ls) if ls.is_empty())
+                        || !matches!(&x.node, Term::Name(_, ls) if ls.is_empty())
                     {
-                        return Err(error(s, "invalid_purity", "Purity is a single static sort"));
+                        return Err(error(
+                            x.span,
+                            "invalid_purity",
+                            "Purity is a single static sort",
+                        ));
                     }
                     memberships.push(T::named("Purity"));
-                } else if upper {
-                    bounds.push(self.type_term(&inner, x)?);
                 } else {
-                    memberships.push(self.type_term(&inner, x)?);
+                    let scope = if from_where { &where_env } else { &inner };
+                    if upper {
+                        bounds.push(self.type_term(scope, x)?);
+                    } else {
+                        memberships.push(self.type_term(scope, x)?);
+                    }
                 }
             }
             let key = self.key(&p.name.node);
@@ -82,6 +109,23 @@ impl Checker {
                         "incompatible_constraint",
                         "a type bound requires a type parameter",
                     ));
+                }
+                if bounds.len() > 1 {
+                    for bound in &bounds {
+                        self.ensure_layout(&self.whnf(bound))?;
+                    }
+                    let mut minimal: Vec<T> = vec![];
+                    for bound in bounds {
+                        if minimal
+                            .iter()
+                            .any(|kept| self.directly_compatible(&inner, kept, &bound))
+                        {
+                            continue;
+                        }
+                        minimal.retain(|kept| !self.directly_compatible(&inner, &bound, kept));
+                        minimal.push(bound);
+                    }
+                    bounds = minimal;
                 }
                 let principal = self.principal_view(&inner, &bounds, p.name.span)?;
                 let ty = bounds.remove(principal.unwrap_or(0));

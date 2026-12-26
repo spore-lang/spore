@@ -468,7 +468,7 @@ impl Checker {
                         let sub = self.level_instance(env, &q, ls, x.span)?;
                         let args = self.static_args(
                             env,
-                            &sub_slots(&h.generics, &sub),
+                            &self.sub_level_slots(&h.generics, &sub),
                             explicit,
                             x.span,
                             true,
@@ -481,10 +481,10 @@ impl Checker {
                     } else if !d.trusted {
                         self.kan_arguments(env, &h.generics, t.args(), x.span);
                     }
-                    let sub = self.member_subst(&q, &t);
+                    let sub = self.member_subst_in(env, &q, &t);
                     let ty = h
                         .result
-                        .map(|r| self.resolve_levels(&r.sub(&sub)))
+                        .map(|r| self.resolve_levels(&self.resolve_levels(&r).sub(&sub)))
                         .unwrap_or_else(|| Universe(self.height(env, &t)).into());
                     return Ok(Value::new(t, ty));
                 }
@@ -503,13 +503,22 @@ impl Checker {
                         let owner_levels = self.level_parameters(owner_name, &owner);
                         if let Some(view) = self.applied_owner(env, head, alias)? {
                             self.kan_member(env, &q, view.args(), None, x.span);
-                            let sub = self.instance_substitution(env, &q, &view)?;
-                            ty = self.resolve_levels(&ty.sub(&sub));
+                            let sub = self.instance_substitution(env, &q, &view, x.span)?;
+                            for (k, v) in &level_sub {
+                                if let Some(owner_v) = sub.get(k)
+                                    && let (Universe(a), Universe(b)) = (&**v, &**owner_v)
+                                {
+                                    self.equate_levels(a, b, x.span)?;
+                                }
+                            }
+                            ty = self.resolve_levels(&self.resolve_levels(&ty).sub(&sub));
                             if let Some(def) = self.report.image.definitions.get(&q) {
-                                t = self
-                                    .resolve_levels(self.open_body(&q, &def.body))
-                                    .sub(&level_sub)
-                                    .sub(&sub);
+                                t = self.resolve_levels(
+                                    &self
+                                        .resolve_levels(self.open_body(&q, &def.body))
+                                        .sub(&level_sub)
+                                        .sub(&sub),
+                                );
                             }
                         } else if env.scope == owner_name && !owner.generics.is_empty() {
                             let args = owner.generics.iter().map(Slot::term).collect::<Vec<_>>();
@@ -620,7 +629,7 @@ impl Checker {
                     .remove(0)
             } else {
                 self.world
-                    .check_local(&env.scope, &p.name.node, p.name.span)?;
+                    .check_local(env.check_scope(), &p.name.node, p.name.span)?;
                 Slot::new(self.key(&p.name.node), slots[i].ty.sub(&names))
             };
             if slot.key == "_" && slots.get(i).is_some_and(|p| p.key != "_") {

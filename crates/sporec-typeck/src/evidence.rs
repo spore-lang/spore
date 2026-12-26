@@ -266,7 +266,7 @@ impl Checker {
                 }
                 // A parameter which happens to specialize to root.f does
                 // not make a proof field depend on the independent slot f.
-                let typ = self.member_type_at(&key, &view, &symbol, &owner)?;
+                let typ = self.member_type_at(env, &key, &view, &symbol, &owner)?;
                 if !self
                     .projections_used(env, &typ)
                     .contains(&(symbol.clone(), observed.clone()))

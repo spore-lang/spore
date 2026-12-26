@@ -125,6 +125,7 @@ struct Choice {
 #[derive(Clone, Default)]
 struct Env {
     scope: String,
+    owner: Option<String>,
     locals: BTreeMap<String, Value>,
     local_order: Vec<String>,
     shadowed: BTreeMap<String, Value>,
@@ -159,8 +160,32 @@ impl Env {
             ..self.clone()
         }
     }
+    fn check_scope(&self) -> &str {
+        self.owner.as_deref().unwrap_or(&self.scope)
+    }
     fn other_bounds(&self, key: &str) -> &[(String, T)] {
         self.premises.get(key).map_or(&[], |p| &p.bounds)
+    }
+    fn all_bounds(&self, start: &T) -> Vec<T> {
+        let mut out = vec![];
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![start.clone()];
+        while let Some(ty) = todo.pop() {
+            if !seen.insert(ty.clone()) {
+                continue;
+            }
+            if let Local(key) = &*ty {
+                for (_, bound) in self.other_bounds(key).iter().rev() {
+                    todo.push(bound.clone());
+                }
+                if let Some(bound) = self.bounds.get(key) {
+                    todo.push(bound.clone());
+                }
+            } else {
+                out.push(ty);
+            }
+        }
+        out
     }
     fn upper<'a>(&'a self, t: &'a T) -> &'a T {
         let mut ty = t;

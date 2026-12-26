@@ -17,9 +17,15 @@ pub(super) fn project_fields(t: &T, object: &T) -> T {
 impl Checker {
     /// Field defaults are checked outside the receiver scope. Applying a
     /// default must never rebuild a partial record or replay an initializer.
-    pub(super) fn default_value(&mut self, env: &Env, key: &str, view: &T) -> Result<T> {
+    pub(super) fn default_value(
+        &mut self,
+        env: &Env,
+        key: &str,
+        view: &T,
+        span: Span,
+    ) -> Result<T> {
         self.definition(key)?;
-        let sub = self.instance_substitution(env, key, view)?;
+        let sub = self.instance_substitution(env, key, view, span)?;
         let d = &self.world.defs[key];
         let Some(def) = self.report.image.definitions.get(key) else {
             return Err(d.error("cyclic_default", "a field default depends on itself"));
@@ -27,7 +33,7 @@ impl Checker {
         let Lambda(_, body) = &**self.open_body(key, &def.body) else {
             return Err(d.error("invalid_default", "missing field binder"));
         };
-        Ok(body.sub(&sub))
+        Ok(self.resolve_levels(&self.resolve_levels(body).sub(&sub)))
     }
 
     pub(super) fn descending(&self, previous: &T, next: &T) -> bool {
@@ -139,7 +145,7 @@ impl Checker {
             let mut later = vec![];
             for (i, var) in holes {
                 let (k, q, view) = &fields[i];
-                let member = self.member_type_at(q, view, &term, to)?;
+                let member = self.member_type_at(&ctx, q, view, &term, to)?;
                 let expected = project_fields(&member, &term).solved(&solved);
                 if expected.open() && self.reduce(&ctx, &expected).open() {
                     later.push((i, var));

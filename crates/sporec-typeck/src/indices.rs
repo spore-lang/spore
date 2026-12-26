@@ -37,7 +37,7 @@ impl Checker {
     ) -> Result<T> {
         let q = tag.head().unwrap();
         if let Some(bounds) = self.case_bounds.get(q) {
-            let sub = self.member_subst(q, tag);
+            let sub = self.member_subst_in(env, q, tag);
             for (key, actual, bound) in bounds.clone() {
                 let witness = self.bound_witness(env, &actual.sub(&sub), &bound.sub(&sub), span)?;
                 fields.push((key, witness));
@@ -220,7 +220,7 @@ impl Checker {
             inherited.push(a);
         }
         sub.extend(bind(&parent.generics, &inherited));
-        let own = sub_slots(&h.generics[count..], &sub);
+        let own = self.sub_level_slots(&h.generics[count..], &sub);
         let actual = self.static_args(env, &own, args, x.span, false)?;
         let mut check = vec![];
         for (i, p) in own.iter().enumerate() {
@@ -360,12 +360,16 @@ impl Checker {
             (Nominal(q, xs), Nominal(p, ys)) if q == p && xs.len() == ys.len() => {
                 xs.iter().zip(ys).all(|(a, b)| self.assume_index(env, a, b))
             }
-            (Record(t, fs), Record(u, gs)) if t == u && fs.len() == gs.len() => {
-                fs.iter().all(|(n, a)| {
-                    gs.iter()
-                        .find(|(m, _)| m == n)
-                        .is_some_and(|(_, b)| self.assume_index(env, a, b))
-                })
+            (Record(t, fs), Record(u, gs)) if self.equal(env, t, u) => {
+                let left: Vec<_> = fs.iter().filter(|(k, _)| !core::is_index(k)).collect();
+                let right: Vec<_> = gs.iter().filter(|(k, _)| !core::is_index(k)).collect();
+                left.len() == right.len()
+                    && left.into_iter().all(|(n, a)| {
+                        right
+                            .iter()
+                            .find(|(m, _)| m == n)
+                            .is_some_and(|(_, b)| self.assume_index(env, a, b))
+                    })
             }
             _ => false,
         }
@@ -425,7 +429,7 @@ impl Checker {
             }
             (Record(x, fs), Record(y, gs)) => {
                 x.head() != y.head()
-                    || fs.iter().any(|(k, v)| {
+                    || fs.iter().filter(|(k, _)| !core::is_index(k)).any(|(k, v)| {
                         gs.iter()
                             .find(|(n, _)| n == k)
                             .is_some_and(|(_, u)| self.disjoint(env, v, u))

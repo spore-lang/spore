@@ -25,6 +25,7 @@ impl Checker {
         };
         let mut ctx = frame.clone();
         ctx.scope = d.scope.clone();
+        ctx.owner = None;
         ctx.file = d.file;
         ctx.static_position = false;
         ctx
@@ -53,7 +54,7 @@ impl Checker {
             self.world.validate(q)?;
             let d = &self.world.defs[q];
             let name = world::local_name(&d.item);
-            self.world.check_local(&ctx.scope, &name, d.span())?;
+            self.world.check_local(ctx.check_scope(), &name, d.span())?;
             ctx.locals.remove(&name);
             ctx.pending.remove(&name);
         }

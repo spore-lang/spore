@@ -202,7 +202,7 @@ impl Checker {
         {
             self.layout(q)?;
             for (field, key, owner) in self.fields(&ty) {
-                let t = self.member_type_at(&key, &owner, &T::local(&cell.key), &ty)?;
+                let t = self.member_type_at(env, &key, &owner, &T::local(&cell.key), &ty)?;
                 let accessible = self.world.visible(&key, &env.scope);
                 slots.push((field, self.key("#field"), t, accessible));
             }

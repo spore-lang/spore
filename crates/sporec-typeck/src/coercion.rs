@@ -105,6 +105,23 @@ impl Conversion<'_> {
             && let Some(upper) = self.env.bounds.get(n)
             && self.env.receiver.as_ref().is_none_or(|r| r.ty != source)
         {
+            if c.directly_compatible(self.env, upper, &b) {
+                let coerced = T::local(&format!("{n}#coerce")).call(vec![value.clone()]);
+                return self.translate(c, &coerced, upper, &b, execute);
+            }
+            if let Some((key, bound)) = self
+                .env
+                .other_bounds(n)
+                .iter()
+                .find(|(_, ty)| c.directly_compatible(self.env, ty, &b))
+            {
+                let coerced = T::local(key).call(vec![value.clone()]);
+                return self.translate(c, &coerced, bound, &b, execute);
+            }
+            if c.compatible(self.env, upper, &b) {
+                let coerced = T::local(&format!("{n}#coerce")).call(vec![value.clone()]);
+                return self.translate(c, &coerced, upper, &b, execute);
+            }
             if let Some((key, bound)) = self
                 .env
                 .other_bounds(n)
@@ -357,13 +374,13 @@ impl Conversion<'_> {
                     format!("cannot construct {to} without {name}"),
                 ));
             };
-            let actual = c.member_type_at(&q, &owner, receiver, from)?;
+            let actual = c.member_type_at(self.env, &q, &owner, receiver, from)?;
             let partial = T::from(Record(to.clone(), fields.clone()));
-            let target = c.member_type_at(&field, &view, &partial, to)?;
+            let target = c.member_type_at(self.env, &field, &view, &partial, to)?;
             let source = if c.world.defs[&q].item.kind == Kind::Field {
                 receiver.select(&name)
             } else {
-                c.bind_member(self.env, &q, &owner, receiver, from)?
+                c.bind_member(self.env, &q, &owner, receiver, from, self.span)?
             };
             let v = self.translate(c, &source, &actual, &target, false)?;
             fields.push((name, v.argument(false, c.world.defs[&field].item.erased)));

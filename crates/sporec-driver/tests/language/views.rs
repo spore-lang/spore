@@ -685,3 +685,86 @@ fn widening_hides_subcase_fields_and_uses_the_declared_branch_map() {
         "type_mismatch",
     );
 }
+
+#[test]
+fn multi_bound_selection_handles_forward_layouts_chains_pruning_and_ambiguity() {
+    assert_eq!(
+        run(r#"
+        type F[T <: P] where T <: Q { pub fn read(v: T) -> Int { v.x * 10 + v.y } }
+        type P { pub field x: Int; }
+        type Base { pub field y: Int; }
+        type Q <: Base;
+        type Both where Both <: P, Both <: Q;
+        static main = F[Both].read(Both { x: 1, y: 2 });
+    "#),
+        "12"
+    );
+    assert_eq!(
+        run(r#"
+        type P { pub field x: Int; }
+        type Q { pub field y: Int; }
+        type Pair where Pair <: P, Pair <: Q;
+        type Wrapped { pub field inner: Pair; as super = inner; }
+        type F[A <: P, B <: A] where A <: Q { pub fn read(v: B) -> Int { v.x * 10 + v.y } }
+        static main = F[Wrapped, Wrapped].read(Wrapped { inner: Pair { x: 3, y: 4 } });
+    "#),
+        "34"
+    );
+    assert_eq!(
+        run(r#"
+        type P { pub field x: Int; }
+        type Q <: P { pub property x: Int = 7; pub field y: Int; }
+        type R { pub field z: Int; }
+        type All where All <: Q, All <: R;
+        type F1[T <: R] where T <: P, T <: Q {
+            pub fn read(v: T) -> Int { v.x * 100 + v.y * 10 + v.z }
+        }
+        type F2[T <: P] where T <: Q, T <: R {
+            pub fn read(v: T) -> Int { v.x * 100 + v.y * 10 + v.z }
+        }
+        static a = All { y: 2, z: 3 };
+        static main = F1[All].read(a) * 1000 + F2[All].read(a);
+    "#),
+        "723723"
+    );
+    reject(
+        r#"
+        type Left { pub field x: Int; }
+        type Right { pub field x: Int; }
+        type F[T <: Left] where T <: Right { pub fn read(v: T) -> Int { v.x } }
+    "#,
+        "ambiguous_member",
+    );
+}
+
+#[test]
+fn where_clauses_enforce_holes_parameter_order_level_subjects_and_spans() {
+    reject(
+        "type Base; type F[T: Type@<1>] where T <: Base; static bad = F[_];",
+        "unsolved_hole",
+    );
+    reject(
+        "type B; type F[A, B: Type] where A <: B;",
+        "uninitialized_binding",
+    );
+    reject("type A; type F[A] where A <: A;", "uninitialized_binding");
+    for bad in [
+        "type P; type F[T] where T@<0> <: P;",
+        "type P; type F[T] where F@<0>[T] <: P;",
+        "type P; type@<u> F[T] where F@<0>[T] <: P;",
+        "type P; type@<u, v> F[T] where F@<v, u>[T] <: P;",
+        "type P; type F[T] where F[T@<0>] <: P;",
+    ] {
+        reject(bad, "where_subject");
+    }
+    check("type P; type@<u> F[T: Type@<u>] where F@<u>[T] <: P;");
+    let source = "type F[p] where p <: Purity;";
+    let Err(CheckFailure::Diagnostics { diagnostics, .. }) =
+        CheckedFiles::from_sources(vec![source_file("main.sp", source)])
+    else {
+        panic!("expected invalid_purity diagnostic");
+    };
+    assert_eq!(diagnostics[0].code, "invalid_purity");
+    let span = diagnostics[0].primary_span.as_ref().unwrap();
+    assert_eq!(&source[span.byte_range().unwrap()], "Purity");
+}

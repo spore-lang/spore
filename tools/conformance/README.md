@@ -6,7 +6,9 @@ observation replay harness against a local checkout of
 
 [Conformance CI](../../.github/workflows/ci-conformance.yml) runs the complete
 catalog with `observe` on pull requests, merge groups and pushes to `main`.
-The daily run uses `observe_native` against the same pin. An empty catalog,
+Each push to `main` also runs `observe_native` (built with `--release`) against
+the same pin (`6881c163206ef2cdac8b5d5aa5df2beee3dbc22b`), and either or both
+observers can be triggered on demand via `workflow_dispatch`. An empty catalog,
 a failed claim or an uncovered claim fails the job. Download the
 `conformance-<observer>` artifact for the individual observations. These jobs
 are separate from workspace tests and the selected Agda replays below.
@@ -45,10 +47,10 @@ uv run --frozen --project ../spore-spec python tools/conformance/rust_observer.p
 Build the native observer with the compiler's embedded runtime:
 
 ```bash
-cargo build --locked -p sporec-driver --example observe_native
+cargo build --release --locked -p sporec-driver --example observe_native
 uv run --frozen --project ../spore-spec python tools/conformance/rust_observer.py \
   --spec ../spore-spec/spec \
-  --observer target/debug/examples/observe_native \
+  --observer target/release/examples/observe_native \
   --revision "$(git rev-parse --short HEAD)-managed" \
   --output .artifacts/conformance/native.json
 ```

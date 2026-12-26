@@ -108,7 +108,7 @@ impl Checker {
                 | Kind::Field
                 | Kind::AsType
                 | Kind::AsFn => self.definition(q).map(|_| ()),
-                Kind::Operator | Kind::Overload => self.choices(q, Subst::new()).map(|_| ()),
+                Kind::Operator | Kind::Overload => self.choices(q, None).map(|_| ()),
                 _ => Ok(()),
             };
             r.map_err(|e| e.at(d.file))?;
@@ -226,6 +226,7 @@ impl Checker {
             let parent = self.header(&d.scope)?;
             env = parent.env;
             env.scope = d.scope.clone();
+            env.owner = None;
             env.file = d.file;
             if !matches!(item.kind, Kind::Case | Kind::Field | Kind::Type) {
                 // A member can use a path without requiring it of every instance of its owner.
@@ -267,9 +268,7 @@ impl Checker {
             }
         }
         if matches!(item.kind, Kind::Type | Kind::Case) {
-            for p in &item.generics {
-                self.world.check_local(q, &p.name.node, p.name.span)?;
-            }
+            env.owner = Some(q.to_owned());
         }
         generics.extend(self.constrained_params(
             &mut env,

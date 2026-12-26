@@ -363,3 +363,75 @@ fn variance_preserves_opened_indices_without_leaking_erased_parameters() {
         "Box.Seal[_] { token: Tag[_] {} }"
     );
 }
+
+#[test]
+fn bounded_case_refinement_reduces_helpers_and_ignores_hidden_view_witnesses() {
+    let source = r#"
+        type Label { pub field n: Int; }
+        type Wrapped { pub field label: Label; as super = label; }
+        type Package {
+            cases {
+                Item[T <: Label] { pub field value: T; }
+            }
+        }
+        fn read(p: Package) -> Int {
+            match p { Package.Item { value: let x } => x.n }
+        }
+        fn same_existential(p: Package) -> Int {
+            match p {
+                Package.Item { value: let x } => {
+                    let eq: read(p) ~= x.n = Id.refl(x.n);
+                    x.n
+                }
+            }
+        }
+        type K[A: Type] {
+            cases {
+                Item[T <: Label] <: K[T] { pub field elem: T; }
+            }
+        }
+        fn read_family[A: Type](k: K[A]) -> Int {
+            match k { K.Item { elem: let v } => v.n }
+        }
+        fn same_abstract[A: Type](k: K[A]) -> Int {
+            match k {
+                K.Item { elem: let v } => {
+                    let eq: read_family(k) ~= v.n = Id.refl(v.n);
+                    v.n
+                }
+            }
+        }
+        fn same_concrete(k: K[Wrapped]) -> Int {
+            match k {
+                K.Item { elem: let v } => {
+                    let eq: read_family(k) ~= v.label.n = Id.refl(v.label.n);
+                    v.label.n
+                }
+            }
+        }
+        type Tag[p: Package] {
+            cases {
+                Same[T <: Label, x: T] <: Tag[Package.Item[T] { value: x }];
+            }
+        }
+        fn check_tag(p: Package, t: Tag[p]) -> Int {
+            match p {
+                Package.Item { value: let v } => match t { Tag.Same {} => v.n }
+            }
+        }
+        fn infer_elem[x: Wrapped](t: Tag[Package.Item[Wrapped] { value: x }]) -> Int {
+            x.label.n
+        }
+        static w = Wrapped { label: Label { n: 7 } };
+        static pkg = Package.Item[Wrapped] { value: w };
+        static fam: K[Wrapped] = K.Item[Wrapped] { elem: w };
+        static main = (
+            same_existential(pkg),
+            same_abstract(fam),
+            same_concrete(fam),
+            check_tag(pkg, Tag.Same[Wrapped, w] {}),
+            infer_elem(Tag.Same[Wrapped, w] {})
+        );
+    "#;
+    assert_eq!(run(source), "(7, 7, 7, 7, 7)");
+}
