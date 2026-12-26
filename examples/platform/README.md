@@ -194,16 +194,21 @@ ending in `.git`). The CLI pushes only the signed tag, for example
 HTTPS submission for that tag object. Pushing the tag alone does nothing.
 
 After acceptance the CLI polls for up to 30 seconds. `--status` checks the
-index first and, if needed, queries the receipt for the local annotated tag
-pointing at this commit. It never signs or submits. An indexed version keeps
-its original repository even after a transfer or removal of its publisher.
-Run the query in the original checkout with the same project path.
+index first and, if needed, queries the receipt for the annotated tag at
+this commit. It never signs or submits. An indexed version keeps its original
+repository even after a transfer or removal of its publisher.
+
+A fresh CI checkout can query or retry at the **same commit**. If the tag is
+missing locally, Spore looks up that exact tag in the registered repository.
+A retry verifies its target, signed contents and signer before signing a new
+submission. It does not install a local ref or move an existing tag. A failed
+lookup is an error, not permission to create a replacement tag.
 
 - Exit 0: `preview` shows the planned tag, URL, commit and digest. Only
   `published` confirms an exact, active Git index record.
 - Exit 3: `accepted` means the registry saved the request. Check again later.
-  `unpublished` means no matching pin and no receipt found, or no local tag
-  to look up. Neither is confirmation of a release.
+  `unpublished` means no matching pin and no receipt or tag to look up.
+  Neither is confirmation of a release.
 - Exit 1: `error` includes local failures and a definite failure to submit.
   `unknown` means the result could not be confirmed, for example after a
   timeout. Check status first. To retry, run `spore publish` at the same
@@ -211,6 +216,37 @@ Run the query in the original checkout with the same project path.
   inspect the reason. If the inputs need changing, use a new version.
 
 Keep the commit reachable. Never move a release tag or reuse a withdrawn version.
+
+### GitHub Actions
+
+Use [setup-spore](https://github.com/spore-lang/setup-spore) to install the
+compiler, then run the same commands as locally. For example, in a read-only
+job for a registered tool after activation:
+
+```yaml
+permissions:
+  contents: read
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with:
+      persist-credentials: false
+  - uses: spore-lang/setup-spore@6d8a0063017336adc67456f54b45ca88bd7886b2 # v0.1.0
+    with:
+      version: 0.0.1-alpha.3
+  - run: spore fetch --locked
+  - run: spore test
+  - run: spore publish --dry-run
+```
+
+Use a separate, protected release job on a trusted commit for `spore publish`.
+Only that job needs permission to push the source tag and access to the
+registered signing key. Configure Git's tagger identity and signing key there,
+not in setup or a pull request job. No registry token is needed. Check the
+exit status; do not turn exit 3 into success. With the released Alpha.3 CLI,
+fetch the original tag before retrying in a fresh checkout (`fetch-depth: 0`
+on checkout); automatic remote lookup requires a newer CLI.
+
+### Local rehearsal
 
 For isolated testing, `SPORE_REGISTRY` still reads **only** a trusted
 checkout's committed `HEAD`. Publication requires a local scope and the

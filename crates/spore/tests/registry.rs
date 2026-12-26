@@ -439,7 +439,9 @@ fn public_publication_requires_a_receipt_then_the_exact_git_record() {
 export PATH="$REAL_PATH" GIT_ALLOW_PROTOCOL=file
 case "$1" in
   push) exec git -c "url.file://$HOME/source.git.pushInsteadOf=https://github.com/example/console" "$@" ;;
-  *) exec git -c "url.file://$REGISTRY.insteadOf=https://github.com/spore-lang/spore-registry" "$@" ;;
+  remote) exec git "$@" ;;
+  *) exec git -c "url.file://$REGISTRY.insteadOf=https://github.com/spore-lang/spore-registry" \
+              -c "url.file://$HOME/source.git.insteadOf=https://github.com/example/console" "$@" ;;
 esac"#,
     );
     shim(
@@ -480,7 +482,7 @@ esac
 printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$code""#,
     );
     let path = std::env::var_os("PATH").unwrap();
-    let run = |args: &[&str], reply, code| {
+    let publish = |checkout: &Path, args: &[&str], reply, code| {
         let mut cmd = p.command();
         cmd.env_remove("SPORE_REGISTRY")
             .env("REAL_PATH", &path)
@@ -491,7 +493,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
             .env("REGISTRY", &p.registry)
             .env("REPLY", reply)
             .args(["publish", "--json"]);
-        let output = keys.run(cmd, &source, args);
+        let output = keys.run(cmd, checkout, args);
         assert_eq!(
             output.status.code(),
             Some(code),
@@ -499,6 +501,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
         );
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
     };
+    let run = |args: &[&str], reply, code| publish(&source, args, reply, code);
     let preview = run(&["--dry-run"], "", 0);
     let status = ["--status"];
     assert_eq!(run(&status, "", 3)["status"], "unpublished");
@@ -533,9 +536,76 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
             "{result}"
         );
     }
-    let attempts = failures.len() + unknown.len();
     let submissions = || fs::read_to_string(bin.join("log")).unwrap();
+    let attempts = failures.len() + unknown.len();
+
+    // A new CI job has only the source commit, not the previous job's tag.
+    let fresh = bin.join("fresh");
+    git(
+        bin,
+        &[
+            "clone",
+            "--depth=1",
+            "--no-tags",
+            &format!("file://{}", source.display()),
+            "fresh",
+        ],
+    );
+    git(
+        &fresh,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/example/console",
+        ],
+    );
+    git(&fresh, &["config", "user.signingkey", "absent@example.org"]);
+    let before = git(&fresh, &["show-ref"]);
+    let unavailable = bin.join("unavailable.git");
+    fs::rename(&remote, &unavailable).unwrap();
+    assert_eq!(publish(&fresh, &status, "", 1)["status"], "error");
+    assert_eq!(publish(&fresh, &[], "", 1)["status"], "error");
+    assert_eq!(git(&fresh, &["show-ref"]), before);
+    fs::rename(unavailable, &remote).unwrap();
+    let fetch_head = fresh.join(".git/FETCH_HEAD");
+    fs::write(&fetch_head, b"previous fetch").unwrap();
+    let receipt = publish(&fresh, &status, "accepted", 3);
+    assert_eq!(receipt["status"], "accepted");
+    assert_eq!(receipt["oid"], oid);
     assert_eq!(submissions(), format!("{oid}\n").repeat(attempts));
+    let retry = publish(&fresh, &[], "timeout", 1);
+    assert_eq!(retry["status"], "unknown", "{retry}");
+    assert_eq!(retry["oid"], oid);
+    assert_eq!(git(&fresh, &["show-ref"]), before);
+    assert_eq!(fs::read(fetch_head).unwrap(), b"previous fetch");
+    let attempts = attempts + 1;
+    assert_eq!(submissions(), format!("{oid}\n").repeat(attempts));
+    let reject_conflict = || {
+        let error = publish(&fresh, &[], "", 1);
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("conflicting publication tag"),
+            "{error}"
+        );
+    };
+    let rule = p.registry.join("publishers/packages/console.toml");
+    let original = fs::read_to_string(&rule).unwrap();
+    fs::write(&rule, format!("{original}\n")).unwrap();
+    commit(&p.registry);
+    reject_conflict();
+    fs::write(&rule, original).unwrap();
+    commit(&p.registry);
+    fs::write(fresh.join("README"), "new revision").unwrap();
+    commit(&fresh);
+    reject_conflict();
+    assert!(git(&fresh, &["tag", "--list"]).is_empty());
+    assert_eq!(
+        git(&remote, &["rev-parse", preview["tag"].as_str().unwrap()]),
+        oid
+    );
     for fault in ["malformed", "mismatch", "failed"] {
         assert_eq!(run(&status, fault, 1)["status"], "unknown");
     }
@@ -550,7 +620,6 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     assert_eq!(run(&[], "success", 0)["status"], "published");
     assert_eq!(run(&[], "", 0)["status"], "published");
 
-    let rule = p.registry.join("publishers/packages/console.toml");
     let mut registration = read(&rule);
     registration["repository"] = "transferred/console".into();
     registration["owner-id"] = 56.into();
