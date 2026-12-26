@@ -231,12 +231,8 @@ fn release<'a>(
     tool: bool,
     version: &Version,
 ) -> Option<&'a registry::Release> {
-    let releases = if tool {
-        &index.tools
-    } else {
-        index.packages.get(name)?
-    };
-    releases.iter().find(|r| r.version == *version)
+    let entries = if tool { &index.tools } else { &index.packages };
+    entries.get(name)?.iter().find(|r| r.version == *version)
 }
 
 fn indexed(
@@ -271,7 +267,12 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let namespace = if tool { "tools" } else { "packages" };
     let subject = format!("{namespace}/{name}");
     let version = Version::parse(&package.version).map_err(|e| e.to_string())?;
-    let catalog = || registry::catalog(tool.then_some(name.as_str()), Some(&subject));
+    let tools = if tool {
+        registry::Tools::Named(name)
+    } else {
+        registry::Tools::Skip
+    };
+    let catalog = || registry::catalog(tools, Some(&subject));
     let (index, policy) = catalog()?;
     let policy = policy.ok_or("missing publication policy")?;
     let old = release(&index, name, tool, &version);

@@ -29,7 +29,65 @@ pub(super) type Index = BTreeMap<String, Vec<Release>>;
 #[derive(Default)]
 pub(super) struct Catalog {
     pub packages: Index,
-    pub tools: Vec<Release>,
+    pub tools: Index,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Tools<'a> {
+    Skip,
+    Named(&'a str),
+    All,
+}
+
+#[derive(Serialize)]
+pub struct SearchResult {
+    kind: &'static str,
+    name: String,
+    #[serde(flatten)]
+    release: Release,
+}
+
+impl std::fmt::Display for SearchResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {}@{} ({})",
+            self.kind,
+            self.name,
+            self.release.version,
+            self.release.source()
+        )
+    }
+}
+
+fn select(versions: Vec<Release>, requested: Option<&Version>) -> Option<Release> {
+    let mut active = versions.into_iter().filter(|r| !r.yanked);
+    match requested {
+        Some(version) => active.find(|r| r.version == *version),
+        // The catalog is newest first; min_by_key keeps the first release on ties.
+        None => active.min_by_key(|r| !r.version.pre.is_empty()),
+    }
+}
+
+/// Read only the registry snapshot, not project files or package sources.
+pub fn search(query: &str) -> Result<Vec<SearchResult>, String> {
+    let query = query.to_ascii_lowercase();
+    let catalog = index(Tools::All)?;
+    let mut matches = Vec::new();
+    for (kind, entries) in [("package", catalog.packages), ("tool", catalog.tools)] {
+        for (name, versions) in entries {
+            if name.contains(&query)
+                && let Some(release) = select(versions, None)
+            {
+                matches.push(SearchResult {
+                    kind,
+                    name,
+                    release,
+                });
+            }
+        }
+    }
+    Ok(matches)
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
@@ -170,7 +228,7 @@ pub(super) fn hex(bytes: impl IntoIterator<Item = u8>) -> String {
     hex
 }
 
-fn index(tool: Option<&str>) -> Result<Catalog, String> {
+fn index(tool: Tools<'_>) -> Result<Catalog, String> {
     catalog(tool, None).map(|(index, _)| index)
 }
 
@@ -187,7 +245,7 @@ fn document(repo: &Path, rev: &str, path: &str) -> Result<Option<String>, String
 }
 
 pub(super) fn catalog(
-    tool: Option<&str>,
+    tool: Tools<'_>,
     subject: Option<&str>,
 ) -> Result<(Catalog, Option<Policy>), String> {
     if let Some(path) = env::var_os("SPORE_REGISTRY") {
@@ -210,7 +268,7 @@ pub(super) fn catalog(
 fn snapshot(
     repo: &Path,
     local: bool,
-    tool: Option<&str>,
+    tool: Tools<'_>,
     subject: Option<&str>,
 ) -> Result<(Catalog, Option<Policy>), String> {
     #[derive(Deserialize)]
@@ -256,7 +314,7 @@ fn snapshot(
     Ok((read_index(repo, revision, tool)?, rule))
 }
 
-fn read_index(repo: &Path, revision: &str, tool: Option<&str>) -> Result<Catalog, String> {
+fn read_index(repo: &Path, revision: &str, tool: Tools<'_>) -> Result<Catalog, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Config {
@@ -266,7 +324,11 @@ fn read_index(repo: &Path, revision: &str, tool: Option<&str>) -> Result<Catalog
     // An unrelated tool must not block package resolution. When a tool is
     // requested, its records and dependency pins must come from one Git tree.
     let mut args = vec!["ls-tree", "-rz", revision, "--", "config.toml", "packages"];
-    let path = tool.map(|name| format!("tools/{name}"));
+    let path = match tool {
+        Tools::Skip => None,
+        Tools::Named(name) => Some(format!("tools/{name}")),
+        Tools::All => Some("tools".to_owned()),
+    };
     args.extend(path.as_deref());
     let tree = git::git(repo, &args)?;
     let mut catalog = Catalog::default();
@@ -289,20 +351,21 @@ fn read_index(repo: &Path, revision: &str, tool: Option<&str>) -> Result<Catalog
             return Err(format!("registry path and version disagree: {path}"));
         }
         release.validate(name, kind == "tools")?;
-        match kind {
-            "tools" if tool == Some(name) => catalog.tools.push(release),
-            "packages" => catalog
-                .packages
-                .entry(name.to_owned())
-                .or_default()
-                .push(release),
+        let entries = match kind {
+            "tools" => &mut catalog.tools,
+            "packages" => &mut catalog.packages,
             _ => return Err(format!("unexpected registry path: {path}")),
-        }
+        };
+        entries.entry(name.to_owned()).or_default().push(release);
     }
     if format != Some(1) {
         return Err("missing or unsupported registry config.toml".into());
     }
-    for versions in catalog.packages.values_mut().chain([&mut catalog.tools]) {
+    for versions in catalog
+        .packages
+        .values_mut()
+        .chain(catalog.tools.values_mut())
+    {
         versions.sort_by(|a, b| b.version.cmp(&a.version));
     }
     Ok(catalog)

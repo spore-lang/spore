@@ -124,6 +124,23 @@ fn main() -> ExitCode {
             file,
             locked,
         } => packages(&file, script, Packages::Fetch { locked }),
+        Cmd::Search { query, json } => {
+            let results = match platform::search(&query) {
+                Ok(results) => results,
+                Err(err) => return util::fail_message(&err, json),
+            };
+            if json {
+                sporec_diagnostics::print_json(&results);
+            } else if results.is_empty() {
+                println!("No matching packages or tools");
+            } else {
+                for result in results {
+                    println!("{result}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Cmd::Install { target } => native::install(&target),
         Cmd::Tool {
             target,
             fetch,

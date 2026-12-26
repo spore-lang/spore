@@ -26,6 +26,8 @@ fn installed_commands_work_without_a_shell_or_path_lookup() {
         ["t", "exprc.sp"],
         ["fmt", "--help"],
         ["check-fill", "--help"],
+        ["search", "--help"],
+        ["install", "--help"],
     ] {
         let out = run(sp, &args);
         assert!(out.status.success(), "{args:?}: {out:?}");
