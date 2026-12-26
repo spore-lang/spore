@@ -27,7 +27,26 @@ use values::{Bindings, Data, Value};
 
 #[derive(Default, Clone)]
 struct Context {
-    locals: Bindings,
+    // Saved frames share a lexical snapshot until one scope binds a name.
+    locals: Rc<Bindings>,
+}
+
+impl Context {
+    fn new(locals: Bindings) -> Self {
+        Self {
+            locals: Rc::new(locals),
+        }
+    }
+
+    fn locals_mut(&mut self) -> &mut Bindings {
+        Rc::make_mut(&mut self.locals)
+    }
+
+    fn extend(&mut self, bindings: Bindings) {
+        if !bindings.is_empty() {
+            self.locals_mut().extend(bindings);
+        }
+    }
 }
 
 enum Boundary {
@@ -129,7 +148,9 @@ fn evaluate<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Value, &'a
         #[cfg(unix)]
         Script::FileRead => {
             let mut initial = Context::default();
-            initial.locals.insert("#fs".into(), file_read::capability());
+            initial
+                .locals_mut()
+                .insert("#fs".into(), file_read::capability());
             Eval(term.call(vec![T::local("#fs")]), initial)
         }
     };
@@ -166,7 +187,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn eval(&mut self, t: T, mut env: Context) -> Result<Control> {
+    fn eval(&mut self, t: T, env: Context) -> Result<Control> {
         Ok(match &*t {
             Natural(n) => Return(Data::Natural(n.clone()).into()),
             Local(n) => Return(
@@ -187,9 +208,9 @@ impl<'a> Machine<'a> {
                 }
             }
             Lambda(ps, b) => {
-                env.locals
-                    .retain(|k, _| self.layout.variables.contains(k) && t.contains(k));
-                Return(Data::Closure(ps.clone(), b.clone(), env.locals).into())
+                let mut closed = Rc::unwrap_or_clone(env.locals);
+                closed.retain(|k, _| self.layout.variables.contains(k) && t.contains(k));
+                Return(Data::Closure(ps.clone(), b.clone(), closed).into())
             }
             Argument {
                 execute: false,
@@ -260,7 +281,7 @@ impl<'a> Machine<'a> {
                     recur: recur.clone(),
                     input: input.clone(),
                     body: body.clone(),
-                    closed: env.locals.clone(),
+                    closed: (*env.locals).clone(),
                 };
                 self.stack.push(Frame::ApplyTo(fun.into()));
                 Eval(value.clone(), env)
@@ -289,7 +310,7 @@ impl<'a> Machine<'a> {
             }
             Frame::AtLevels(levels) => Return(value.at_levels(&levels)),
             Frame::Let(n, b, mut env) => {
-                env.locals.insert(n, value);
+                env.locals_mut().insert(n, value);
                 Eval(b, env)
             }
             Frame::ApplyTo(f) => Apply(f, vec![value], Convention::default()),
@@ -313,7 +334,8 @@ impl<'a> Machine<'a> {
             Frame::Match(arms, env) => self.choose(value, arms, env)?,
             Frame::Guard(mut guard) => {
                 let (pattern, _) = guard.tests.pop_front().unwrap();
-                if value.matches(&pattern, &mut guard.scope.locals, self.image, self.layout) {
+                if let Some(bindings) = self.bindings(&value, &pattern) {
+                    guard.scope.extend(bindings);
                     self.next_guard(guard)
                 } else {
                     self.choose(guard.subject, guard.remaining, guard.outer)?
@@ -397,16 +419,22 @@ impl<'a> Machine<'a> {
         step
     }
 
+    fn bindings(&self, value: &Value, pattern: &Pat) -> Option<Bindings> {
+        let mut bindings = Bindings::new();
+        value
+            .matches(pattern, &mut bindings, self.image, self.layout)
+            .then_some(bindings)
+    }
+
     fn choose(&mut self, value: Value, arms: Alternatives, mut env: Context) -> Result<Control> {
         let mut arms = arms.into_iter();
         while let Some((arm, body)) = arms.next() {
-            let mut bindings = Bindings::new();
-            if !value.matches(&arm.pattern, &mut bindings, self.image, self.layout) {
+            let Some(bindings) = self.bindings(&value, &arm.pattern) else {
                 continue;
-            }
+            };
             if !arm.guards.is_empty() {
                 let mut scope = env.clone();
-                scope.locals.extend(bindings);
+                scope.extend(bindings);
                 return Ok(self.next_guard(Box::new(Guard {
                     subject: value,
                     remaining: arms.collect(),
@@ -416,7 +444,7 @@ impl<'a> Machine<'a> {
                     body,
                 })));
             }
-            env.locals.extend(bindings);
+            env.extend(bindings);
             return Ok(Eval(body, env));
         }
         Err("no arm covers this value".into())

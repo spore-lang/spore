@@ -82,6 +82,30 @@ fn evaluates_ref_mutation_before_matching_tuples() {
 }
 
 #[test]
+fn pending_arguments_and_failed_guards_keep_their_own_bindings() {
+    let src = r#"
+        fn mark(log: Ref[Int], digit: Int) ~> Int {
+            Ref.set(log, 10 * Ref.get(log) + digit);
+            digit
+        }
+        fn apply(f: Int -> Int, n: Int) -> Int { f(n) }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let x = 40;
+            let log = Ref.new(0);
+            let a = apply(n => x + n, mark(log, 1));
+            let b = match (mark(log, 2), mark(log, 3)) {
+                (let x, 0) => x,
+                (let x, _) when ((let a, 0) = (mark(log, 4), x)) => a,
+                (_, let y) when ((let z, 5) = (y, mark(log, 5))) => apply(n => x + n, z),
+                _ => 0,
+            };
+            (a, b, x, Ref.get(log))
+        }
+    "#;
+    assert_eq!(run_entry(src, "#root.main"), "(41, 43, 40, 12345)");
+}
+
+#[test]
 fn evaluates_pure_structured_task_and_driver() {
     let src = r#"
         import task;
