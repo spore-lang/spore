@@ -11,41 +11,37 @@ repository policy before pushing or requesting review.
 ## 1. Check working-tree and diff hygiene
 
 - Run `git status --porcelain=v1 -uall` and confirm no untracked scratch files,
-  `.artifacts/` outputs, or unrelated edits are staged or committed.
+  local build/artifact outputs, or unrelated edits are staged or committed.
 - Review `git diff --stat <base>..HEAD` to ensure every changed file belongs to
   the PR's single stated purpose.
-- Confirm no formal doc (`README.md`, `EVOLUTION.md`, `SECURITY.md`, `docs/`)
-  links to `.agents/notes/`.
+- Confirm no formal documentation links to internal working notes under
+  `.agents/notes/`.
 
 ## 2. Run required repository gates
 
-Run checks via [`mise.toml`](../../../mise.toml) and record exact results:
+Inspect root `mise.toml` for the current task definitions and run the required
+gates, recording exact results:
 
-- `mise run check` — validates `mise.toml`, `prek.toml`, and all read-only
-  pre-commit hooks (Rust fmt/clippy, TOML, GitHub Actions `zizmor`, Markdown
-  `rumdl`/`lychee`, `shellcheck`, skill self-containment and code-block checks,
-  `gitleaks`, `typos`); CI also runs the official `jdx/arbitre` action for
-  GitHub Actions workflow linting.
-- `mise run msrv` — verifies workspace compilation against Rust 1.95 with
-  `--locked`.
+- `mise run check` — validates tool/task/hook configuration and runs all
+  read-only pre-commit hooks; CI also enforces GitHub Actions workflow linting.
+- `mise run msrv` — verifies workspace compilation against the repository's
+  pinned MSRV toolchain with `--locked`.
 - `mise run test` — runs the full workspace Rust test suite with `--locked`.
-- When `Cargo.toml`, `Cargo.lock`, `uv.lock`, or `pyproject.toml` changed: also
-  run `mise run audit:dependencies` and, when packaging behavior changed,
-  `mise run package:wheel` (or verify hosted `CD - Publish` wheel smoke tests).
+- When dependency manifests or lockfiles changed, also run the dependency audit
+  task; when packaging behavior changed, run the packaging build/smoke checks
+  defined in `mise.toml` or verify hosted release smoke jobs.
 
 Report any skipped or unavailable gate explicitly instead of implying it ran.
 
 ## 3. Check PR, commit, and stack contracts
 
-- Commit messages and PR titles must match [`zendev.toml`](../../../zendev.toml)
-  (`zendev` profile).
-- PR descriptions must use the exact headings in
-  [`.github/pull_request_template.md`](../../../.github/pull_request_template.md)
-  (`## 动机`, `## 解决方案`, optional `## 说明` / `## 后续工作`) with concise
+- Match commit messages and PR titles to the repository's commit-message policy
+  (check root `zendev.toml` and commit-msg hook configuration).
+- Match PR descriptions to the exact headings and required sections in the
+  repository's pull request template (under `.github/`) using concise
   final-state facts—no task diaries or stale CI claims from older commits.
-- For stacked PRs: verify the base branch matches the immediately preceding
-  layer, replay upper layers cleanly after any lower-layer fix, and preserve the
-  required `main` ruleset status checks (`PR message`, `Pre-commit Checks`,
-  `MSRV (Rust 1.95)`, `Tests`).
+- For stacked PRs: verify each layer's base branch matches the immediately
+  preceding layer, replay upper layers cleanly after any lower-layer fix, and
+  confirm all required branch-protection checks pass on the current head SHA.
 - After pushing, wait for CI checks on the current head SHA to complete before
   reporting green status.

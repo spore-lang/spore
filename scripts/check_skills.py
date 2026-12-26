@@ -413,7 +413,7 @@ def main() -> int:
 
     errors: list[str] = []
     errors.extend(check_skill_tree(USER_SKILLS_DIR, self_contained=True))
-    errors.extend(check_skill_tree(MAINTAINER_SKILLS_DIR, self_contained=False))
+    errors.extend(check_skill_tree(MAINTAINER_SKILLS_DIR, self_contained=True))
 
     if not args.metadata_only:
         try:

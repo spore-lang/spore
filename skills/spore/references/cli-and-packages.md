@@ -7,7 +7,7 @@ Load this reference when working with `spore.toml` projects, lockfiles, `# /// s
 ```toml
 [package]
 name = "hello-console"
-version = "0.0.1-alpha.1"
+version = "0.1.0"
 type = "application"
 
 [project]
@@ -45,11 +45,11 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 ```text
 #!/usr/bin/env -S spore run --script
 # /// script
-# requires-spore = ">=0.0.1-alpha.1"
+# requires-spore = ">=0.1.0"
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.3"
+# basic-cli = "=0.1.0"
 # ///
 ```
 
@@ -64,14 +64,14 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 - Installed CLI shortcuts: `sp` is `spore`; `spx` and `sporex` are `spore x`; `spc` is the compiler `sporec`.
 - `spore x` (`spx`) runs an explicit local path (`spx ./path`) or an already-prepared registry tool (`spx name`).
 - **Never add `--fetch` implicitly**: `spx --fetch` authorizes fetching **and executing** a tool with its own lock. An unversioned fetch prefers a stable release, falling back to the newest active prerelease if no stable release exists. Put host grants before the target, never in application arguments.
-- For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` signs and may push a source tag. Exit code `3` is not confirmation; verify indexing with `spore publish --status` at the same commit.
+- For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` signs and pushes/submits a release request. Do not treat submission alone as indexing confirmation; verify active publication with `spore publish --status` at the same commit.
 
 ## Native Builds and Shared Cache
 
-- `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (fixed 4 MiB text reservation; no automatic interpreter fallback on build failure).
+- `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (subject to a fixed managed text reservation; no automatic interpreter fallback on build failure).
 - Report native build errors rather than silently switching modes to make a test pass. For differential checks, run the exact same inputs and explicit grants with `spore run --interpret` (or `spore run --interpret --script`).
 - When `SPORE_NATIVE_CACHE` is configured to a private trusted absolute path, warning-free exact hits reuse verified executables and skip elaboration (even edits to erased proofs invalidate a hit). Always use `spore check` to recheck proofs unconditionally.
-- Cache controls: `SPORE_NATIVE_CACHE_MODE` (`read-write` | `read-only` | `off`), `SPORE_NATIVE_CACHE_SALT`, `SPORE_NATIVE_CACHE_BYTES` (default 512 MiB), `spore cache stats`, and `spore cache gc --dry-run`.
+- Cache controls: `SPORE_NATIVE_CACHE_MODE` (`read-write` | `read-only` | `off`), `SPORE_NATIVE_CACHE_SALT`, `SPORE_NATIVE_CACHE_BYTES`, `spore cache stats`, and `spore cache gc --dry-run`.
 
 ## HoleReport v1
 
