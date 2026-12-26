@@ -544,12 +544,48 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     assert_eq!(run(&status, "rejected", 1)["status"], "rejected");
     let record = p.console();
     let mut pin = read(&record);
-    pin.insert("rev".into(), rev.into());
-    fs::write(record, toml::to_string(&pin).unwrap()).unwrap();
+    pin.insert("rev".into(), rev.clone().into());
+    fs::write(&record, toml::to_string(&pin).unwrap()).unwrap();
     commit(&p.registry);
     assert_eq!(run(&[], "success", 0)["status"], "published");
     assert_eq!(run(&[], "", 0)["status"], "published");
+
+    let rule = p.registry.join("publishers/packages/console.toml");
+    let mut registration = read(&rule);
+    registration["repository"] = "transferred/console".into();
+    registration["owner-id"] = 56.into();
+    fs::write(&rule, toml::to_string(&registration).unwrap()).unwrap();
+    commit(&p.registry);
+    let published = run(&status, "", 0);
+    assert_eq!(published["status"], "published");
+    assert_eq!(published["git"], preview["git"]);
+    assert_eq!(published["rev"], preview["rev"]);
+    assert_eq!(run(&["--dry-run"], "", 1)["status"], "error");
+    fs::remove_file(rule).unwrap();
+    commit(&p.registry);
+    assert_eq!(run(&status, "", 0), published);
+    assert_eq!(run(&[], "", 1)["status"], "error");
     assert_eq!(submissions(), format!("{oid}\n").repeat(attempts + 1));
+
+    fs::write(source.join("README"), "same package bytes, new revision").unwrap();
+    commit(&source);
+    assert!(
+        run(&status, "", 1)["message"]
+            .as_str()
+            .unwrap()
+            .contains("immutable release")
+    );
+    git(&source, &["switch", "--detach", &rev]);
+    git(&p.registry, &["switch", "index"]);
+    pin.insert("yanked".into(), true.into());
+    fs::write(record, toml::to_string(&pin).unwrap()).unwrap();
+    commit(&p.registry);
+    assert!(
+        run(&status, "", 1)["message"]
+            .as_str()
+            .unwrap()
+            .contains("withdrawn release")
+    );
 }
 
 #[test]

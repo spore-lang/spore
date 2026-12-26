@@ -225,13 +225,26 @@ fn manifest(source: &git::Package) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
-fn indexed(index: &registry::Catalog, name: &str, pin: &registry::Release) -> Result<bool, String> {
-    let releases = if pin.directory.is_some() {
-        &index.tools[..]
+fn release<'a>(
+    index: &'a registry::Catalog,
+    name: &str,
+    tool: bool,
+    version: &Version,
+) -> Option<&'a registry::Release> {
+    let releases = if tool {
+        &index.tools
     } else {
-        index.packages.get(name).map_or(&[][..], Vec::as_slice)
+        index.packages.get(name)?
     };
-    let Some(old) = releases.iter().find(|r| r.version == pin.version) else {
+    releases.iter().find(|r| r.version == *version)
+}
+
+fn indexed(
+    old: Option<&registry::Release>,
+    name: &str,
+    pin: &registry::Release,
+) -> Result<bool, String> {
+    let Some(old) = old else {
         return Ok(false);
     };
     if old.yanked {
@@ -261,22 +274,37 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let catalog = || registry::catalog(tool.then_some(name.as_str()), Some(&subject));
     let (index, policy) = catalog()?;
     let policy = policy.ok_or("missing publication policy")?;
-    let rule: Registration =
-        toml::from_str(&policy.document).map_err(|e| format!("invalid publisher: {e}"))?;
-    if rule.repository_id == 0
-        || rule.owner_id == 0
-        || rule.kind != package.kind
-        || rule.directory != tool.then_some(dir)
-        || rule.publish.keys.is_empty()
-        || rule.publish.keys.iter().any(|key| {
-            key.len() != 40
-                || !key
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
-        })
-    {
-        return Err("project does not match publisher registration".into());
-    }
+    let old = release(&index, name, tool, &version);
+    let directory = tool.then_some(dir);
+    // A transfer changes who may publish next, not the origin of an existing pin.
+    let (git, authorization) = if let (Publish::Status, Some(pin)) = (mode, old) {
+        (pin.git.clone(), None)
+    } else {
+        let document = policy
+            .document
+            .as_deref()
+            .ok_or_else(|| format!("no registered publisher for '{subject}'"))?;
+        let rule: Registration =
+            toml::from_str(document).map_err(|e| format!("invalid publisher: {e}"))?;
+        if rule.repository_id == 0
+            || rule.owner_id == 0
+            || rule.kind != package.kind
+            || rule.directory != directory
+            || rule.publish.keys.is_empty()
+            || rule.publish.keys.iter().any(|key| {
+                key.len() != 40
+                    || !key
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+            })
+        {
+            return Err("project does not match publisher registration".into());
+        }
+        (
+            format!("https://github.com/{}", rule.repository),
+            Some((rule, document)),
+        )
+    };
     let mut dependencies = BTreeMap::new();
     for (dep, spec) in &manifest.dependencies {
         let Dependency::Registry(req) = spec else {
@@ -302,15 +330,15 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     }
     let pin = registry::Release {
         version,
-        git: format!("https://github.com/{}", rule.repository),
+        git,
         rev,
         sha256: registry::digest(&source),
-        directory: rule.directory.clone(),
+        directory,
         dependencies,
         yanked: false,
     };
     pin.validate(name, tool)?;
-    let published = indexed(&index, name, &pin)?;
+    let published = indexed(old, name, &pin)?;
     if !published && tool && mode != Publish::Status {
         lock::check_tool_lock(
             &manifest,
@@ -335,8 +363,8 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         result.status = if published { "published" } else { "preview" };
         return Ok(result);
     }
-    let (oid, receipt) = if mode == Publish::Submit {
-        let (oid, signer) = result.sign(root, &rule, &policy.document)?;
+    let (oid, receipt) = if let (Publish::Submit, Some((rule, document))) = (mode, authorization) {
+        let (oid, signer) = result.sign(root, &rule, document)?;
         if policy.registry == "local" {
             result.status = "pending";
             return Ok(result);
@@ -374,7 +402,7 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         Receipt::Unknown(reason) => result.unconfirmed(&reason),
         // A service receipt cannot replace an exact active pin in a fresh Git snapshot.
         Receipt::Indexed => match catalog() {
-            Ok((fresh, _)) if indexed(&fresh, name, &pin)? => {
+            Ok((fresh, _)) if indexed(release(&fresh, name, tool, &pin.version), name, &pin)? => {
                 result.status = "published";
                 result.oid = None;
             }

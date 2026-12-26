@@ -195,8 +195,9 @@ HTTPS submission for that tag object. Pushing the tag alone does nothing.
 
 After acceptance the CLI polls for up to 30 seconds. `--status` checks the
 index first and, if needed, queries the receipt for the local annotated tag
-pointing at this commit. It never signs or submits. Run it in the original
-checkout with the same project path.
+pointing at this commit. It never signs or submits. An indexed version keeps
+its original repository even after a transfer or removal of its publisher.
+Run the query in the original checkout with the same project path.
 
 - Exit 0: `preview` shows the planned tag, URL, commit and digest. Only
   `published` confirms an exact, active Git index record.
