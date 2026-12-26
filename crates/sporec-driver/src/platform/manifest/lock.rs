@@ -72,7 +72,7 @@ pub(in super::super) fn tool(
     pin: &registry::Release,
     index: Option<&registry::Index>,
 ) -> Result<Snapshot, String> {
-    let restore = format!("spore x --fetch {name}@{}", pin.version);
+    let restore = format!("spore install {name}@{}", pin.version);
     let package = pin.load(index.is_some(), &restore)?;
     let lock = load(
         package.lock.as_deref().ok_or("missing tool lock")?,

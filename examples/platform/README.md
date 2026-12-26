@@ -49,6 +49,18 @@ contains version records, not executable installation instructions. To review
 a different index, set `SPORE_REGISTRY` to the absolute path of a trusted
 Git checkout; only its committed `HEAD` is read, not working-tree edits.
 
+Run `spore search` anywhere to list packages and tools. `spore search cli`
+matches a case-insensitive substring of the name. Results list packages
+(including platforms) first, then tools, sorted by name within each group.
+Each shows the newest active stable version or, if none, the newest active
+prerelease. A search result is not a compatibility check: `spore add` still
+requires explicit opt-in to prereleases.
+
+`spore search --json` returns an array of `kind` (`package` or `tool`), `name`,
+`version`, `git`, `rev`, `sha256`, `directory` (tools only) and `dependencies`
+(when nonempty). No matches gives `[]`. Search reads the committed index only;
+it does not fetch package sources, write a lock or install a tool.
+
 Run these commands inside an application or pass its directory or manifest last:
 
 - `spore add NAME[@REQUIREMENT]` adds a new direct dependency. Without a
@@ -133,6 +145,15 @@ index does not update a tool's lock. For the new branch syntax,
 [run the migrated applications by path](../../README.md#run-a-tool-without-adding-a-dependency)
 or select a compatible tool release.
 
+Use `spore install NAME` to fetch, verify and build a compatible registry
+tool **without running it**. Then `spx NAME` runs it offline. This uses the
+same version selection, lock checks and cache as `spx --fetch`, not a second
+installation on `PATH`. It takes no application arguments or host grants.
+`spore install NAME@X.Y.Z` prepares only that version; run it with
+`spx NAME@X.Y.Z`. Neither form edits the calling project. A failed install
+does not change the default. `search` and `install` require a CLI newer
+than the released 0.0.1-alpha.3.
+
 For example, with the released compiler 0.0.1-alpha.2, fetch and run
 the older SemVer tool once, then use that exact version offline:
 
@@ -148,11 +169,11 @@ spx semver@0.0.1-alpha.1 validate 1.0.0
   the previous default intact. The tool's own exit status does not undo the selection.
 - `--fetch NAME@X.Y.Z` prepares that **exact** version without moving the
   default. Explicit prereleases are allowed. There are no version ranges for
-  tools. `@latest` always requires `--fetch`.
+  tools. With `spx`, `@latest` requires `--fetch`.
 - Without `--fetch`, only prepared versions run, without contacting Git. An
   already prepared release remains usable after a yank. Missing or damaged
-  sources are errors. Re-run with `--fetch` to consult the index and restore
-  an active release. Every `--fetch` invocation also **runs the tool**.
+  sources are errors. Use `spore install NAME@X.Y.Z` to restore an active
+  release. Every `spx --fetch` invocation also **runs the tool**.
 
 A tool is an application with one default entry and a committed registry-only
 lock. The tool digest includes `spore.lock`. On fetch every pin must match an

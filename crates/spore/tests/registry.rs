@@ -860,9 +860,9 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
     let damaged = offline("talk");
     assert!(!damaged.status.success() && damaged.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&damaged.stderr).contains("spore x --fetch talk@0.1.10"));
-    p.reject(&["x", "talk", "--fetch"], "spore x --fetch talk@0.1.10");
-    p.ok(&["x", "--fetch", "talk", "--help"]);
+    assert!(String::from_utf8_lossy(&damaged.stderr).contains("spore install talk@0.1.10"));
+    p.reject(&["x", "talk", "--fetch"], "spore install talk@0.1.10");
+    p.ok(&["install", "talk@0.1.10"]);
     assert_eq!(fs::read(&snapshot).unwrap(), original);
     record.insert("yanked".into(), true.into());
     fs::write(active, toml::to_string(&record).unwrap()).unwrap();
@@ -886,6 +886,94 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
         fs::read_to_string(unrelated).unwrap(),
         "not the tool's lock"
     );
+}
+
+#[test]
+fn search_uses_only_active_pins_from_the_committed_catalog() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let package = p.publish("talk", "1.0.0", "console='=0.0.1-alpha.1'", "");
+    p.publish("talk", "2.0.0-beta.1", "", "");
+    let withdrawn = p.publish("talker", "1.0.0", "", "");
+    let mut entry = read(&withdrawn);
+    entry.insert("yanked".into(), true.into());
+    fs::write(withdrawn, toml::to_string(&entry).unwrap()).unwrap();
+    p.tool("0.1.0-alpha.2", &platform, "invalid");
+    let tool = p.tool("0.1.0-alpha.10", &platform, "invalid");
+    commit(&p.registry);
+    let pin = |path: &Path, kind: &str| {
+        let mut value = serde_json::to_value(read(path)).unwrap();
+        value["name"] = "talk".into();
+        value["kind"] = kind.into();
+        value
+    };
+    let expected = [pin(&package, "package"), pin(&tool, "tool")];
+    fs::write(package, "uncommitted").unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let search = |query: &str| {
+        let output = p
+            .command()
+            .current_dir(empty.path())
+            .env("SPORE_HOME", empty.path())
+            .args(["search", query, "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout).unwrap()
+    };
+    assert_eq!(search("ALk"), expected);
+    assert!(search("none").is_empty());
+    let all = p.command().args(["search", "--json"]).output().unwrap();
+    assert!(all.status.success(), "{all:?}");
+    let all = serde_json::from_slice::<Vec<serde_json::Value>>(&all.stdout).unwrap();
+    assert_eq!(all[0]["name"], "console");
+    assert_eq!(&all[1..], expected);
+    assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn install_builds_without_running_and_only_promotes_a_successful_default() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    let loud = echo.replace("cli.Exit.Usage {}", "echo(\"EXECUTED\")");
+    p.tool("1.0.0", &platform, &loud);
+    p.tool("0.9.0", &platform, echo);
+    p.tool("2.0.0-rc.1", &platform, "invalid");
+    commit(&p.registry);
+    let lock = p.app.join("spore.lock");
+    fs::write(&lock, "unrelated").unwrap();
+    let installed = p.command().args(["install", "talk"]).output().unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    let stdout = String::from_utf8(installed.stdout).unwrap();
+    assert!(
+        stdout.contains("talk@1.0.0") && !stdout.contains("EXECUTED"),
+        "{stdout}"
+    );
+    p.ok(&["install", "talk@0.9.0"]);
+    p.tool("1.0.1", &platform, "invalid");
+    commit(&p.registry);
+    p.reject(&["install", "talk"], "apps/talk/src/main.sp");
+    p.reject(&["x", "talk@1.0.1"], "no prepared");
+    p.reject(&["install", "./talk"], "invalid registry name");
+    p.reject(
+        &["install", "talk", "--allow-argv-read"],
+        "--allow-argv-read",
+    );
+    let offline = |args: &[&str]| {
+        let output = p
+            .command()
+            .env("PATH", "")
+            .env("SPORE_REGISTRY", "unused")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    assert_eq!(offline(&["x", "talk"]), b"EXECUTED");
+    assert_eq!(offline(&["x", "talk@0.9.0", "offline"]), b"offline");
+    assert_eq!(fs::read(lock).unwrap(), b"unrelated");
 }
 
 #[test]

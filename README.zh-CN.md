@@ -164,6 +164,8 @@ spore build hello-app
 ./target/hello-app
 ```
 
+用 `spore search` 浏览索引，或用 `spore search cli --json` 查看名称匹配的版本、来源和摘要，不下载包源码。`package` 可以作为依赖，`tool` 单独运行。
+
 把 `spore.lock` 和应用一起提交。用 `spore add 包名[@版本要求]` 添加索引中的包，`spore fetch --locked` 恢复已审核的依赖图，`spore update` 重新选择兼容版本。也可以继续使用[本地路径和固定 Git 提交](examples/platform/README.md#package-sources)。
 
 升级前，用 `sp why basic-cli hello-app` 查看谁依赖了这个包，用 `sp update --dry-run hello-app` 预览选版变化。两者都支持 `--json`，结果写到标准输出。预览会查询索引，但不下载包源码，也不改项目文件。
@@ -182,7 +184,7 @@ spore fetch --locked examples/utf8check
 spx --allow-argv-read ./examples/utf8check README.md
 ```
 
-索引中有兼容版本时，`spx --fetch semver compare 1.0.0 2.0.0` 会获取**并运行**工具，请先确认名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
+索引中有兼容版本时，用 `spore install semver` 检查并构建工具，**不执行**，也不向 `PATH` 添加命令。随后用 `spx semver compare 1.0.0 2.0.0` 离线运行。直接用 `spx --fetch semver compare 1.0.0 2.0.0` 会获取**并运行**工具，请先确认名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
 ### 为当前机器构建程序
 

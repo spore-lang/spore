@@ -1,6 +1,6 @@
 //! A tool is a checked application with its own upstream lock. An exact fetch
 //! never changes the version selected by an unqualified offline invocation.
-use super::{Release, Version, git, index, validate_name};
+use super::{Release, Tools, Version, git, index, select, validate_name};
 use crate::{
     CheckFailure,
     platform::{Snapshot, manifest},
@@ -70,18 +70,16 @@ pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Snapshot, Too
     let receipt = |v: &Version| root.join(format!("{v}.toml"));
     let missing = || {
         CheckFailure::Message(format!(
-            "no prepared tool '{target}'; use `spore x --fetch {target}` or `./{name}` for a local project"
+            "no prepared tool '{target}'; use `spore install {target}` or `./{name}` for a local project"
         ))
     };
     let (pin, packages) = if fetch {
-        let catalog = index(Some(name)).map_err(CheckFailure::Message)?;
-        let mut active = catalog.tools.into_iter().filter(|r| !r.yanked);
-        let pin = match &requested {
-            Some(version) => active.find(|r| r.version == *version),
-            // The catalog is newest first; min_by_key keeps the first release on ties.
-            None => active.min_by_key(|r| !r.version.pre.is_empty()),
-        }
-        .ok_or_else(|| CheckFailure::Message(format!("no active registry tool '{target}'")))?;
+        let mut catalog = index(Tools::Named(name)).map_err(CheckFailure::Message)?;
+        let pin = catalog
+            .tools
+            .remove(name)
+            .and_then(|versions| select(versions, requested.as_ref()))
+            .ok_or_else(|| CheckFailure::Message(format!("no active registry tool '{target}'")))?;
         if let Ok(text) = fs::read_to_string(receipt(&pin.version))
             && let Ok(old) = toml::from_str::<Release>(&text)
             && old != pin

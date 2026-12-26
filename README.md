@@ -164,6 +164,8 @@ spore build hello-app
 ./target/hello-app
 ```
 
+Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. A `package` can be a dependency; a `tool` runs separately.
+
 Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
 
 Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
@@ -182,7 +184,7 @@ spore fetch --locked examples/utf8check
 spx --allow-argv-read ./examples/utf8check README.md
 ```
 
-With a compatible tool release, `spx --fetch semver compare 1.0.0 2.0.0` fetches **and runs** the tool. Check the name and source first. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+With a compatible release, use `spore install semver` to check and build the tool **without running it**, then `spx semver compare 1.0.0 2.0.0` to run offline. This does not add a command to `PATH`. The shortcut `spx --fetch semver compare 1.0.0 2.0.0` fetches **and runs** the tool. Check the name and source first. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 
