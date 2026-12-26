@@ -293,7 +293,7 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Inspect committed inputs without creating a tag")
             .req_flag(Publish::Preview);
         let status = long("status")
-            .help("Check the index without signing or pushing")
+            .help("Check the index and submission status without signing or submitting")
             .req_flag(Publish::Status);
         let mode = construct!([preview, status]).fallback(Publish::Submit);
         let json = json_flag();
@@ -302,7 +302,7 @@ fn build_parser() -> OptionParser<Cmd> {
             .fallback(".".to_owned());
         construct!(Cmd::Publish { mode, json, file })
             .to_options()
-            .descr("Sign and submit a registered package or tool at HEAD (exit 3 until indexed)")
+            .descr("Sign, submit and wait for the registry to index the release at HEAD")
             .command("publish")
     };
     let test_cmd = {

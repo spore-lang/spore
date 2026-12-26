@@ -276,32 +276,28 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
     p.reject(&["publish", "console"], "immutable release");
 }
 
-#[test]
-fn signed_publication_reuses_only_the_request_for_the_current_registration() {
-    let p = Project::new();
-    let console = p.app.join("console");
-    git(&console, &["init", "--template=", "-q"]);
-    let rev = commit(&console);
+struct SigningHome(tempfile::TempDir);
+
+impl Drop for SigningHome {
+    fn drop(&mut self) {
+        let _ = Command::new("gpgconf")
+            .env("GNUPGHOME", self.0.path())
+            .args(["--kill", "gpg-agent"])
+            .status();
+    }
+}
+
+fn signer() -> (SigningHome, String) {
     let keys = tempfile::tempdir().unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(keys.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
-    let run = |mut cmd: Command, args: &[&str]| {
-        cmd.current_dir(&console)
-            .env("HOME", keys.path())
-            .env("GNUPGHOME", keys.path())
-            .env("GIT_CONFIG_GLOBAL", keys.path().join("gitconfig"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_COMMITTER_NAME", "Example")
-            .env("GIT_COMMITTER_EMAIL", "example@example.org")
-            .args(args)
-            .output()
-            .unwrap()
-    };
-    let key = run(
+    let keys = SigningHome(keys);
+    let key = keys.run(
         Command::new("gpg"),
+        keys.0.path(),
         &[
             "--batch",
             "--status-fd=1",
@@ -320,7 +316,33 @@ fn signed_publication_reuses_only_the_request_for_the_current_registration() {
         .lines()
         .find_map(|line| line.strip_prefix("[GNUPG:] KEY_CREATED P "))
         .unwrap();
-    p.register("packages/console", "type='platform'", fingerprint);
+    (keys, fingerprint.to_owned())
+}
+
+impl SigningHome {
+    fn run(&self, mut cmd: Command, cwd: &Path, args: &[&str]) -> std::process::Output {
+        cmd.current_dir(cwd)
+            .env("HOME", self.0.path())
+            .env("GNUPGHOME", self.0.path())
+            .env("GIT_CONFIG_GLOBAL", self.0.path().join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_COMMITTER_NAME", "Example")
+            .env("GIT_COMMITTER_EMAIL", "example@example.org")
+            .args(args)
+            .output()
+            .unwrap()
+    }
+}
+
+#[test]
+fn signed_publication_reuses_only_the_request_for_the_current_registration() {
+    let p = Project::new();
+    let console = p.app.join("console");
+    git(&console, &["init", "--template=", "-q"]);
+    let rev = commit(&console);
+    let (keys, fingerprint) = signer();
+    let run = |cmd, args: &[&str]| keys.run(cmd, &console, args);
+    p.register("packages/console", "type='platform'", &fingerprint);
     let policy = commit(&p.registry);
     let rule = fs::read(p.registry.join("publishers/packages/console.toml")).unwrap();
 
@@ -347,7 +369,7 @@ fn signed_publication_reuses_only_the_request_for_the_current_registration() {
         )
     );
 
-    // Retrying a transport failure must not need access to the private key again.
+    // Preparing the same local tag again must not re-sign it.
     git(
         &console,
         &["config", "user.signingkey", "absent@example.org"],
@@ -369,15 +391,165 @@ fn signed_publication_reuses_only_the_request_for_the_current_registration() {
     manifest["package"]["version"] = "1.0.0".into();
     fs::write(path, toml::to_string(&manifest).unwrap()).unwrap();
     commit(&console);
-    git(&console, &["config", "user.signingkey", fingerprint]);
+    git(&console, &["config", "user.signingkey", &fingerprint]);
     let revoked = run(p.command(), &["publish"]);
     assert_eq!(revoked.status.code(), Some(1), "{revoked:?}");
     assert!(String::from_utf8_lossy(&revoked.stderr).contains("not signed by a registered"));
-    assert!(
-        run(Command::new("gpgconf"), &["--kill", "gpg-agent"])
-            .status
-            .success()
+}
+
+#[cfg(unix)]
+#[test]
+fn public_publication_requires_a_receipt_then_the_exact_git_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new();
+    let source = p.app.join("console");
+    git(&source, &["init", "--template=", "-q"]);
+    let rev = commit(&source);
+    let (keys, fingerprint) = signer();
+    git(&source, &["config", "user.signingkey", &fingerprint]);
+    git(
+        &source,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/example/console",
+        ],
     );
+    p.register("packages/console", "type='platform'", &fingerprint);
+    fs::write(
+        p.registry.join("publish.toml"),
+        "format=1\nregistry='https://github.com/spore-lang/spore-registry'\n",
+    )
+    .unwrap();
+    commit(&p.registry);
+    git(&p.registry, &["branch", "-M", "main"]);
+    git(&p.registry, &["branch", "index"]);
+    let bin = keys.0.path();
+    let remote = bin.join("source.git");
+    git(bin, &["init", "--bare", "--template=", "-q", "source.git"]);
+    let shim = |name: &str, body: &str| {
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    shim(
+        "git",
+        r#"
+export PATH="$REAL_PATH" GIT_ALLOW_PROTOCOL=file
+case "$1" in
+  push) exec git -c "url.file://$HOME/source.git.pushInsteadOf=https://github.com/example/console" "$@" ;;
+  *) exec git -c "url.file://$REGISTRY.insteadOf=https://github.com/spore-lang/spore-registry" "$@" ;;
+esac"#,
+    );
+    shim(
+        "curl",
+        r#"
+tag=spore/packages/console/v0.0.1-alpha.1
+oid=$(git --git-dir="$HOME/source.git" rev-parse "refs/tags/$tag")
+method=GET
+for arg in "$@"; do
+  case "$arg" in
+    https://*) url=$arg ;;
+    @-) method=POST ;;
+  esac
+done
+test "$url" = "https://registry.spore-lang.dev/v1/publish/$tag/$oid"
+if test "$method" = POST; then
+  tee "$HOME/proof" >/dev/null
+  printf 'spore-submit-v1\nregistry https://github.com/spore-lang/spore-registry\ntag %s\nobject %s\n' "$tag" "$oid" | gpg --verify "$HOME/proof" -
+  echo "$oid" >> "$HOME/log"
+  case "$REPLY" in
+    connect) exit 7 ;;
+    timeout) exit 28 ;;
+    wrong) oid=wrong ;;
+    success|lost|disconnect) REPLY=accepted ;;
+  esac
+fi
+case "$REPLY" in
+  accepted|wrong) code=202; REPLY=accepted ;;
+  rejected) code=422 ;;
+  missing|lost) code=404; REPLY=unpublished ;;
+  unavailable|failed) code=503 ;;
+  disconnect) exit 7 ;;
+  malformed) printf 'not JSON\n502'; exit 0 ;;
+  mismatch) code=202; REPLY=indexed ;;
+  success) git -C "$REGISTRY" update-ref refs/heads/index HEAD; code=200; REPLY=indexed ;;
+  *) code=200 ;;
+esac
+printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$code""#,
+    );
+    let path = std::env::var_os("PATH").unwrap();
+    let run = |args: &[&str], reply, code| {
+        let mut cmd = p.command();
+        cmd.env_remove("SPORE_REGISTRY")
+            .env("REAL_PATH", &path)
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), path.to_string_lossy()),
+            )
+            .env("REGISTRY", &p.registry)
+            .env("REPLY", reply)
+            .args(["publish", "--json"]);
+        let output = keys.run(cmd, &source, args);
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{args:?} {reply}: {output:?}"
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+    };
+    let preview = run(&["--dry-run"], "", 0);
+    let status = ["--status"];
+    assert_eq!(run(&status, "", 3)["status"], "unpublished");
+    assert!(!bin.join("log").exists());
+    let failures = ["connect", "unavailable"];
+    for fault in failures {
+        let failed = run(&[], fault, 1);
+        assert_eq!(failed["status"], "error", "{failed}");
+        assert!(
+            failed["message"]
+                .as_str()
+                .unwrap()
+                .contains("retry `spore publish`")
+        );
+    }
+    let oid = git(&remote, &["rev-parse", preview["tag"].as_str().unwrap()]);
+    let unknown = [
+        ("timeout", "interrupted"),
+        ("wrong", "invalid registry receipt"),
+        ("indexed", "no matching index record"),
+        ("missing", "invalid registry receipt"),
+        ("lost", "submission accepted"),
+        ("disconnect", "submission accepted"),
+    ];
+    for (fault, reason) in unknown {
+        let result = run(&[], fault, 1);
+        assert_eq!(result["status"], "unknown", "{result}");
+        assert_eq!(result["oid"], oid);
+        let message = result["message"].as_str().unwrap();
+        assert!(
+            message.contains(reason) && message.contains("--status"),
+            "{result}"
+        );
+    }
+    let attempts = failures.len() + unknown.len();
+    let submissions = || fs::read_to_string(bin.join("log")).unwrap();
+    assert_eq!(submissions(), format!("{oid}\n").repeat(attempts));
+    for fault in ["malformed", "mismatch", "failed"] {
+        assert_eq!(run(&status, fault, 1)["status"], "unknown");
+    }
+    assert_eq!(run(&status, "missing", 3)["status"], "unpublished");
+    assert_eq!(run(&status, "accepted", 3)["status"], "accepted");
+    assert_eq!(run(&status, "rejected", 1)["status"], "rejected");
+    let record = p.console();
+    let mut pin = read(&record);
+    pin.insert("rev".into(), rev.into());
+    fs::write(record, toml::to_string(&pin).unwrap()).unwrap();
+    commit(&p.registry);
+    assert_eq!(run(&[], "success", 0)["status"], "published");
+    assert_eq!(run(&[], "", 0)["status"], "published");
+    assert_eq!(submissions(), format!("{oid}\n").repeat(attempts + 1));
 }
 
 #[test]

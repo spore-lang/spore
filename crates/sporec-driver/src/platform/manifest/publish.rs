@@ -1,6 +1,9 @@
 //! Prepare a signed request from committed Git objects, not a working-tree upload.
+mod submission;
+
 use super::*;
 use sha2::{Digest, Sha256};
+use submission::Receipt;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Publish {
@@ -17,6 +20,10 @@ pub struct Publication {
     pub sha256: String,
     pub registry: &'static str,
     pub git: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -55,7 +62,12 @@ fn run(root: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 impl Publication {
-    fn sign(&self, root: &Path, rule: &Registration, policy: &str) -> Result<(), String> {
+    fn sign(
+        &self,
+        root: &Path,
+        rule: &Registration,
+        policy: &str,
+    ) -> Result<(String, String), String> {
         let reference = format!("refs/tags/{}", self.tag);
         if self.registry != "local" {
             let push = run(root, &["remote", "get-url", "--push", "--all", "origin"])?;
@@ -111,13 +123,12 @@ impl Publication {
                 .split_whitespace()
                 .next_back()
         });
+        let signer = signers.next().unwrap_or_default();
         if !verified.status.success()
             || !status
                 .lines()
                 .any(|line| line.starts_with("[GNUPG:] GOODSIG "))
-            || !signers
-                .next()
-                .is_some_and(|fingerprint| rule.publish.keys.iter().any(|key| key == fingerprint))
+            || !rule.publish.keys.iter().any(|key| key == signer)
             || signers.next().is_some()
         {
             return Err(format!(
@@ -125,19 +136,29 @@ impl Publication {
                 self.tag
             ));
         }
-        if self.registry != "local" {
-            run(
-                root,
-                &[
-                    "push",
-                    "--no-follow-tags",
-                    "--recurse-submodules=no",
-                    "origin",
-                    &format!("{oid}:{reference}"),
-                ],
-            )?;
-        }
-        Ok(())
+        Ok((oid, signer.to_owned()))
+    }
+
+    fn submit(&self, root: &Path, oid: &str, signer: &str) -> Result<Receipt, String> {
+        let signature = submission::sign(self.registry, &self.tag, oid, signer)?;
+        run(
+            root,
+            &[
+                "push",
+                "--no-follow-tags",
+                "--recurse-submodules=no",
+                "origin",
+                &format!("{oid}:refs/tags/{}", self.tag),
+            ],
+        )?;
+        submission::submit(&self.tag, oid, &signature)
+    }
+
+    fn unconfirmed(&mut self, reason: &str) {
+        self.status = "unknown";
+        self.message = Some(format!(
+            "could not confirm publication: {reason}; check `spore publish --status` or retry `spore publish`"
+        ));
     }
 }
 
@@ -204,6 +225,24 @@ fn manifest(source: &git::Package) -> Result<Manifest, String> {
     Ok(manifest)
 }
 
+fn indexed(index: &registry::Catalog, name: &str, pin: &registry::Release) -> Result<bool, String> {
+    let releases = if pin.directory.is_some() {
+        &index.tools[..]
+    } else {
+        index.packages.get(name).map_or(&[][..], Vec::as_slice)
+    };
+    let Some(old) = releases.iter().find(|r| r.version == pin.version) else {
+        return Ok(false);
+    };
+    if old.yanked {
+        return Err(format!("withdrawn release '{name}@{}'", pin.version));
+    }
+    if old != pin {
+        return Err(format!("immutable release '{name}@{}'", pin.version));
+    }
+    Ok(true)
+}
+
 pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let (mut source, rev, dir) = committed(root, mode)?;
     let manifest = manifest(&source)?;
@@ -219,7 +258,8 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let namespace = if tool { "tools" } else { "packages" };
     let subject = format!("{namespace}/{name}");
     let version = Version::parse(&package.version).map_err(|e| e.to_string())?;
-    let (index, policy) = registry::catalog(tool.then_some(name), Some(&subject))?;
+    let catalog = || registry::catalog(tool.then_some(name.as_str()), Some(&subject));
+    let (index, policy) = catalog()?;
     let policy = policy.ok_or("missing publication policy")?;
     let rule: Registration =
         toml::from_str(&policy.document).map_err(|e| format!("invalid publisher: {e}"))?;
@@ -270,20 +310,8 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         yanked: false,
     };
     pin.validate(name, tool)?;
-    let releases = if tool {
-        &index.tools[..]
-    } else {
-        index.packages.get(name).map_or(&[][..], Vec::as_slice)
-    };
-    let existing = releases.iter().find(|r| r.version == pin.version);
-    if let Some(old) = existing {
-        if old.yanked {
-            return Err(format!("withdrawn release '{name}@{}'", pin.version));
-        }
-        if old != &pin {
-            return Err(format!("immutable release '{name}@{}'", pin.version));
-        }
-    } else if tool && mode != Publish::Status {
+    let published = indexed(&index, name, &pin)?;
+    if !published && tool && mode != Publish::Status {
         lock::check_tool_lock(
             &manifest,
             source
@@ -296,19 +324,63 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let mut result = Publication {
         status: "unpublished",
         tag: format!("spore/{subject}/v{}", pin.version),
-        rev: pin.rev,
-        sha256: pin.sha256,
+        rev: pin.rev.clone(),
+        sha256: pin.sha256.clone(),
         registry: policy.registry,
-        git: pin.git,
+        git: pin.git.clone(),
+        oid: None,
+        message: None,
     };
-    match mode {
-        _ if existing.is_some() => result.status = "published",
-        Publish::Preview => result.status = "preview",
-        Publish::Submit => {
-            result.sign(root, &rule, &policy.document)?;
+    if published || mode == Publish::Preview {
+        result.status = if published { "published" } else { "preview" };
+        return Ok(result);
+    }
+    let (oid, receipt) = if mode == Publish::Submit {
+        let (oid, signer) = result.sign(root, &rule, &policy.document)?;
+        if policy.registry == "local" {
             result.status = "pending";
+            return Ok(result);
         }
-        Publish::Status => {}
+        let receipt = result.submit(root, &oid, &signer)?;
+        (oid, receipt)
+    } else {
+        if policy.registry == "local" {
+            return Ok(result);
+        }
+        let tag = run(
+            root,
+            &[
+                "tag",
+                "--list",
+                &result.tag,
+                "--points-at",
+                &result.rev,
+                "--format=%(objecttype):%(objectname)",
+            ],
+        )?;
+        let Some(oid) = tag.strip_prefix("tag:") else {
+            return Ok(result);
+        };
+        (oid.to_owned(), submission::status(&result.tag, oid)?)
+    };
+    result.oid = Some(oid);
+    match receipt {
+        Receipt::Accepted => result.status = "accepted",
+        Receipt::Unpublished => {}
+        Receipt::Rejected(reason) => {
+            result.status = "rejected";
+            result.message = Some(format!("registry rejected publication: {reason}"));
+        }
+        Receipt::Unknown(reason) => result.unconfirmed(&reason),
+        // A service receipt cannot replace an exact active pin in a fresh Git snapshot.
+        Receipt::Indexed => match catalog() {
+            Ok((fresh, _)) if indexed(&fresh, name, &pin)? => {
+                result.status = "published";
+                result.oid = None;
+            }
+            Ok(_) => result.unconfirmed("no matching index record"),
+            Err(e) => result.unconfirmed(&e),
+        },
     }
     Ok(result)
 }

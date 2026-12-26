@@ -184,23 +184,34 @@ spore publish --dry-run apps/echo    # preview a registered tool
 All three modes accept `--json` and a directory or manifest. Commit the
 version in `spore.toml` and the source changes first. Preview and submit
 reject dirty inputs. Status uses the commit even if local edits exist.
-Submit uses Git's OpenPGP signing key and the registered `origin` push URL
-(HTTPS or `git@github.com:OWNER/REPO`, optionally ending in `.git`). It
-creates a signed tag such as `spore/tools/echo/v1.0.0` and pushes only that
-request. Keep the commit reachable. Never move a published tag.
+Public submission needs Git, `gpg`, `curl` and an `origin` that pushes only
+to the registered repository (HTTPS or `git@github.com:OWNER/REPO`, optionally
+ending in `.git`). The CLI pushes only the signed tag, for example
+`spore/tools/echo/v1.0.0`. It uses the same OpenPGP identity to sign a separate
+HTTPS submission for that tag object. Pushing the tag alone does nothing.
 
-- `preview` (exit 0) reports the planned tag, source URL, commit and digest.
-- `pending` (exit 3) means a request was made, not that the index accepted it.
-  Retry a failed push at the same commit to reuse the signed tag.
-- `--status` reports `unpublished` (exit 3) until the record exists. It does
-  not inspect the job queue. If a request stalls, check the registry's
-  verification log before retrying. `published` (exit 0) requires an exact
-  active record. An incompatible tag, changed pin or withdrawal is an error.
+After acceptance the CLI polls for up to 30 seconds. `--status` checks the
+index first and, if needed, queries the receipt for the local annotated tag
+pointing at this commit. It never signs or submits. Run it in the original
+checkout with the same project path.
+
+- Exit 0: `preview` shows the planned tag, URL, commit and digest. Only
+  `published` confirms an exact, active Git index record.
+- Exit 3: `accepted` means the registry saved the request. Check again later.
+  `unpublished` means no matching pin and no receipt found, or no local tag
+  to look up. Neither is confirmation of a release.
+- Exit 1: `error` includes local failures and a definite failure to submit.
+  `unknown` means the result could not be confirmed, for example after a
+  timeout. Check status first. To retry, run `spore publish` at the same
+  commit: it reuses the tag and signs the submission again. For `rejected`,
+  inspect the reason. If the inputs need changing, use a new version.
+
+Keep the commit reachable. Never move a release tag or reuse a withdrawn version.
 
 For isolated testing, `SPORE_REGISTRY` still reads **only** a trusted
 checkout's committed `HEAD`. Publication requires a local scope and the
-registration and records in that snapshot. It creates a local-only request
-and never pushes. A local signature is not valid for the public registry.
+registration and records in that snapshot. `pending` (exit 3) means a local
+tag only: no push or HTTP request. A local signature cannot authorize a public release.
 
 ## Select and connect a platform
 

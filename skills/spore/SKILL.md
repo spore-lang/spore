@@ -40,8 +40,9 @@ The preview reads the index but does not install sources. See [package sources](
 
 For [signed publication](../../examples/platform/README.md#signed-publication),
 use `spore publish --dry-run` to preview committed sources. Only submit on
-explicit request: `spore publish` signs and may push a source tag. Exit 3
-is not confirmation; check `spore publish --status` at the same commit.
+explicit request: `spore publish` pushes a signed tag and submits a separate
+signed request. Only `published` confirms an active pin. On `accepted` or
+`unknown`, check `spore publish --status` at the same commit; never move the tag.
 
 `sp` is `spore`; `spc` is the compiler `sporec`. `spore x` (`spx` or `sporex`)
 runs an explicit local path or a prepared [registry tool](../../examples/platform/README.md#registry-tools).
