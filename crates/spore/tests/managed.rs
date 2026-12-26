@@ -46,6 +46,132 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
 }
 
 #[test]
+fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        static huge = 18446744073709551616;
+
+        fn capacity(n: Int) ~> Int {
+            match ByteBuffer.new(n) {
+                Either.Left { ... } => -1,
+                Either.Right { value: let b } => ByteBuffer.length(b),
+            }
+        }
+
+        fn decode(result: Either[Unit, List[Byte]]) -> Int {
+            match result {
+                Either.Left { ... } => -1,
+                Either.Right { value: let bytes } =>
+                    List.fold_left[Byte, Int]((n, b) => 256 * n + b.value, 0, bytes),
+            }
+        }
+
+        fn main() ~> (: Int, : Int, : Int, : Int, : Bool, : Int, : Int, : Int, : Int, : Int) {
+            match ByteBuffer.new(4) {
+                Either.Left { ... } => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
+                Either.Right { value: let b } => {
+                    let original = ByteBuffer.snapshot(b, 0, 4);
+                    let word = ByteBuffer.write_u32_le(b, 0, 67305985);
+                    let snapshot = ByteBuffer.snapshot(b, 0, 4);
+                    let shifted = match snapshot {
+                        Either.Right { value: List.Item { rest: let tail, ... } } =>
+                            ByteBuffer.write(b, 0, tail),
+                        _ => false,
+                    };
+                    let first = decode(ByteBuffer.snapshot(b, 0, 1));
+                    let replaced = match snapshot {
+                        Either.Right { value: List.Item { rest: let tail, ... } } =>
+                            ByteBuffer.write(b, 0, List[Byte].Item { value: 9, rest: tail }),
+                        _ => false,
+                    };
+                    let ok = if word, shifted, first == 2, replaced { true } else { false };
+                    (capacity(-1), capacity(huge), capacity(0), decode(original), ok,
+                     decode(snapshot), decode(ByteBuffer.snapshot(b, 0, 4)),
+                     decode(ByteBuffer.snapshot(b, 1, 2)), decode(ByteBuffer.snapshot(b, 4, 0)),
+                     decode(ByteBuffer.snapshot(b, 1, huge)))
+                }
+            }
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(-1, -1, 0, 0, true, 16909060, 151126788, 515, 0, -1)\n"
+    );
+}
+
+#[test]
+fn byte_buffer_snapshots_render_with_the_callers_byte_alias() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        import os;
+        fn main() ~> Either[Unit, List[os.Byte]] {
+            match ByteBuffer.new(1) {
+                Either.Left { ... } => Either[Unit, List[os.Byte]].Left { value: () },
+                Either.Right { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+            }
+        }
+        "#,
+    );
+    assert!(output.starts_with("Either[Unit, List[os.Byte]].Right { value: List[os.Byte].Item"));
+}
+
+#[test]
+fn runtime_and_source_byte_lists_share_the_callers_alias_in_one_result() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        import os;
+        fn main() ~> (: Either[Unit, List[os.Byte]], : Either[Unit, List[os.Byte]]) {
+            let actual = match ByteBuffer.new(1) {
+                Either.Left { ... } => Either[Unit, List[Byte]].Left { value: () },
+                Either.Right { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+            };
+            let rebuilt = match actual {
+                Either.Right { value: List.Item { value: let byte, ... } } =>
+                    Either[Unit, List[Byte]].Right { value: [byte] },
+                _ => Either[Unit, List[Byte]].Right { value: [] },
+            };
+            (actual, rebuilt)
+        }
+        "#,
+    );
+    let item = "Either[Unit, List[os.Byte]].Right { value: List[os.Byte].Item { value: Refined { value: 0 }, rest: List[os.Byte].Empty {} } }";
+    assert_eq!(output, format!("({item}, {item})\n"));
+}
+
+#[test]
+fn byte_buffer_range_and_word_failures_are_atomic() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        fn main() ~> (: Bool, : Bool, : Bool, : Bool, : Bool, : Bool, : Bool, : Either[Unit, List[Byte]]) {
+            match ByteBuffer.new(4) {
+                Either.Left { ... } =>
+                    (false, false, false, false, false, false, false, Either[Unit, List[Byte]].Left { value: () }),
+                Either.Right { value: let b } => (
+                    ByteBuffer.write_u32_le(b, 0, 4294967295),
+                    ByteBuffer.write(b, 3, [0, 1]),
+                    ByteBuffer.write(b, 4, []),
+                    ByteBuffer.write(b, 5, []),
+                    ByteBuffer.write_u32_le(b, 1, 0),
+                    ByteBuffer.write_u32_le(b, 0, -2),
+                    ByteBuffer.write_u32_le(b, 0, 4294967296),
+                    ByteBuffer.snapshot(b, 3, 1)
+                ),
+            }
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(true, false, true, false, false, false, false, Either[Unit, List[Byte]].Right { value: List[Byte].Item { value: Refined { value: 255 }, rest: List[Byte].Empty {} } })\n"
+    );
+}
+
+#[test]
 fn left_fold_preserves_captures_empty_input_and_record_state() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(

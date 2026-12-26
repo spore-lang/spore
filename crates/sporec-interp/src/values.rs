@@ -40,7 +40,8 @@ pub(super) enum Data {
     Reference(usize),
     Handle(sporec_exec::platform::Handle),
     // A compact List[Byte] spine for arbitrarily long host buffers.
-    Bytes(Rc<[u8]>, usize),
+    Bytes(Rc<Vec<u8>>, usize),
+    Buffer(ByteBuffer),
     // Keep the original index even when the request closes over functions.
     Ticket {
         id: BigInt,
@@ -106,6 +107,7 @@ impl Value {
             | Data::Reference(_)
             | Data::Handle(_)
             | Data::Bytes(..)
+            | Data::Buffer(_)
             | Data::Ticket { .. } => return self.clone(),
             Data::Record(tag, fields) => Data::Record(
                 tag.sub(levels),

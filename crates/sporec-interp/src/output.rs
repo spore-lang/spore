@@ -69,6 +69,7 @@ impl Value {
                     out.push_str(&list.display(image, hint.as_ref())?);
                 }
                 Data::Reference(_) => out.push_str("<ref>"),
+                Data::Buffer(_) => out.push_str("<byte buffer>"),
                 Data::Ticket { .. } => out.push_str("<ticket>"),
                 Data::Handle(_) => out.push_str("<host handle>"),
                 _ => out.push_str("<function>"),

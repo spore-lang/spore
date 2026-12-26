@@ -86,6 +86,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 - **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
 - **Choose what proofs can unfold.** Within its module, `grow` unfolds in proofs. With `pub fn grow`, callers can use an exported law such as `grows_by_one`. With `pub open fn grow`, they can also unfold the definition. Each helper needs its own `open`; its name stays private without `pub`.
 - **Purity is visible in signatures.** `->` marks pure, total functions that can compute inside types. `~>` permits mutation, host calls and general recursion. A [higher-order function](examples/tick.sp) can inherit a callback's purity with `-[p]->`.
+- **Take immutable snapshots of mutable bytes.** A [binary header](examples/byte_buffer.sp) can be updated in place through a `ByteBuffer` alias. A snapshot exposes ordinary `List[Byte]` data that stays unchanged across later writes.
 - **Tasks describe work before it runs.** `task { ... }` and `await` build a pure task tree. At runtime, `task.run` coordinates requests, cancellation and cleanup with a [driver](examples/platform/README.md#implement-a-driver). A [Platform](examples/platform/README.md) supplies the application's I/O operations.
 
 ## Install and explore

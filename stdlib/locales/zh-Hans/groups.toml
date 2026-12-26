@@ -16,6 +16,12 @@ title = "算术与相等判定"
 
 [[entry]]
 kind = "group"
+name = "buffers"
+based_on = "v1:sha256:f991fe03b6d152f2a6a6092e1f6391e0287cd0ea196398a97b0a8a2e91a78ef7"
+title = "可变字节缓冲区"
+
+[[entry]]
+kind = "group"
 name = "inductive_data"
 based_on = "v1:sha256:85dbad9cd3a681db2c98b06957162d66dcc0250dfdb0455ec832ff0c29313d8e"
 title = "归纳数据"

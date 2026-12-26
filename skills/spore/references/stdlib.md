@@ -55,6 +55,10 @@ Use `match` directly for custom inductive types. The standard library supplies `
   - `Ref.new[A](initial: A) ~> Ref[A]`
   - `Ref.get[A](cell: Ref[A]) ~> A`
   - `Ref.set[A](cell: Ref[A], value: A) ~> Unit`
+- `ByteBuffer` — fixed-length mutable bytes. All five operations use `~>`.
+  - `ByteBuffer.new(n)` returns `Either[Unit, ByteBuffer]` with a fresh zero-filled buffer on success. `ByteBuffer.length(b)` gives its length.
+  - `ByteBuffer.write(b, offset, bytes)` copies a `List[Byte]`. `ByteBuffer.write_u32_le(b, offset, n)` writes four bytes for `0 <= n < 4294967296`. Failed writes return `false` and leave the entire buffer unchanged.
+  - `ByteBuffer.snapshot(b, offset, n)` returns `Either[Unit, List[Byte]]`. Aliases share writes. Earlier snapshots retain their contents. Empty ranges are valid at the end of the buffer.
 - `HostHandle` — opaque host-issued resource token checked for owner, generation, and liveness.
 - `HandleResult[A]` — `HandleResult[A].Ok { value: v }` or `HandleResult[A].StaleHandle {}`.
 

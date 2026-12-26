@@ -1,3 +1,4 @@
+use super::buffer::ByteList;
 use super::{Node, Result, Runtime, Value};
 use std::{cell::OnceCell, rc::Rc};
 
@@ -75,24 +76,28 @@ impl Value {
         })
     }
     pub fn raw_bytes(&self) -> Result<Vec<u8>> {
-        let mut cursor = self.clone();
-        let mut out = Vec::new();
-        loop {
-            if let Node::Bytes(bytes, i) = &*cursor.0 {
-                out.extend_from_slice(&bytes[*i..]);
-                return Ok(out);
+        self.collect_bytes(usize::MAX)?
+            .ok_or_else(|| "cannot allocate byte list".into())
+    }
+}
+
+impl ByteList for Value {
+    fn compact(&self) -> Option<&[u8]> {
+        match &*self.0 {
+            Node::Bytes(bytes, start) => Some(&bytes[*start..]),
+            _ => None,
+        }
+    }
+
+    fn uncons(&self) -> Result<Option<(u8, Self)>> {
+        match self.tag() {
+            Some("builtin.List.Empty") => Ok(None),
+            Some("builtin.List.Item") => {
+                let byte =
+                    u8::try_from(self.required("value")?.integer()?).map_err(|_| "not a byte")?;
+                Ok(Some((byte, self.required("rest")?)))
             }
-            match cursor.tag() {
-                Some("builtin.List.Empty") => return Ok(out),
-                Some("builtin.List.Item") => {
-                    out.push(
-                        u8::try_from(cursor.required("value")?.integer()?)
-                            .map_err(|_| "not a byte")?,
-                    );
-                    cursor = cursor.required("rest")?;
-                }
-                _ => return Err("not a byte list".into()),
-            }
+            _ => Err("not a byte list".into()),
         }
     }
 }

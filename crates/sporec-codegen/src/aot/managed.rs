@@ -82,7 +82,7 @@ struct Lower<'a> {
     host: Option<&'a str>,
     globals: Scope,
     strings: Scope,
-    records: BTreeSet<T>,
+    records: BTreeMap<T, labels::Origin>,
     pending: Vec<String>,
     program: Program,
 }
@@ -112,7 +112,7 @@ impl<'a> Lower<'a> {
             host,
             globals: Scope::new(),
             strings: Scope::new(),
-            records: BTreeSet::new(),
+            records: BTreeMap::new(),
             pending: vec![],
             program: Program {
                 data: Data {
@@ -297,6 +297,7 @@ impl<'a> Lower<'a> {
                             sporec_typeck::core::show(name)
                         ));
                     }
+                    self.primitive_records(name);
                     out.call(Api::Primitive, d, self.string(name), 0);
                 } else {
                     let mut args = vec![];
@@ -394,7 +395,7 @@ impl<'a> Lower<'a> {
                 let name = tag.head().ok_or("expected a concrete record type")?;
                 let (ty, levels) = self.specialize(tag, scope, out);
                 let label = constructor(self.image, &ty, None).0;
-                self.records.insert(ty);
+                self.records.entry(ty).or_insert(labels::Origin::Source);
                 let mut keys = vec![self.string(name), self.string(&label)];
                 let mut values = vec![];
                 for (key, x) in fields.iter().chain(&self.image.case_arguments(tag)) {
