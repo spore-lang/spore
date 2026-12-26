@@ -78,6 +78,34 @@ fn opening_an_existential_restores_the_conversions_of_its_hidden_type() {
 }
 
 #[test]
+fn a_match_supplies_the_bounds_of_an_index_recovered_from_the_family() {
+    let defs = "type P {pub field x:Int;} type Q {pub field y:Int;}
+        type Pair where Pair <: P, Pair <: Q;
+        type Wrapped {pub field pair:Pair; as super=pair;}
+        type K[A:Type] {cases {Item[T <: P] <: K[T] {pub field elem:T;}}}
+        static item:K[Wrapped] = K.Item[Wrapped]{elem:Wrapped{pair:Pair{x:1,y:2}}};";
+    check(&format!(
+        "{defs} fn get[A:Type](k:K[A]) -> A {{ match k {{ K.Item {{elem:let v}} => v }} }}"
+    ));
+    for (param, body, expected) in [("A:Type", "v.x", "1"), ("A <: Q", "v.x * 10 + v.y", "12")] {
+        let source = format!(
+            "{defs} fn read[{param}](k:K[A]) -> Int {{
+                match k {{ K.Item {{elem:let v}} => {{fn local() -> Int {{ {body} }} local()}} }}
+            }} static main=read(item);"
+        );
+        assert_eq!(run(&source), expected);
+    }
+    reject(
+        &format!(
+            "{defs} fn bad[A:Type](k:K[A], v:A) -> Int {{
+            let n = match k {{ K.Item {{...}} => v.x }}; n + v.x
+        }}"
+        ),
+        "unknown_member",
+    );
+}
+
+#[test]
 fn inherited_and_widened_branches_preserve_the_hidden_bound() {
     let defs = "type P { pub field x:Int; }
         type Wrapped { pub field p:P; as super = p; }

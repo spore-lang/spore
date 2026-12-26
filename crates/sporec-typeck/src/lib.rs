@@ -216,7 +216,7 @@ impl Env {
 
 // A bounded slot carries one conversion. Independent upper bounds need
 // their own witnesses: distinct views can project different stored fields.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Premises {
     universe: Option<T>,
     bounds: Vec<(String, T)>,

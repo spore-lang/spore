@@ -16,6 +16,15 @@ fn view_key(index: &str, i: usize) -> String {
     format!("{index}:view:{i}")
 }
 
+impl Header {
+    fn index_bounds<'a>(&'a self, p: &'a Slot) -> impl Iterator<Item = &'a T> {
+        p.upper
+            .then_some(&p.ty)
+            .into_iter()
+            .chain(self.env.other_bounds(&p.key).iter().map(|(_, t)| t))
+    }
+}
+
 impl Checker {
     // Matching opens a branch's own indices without knowing the concrete
     // types. Pack their conversions with the same hidden, erasable payload.
@@ -66,12 +75,8 @@ impl Checker {
                         }
                         continue;
                     }
-                    if p.upper {
-                        let bounds = std::iter::once(&p.ty)
-                            .chain(h.env.other_bounds(&p.key).iter().map(|(_, t)| t));
-                        for (j, bound) in bounds.enumerate() {
-                            views.push((view_key(&index, j), x.clone(), bound.sub(&sub)));
-                        }
+                    for (j, bound) in h.index_bounds(p).enumerate() {
+                        views.push((view_key(&index, j), x.clone(), bound.sub(&sub)));
                     }
                 }
             }
@@ -121,6 +126,34 @@ impl Checker {
         env.insert(&slot.key, &slot);
         bindings.push((index, Pat::Bind(slot.key.clone())));
         slot.term()
+    }
+
+    // An injection may identify a hidden parameter with an outer type
+    // variable. Its conversions are still local to the successful arm.
+    fn refine_index(
+        &mut self,
+        env: &mut Env,
+        index: &str,
+        solution: &T,
+        bounds: impl Iterator<Item = T>,
+        bindings: &mut Vec<(String, Pat)>,
+    ) {
+        let Local(key) = &**solution else { return };
+        for (j, ty) in bounds.enumerate() {
+            if self.equal(env, solution, &ty) {
+                continue;
+            }
+            let witness = if env.bounds.contains_key(key) {
+                let name = self.key("coerce");
+                let extra = env.premises.entry(key.clone()).or_default();
+                extra.bounds.push((name.clone(), ty));
+                name
+            } else {
+                env.bounds.insert(key.clone(), ty);
+                format!("{key}#coerce")
+            };
+            bindings.push((view_key(index, j), Pat::Bind(witness)));
+        }
     }
 
     pub(super) fn case_view(
@@ -217,19 +250,29 @@ impl Checker {
         }
         if let Some(bindings) = bindings {
             let mut params = Subst::new();
-            for (i, (p, v)) in own.iter().zip(&check).enumerate() {
-                if let Meta(k) = &**v
-                    && !solutions.contains_key(k)
-                {
-                    let value = self.open_index(
-                        env,
-                        core::index_name(q, i),
-                        &h.generics[count + i],
-                        h.env.premises.get(&p.key),
-                        |ty| ty.sub(&sub).sub(&params).solved(&solutions),
-                        bindings,
-                    );
-                    solutions.insert(k.clone(), value);
+            for (i, (p, v)) in h.generics[count..].iter().zip(&check).enumerate() {
+                if let Meta(k) = &**v {
+                    let index = core::index_name(q, i);
+                    let apply = |ty: &T| ty.sub(&sub).sub(&params).solved(&solutions);
+                    if let Some(solution) = solutions.get(k) {
+                        self.refine_index(
+                            env,
+                            &index,
+                            solution,
+                            h.index_bounds(p).map(apply),
+                            bindings,
+                        );
+                    } else {
+                        let value = self.open_index(
+                            env,
+                            index,
+                            p,
+                            h.env.premises.get(&p.key),
+                            apply,
+                            bindings,
+                        );
+                        solutions.insert(k.clone(), value);
+                    }
                 }
                 params.insert(p.key.clone(), v.solved(&solutions));
             }
@@ -280,7 +323,11 @@ impl Checker {
             }
             values.push(v);
         }
-        self.check_premises(env, &h, count, &values, &sub, x)?;
+        // An unapplied pattern eliminates a value whose constructor
+        // already discharged these obligations.
+        if !pattern || !args.is_empty() {
+            self.check_premises(env, &h, count, &values, &sub, x)?;
+        }
         let tag = self.nominal(q, values, &sub);
         if pattern && let Some(ty) = hint {
             let mut view = tag.clone();
