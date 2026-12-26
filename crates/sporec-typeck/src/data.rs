@@ -40,14 +40,22 @@ impl Checker {
             }
             for (subject, upper, target) in &d.item.constraints {
                 let (obj, args) = split_args(subject);
-                if obj.name() == Some(d.item.name.node.as_str()) {
-                    if args.len() != d.item.generics.len()
-                        || args
-                            .iter()
-                            .zip(&d.item.generics)
-                            .any(|(a, p)| a.name() != Some(&p.name.node))
-                    {
-                        return Err(d.error(
+                if let Term::Name(name, levels) = &obj.node
+                    && name == &d.item.name.node
+                {
+                    let levels_ok = levels.is_empty()
+                        || levels.len() == d.item.levels.len()
+                            && levels
+                                .iter()
+                                .zip(&d.item.levels)
+                                .all(|(l, expected)| matches!(l, ast::Level::Var(v) if v == expected));
+                    let args_ok = args.len() == d.item.generics.len()
+                        && args.iter().zip(&d.item.generics).all(|(a, p)| {
+                            matches!(&a.node, Term::Name(n, ls) if ls.is_empty() && n == &p.name.node)
+                        });
+                    if !levels_ok || !args_ok {
+                        return Err(error(
+                            subject.span,
                             "where_subject",
                             "expected the declaration applied to its parameters in order",
                         ));
@@ -55,13 +63,14 @@ impl Checker {
                     if *upper {
                         explicit.push(target.clone());
                     }
-                } else if !d
-                    .item
-                    .generics
-                    .iter()
-                    .any(|g| subject.name() == Some(&g.name.node))
-                {
-                    return Err(d.error("where_subject", "unrelated where subject"));
+                } else if !d.item.generics.iter().any(|g| {
+                    matches!(&subject.node, Term::Name(n, ls) if ls.is_empty() && n == &g.name.node)
+                }) {
+                    return Err(error(
+                        subject.span,
+                        "where_subject",
+                        "unrelated where subject",
+                    ));
                 }
             }
             if d.item.kind == Kind::Case {
@@ -153,7 +162,7 @@ impl Checker {
                         "the projection must be a retained field",
                     ));
                 }
-                let ty = self.member_type(&key, &base, &T::local("self"))?;
+                let ty = self.member_type(env, &key, &base, &T::local("self"))?;
                 if ty.contains("self") || ty.head() == Some(q) {
                     return Err(a.error("invalid_projection", "dependent or recursive projection"));
                 }
@@ -181,10 +190,14 @@ impl Checker {
             }
             if let Some(rule) = self.world.defs.get(&join(q, "match")).cloned() {
                 let p = rule.item.pattern.as_ref().unwrap();
-                if self.world.defs.contains_key(&join(&d.scope, "match"))
-                    && d.item.kind == Kind::Case
-                {
-                    return Err(rule.error("default_match", "a case inherits its family's default"));
+                let mut owner = &d;
+                while owner.item.kind == Kind::Case {
+                    if self.world.defs.contains_key(&join(&owner.scope, "match")) {
+                        return Err(
+                            rule.error("default_match", "a case inherits its family's default")
+                        );
+                    }
+                    owner = &self.world.defs[&owner.scope];
                 }
                 self.default_pattern(env, p, &target, rule.span())?;
             }
@@ -243,20 +256,41 @@ impl Checker {
             .filter_map(|p| self.lookup_member(&p, n))
             .max_by_key(|(member, _)| self.world.defs[member].item.kind != Kind::Field)
     }
-    pub(super) fn member_type(&mut self, key: &str, view: &T, receiver: &T) -> Result<T> {
-        self.member_type_at(key, view, receiver, view)
+    pub(super) fn ensure_layout(&mut self, ty: &T) -> Result<()> {
+        if let Some(q) = ty.head()
+            && self
+                .world
+                .defs
+                .get(q)
+                .is_some_and(|d| matches!(d.item.kind, Kind::Type | Kind::Case))
+            && !self.rebuilding.contains(q)
+        {
+            self.layout(q)?;
+        }
+        Ok(())
+    }
+    pub(super) fn member_type(
+        &mut self,
+        env: &Env,
+        key: &str,
+        view: &T,
+        receiver: &T,
+    ) -> Result<T> {
+        self.member_type_at(env, key, view, receiver, view)
     }
     pub(super) fn member_type_at(
         &mut self,
+        env: &Env,
         key: &str,
         view: &T,
         receiver: &T,
         complete: &T,
     ) -> Result<T> {
-        self.member_signature(key, view, receiver, complete, complete)
+        self.member_signature(env, key, view, receiver, complete, complete)
     }
     fn member_signature(
         &mut self,
+        env: &Env,
         key: &str,
         view: &T,
         receiver: &T,
@@ -290,17 +324,13 @@ impl Checker {
             }
             projections(&ty, &receiver_key, &mut names);
             let mut replacements = Subst::new();
+            let span = self.world.defs[key].span();
             for name in names {
                 if let Some((m, base)) = self.lookup_member(upper, &name)
                     && matches!(self.world.defs[&m].item.kind, Kind::Property | Kind::Method)
                 {
-                    let value = self.bind_member(
-                        &header.env,
-                        &m,
-                        &base,
-                        &T::local(&receiver_key),
-                        complete,
-                    )?;
+                    let value =
+                        self.bind_member(env, &m, &base, &T::local(&receiver_key), complete, span)?;
                     replacements.insert(name, value);
                 }
             }
@@ -317,14 +347,57 @@ impl Checker {
                 ty = specialize(&ty, &receiver_key, &replacements);
             }
         }
-        let mut subst = self.member_subst(owner, view);
+        let mut subst = self.member_subst_in(env, owner, view);
         subst.insert(format!("{owner}#self"), receiver.clone());
         subst.insert(format!("{owner}#Self"), complete.clone());
-        Ok(ty.sub(&subst))
+        Ok(self.resolve_levels(&self.resolve_levels(&ty).sub(&subst)))
     }
     pub(super) fn select(&mut self, env: &Env, obj: Value, n: &str, span: Span) -> Result<Value> {
         let complete = self.whnf(&obj.ty);
-        let view = env.upper(&complete).clone();
+        let mut view = env.upper(&complete).clone();
+        if matches!(&*complete, Local(_)) {
+            let candidates = env.all_bounds(&complete);
+            if candidates.len() > 1 {
+                let mut selected: Option<(String, T)> = None;
+                let mut chosen: Option<T> = None;
+                for candidate in candidates {
+                    self.ensure_layout(&candidate)?;
+                    if let Some(member) = self.lookup_member(&candidate, n) {
+                        if let Some(existing) = &selected
+                            && *existing != member
+                        {
+                            let prev = chosen.as_ref().unwrap();
+                            if self.compatible(env, &candidate, prev)
+                                && !self.compatible(env, prev, &candidate)
+                            {
+                                selected = Some(member);
+                                chosen = Some(candidate);
+                                continue;
+                            }
+                            if self.compatible(env, prev, &candidate)
+                                && !self.compatible(env, &candidate, prev)
+                            {
+                                continue;
+                            }
+                            return Err(error(
+                                span,
+                                "ambiguous_member",
+                                format!("multiple bounds provide '{n}'"),
+                            ));
+                        }
+                        if selected.is_none() {
+                            selected = Some(member);
+                            chosen = Some(candidate);
+                        }
+                    }
+                }
+                if let Some(candidate) = chosen {
+                    view = candidate;
+                }
+            } else if let Some(candidate) = candidates.into_iter().next() {
+                view = candidate;
+            }
+        }
         // An abstract upper bound may be supplied by a stored
         // projection. Only its converted view has the owner's members.
         if view != complete && env.receiver.as_ref().is_none_or(|r| r.ty != complete) {
@@ -343,16 +416,7 @@ impl Checker {
                 .ok_or_else(|| error(span, "unknown_member", "tuple index outside its arity"))?;
             return Ok(Value::new(obj.term.select(&i.to_string()), ty).with(obj.flow));
         }
-        if let Some(q) = view.head()
-            && self
-                .world
-                .defs
-                .get(q)
-                .is_some_and(|d| matches!(d.item.kind, Kind::Type | Kind::Case))
-            && !self.rebuilding.contains(q)
-        {
-            self.layout(q)?;
-        }
+        self.ensure_layout(&view)?;
         let Some((key, owner)) = self.lookup_member(&view, n) else {
             return Err(error(
                 span,
@@ -372,12 +436,12 @@ impl Checker {
                 format!("cannot read erased field '{key}'"),
             ));
         }
-        let ty = self.member_signature(&key, &owner, &obj.term, &complete, &view)?;
+        let ty = self.member_signature(env, &key, &owner, &obj.term, &complete, &view)?;
         let term = if decl.item.kind == Kind::Field {
             obj.term.select(n)
         } else {
             self.kan_member(env, &key, owner.args(), Some(&complete), span);
-            self.bind_member(env, &key, &owner, &obj.term, &complete)?
+            self.bind_member(env, &key, &owner, &obj.term, &complete, span)?
         };
         if decl.item.erased {
             self.erased_reads.insert(term.clone());
@@ -389,19 +453,23 @@ impl Checker {
         env: &Env,
         key: &str,
         view: &T,
+        span: Span,
     ) -> Result<Subst> {
         let base = outer(key);
-        let mut sub = self.member_subst(base, view);
+        let mut sub = self.member_subst_in(env, base, view);
         if let Some(h) = self.headers.get(base)
             && h.generics.iter().any(|p| p.upper)
         {
-            let ps = h.generics.clone();
-            sub.extend(self.coercion_arguments(
-                env,
-                &ps,
-                view.args(),
-                self.world.defs[key].span(),
-            )?);
+            let h = h.clone();
+            let ps = self.sub_level_slots(&h.generics, &sub);
+            sub.extend(self.coercion_arguments(env, &ps, view.args(), span)?);
+            for (p, ty) in ps.iter().zip(view.args()) {
+                for (key, bound) in h.env.other_bounds(&p.key) {
+                    let bound = self.resolve_levels(bound).sub(&sub);
+                    let witness = self.bound_witness(env, ty, &bound, span)?;
+                    sub.insert(key.clone(), witness);
+                }
+            }
         }
         Ok(sub)
     }
@@ -412,6 +480,7 @@ impl Checker {
         owner: &T,
         receiver: &T,
         complete: &T,
+        span: Span,
     ) -> Result<T> {
         self.definition(key)?;
         let scope = outer(key);
@@ -420,9 +489,13 @@ impl Checker {
             && (!owner.args().is_empty()
                 || def.body.contains(&self_type) && complete.head() != Some(self_type.as_str()))
         {
-            let mut sub = self.instance_substitution(env, key, owner)?;
+            let mut sub = self.instance_substitution(env, key, owner, span)?;
             sub.insert(self_type, complete.clone());
-            self.open_body(key, &def.body).sub(&sub)
+            self.resolve_levels(
+                &self
+                    .resolve_levels(self.open_body(key, &def.body))
+                    .sub(&sub),
+            )
         } else {
             self.reference_term(key, vec![])
         };
@@ -549,7 +622,7 @@ impl Checker {
                 let field = self.world.defs[key].clone();
                 let erased = field.item.erased;
                 let value = if let Some(y) = y {
-                    let member = self.member_type_at(key, view, &snapshot, &ty)?;
+                    let member = self.member_type_at(env, key, view, &snapshot, &ty)?;
                     let want = completion::project_fields(&member, &snapshot).sub(&known);
                     let want = self.reduce(env, &want);
                     if want.any(&|f| matches!(f,Local(k) if unknown.contains(k))) {
@@ -568,7 +641,7 @@ impl Checker {
                     }
                     v.term.argument(execute, erased)
                 } else {
-                    let term = self.default_value(key, view)?;
+                    let term = self.default_value(env, key, view, x.span)?;
                     known.insert(keys[i].clone(), term.clone());
                     term.argument(false, erased)
                 };
@@ -588,7 +661,10 @@ impl Checker {
             .zip(values)
             .map(|((n, ..), v)| (n, v.unwrap()))
             .collect();
-        let term = constructor(&ty, values);
+        let term = match constructor(&ty, values) {
+            Record(_, values) => self.indexed_record(env, &ty, values, x.span)?,
+            form => form.into(),
+        };
         Ok(Value::new(term, ty).with(flow))
     }
 }

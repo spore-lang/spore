@@ -125,6 +125,7 @@ struct Choice {
 #[derive(Clone, Default)]
 struct Env {
     scope: String,
+    owner: Option<String>,
     locals: BTreeMap<String, Value>,
     local_order: Vec<String>,
     shadowed: BTreeMap<String, Value>,
@@ -134,6 +135,7 @@ struct Env {
     levels: BTreeMap<String, Height>,
     dimensions: BTreeMap<String, String>,
     bounds: Subst,
+    premises: BTreeMap<String, Premises>,
     erased: BTreeSet<String>,
     facts: Vec<(T, T)>,
     proofs: Vec<(T, T)>,
@@ -157,6 +159,33 @@ impl Env {
             static_position: true,
             ..self.clone()
         }
+    }
+    fn check_scope(&self) -> &str {
+        self.owner.as_deref().unwrap_or(&self.scope)
+    }
+    fn other_bounds(&self, key: &str) -> &[(String, T)] {
+        self.premises.get(key).map_or(&[], |p| &p.bounds)
+    }
+    fn all_bounds(&self, start: &T) -> Vec<T> {
+        let mut out = vec![];
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![start.clone()];
+        while let Some(ty) = todo.pop() {
+            if !seen.insert(ty.clone()) {
+                continue;
+            }
+            if let Local(key) = &*ty {
+                for (_, bound) in self.other_bounds(key).iter().rev() {
+                    todo.push(bound.clone());
+                }
+                if let Some(bound) = self.bounds.get(key) {
+                    todo.push(bound.clone());
+                }
+            } else {
+                out.push(ty);
+            }
+        }
+        out
     }
     fn upper<'a>(&'a self, t: &'a T) -> &'a T {
         let mut ty = t;
@@ -188,7 +217,10 @@ impl Env {
             self.erased.insert(p.key.clone());
         }
         let ty = if p.upper {
-            T::universe(0)
+            self.premises
+                .get(&p.key)
+                .and_then(|extra| extra.universe.clone())
+                .unwrap_or_else(|| T::universe(0))
         } else {
             p.ty.clone()
         };
@@ -205,6 +237,14 @@ impl Env {
             self.shadowed.insert(k.clone(), old);
         }
     }
+}
+
+// A bounded slot carries one conversion. Independent upper bounds need
+// their own witnesses: distinct views can project different stored fields.
+#[derive(Clone, Default)]
+struct Premises {
+    universe: Option<T>,
+    bounds: Vec<(String, T)>,
 }
 
 #[derive(Clone)]
@@ -250,6 +290,7 @@ struct Checker {
     summaries: BTreeMap<String, Purity>,
     erased_reads: BTreeSet<T>,
     erased_indices: BTreeMap<String, (usize, Span)>,
+    case_bounds: BTreeMap<String, Vec<(String, T, T)>>,
     partial_lambdas: BTreeSet<T>,
     inferred: BTreeMap<String, (Vec<Slot>, Purity)>,
     recheck: bool,

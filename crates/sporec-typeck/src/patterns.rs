@@ -2,19 +2,24 @@
 //! not automatically a constructor that can be tested from that view.
 use super::*;
 
-fn simple(x: &Expr) -> bool {
+fn simple(env: &Env, x: &Expr, argument: bool) -> bool {
     match &x.node {
-        Term::Name(..) | Term::Number(_) => true,
-        Term::Member(root, ..) => simple(root),
-        Term::Specialize(root, xs) => simple(root) && xs.iter().all(simple),
+        Term::Name(n, _) => argument || !env.locals.contains_key(n),
+        Term::Number(_) => argument,
+        Term::Member(root, ..) => simple(env, root, false),
+        Term::Specialize(root, xs) => {
+            simple(env, root, false) && xs.iter().all(|x| simple(env, x, true))
+        }
         _ => false,
     }
 }
-fn fixed(p: &Pattern) -> bool {
+fn fixed(env: &Env, p: &Pattern) -> bool {
     match p {
         Pattern::Bind(_) | Pattern::Default => false,
-        Pattern::Record(t, fields, _) => simple(t) && fields.iter().all(|(_, p)| fixed(p)),
-        Pattern::Tuple(xs) => xs.iter().all(fixed),
+        Pattern::Record(t, fields, _) => {
+            simple(env, t, false) && fields.iter().all(|(_, p)| fixed(env, p))
+        }
+        Pattern::Tuple(xs) => xs.iter().all(|p| fixed(env, p)),
         Pattern::Any | Pattern::Number(_) => true,
     }
 }
@@ -30,7 +35,7 @@ impl Checker {
         ty: &T,
         span: Span,
     ) -> Result<()> {
-        if !fixed(p) {
+        if !fixed(env, p) {
             return Err(error(
                 span,
                 "default_match",
@@ -64,6 +69,7 @@ impl Checker {
             ty, term: subject, ..
         } = input;
         if let Pattern::Bind(n) = p {
+            self.world.check_local(env.check_scope(), n, span)?;
             if !seen.insert(n.clone()) {
                 return Err(error(
                     span,
@@ -191,7 +197,7 @@ impl Checker {
                     if !self.world.visible(&q, &env.scope) {
                         return Err(error(span, "private_member", format!("'{q}' is private")));
                     }
-                    let expected = self.member_type(&q, &view, subject)?;
+                    let expected = self.member_type(env, &q, &view, subject)?;
                     let erased = self.world.defs[&q].item.erased;
                     let p = self.pattern(
                         env,
@@ -218,7 +224,7 @@ impl Checker {
                         if matches!(&**subject, Local(_))
                             && self.world.defs[n].item.kind == Kind::Case
                         {
-                            self.refine_subject(env, subject, &tag, &parts);
+                            self.refine_subject(env, subject, &tag, &parts, span);
                         }
                         Pat::Record(n.to_owned(), parts)
                     }
@@ -226,7 +232,14 @@ impl Checker {
             }
         }
     }
-    fn refine_subject(&self, env: &mut Env, subject: &T, view: &T, fields: &[(String, Pat)]) {
+    fn refine_subject(
+        &mut self,
+        env: &mut Env,
+        subject: &T,
+        view: &T,
+        fields: &[(String, Pat)],
+        span: Span,
+    ) {
         let mut parts = vec![];
         for (key, _, _) in self.fields(view) {
             let value = match fields
@@ -240,6 +253,27 @@ impl Checker {
                 _ => subject.select(&key),
             };
             parts.push((key, value));
+        }
+        for (key, pat) in fields {
+            if core::is_index(key)
+                && key.contains(":view:")
+                && let Pat::Bind(k) = pat
+            {
+                parts.push((key.clone(), T::local(k)));
+            }
+        }
+        if let Some(q) = view.head()
+            && let Some(bounds) = self.case_bounds.get(q).cloned()
+        {
+            let sub = self.member_subst_in(env, q, view);
+            for (key, actual, bound) in bounds {
+                if !parts.iter().any(|(k, _)| k == &key)
+                    && let Ok(witness) =
+                        self.bound_witness(env, &actual.sub(&sub), &bound.sub(&sub), span)
+                {
+                    parts.push((key, witness));
+                }
+            }
         }
         let key = subject.head().unwrap();
         let concrete = T::from(data::constructor(view, parts));
@@ -617,6 +651,7 @@ impl Checker {
         assume(&mut failure, &value.term, &pat, false);
         failure.proofs.push((contra.clone(), refutation()));
         if let Some(n) = name {
+            self.world.check_local(env.check_scope(), n, yes.span)?;
             if seen.contains(n) {
                 return Err(error(
                     yes.span,

@@ -46,6 +46,15 @@ impl Checker {
         }
         cur
     }
+    pub(super) fn sub_level_slots(&self, slots: &[Slot], sub: &Subst) -> Vec<Slot> {
+        slots
+            .iter()
+            .map(|p| Slot {
+                ty: self.resolve_levels(&p.ty).sub(sub),
+                ..p.clone()
+            })
+            .collect()
+    }
     pub(super) fn resolve_height(&self, h: &Height) -> Height {
         if !h.flexible() {
             return h.clone();
@@ -61,7 +70,17 @@ impl Checker {
         if l == r {
             return Ok(());
         }
-        for (a, b) in [(&l, &r), (&r, &l)] {
+        let hole_id = |k: &str| {
+            k.strip_prefix('?')
+                .and_then(|rest| rest.split('#').next())
+                .and_then(|n| n.parse::<usize>().ok())
+                .unwrap_or(0)
+        };
+        let pair = match (l.hole(), r.hole()) {
+            (Some((lk, _)), Some((rk, _))) if hole_id(rk) > hole_id(lk) => [(&r, &l), (&l, &r)],
+            _ => [(&l, &r), (&r, &l)],
+        };
+        for (a, b) in pair {
             if let Some((k, n)) = a.hole()
                 && !b.1.contains_key(k)
                 && let Some(u) = b.minus(n)
@@ -104,6 +123,14 @@ impl Checker {
     pub(super) fn level_parameters(&self, q: &str, header: &Header) -> Vec<String> {
         let mut names = self.world.defs[q].item.levels.clone();
         for p in header.generics.iter().chain(&header.params) {
+            if let Some(extra) = header.env.premises.get(&p.key) {
+                if let Some(kind) = &extra.universe {
+                    self.input_levels(kind, &mut names);
+                }
+                for (_, ty) in &extra.bounds {
+                    self.input_levels(ty, &mut names);
+                }
+            }
             self.input_levels(&p.ty, &mut names);
         }
         if self.world.defs[q].item.kind == Kind::Static
@@ -265,6 +292,162 @@ impl Checker {
         }
         sub
     }
+    pub(super) fn member_subst_in(&self, env: &Env, owner: &str, view: &T) -> Subst {
+        let mut sub = self.member_subst(owner, view);
+        let Some(h) = self.headers.get(owner) else {
+            return sub;
+        };
+        let has_flex = self
+            .level_parameters(owner, h)
+            .iter()
+            .any(|k| k.starts_with('?') && !sub.contains_key(k));
+        if !has_flex {
+            return sub;
+        }
+        for (p, arg) in h.generics.iter().zip(view.args()) {
+            if arg.is("#levels") {
+                break;
+            }
+            if arg.open() {
+                continue;
+            }
+            if p.upper {
+                if let Some(kind) = h
+                    .env
+                    .premises
+                    .get(&p.key)
+                    .and_then(|extra| extra.universe.as_ref())
+                {
+                    let kind = self.resolve_levels(kind).sub(&sub);
+                    if let Universe(level) = &*kind {
+                        self.match_height(level, &self.height(env, arg), &mut sub);
+                    }
+                }
+                let pat = self
+                    .resolve_levels(&p.ty.solved(&self.input_kinds))
+                    .sub(&sub);
+                if pat.any(&|f| matches!(f, Universe(u) if u.flexible())) {
+                    self.match_bound_levels(env, &pat, arg, &mut sub);
+                }
+                for (_, bound) in h.env.other_bounds(&p.key) {
+                    let pat = self.resolve_levels(bound).sub(&sub);
+                    if pat.any(&|f| matches!(f, Universe(u) if u.flexible())) {
+                        self.match_bound_levels(env, &pat, arg, &mut sub);
+                    }
+                }
+            } else {
+                let pat = self
+                    .resolve_levels(&p.ty.solved(&self.input_kinds))
+                    .sub(&sub);
+                let pat = self.reduce(env, &pat);
+                if let Universe(level) = &*pat {
+                    self.match_height(level, &self.height(env, arg), &mut sub);
+                } else if let Lambda(ps, body) = &**arg
+                    && let Pi(xs, _, r) | Forall(xs, r) = &*pat
+                    && xs.len() == ps.len()
+                {
+                    let mut under = env.clone();
+                    let mut names = Subst::new();
+                    for (x, param) in xs.iter().zip(ps) {
+                        self.match_type_levels(&under, &x.ty.sub(&names), &param.ty, &mut sub);
+                        if x.key != "_" {
+                            names.insert(x.key.clone(), param.term());
+                        }
+                        under.insert(&param.key, param);
+                    }
+                    let expected = r.sub(&names).sub(&sub);
+                    if let Universe(level) = &*self.reduce(&under, &expected) {
+                        self.match_height(level, &self.height(&under, body), &mut sub);
+                    } else if let Some(actual) = self.neutral_type(&under, body) {
+                        self.match_type_levels(&under, &expected, &actual, &mut sub);
+                    }
+                } else if let Some(actual) = self.neutral_type(env, arg) {
+                    self.match_type_levels(env, &pat, &actual, &mut sub);
+                }
+            }
+        }
+        sub
+    }
+    fn match_height(&self, pat: &Height, actual: &Height, sub: &mut Subst) {
+        let pat = self.resolve_height(pat);
+        let actual = self.resolve_height(actual);
+        if let Some((k, offset)) = pat.hole()
+            && !actual.1.contains_key(k)
+            && let Some(u) = actual.minus(offset)
+        {
+            sub.entry(k.to_owned())
+                .or_insert_with(|| Universe(u).into());
+        } else if actual.small()
+            && pat.0 == BigUint::ZERO
+            && pat.1.keys().all(|k| k.starts_with('?'))
+        {
+            for k in pat.1.keys() {
+                sub.entry(k.clone()).or_insert_with(|| T::universe(0));
+            }
+        }
+    }
+    fn match_type_levels(&self, env: &Env, pat: &T, actual: &T, sub: &mut Subst) {
+        if pat == actual || !pat.any(&|f| matches!(f, Universe(h) if h.flexible())) {
+            return;
+        }
+        let left = self.reduce(env, pat);
+        let right = self.reduce(env, actual);
+        match (&*left, &*right) {
+            (Universe(l), Universe(r)) if l.flexible() => self.match_height(l, r, sub),
+            (Nominal(q, xs), Nominal(p, ys)) if q == p && xs.len() == ys.len() => {
+                for (x, y) in xs.iter().zip(ys) {
+                    self.match_type_levels(env, x, y, sub);
+                }
+            }
+            (Pi(xs, _, a), Pi(ys, _, b))
+            | (Forall(xs, a), Forall(ys, b))
+            | (Lambda(xs, a), Lambda(ys, b))
+                if xs.len() == ys.len() =>
+            {
+                let mut names = Subst::new();
+                for (x, y) in xs.iter().zip(ys) {
+                    self.match_type_levels(env, &x.ty.sub(&names), &y.ty, sub);
+                    if x.key != "_" {
+                        names.insert(x.key.clone(), y.term());
+                    }
+                }
+                self.match_type_levels(env, &a.sub(&names), b, sub);
+            }
+            (Sigma(xs), Sigma(ys)) if xs.len() == ys.len() => {
+                let mut names = Subst::new();
+                for (x, y) in xs.iter().zip(ys) {
+                    self.match_type_levels(env, &x.ty.sub(&names), &y.ty, sub);
+                    if x.key != "_" {
+                        names.insert(x.key.clone(), y.term());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn match_bound_levels(&self, env: &Env, bound: &T, actual: &T, sub: &mut Subst) {
+        let mut todo = vec![self.reduce(env, actual)];
+        let mut seen = BTreeSet::new();
+        while let Some(ty) = todo.pop() {
+            if !seen.insert(ty.clone()) {
+                continue;
+            }
+            if ty.head() == bound.head() {
+                self.match_type_levels(env, bound, &ty, sub);
+                return;
+            }
+            if let Local(key) = &*ty {
+                if let Some(upper) = env.bounds.get(key) {
+                    todo.push(upper.clone());
+                }
+                for (_, other) in env.other_bounds(key) {
+                    todo.push(other.clone());
+                }
+            } else {
+                todo.extend(self.parents(&ty));
+            }
+        }
+    }
     pub(super) fn generic_view(&self, q: &str, ps: &[Slot]) -> T {
         self.nominal(q, ps.iter().map(Slot::term).collect(), &Subst::new())
     }
@@ -305,14 +488,14 @@ impl Checker {
                     return v.tuple_field_type(fields, k.parse().ok()?);
                 }
                 let (q, view) = self.lookup_member(&owner, k)?;
-                let mut sub = self.member_subst(world::outer(&q), &view);
+                let mut sub = self.member_subst_in(env, world::outer(&q), &view);
                 sub.insert(format!("{}#self", world::outer(&q)), v.clone());
                 sub.insert(format!("{}#Self", world::outer(&q)), owner.clone());
                 let ty = self
                     .headers
                     .get(&q)?
                     .ty(self.world.defs[&q].item.kind == Kind::Method)?;
-                Some(ty.sub(&sub))
+                Some(self.resolve_levels(&ty).sub(&sub))
             }
             Call(f, args) | Instantiate(f, args) => {
                 let target = self.whnf(&self.neutral_type(env, f)?);
@@ -379,7 +562,9 @@ impl Checker {
                         h = h.join(self.height_in(env, &f.call(vec![T::local("#index")]), seen));
                     }
                 } else if let Some(r) = self.headers.get(q).and_then(|head| head.result.as_ref())
-                    && let Universe(u) = &*r.sub(&self.member_subst(q, &ty))
+                    && let Universe(u) = &*self
+                        .resolve_levels(r)
+                        .sub(&self.member_subst_in(env, q, &ty))
                 {
                     h = u.clone();
                 } else if self
@@ -411,7 +596,13 @@ impl Checker {
                 let root = world::outer(&q);
                 let mut scope = env.clone();
                 scope.receiver = Some(Value::new(T::local(&format!("{root}#self")), owner.clone()));
-                let field = r.sub(&self.member_subst(root, &owner));
+                let resolved = self.resolve_levels(r);
+                let subst = if resolved.any(&|f| matches!(f, Universe(u) if u.flexible())) {
+                    self.member_subst_in(&scope, root, &owner)
+                } else {
+                    self.member_subst(root, &owner)
+                };
+                let field = resolved.sub(&subst);
                 h = h.join(self.height_in(&scope, &field, seen));
             }
         }

@@ -53,17 +53,10 @@ impl Checker {
                     initializer: init,
                 } => {
                     let p = &pattern.node;
-                    if let Pattern::Bind(n) = p
-                        && env.receiver.is_some()
-                        && env.scope.rsplit('.').next() == Some(n.as_str())
-                    {
-                        return Err(error(
-                            init.as_ref().or(ann.as_ref()).unwrap().span,
-                            "receiver_shadow",
-                            "a local hides its enclosing type",
-                        ));
-                    }
                     let span = init.as_ref().or(ann.as_ref()).unwrap().span;
+                    if let Pattern::Bind(n) = p {
+                        self.world.check_local(ctx.check_scope(), n, span)?;
+                    }
                     let mut scope = ctx.clone();
                     let mut variables = vec![];
                     for level in levels {

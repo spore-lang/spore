@@ -435,6 +435,161 @@ fn subtype_propositions_preserve_universe_levels() {
 }
 
 #[test]
+fn repeated_memberships_require_one_principal_view_in_either_order() {
+    let types = "type Base; type Rich <: Base { pub field n:Int; } type Other;";
+    for bounds in ["m: Base, m: Rich", "m: Rich, m: Base", "m: Rich, m: Rich"] {
+        let source = format!("{types} type F[m] where {bounds} {{ pub field x:Int = m.n; }}");
+        assert_eq!(
+            run(&format!("{source} static main = F[Rich {{ n:7 }}] {{}}.x;")),
+            "7"
+        );
+        reject(
+            &format!("{source} static bad = F[Base {{}}];"),
+            "type_mismatch",
+        );
+    }
+    for bounds in [
+        "m: Base, m: Other",
+        "m: Base, m <: Rich",
+        "m <: Rich, m: Base",
+    ] {
+        reject(
+            &format!("{types} type F[m] where {bounds};"),
+            "incompatible_constraint",
+        );
+    }
+    reject(
+        "type F[T: Type@<0>] where T: Type@<1>;",
+        "universe_mismatch",
+    );
+    check("type F[T: Type] where T: Type@<1>; static ok = F[Type@<0>];");
+    reject(
+        "type F[T: Type] where T: Type@<1>; static bad = F[Int];",
+        "universe_mismatch",
+    );
+}
+
+#[test]
+fn every_bound_and_level_constrains_the_applied_owner() {
+    let types = "type P; type Q; type Both where Both <: P, Both <: Q;";
+    let family = format!(
+        "{types} type F[T <: P] where T <: Q {{
+        pub static n = 1;
+        pub overload negate {{ Int.negate; }}
+    }}"
+    );
+    check(&format!("{family} static good = F[Both].n;"));
+    reject(&format!("{family} static bad = F[Q].n;"), "type_mismatch");
+    reject(&format!("{family} static bad = F[P].n;"), "invalid_bound");
+    reject(
+        &format!("{family} static bad = F[P].negate(1);"),
+        "invalid_bound",
+    );
+    reject(
+        &format!(
+            "{types} type K {{ cases {{ X[T <: P] where T <: Q; }} }} static bad = K.X[P] {{}};"
+        ),
+        "invalid_bound",
+    );
+    for bounds in ["T <: P, T <: Rich", "T <: Rich, T <: P"] {
+        let family = format!(
+            "type P; type Rich <: P {{ pub field n:Int; }}
+            type F[T] where {bounds} {{ pub fn read(x:T) -> Int {{ x.n }} }}"
+        );
+        assert_eq!(
+            run(&format!(
+                "{family} static main = F[Rich].read(Rich {{n:7}});"
+            )),
+            "7"
+        );
+    }
+    reject(
+        "type P; type F[T:Type@<1>] where T <: P; static bad=F[P];",
+        "universe_mismatch",
+    );
+    check("type T: Type where T: Type@<0>;");
+}
+
+#[test]
+fn inferred_arguments_obey_the_same_bounds_and_universes_as_written_arguments() {
+    let types = "type P; type Q; type Both where Both <: P, Both <: Q;
+        type F[T <: P, x:T] where T <: Q;
+        type Family[A:Type] { cases { Item[T <: P] <: Family[T]; } }";
+    check(&format!(
+        "{types} static a=F[_, Both {{}}]; static b=Family[Both].Item;"
+    ));
+    for term in ["F[_, P {}]", "F[_, Q {}]", "Family[Q].Item"] {
+        reject(&format!("{types} static bad={term};"), "invalid_bound");
+    }
+    check("type F[T:Type@<1>, x:T]; static ok=F[_, Int];");
+    reject(
+        "type F[T:Type@<1>, x:T]; static bad=F[_, 1];",
+        "universe_mismatch",
+    );
+}
+
+#[test]
+fn separate_bounds_carry_their_own_conversions() {
+    let source = "type P { pub field x: Int; } type Q { pub field y: Int; }
+        type Pair where Pair <: P, Pair <: Q;
+        type Wrapped { pub field inner: Pair; as super = inner; }
+        fn read(p:P, q:Q) -> Int { p.x * 10 + q.y }
+        type F[T <: P, v:T] where T <: Q {
+            pub field value: Int = v.y;
+            pub fn combine() -> Int { fn local() -> Int { read(v, v) } local() }
+        }
+        static pair = Wrapped { inner: Pair { x: 1, y: 2 } };
+        static Alias = F[Wrapped, pair];";
+    assert_eq!(
+        run(&format!(
+            "{source} static main = Alias.combine() + Alias {{}}.value;"
+        )),
+        "14"
+    );
+}
+
+#[test]
+fn transparent_type_aliases_preserve_the_declared_container() {
+    let source = "type T[k:Int] {
+        pub fn get() -> Int { k }
+        pub overload choose { T[k].get; }
+        static hidden = 1;
+    } static S = T[12]; static Alias = S;";
+    assert_eq!(run(&format!("{source} static main = Alias.get();")), "12");
+    assert_eq!(
+        run(&format!(
+            "{source} static main = {{ let Local = S; Local.choose() }};"
+        )),
+        "12"
+    );
+    reject(
+        &format!("{source} static bad = S.choose;"),
+        "overload_value",
+    );
+    check("type T { pub static val=1; } static Alias=T; static x=Alias.val;");
+    reject(
+        &format!("{source} static bad = {{ let Local = S; Local@<0>.get() }};"),
+        "level_arity",
+    );
+    reject(
+        "type A { pub static x=1; } fn use(T:Type) -> Int { T.x }",
+        "unknown_member",
+    );
+    reject(
+        &format!("{source} static bad = S.hidden;"),
+        "private_member",
+    );
+    reject(
+        "type A { pub static x=1; } type B <: A; static S=B; static bad=S.x;",
+        "unknown_member",
+    );
+    reject(
+        "type A { pub static x=1; } static s=A {}; static bad=s.x;",
+        "unknown_member",
+    );
+}
+
+#[test]
 fn projected_generic_bounds_use_the_checked_conversion() {
     let library = r#"
         type Slot { pub field n: Int; as super = n; }
@@ -498,6 +653,11 @@ fn eta_requires_the_tag_and_every_existential_index() {
     check(&format!(
         "{family} fn good(s:Choice.L) -> Id[Choice, s, Choice.L{{n:s.n}}] {{Id.refl(s)}}"
     ));
+    check(
+        "type P {pub field x:Int;} type Wrapped {pub field p:P; as super=p;}
+        type K {cases {Item[T <: P] {pub field elem:T;}}}
+        fn good(s:K.Item[Wrapped]) -> Id[K, s, K.Item[Wrapped]{elem:s.elem}] {Id.refl(s)}",
+    );
     let tagged = "type Box {cases {Seal[n:Int] {pub field x:Int;}}}
         fn good(s:Box.Seal[1]) -> Id[Box, s, Box.Seal[1]{x:s.x}] {Id.refl(s)}";
     check(tagged);
@@ -524,4 +684,87 @@ fn widening_hides_subcase_fields_and_uses_the_declared_branch_map() {
         &source.replace("hide(x), Root.A", "hide(x), Root.B"),
         "type_mismatch",
     );
+}
+
+#[test]
+fn multi_bound_selection_handles_forward_layouts_chains_pruning_and_ambiguity() {
+    assert_eq!(
+        run(r#"
+        type F[T <: P] where T <: Q { pub fn read(v: T) -> Int { v.x * 10 + v.y } }
+        type P { pub field x: Int; }
+        type Base { pub field y: Int; }
+        type Q <: Base;
+        type Both where Both <: P, Both <: Q;
+        static main = F[Both].read(Both { x: 1, y: 2 });
+    "#),
+        "12"
+    );
+    assert_eq!(
+        run(r#"
+        type P { pub field x: Int; }
+        type Q { pub field y: Int; }
+        type Pair where Pair <: P, Pair <: Q;
+        type Wrapped { pub field inner: Pair; as super = inner; }
+        type F[A <: P, B <: A] where A <: Q { pub fn read(v: B) -> Int { v.x * 10 + v.y } }
+        static main = F[Wrapped, Wrapped].read(Wrapped { inner: Pair { x: 3, y: 4 } });
+    "#),
+        "34"
+    );
+    assert_eq!(
+        run(r#"
+        type P { pub field x: Int; }
+        type Q <: P { pub property x: Int = 7; pub field y: Int; }
+        type R { pub field z: Int; }
+        type All where All <: Q, All <: R;
+        type F1[T <: R] where T <: P, T <: Q {
+            pub fn read(v: T) -> Int { v.x * 100 + v.y * 10 + v.z }
+        }
+        type F2[T <: P] where T <: Q, T <: R {
+            pub fn read(v: T) -> Int { v.x * 100 + v.y * 10 + v.z }
+        }
+        static a = All { y: 2, z: 3 };
+        static main = F1[All].read(a) * 1000 + F2[All].read(a);
+    "#),
+        "723723"
+    );
+    reject(
+        r#"
+        type Left { pub field x: Int; }
+        type Right { pub field x: Int; }
+        type F[T <: Left] where T <: Right { pub fn read(v: T) -> Int { v.x } }
+    "#,
+        "ambiguous_member",
+    );
+}
+
+#[test]
+fn where_clauses_enforce_holes_parameter_order_level_subjects_and_spans() {
+    reject(
+        "type Base; type F[T: Type@<1>] where T <: Base; static bad = F[_];",
+        "unsolved_hole",
+    );
+    reject(
+        "type B; type F[A, B: Type] where A <: B;",
+        "uninitialized_binding",
+    );
+    reject("type A; type F[A] where A <: A;", "uninitialized_binding");
+    for bad in [
+        "type P; type F[T] where T@<0> <: P;",
+        "type P; type F[T] where F@<0>[T] <: P;",
+        "type P; type@<u> F[T] where F@<0>[T] <: P;",
+        "type P; type@<u, v> F[T] where F@<v, u>[T] <: P;",
+        "type P; type F[T] where F[T@<0>] <: P;",
+    ] {
+        reject(bad, "where_subject");
+    }
+    check("type P; type@<u> F[T: Type@<u>] where F@<u>[T] <: P;");
+    let source = "type F[p] where p <: Purity;";
+    let Err(CheckFailure::Diagnostics { diagnostics, .. }) =
+        CheckedFiles::from_sources(vec![source_file("main.sp", source)])
+    else {
+        panic!("expected invalid_purity diagnostic");
+    };
+    assert_eq!(diagnostics[0].code, "invalid_purity");
+    let span = diagnostics[0].primary_span.as_ref().unwrap();
+    assert_eq!(&source[span.byte_range().unwrap()], "Purity");
 }

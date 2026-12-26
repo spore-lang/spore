@@ -481,7 +481,7 @@ impl Checker {
                     }
                     for (_, key, owner) in self.fields(&view) {
                         let field =
-                            self.member_type_at(&key, &owner, &T::local("#kan-self"), &view)?;
+                            self.member_type_at(env, &key, &owner, &T::local("#kan-self"), &view)?;
                         self.kan(env, &field, span, active)?;
                     }
                 }

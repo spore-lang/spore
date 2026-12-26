@@ -1,0 +1,93 @@
+name: CI - Conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      observer:
+        description: Observer backend to run
+        type: choice
+        default: observe_native
+        options:
+          - observe
+          - observe_native
+          - all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-conformance-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUSTUP_MAX_RETRIES: 10
+
+jobs:
+  conformance:
+    name: ${{ matrix.observer == 'observe_native' && 'Conformance (native)' || 'Conformance' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        observer: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (inputs.observer == 'all' && '["observe", "observe_native"]' || (inputs.observer == 'observe_native' && '["observe_native"]' || '["observe"]')) || (github.event_name == 'push' && '["observe", "observe_native"]' || '["observe"]')) }}
+    env:
+      OBSERVER: ${{ matrix.observer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spore-lang/spore-spec
+          ref: 6881c163206ef2cdac8b5d5aa5df2beee3dbc22b
+          path: .artifacts/spore-spec
+          persist-credentials: false
+
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          install_args: uv
+          cache: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.observer }}
+
+      - name: Build observer
+        run: |
+          if [ "$OBSERVER" = "observe_native" ]; then
+            cargo build --release --locked -p sporec-driver --example "$OBSERVER"
+          else
+            cargo build --locked -p sporec-driver --example "$OBSERVER"
+          fi
+
+      - name: Judge every conformance case
+        run: |
+          profile=debug
+          if [ "$OBSERVER" = "observe_native" ]; then
+            profile=release
+          fi
+          uv run --frozen --no-dev --project .artifacts/spore-spec python tools/conformance/rust_observer.py \
+            --spec .artifacts/spore-spec/spec \
+            --observer "target/$profile/examples/$OBSERVER" \
+            --revision "$GITHUB_SHA" \
+            --output ".artifacts/conformance/$OBSERVER.json"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: conformance-${{ env.OBSERVER }}
+          path: .artifacts/conformance/${{ env.OBSERVER }}.json
+          if-no-files-found: error

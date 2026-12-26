@@ -607,6 +607,9 @@ impl Checker {
         x == y || self.conv(env, &self.resolve_levels(x), &self.resolve_levels(y), 48)
     }
     fn conv(&self, env: &Env, x: &T, y: &T, n: usize) -> bool {
+        fn independent(fields: &[(String, T)]) -> impl Iterator<Item = &(String, T)> {
+            fields.iter().filter(|(k, _)| !core::is_index(k))
+        }
         if x == y {
             return true;
         }
@@ -661,11 +664,11 @@ impl Checker {
             }
             (Pi(..), Pi(..)) => self.compatible(env, &a, &b) && self.compatible(env, &b, &a),
             (Record(t, fs), Record(u, gs)) => {
+                // The tag determines the hidden conversions. Only independent
+                // fields participate in record equality and eta.
                 same(t, u)
-                    && fs.len() == gs.len()
-                    && fs
-                        .iter()
-                        .all(|(k, x)| gs.iter().any(|(l, y)| l == k && same(x, y)))
+                    && independent(fs).count() == independent(gs).count()
+                    && independent(fs).all(|(k, x)| gs.iter().any(|(l, y)| l == k && same(x, y)))
             }
             (Record(tag, fs), _) | (_, Record(tag, fs)) => {
                 let other = if matches!(&*a, Record(..)) { &b } else { &a };
@@ -676,7 +679,7 @@ impl Checker {
                     .head()
                     .and_then(|k| self.world.defs.get(k))
                     .is_some_and(|d| d.item.kind == Kind::Case);
-                if branch || fs.is_empty() {
+                if branch || independent(fs).next().is_none() {
                     let Some(ty) = self.neutral_type(env, other) else {
                         return false;
                     };
@@ -684,7 +687,7 @@ impl Checker {
                         return false;
                     }
                 }
-                fs.iter().all(|(k, v)| same(v, &other.select(k)))
+                independent(fs).all(|(k, v)| same(v, &other.select(k)))
             }
             (Predicate(xs), Predicate(ys)) => {
                 let mut rename = Subst::new();

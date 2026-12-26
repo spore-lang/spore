@@ -212,6 +212,30 @@ fn refinement_is_a_contextual_rule_not_a_member_name() {
 }
 
 #[test]
+fn block_string_blank_lines_must_share_the_closing_prefix() {
+    let parse = |line| sporec_parser::parse(&format!("static s = \"\"\"\n{line}\n\t \"\"\";"));
+    for line in ["", "\t", "\t  ", "\t text"] {
+        parse(line).unwrap();
+    }
+    for line in [" ", " \t", "\t\t", "\u{a0}"] {
+        assert!(parse(line).is_err(), "{line:?}");
+    }
+}
+
+#[test]
+fn a_grouped_constructor_head_can_have_trailers_before_the_record() {
+    for (grouped, plain) in [
+        ("(F).A {}", "F.A {}"),
+        ("(F)[Int].A {}", "F[Int].A {}"),
+        ("(F.A {})", "F.A {}"),
+    ] {
+        let parse =
+            |pattern| sporec_parser::parse(&format!("type F {{ match {pattern}; }}")).unwrap();
+        assert_eq!(parse(grouped), parse(plain));
+    }
+}
+
+#[test]
 fn parses_doc_attributes_block_strings_purity_and_tasks() {
     let source = r####"
 @doc.module("""

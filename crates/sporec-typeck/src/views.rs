@@ -264,7 +264,7 @@ impl Checker {
                 }
                 if implementation.item.kind == Kind::Field && owner != *target {
                     let next = if requirement.item.body.is_some() {
-                        Some(self.default_value(&key, &view)?)
+                        Some(self.default_value(env, &key, &view, d.span())?)
                     } else {
                         None
                     };
@@ -286,8 +286,8 @@ impl Checker {
                 if key == chosen && view == owner {
                     continue;
                 }
-                let expected = self.member_type_at(&key, &view, &receiver, target)?;
-                let actual = self.member_type_at(&chosen, &owner, &receiver, target)?;
+                let expected = self.member_type_at(env, &key, &view, &receiver, target)?;
+                let actual = self.member_type_at(env, &chosen, &owner, &receiver, target)?;
                 let shared = implementation.item.kind == Kind::Field && owner != *target;
                 self.unify_levels(env, &actual, &expected, d.span())?;
                 if !self.compatible(env, &actual, &expected)
@@ -304,8 +304,9 @@ impl Checker {
                     ));
                 }
                 if requirement.item.kind != Kind::Field && view != owner {
-                    let left = self.bind_member(env, &chosen, &owner, &receiver, target)?;
-                    let right = self.bind_member(env, &key, &view, &receiver, target)?;
+                    let left =
+                        self.bind_member(env, &chosen, &owner, &receiver, target, d.span())?;
+                    let right = self.bind_member(env, &key, &view, &receiver, target, d.span())?;
                     if !self.equal(env, &left, &right) {
                         return Err(d.error(
                             "E_PATH_COHERENCE",

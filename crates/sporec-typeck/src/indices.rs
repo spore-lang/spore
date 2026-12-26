@@ -2,7 +2,7 @@
 //! telescopes. The declared injection is the only equation between them.
 use super::*;
 
-fn supplied(x: &Expr) -> bool {
+pub(super) fn supplied(x: &Expr) -> bool {
     let (head, args) = data::split_args(x);
     !args.is_empty()
         || match &head.node {
@@ -12,7 +12,40 @@ fn supplied(x: &Expr) -> bool {
         }
 }
 
+fn view_key(index: &str, i: usize) -> String {
+    format!("{index}:view:{i}")
+}
+
+impl Header {
+    fn index_bounds<'a>(&'a self, p: &'a Slot) -> impl Iterator<Item = &'a T> {
+        p.upper
+            .then_some(&p.ty)
+            .into_iter()
+            .chain(self.env.other_bounds(&p.key).iter().map(|(_, t)| t))
+    }
+}
+
 impl Checker {
+    // Matching opens a branch's own indices without knowing the concrete
+    // types. Pack their conversions with the same hidden, erasable payload.
+    pub(super) fn indexed_record(
+        &mut self,
+        env: &Env,
+        tag: &T,
+        mut fields: Vec<(String, T)>,
+        span: Span,
+    ) -> Result<T> {
+        let q = tag.head().unwrap();
+        if let Some(bounds) = self.case_bounds.get(q) {
+            let sub = self.member_subst_in(env, q, tag);
+            for (key, actual, bound) in bounds.clone() {
+                let witness = self.bound_witness(env, &actual.sub(&sub), &bound.sub(&sub), span)?;
+                fields.push((key, witness));
+            }
+        }
+        Ok(Record(tag.clone(), fields).into())
+    }
+
     /// An external subtype can be observed through a case just like that
     /// case's direct constructor. Keep the instantiated arguments on
     /// every such route, rejecting inconsistent views of one branch.
@@ -20,6 +53,7 @@ impl Checker {
         let mut todo = vec![target.clone()];
         let mut seen = BTreeSet::new();
         let mut entries = BTreeMap::new();
+        let mut views = vec![];
         while let Some(t) = todo.pop() {
             if !seen.insert(t.clone()) {
                 continue;
@@ -28,24 +62,28 @@ impl Checker {
             let d = &self.world.defs[n];
             if d.item.kind == Kind::Case {
                 let first = self.headers[&d.scope].generics.len();
-                for (i, x) in t
-                    .args()
-                    .iter()
-                    .skip(first)
-                    .take(d.item.generics.len())
-                    .enumerate()
-                {
-                    if let Some(y) = entries.insert(core::index_name(n, i), x.clone())
-                        && !self.equal(&self.headers[q].env, x, &y)
-                    {
-                        return Err(self.world.defs[q].error(
-                            "case_index",
-                            "the same branch is inherited at conflicting indices",
-                        ));
+                let h = &self.headers[n];
+                let sub = self.member_subst(n, &t);
+                for (i, (p, x)) in h.generics.iter().zip(t.args()).skip(first).enumerate() {
+                    let index = core::index_name(n, i);
+                    if let Some(y) = entries.insert(index.clone(), x.clone()) {
+                        if !self.equal(&self.headers[q].env, x, &y) {
+                            return Err(self.world.defs[q].error(
+                                "case_index",
+                                "the same branch is inherited at conflicting indices",
+                            ));
+                        }
+                        continue;
+                    }
+                    for (j, bound) in h.index_bounds(p).enumerate() {
+                        views.push((view_key(&index, j), x.clone(), bound.sub(&sub)));
                     }
                 }
             }
             todo.extend(self.parents(&t));
+        }
+        if !views.is_empty() {
+            self.case_bounds.insert(q.into(), views);
         }
         if !entries.is_empty() {
             self.report
@@ -54,6 +92,68 @@ impl Checker {
                 .insert(q.into(), entries.into_iter().collect());
         }
         Ok(())
+    }
+
+    // Source patterns and generated case maps open the same telescope.
+    pub(super) fn open_index(
+        &mut self,
+        env: &mut Env,
+        index: String,
+        p: &Slot,
+        extra: Option<&Premises>,
+        apply: impl Fn(&T) -> T,
+        bindings: &mut Vec<(String, Pat)>,
+    ) -> T {
+        let slot = Slot {
+            key: self.key("#index"),
+            ty: apply(&p.ty),
+            ..p.clone()
+        };
+        if slot.upper {
+            bindings.push((view_key(&index, 0), Pat::Bind(slot.coercion_key())));
+        }
+        if let Some(extra) = extra {
+            let mut bounds = vec![];
+            for (j, (_, ty)) in extra.bounds.iter().enumerate() {
+                let key = self.key("coerce");
+                bindings.push((view_key(&index, j + 1), Pat::Bind(key.clone())));
+                bounds.push((key, apply(ty)));
+            }
+            let universe = extra.universe.as_ref().map(apply);
+            env.premises
+                .insert(slot.key.clone(), Premises { universe, bounds });
+        }
+        env.insert(&slot.key, &slot);
+        bindings.push((index, Pat::Bind(slot.key.clone())));
+        slot.term()
+    }
+
+    // An injection may identify a hidden parameter with an outer type
+    // variable. Its conversions are still local to the successful arm.
+    fn refine_index(
+        &mut self,
+        env: &mut Env,
+        index: &str,
+        solution: &T,
+        bounds: impl Iterator<Item = T>,
+        bindings: &mut Vec<(String, Pat)>,
+    ) {
+        let Local(key) = &**solution else { return };
+        for (j, ty) in bounds.enumerate() {
+            if self.equal(env, solution, &ty) {
+                continue;
+            }
+            let witness = if env.bounds.contains_key(key) {
+                let name = self.key("coerce");
+                let extra = env.premises.entry(key.clone()).or_default();
+                extra.bounds.push((name.clone(), ty));
+                name
+            } else {
+                env.bounds.insert(key.clone(), ty);
+                format!("{key}#coerce")
+            };
+            bindings.push((view_key(index, j), Pat::Bind(witness)));
+        }
     }
 
     pub(super) fn case_view(
@@ -120,7 +220,7 @@ impl Checker {
             inherited.push(a);
         }
         sub.extend(bind(&parent.generics, &inherited));
-        let own = sub_slots(&h.generics[count..], &sub);
+        let own = self.sub_level_slots(&h.generics[count..], &sub);
         let actual = self.static_args(env, &own, args, x.span, false)?;
         let mut check = vec![];
         for (i, p) in own.iter().enumerate() {
@@ -150,21 +250,29 @@ impl Checker {
         }
         if let Some(bindings) = bindings {
             let mut params = Subst::new();
-            for (i, (p, v)) in own.iter().zip(&check).enumerate() {
-                if let Meta(k) = &**v
-                    && !solutions.contains_key(k)
-                {
-                    // An unconstrained branch parameter is existential.
-                    // No source spelling is introduced by the pattern.
-                    let key = self.key("#index");
-                    let slot = Slot {
-                        key,
-                        ty: p.ty.sub(&params).solved(&solutions),
-                        ..p.clone()
-                    };
-                    env.insert(&slot.key, &slot);
-                    bindings.push((core::index_name(q, i), Pat::Bind(slot.key.clone())));
-                    solutions.insert(k.clone(), slot.term());
+            for (i, (p, v)) in h.generics[count..].iter().zip(&check).enumerate() {
+                if let Meta(k) = &**v {
+                    let index = core::index_name(q, i);
+                    let apply = |ty: &T| ty.sub(&sub).sub(&params).solved(&solutions);
+                    if let Some(solution) = solutions.get(k) {
+                        self.refine_index(
+                            env,
+                            &index,
+                            solution,
+                            h.index_bounds(p).map(apply),
+                            bindings,
+                        );
+                    } else {
+                        let value = self.open_index(
+                            env,
+                            index,
+                            p,
+                            h.env.premises.get(&p.key),
+                            apply,
+                            bindings,
+                        );
+                        solutions.insert(k.clone(), value);
+                    }
                 }
                 params.insert(p.key.clone(), v.solved(&solutions));
             }
@@ -215,6 +323,11 @@ impl Checker {
             }
             values.push(v);
         }
+        // An unapplied pattern eliminates a value whose constructor
+        // already discharged these obligations.
+        if !pattern || !args.is_empty() {
+            self.check_premises(env, &h, count, &values, &sub, x)?;
+        }
         let tag = self.nominal(q, values, &sub);
         if pattern && let Some(ty) = hint {
             let mut view = tag.clone();
@@ -247,12 +360,16 @@ impl Checker {
             (Nominal(q, xs), Nominal(p, ys)) if q == p && xs.len() == ys.len() => {
                 xs.iter().zip(ys).all(|(a, b)| self.assume_index(env, a, b))
             }
-            (Record(t, fs), Record(u, gs)) if t == u && fs.len() == gs.len() => {
-                fs.iter().all(|(n, a)| {
-                    gs.iter()
-                        .find(|(m, _)| m == n)
-                        .is_some_and(|(_, b)| self.assume_index(env, a, b))
-                })
+            (Record(t, fs), Record(u, gs)) if self.equal(env, t, u) => {
+                let left: Vec<_> = fs.iter().filter(|(k, _)| !core::is_index(k)).collect();
+                let right: Vec<_> = gs.iter().filter(|(k, _)| !core::is_index(k)).collect();
+                left.len() == right.len()
+                    && left.into_iter().all(|(n, a)| {
+                        right
+                            .iter()
+                            .find(|(m, _)| m == n)
+                            .is_some_and(|(_, b)| self.assume_index(env, a, b))
+                    })
             }
             _ => false,
         }
@@ -312,7 +429,7 @@ impl Checker {
             }
             (Record(x, fs), Record(y, gs)) => {
                 x.head() != y.head()
-                    || fs.iter().any(|(k, v)| {
+                    || fs.iter().filter(|(k, _)| !core::is_index(k)).any(|(k, v)| {
                         gs.iter()
                             .find(|(n, _)| n == k)
                             .is_some_and(|(_, u)| self.disjoint(env, v, u))

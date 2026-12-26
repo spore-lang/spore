@@ -250,7 +250,7 @@ impl Checker {
         }
         let name = world::operator(op, args.len() == 1);
         let choice = if let Some(q) = self.world.resolve(&env.scope, &name) {
-            self.choices(&q, &[])?
+            self.choices(&q, None)?
         } else {
             return Err(error(
                 x.span,
@@ -262,7 +262,7 @@ impl Checker {
     }
 
     fn named_choice(&mut self, env: &Env, x: &Expr) -> Result<Option<Choice>> {
-        let Some(q) = self.path(env, x) else {
+        let Some((q, alias)) = self.member_path(env, x)? else {
             return Ok(None);
         };
         if !self
@@ -283,27 +283,19 @@ impl Checker {
                 "sets do not take implicit arguments",
             ));
         }
-        let args = if let Term::Member(obj, _, _) = &x.node {
-            let (_, xs) = data::split_args(obj);
-            if xs.is_empty() {
-                vec![]
-            } else {
-                let h = self.header(world::outer(&q))?;
-                self.static_args(env, &h.generics, xs, x.span, true)?
-            }
-        } else {
-            vec![]
-        };
-        Ok(Some(self.choices(&q, &args)?))
+        let owner = self.applied_owner(env, x, alias)?;
+        Ok(Some(self.choices(
+            &q,
+            owner.as_ref().map(|view| (env, view, x.span)),
+        )?))
     }
 
-    pub(super) fn choices(&mut self, q: &str, args: &[T]) -> Result<Choice> {
+    pub(super) fn choices(&mut self, q: &str, owner: Option<(&Env, &T, Span)>) -> Result<Choice> {
         let d = self.world.defs[q].clone();
         if !self.resolving.insert(q.into()) {
             return Err(d.error("cyclic_overload", "recursive notation"));
         }
         let mut env = self.enclosing(&d);
-        let mut subst = Subst::new();
         if self
             .world
             .defs
@@ -313,17 +305,19 @@ impl Checker {
             let h = self.header(&d.scope)?;
             env = h.env;
             env.scope = d.scope.clone();
-            subst = bind(&h.generics, args);
         }
         let result = self.check_overload(&env, &d.item);
         self.resolving.remove(q);
         let mut set = result?;
-        if !subst.is_empty() {
-            for v in &mut set.targets {
-                v.ty = v.ty.sub(&subst);
-                v.term = v.term.sub(&subst);
+        if let Some((call_env, view, span)) = owner {
+            let subst = self.instance_substitution(call_env, q, view, span)?;
+            if !subst.is_empty() {
+                for v in &mut set.targets {
+                    v.ty = self.resolve_levels(&self.resolve_levels(&v.ty).sub(&subst));
+                    v.term = self.resolve_levels(&self.resolve_levels(&v.term).sub(&subst));
+                }
+                self.distinct(&env, &set.targets, d.span())?;
             }
-            self.distinct(&env, &set.targets, d.span())?;
         }
         Ok(set)
     }

@@ -4,6 +4,20 @@ This directory holds the Rust compiler's black-box conformance runner and Agda
 observation replay harness against a local checkout of
 [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec).
 
+[Conformance CI](../../.github/workflows/ci-conformance.yml) runs the complete
+catalog with `observe` on pull requests, merge groups and pushes to `main`.
+Each push to `main` also runs `observe_native` (built with `--release`) against
+the same pin (`6881c163206ef2cdac8b5d5aa5df2beee3dbc22b`), and either or both
+observers can be triggered on demand via `workflow_dispatch`. An empty catalog,
+a failed claim or an uncovered claim fails the job. Download the
+`conformance-<observer>` artifact for the individual observations. These jobs
+are separate from workspace tests and the selected Agda replays below.
+
+To adopt new cases, update the `spore-lang/spore-spec` checkout's `ref` to the
+reviewed full commit SHA. For a paired change, link the matching specification
+revision in the compiler PR and re-pin if the final merge changes that SHA.
+Use the same revision for the local commands below, including its Python package.
+
 ## Build observer binaries
 
 ```bash
@@ -21,7 +35,7 @@ sources and requested names, not the expected results. `spore_spec` judges the
 replies. Choose an `--output` path inside the current working directory:
 
 ```bash
-uv run --project ../spore-spec python tools/conformance/rust_observer.py \
+uv run --frozen --project ../spore-spec python tools/conformance/rust_observer.py \
   --spec ../spore-spec/spec \
   --observer target/debug/examples/observe \
   --revision "$(git rev-parse --short HEAD)" \
@@ -33,10 +47,10 @@ uv run --project ../spore-spec python tools/conformance/rust_observer.py \
 Build the native observer with the compiler's embedded runtime:
 
 ```bash
-cargo build --locked -p sporec-driver --example observe_native
-uv run --project ../spore-spec python tools/conformance/rust_observer.py \
+cargo build --release --locked -p sporec-driver --example observe_native
+uv run --frozen --project ../spore-spec python tools/conformance/rust_observer.py \
   --spec ../spore-spec/spec \
-  --observer target/debug/examples/observe_native \
+  --observer target/release/examples/observe_native \
   --revision "$(git rev-parse --short HEAD)-managed" \
   --output .artifacts/conformance/native.json
 ```

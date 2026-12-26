@@ -110,6 +110,73 @@ fn closures_use_the_definition_scope_including_nested_receivers() {
 }
 
 #[test]
+fn type_members_need_a_qualifier_even_without_a_receiver() {
+    for item in [
+        "fn f() -> Int { n }",
+        "field x: Int = n;",
+        "static copy = n;",
+        "fn f() -> Int { fn local() -> Int { n } local() }",
+    ] {
+        reject(
+            &format!("type T {{ static n = 2; {item} }}"),
+            "unknown_value",
+        );
+    }
+    reject(
+        "type T { overload flip { Int.negate; } fn f() -> Int { flip(1) } }",
+        "unknown_value",
+    );
+    assert_eq!(
+        run("static n = 1; type T {
+        static n = 2;
+        pub fn read() -> Int { n * 10 + T.n }
+    } static main = T.read();"),
+        "12"
+    );
+}
+
+#[test]
+fn parameters_and_local_binders_cannot_hide_their_type() {
+    for item in [
+        "method f(T: Int) -> Int { T }",
+        "fn f[T: Type](x: T) -> T { x }",
+        "as fn: Int -> Int = T => T;",
+        "method f() { if T: true { 1 } else { 0 } }",
+        "method f() { match 1 { let T => T } }",
+        "method f() { fn T() { 1 } T() }",
+        "method f() { fn local() { let T = 1; T } local() }",
+    ] {
+        reject(&format!("type T {{ {item} }}"), "receiver_shadow");
+    }
+    reject(
+        "type Box { cases { A { fn f(A: Int) { A } } } }",
+        "receiver_shadow",
+    );
+    check("type T; type U { fn f(T: Int) { T } } fn g(T: Int) { T }");
+    check(
+        r#"
+        type Outer {
+            type Inner[Outer: Type] { pub field x: Outer; }
+            type Higher[f: (Outer: Int) -> Int];
+            type Plain { pub fn f(Outer: Int) -> Int { Outer } }
+            cases {
+                Branch[Outer: Type] { pub field x: Outer; }
+            }
+        }
+    "#,
+    );
+    for bad in [
+        "type Outer { type Inner[Inner: Type]; }",
+        "type Outer { type Inner[f: (Inner: Int) -> Int]; }",
+        "type Outer { cases { Branch[Branch: Type]; } }",
+        "type Outer { fn f(Outer: Int) -> Int { Outer } }",
+        "type Outer { type Inner { fn f(Inner: Int) -> Int { Inner } } }",
+    ] {
+        reject(bad, "receiver_shadow");
+    }
+}
+
+#[test]
 fn local_names_do_not_leak_and_unused_declarations_still_check() {
     assert_eq!(
         run(r#"

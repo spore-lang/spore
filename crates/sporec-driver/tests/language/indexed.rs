@@ -44,6 +44,98 @@ fn subtype_propositions_distinguish_case_indices() {
 }
 
 #[test]
+fn a_default_crosses_every_case_edge_but_not_nested_types() {
+    check("type A { match _; type Inner { match _; } }");
+    check("type A { cases { B { cases { C { match _; } } } } }");
+    reject(
+        "type A { match A.B.C {}; cases { B { cases { C { match _; } } } } }",
+        "default_match",
+    );
+    reject(
+        "type Box[A:Type] { pub field x:A; match Box[A] { x:(A).Tag {} }; }",
+        "default_match",
+    );
+}
+
+#[test]
+fn opening_an_existential_restores_the_conversions_of_its_hidden_type() {
+    let defs = "type P { pub field x:Int; } type Q { pub field y:Int; }
+        type Pair where Pair <: P, Pair <: Q;
+        type Wrapped { pub field pair:Pair; as super = pair; }
+        static w = Wrapped {pair:Pair{x:1,y:2}};";
+    for (bounds, body, expected) in [
+        ("T <: P", "v.x", "1"),
+        ("T <: P, T <: Q", "v.x * 10 + v.y", "12"),
+        ("T <: Wrapped, T <: Q", "v.pair.x * 10 + v.y", "12"),
+    ] {
+        let source = format!(
+            "{defs} type K {{ cases {{ Item[T] where {bounds} {{ pub field elem:T; }} }} }}
+            fn read(k:K) -> Int {{ match k {{ K.Item {{elem:let v}} => {body} }} }}
+            static main = read(K.Item[Wrapped] {{elem:w}});"
+        );
+        assert_eq!(run(&source), expected);
+    }
+}
+
+#[test]
+fn a_match_supplies_the_bounds_of_an_index_recovered_from_the_family() {
+    let defs = "type P {pub field x:Int;} type Q {pub field y:Int;}
+        type Pair where Pair <: P, Pair <: Q;
+        type Wrapped {pub field pair:Pair; as super=pair;}
+        type K[A:Type] {cases {Item[T <: P] <: K[T] {pub field elem:T;}}}
+        static item:K[Wrapped] = K.Item[Wrapped]{elem:Wrapped{pair:Pair{x:1,y:2}}};";
+    check(&format!(
+        "{defs} fn get[A:Type](k:K[A]) -> A {{ match k {{ K.Item {{elem:let v}} => v }} }}"
+    ));
+    for (param, body, expected) in [("A:Type", "v.x", "1"), ("A <: Q", "v.x * 10 + v.y", "12")] {
+        let source = format!(
+            "{defs} fn read[{param}](k:K[A]) -> Int {{
+                match k {{ K.Item {{elem:let v}} => {{fn local() -> Int {{ {body} }} local()}} }}
+            }} static main=read(item);"
+        );
+        assert_eq!(run(&source), expected);
+    }
+    reject(
+        &format!(
+            "{defs} fn bad[A:Type](k:K[A], v:A) -> Int {{
+            let n = match k {{ K.Item {{...}} => v.x }}; n + v.x
+        }}"
+        ),
+        "unknown_member",
+    );
+}
+
+#[test]
+fn inherited_and_widened_branches_preserve_the_hidden_bound() {
+    let defs = "type P { pub field x:Int; }
+        type Wrapped { pub field p:P; as super = p; }
+        static w = Wrapped {p:P{x:4}};";
+    assert_eq!(
+        run(&format!(
+            "{defs}
+        type K {{ cases {{ Item[T <: P] {{ pub field elem:T; cases {{ Sub; }} }} }} }}
+        fn read(k:K) -> Int {{ match k {{ K.Item {{elem:let v}} => v.x }} }}
+        static main = read(K.Item[Wrapped].Sub {{elem:w}});"
+        )),
+        "4"
+    );
+    assert_eq!(
+        run(&format!(
+            "{defs}
+        type Base {{ pub field y:Int; }} type Child <: Base;
+        type K[+A:Type] {{ cases {{ Item[T <: P] {{ pub field elem:T; pub field num:A; }} }} }}
+        fn widen(k:K[Child]) -> K[Base] {{ k }}
+        fn read(k:K[Base]) -> Int {{
+            match k {{ K.Item {{elem:let v, num:let b}} => v.x + b.y }}
+        }}
+        type Extra <: K[Child].Item[Wrapped];
+        static main = read(widen(Extra {{elem:w, num:Child{{y:2}}}}));"
+        )),
+        "6"
+    );
+}
+
+#[test]
 fn a_pattern_cannot_specialize_a_rigid_parameter_even_through_an_alias() {
     for bad in [
         "fn bad[A](xs: List[A]) -> Int { match xs { List[Int].Item { value: let v, ... } => v, _ => 0 } }",
@@ -270,4 +362,76 @@ fn variance_preserves_opened_indices_without_leaking_erased_parameters() {
     "#),
         "Box.Seal[_] { token: Tag[_] {} }"
     );
+}
+
+#[test]
+fn bounded_case_refinement_reduces_helpers_and_ignores_hidden_view_witnesses() {
+    let source = r#"
+        type Label { pub field n: Int; }
+        type Wrapped { pub field label: Label; as super = label; }
+        type Package {
+            cases {
+                Item[T <: Label] { pub field value: T; }
+            }
+        }
+        fn read(p: Package) -> Int {
+            match p { Package.Item { value: let x } => x.n }
+        }
+        fn same_existential(p: Package) -> Int {
+            match p {
+                Package.Item { value: let x } => {
+                    let eq: read(p) ~= x.n = Id.refl(x.n);
+                    x.n
+                }
+            }
+        }
+        type K[A: Type] {
+            cases {
+                Item[T <: Label] <: K[T] { pub field elem: T; }
+            }
+        }
+        fn read_family[A: Type](k: K[A]) -> Int {
+            match k { K.Item { elem: let v } => v.n }
+        }
+        fn same_abstract[A: Type](k: K[A]) -> Int {
+            match k {
+                K.Item { elem: let v } => {
+                    let eq: read_family(k) ~= v.n = Id.refl(v.n);
+                    v.n
+                }
+            }
+        }
+        fn same_concrete(k: K[Wrapped]) -> Int {
+            match k {
+                K.Item { elem: let v } => {
+                    let eq: read_family(k) ~= v.label.n = Id.refl(v.label.n);
+                    v.label.n
+                }
+            }
+        }
+        type Tag[p: Package] {
+            cases {
+                Same[T <: Label, x: T] <: Tag[Package.Item[T] { value: x }];
+            }
+        }
+        fn check_tag(p: Package, t: Tag[p]) -> Int {
+            match p {
+                Package.Item { value: let v } => match t { Tag.Same {} => v.n }
+            }
+        }
+        fn infer_elem[x: Wrapped](t: Tag[Package.Item[Wrapped] { value: x }]) -> Int {
+            x.label.n
+        }
+        static w = Wrapped { label: Label { n: 7 } };
+        static pkg = Package.Item[Wrapped] { value: w };
+        static fam: K[Wrapped] = K.Item[Wrapped] { elem: w };
+        static main = (
+            same_existential(pkg),
+            same_abstract(fam),
+            same_concrete(fam),
+            check_tag(pkg, Tag.Same[Wrapped, w] {}),
+            infer_elem(Tag.Same[Wrapped, w] {})
+        );
+    "#;
+    assert_eq!(run(source), "(7, 7, 7, 7, 7)");
 }

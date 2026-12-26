@@ -25,6 +25,7 @@ impl Checker {
         };
         let mut ctx = frame.clone();
         ctx.scope = d.scope.clone();
+        ctx.owner = None;
         ctx.file = d.file;
         ctx.static_position = false;
         ctx
@@ -51,7 +52,9 @@ impl Checker {
         let keys = self.world.children_of(&scope).cloned().collect::<Vec<_>>();
         for q in &keys {
             self.world.validate(q)?;
-            let name = world::local_name(&self.world.defs[q].item);
+            let d = &self.world.defs[q];
+            let name = world::local_name(&d.item);
+            self.world.check_local(ctx.check_scope(), &name, d.span())?;
             ctx.locals.remove(&name);
             ctx.pending.remove(&name);
         }
@@ -85,6 +88,11 @@ impl Checker {
             {
                 let dictionary = Slot::new(k, bound.clone()).coercion_slot();
                 slots.insert(dictionary.key.clone(), dictionary);
+                for (key, ty) in env.other_bounds(k) {
+                    let mut witness = Slot::new(k, ty.clone()).coercion_slot();
+                    witness.key = key.clone();
+                    slots.insert(key.clone(), witness);
+                }
             }
             slots.insert(k.clone(), p);
         }

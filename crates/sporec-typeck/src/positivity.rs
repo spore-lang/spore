@@ -60,13 +60,14 @@ impl Checker {
         let mut shapes = BTreeMap::<String, Vec<T>>::new();
         for q in self.bases.keys().cloned().collect::<Vec<_>>() {
             let h = &self.headers[&q];
+            let env = h.env.clone();
             let self_ty = T::from(Nominal(
                 q.clone(),
                 h.generics.iter().map(Slot::term).collect(),
             ));
             let mut fields = vec![];
             for (_, k, owner) in self.fields(&self_ty) {
-                fields.push(self.member_type(&k, &owner, &T::local("#receiver"))?);
+                fields.push(self.member_type(&env, &k, &owner, &T::local("#receiver"))?);
             }
             if let Some(cases) = self.world.branches.get(&q) {
                 for case in cases {
