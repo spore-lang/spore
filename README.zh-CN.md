@@ -122,7 +122,7 @@ spc run examples/grow.sp        # 参考解释器
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.2"
+# basic-cli = "=0.0.1-alpha.3"
 # ///
 ```
 
@@ -146,7 +146,7 @@ spore build examples/scripts/argc.sp -o target/argc
 
 ### 创建 Unix 项目
 
-项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.2`，并附带从 [Spore 包索引](https://github.com/spore-lang/spore-registry) 生成的 `spore.lock`。首次 `fetch` 需要 Git 和网络。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
+项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.3`，并附带 `spore.lock`。首次 `fetch` 需要 Git 和网络来获取锁定的源码，但不查询 [Spore 包索引](https://github.com/spore-lang/spore-registry)。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 
 ```sh
 spore new hello-app

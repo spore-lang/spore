@@ -122,7 +122,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.2"
+# basic-cli = "=0.0.1-alpha.3"
 # ///
 ```
 
@@ -146,7 +146,7 @@ Put host grants **before** the script path. Metadata cannot grant permissions. O
 
 ### Create a Unix project
 
-The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.2` and includes a `spore.lock` from the [Spore registry](https://github.com/spore-lang/spore-registry). The first `fetch` needs Git and network access. After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.3` and includes `spore.lock`. The first `fetch` needs Git and network access to restore the pinned sources, but does not query the [Spore registry](https://github.com/spore-lang/spore-registry). After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app
