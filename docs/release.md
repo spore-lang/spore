@@ -83,7 +83,7 @@ Windows builds are intentionally excluded for now.
 ## Rehearsing and Cutting a Release
 
 - **Rehearse without publishing**: trigger `CD - Publish` manually via
-  `workflow_dispatch` on `main` (or open a PR).
+  `workflow_dispatch` on `main` (or open a PR touching packaging/release files).
 - **Cut a release**: ensure `[workspace.package].version` in `Cargo.toml` is
   merged on `main`, then push the matching tag:
 

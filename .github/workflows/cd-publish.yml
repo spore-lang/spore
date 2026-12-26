@@ -2,10 +2,19 @@ name: CD - Publish
 
 on:
   push:
-    branches: [main]
     tags:
       - "v*"
   pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "pyproject.toml"
+      - "crates/spore/Cargo.toml"
+      - "crates/spore/src/bin/**"
+      - "crates/spore-lsp/Cargo.toml"
+      - "scripts/release.py"
+      - "scripts/smoke.py"
+      - ".github/workflows/cd-publish.yml"
   workflow_dispatch:
 
 concurrency:
@@ -259,7 +268,7 @@ jobs:
 
       - name: Smoke-test setup-spore action against assembled bundle
         id: setup_spore
-        uses: spore-lang/setup-spore@dc6c4d64b1d7d76cf42ba12478fe8db28f09eef5
+        uses: spore-lang/setup-spore@6d8a0063017336adc67456f54b45ca88bd7886b2 # v0.1.0
         with:
           version: ${{ needs.prepare.outputs.version }}
           base-url: file://${{ github.workspace }}/dist/release
@@ -444,7 +453,7 @@ jobs:
 
       - name: Smoke-test setup-spore action against published GitHub Release
         id: setup_spore
-        uses: spore-lang/setup-spore@dc6c4d64b1d7d76cf42ba12478fe8db28f09eef5
+        uses: spore-lang/setup-spore@6d8a0063017336adc67456f54b45ca88bd7886b2 # v0.1.0
         with:
           version: ${{ needs.prepare.outputs.version }}
           repository: ${{ github.repository }}
