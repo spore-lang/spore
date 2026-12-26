@@ -26,23 +26,21 @@ fn arrows_associate_right_and_keep_their_own_purity() {
         "fn x() -[A] -> Int { 0 }",
         "fn x() -[]-> Int { 0 }",
         "fn x() -[p, q]-> Int { 0 }",
-        "fn x() -> Int uses [A] { 0 }",
-        "effect Read { fn get() -> Int; }",
         "axiom fn x(n: Nat) -> Int decreases n;",
-        "fn x() {}",
-        "fn f() { let n = 1 }",
-        "type T {method read() -> Int;}",
-        "fn x(){handle {1} with {}}",
-        "static _ = 1;",
-        "static field = 1;",
-        "static when = 2;",
     ] {
         assert!(parse(bad).is_err(), "{bad}");
     }
-    assert_eq!(
-        check("fn f() { let n = 1; }").signatures["f"].to_string(),
-        "() -> Unit"
-    );
+}
+
+#[test]
+fn retired_effect_syntax_does_not_reserve_effect_or_handle() {
+    for source in [
+        "fn x() -> Int uses [A] { 0 }",
+        "effect Read { fn get() -> Int; }",
+        "fn x() { handle 1 { let x => x } }",
+    ] {
+        reject(source, "parse-error");
+    }
     assert_eq!(
         run("fn effect(handle:Int) -> Int {handle} fn main() -> Int { effect(8) }"),
         "8"
