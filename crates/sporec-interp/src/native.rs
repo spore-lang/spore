@@ -238,3 +238,18 @@ fn host_byte_lists_reflect_the_builtin_byte_type() {
         assert_eq!(tag.args(), [T::global("builtin.Byte")]);
     }
 }
+
+#[test]
+fn reflected_float_indices_reconstruct_the_original_unsigned_encoding() {
+    for (name, bits) in [
+        ("builtin.F32.from_bits", 0x8000_0000u64),
+        ("builtin.F64.from_bits", 0xfff0_0000_0000_0042),
+    ] {
+        let from_bits = float::primitive::<Value>(name).unwrap();
+        let value = from_bits(&[atom(Integer(bits.into()))]).unwrap();
+        let expected = T::global(name).call(vec![Integer(bits.into()).into()]);
+        assert_eq!(value.reflect(), Some(expected));
+    }
+    let bits = float::primitive::<Value>("builtin.F32.bits").unwrap();
+    assert!(bits(&[atom(Bool(false))]).is_err());
+}
