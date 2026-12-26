@@ -1,0 +1,78 @@
+[os-path-bytes]
+file = "stdlib/local-examples.toml"
+stop = "dynamic/ok"
+rules = []
+source = '''
+import os;
+
+fn path(bytes: List[Byte]) -> os.Path { os.Path { bytes: bytes } }
+fn joined(base: os.Path, relative: os.Path) -> List[Int] {
+    List.induct[Byte](
+        xs => List[Int], [], (byte, tail, ints) => List[Int].Item { value: byte.value, rest: ints },
+        os.Path.join(base, relative).bytes
+    )
+}
+
+static root = joined(path([47]), path([97]));
+static missing_slash = joined(path([47, 97]), path([98]));
+static empty_relative = joined(path([47, 97]), path([]));
+static raw = joined(path([47, 255, 47, 47]), path([46, 46, 47, 0]));
+static empty_absolute: Bool = path([]).is_absolute();
+static slash_absolute: Bool = path([47, 255]).is_absolute();
+static byte_relative: Bool = path([255]).is_absolute();
+'''
+bindings.byte_relative = { type = "Bool", value = "false" }
+bindings.empty_absolute = { type = "Bool", value = "false" }
+bindings.empty_relative = { type = "List[Int]", value = "List[Int].Item { value: 47, rest: List[Int].Item { value: 97, rest: List[Int].Empty {} } }" }
+bindings.missing_slash = { type = "List[Int]", value = "List[Int].Item { value: 47, rest: List[Int].Item { value: 97, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 98, rest: List[Int].Empty {} } } } }" }
+bindings.raw = { type = "List[Int]", value = "List[Int].Item { value: 47, rest: List[Int].Item { value: 255, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 46, rest: List[Int].Item { value: 46, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 0, rest: List[Int].Empty {} } } } } } } } }" }
+bindings.root = { type = "List[Int]", value = "List[Int].Item { value: 47, rest: List[Int].Item { value: 97, rest: List[Int].Empty {} } }" }
+bindings.slash_absolute = { type = "Bool", value = "true" }
+
+[os-result-branches]
+file = "stdlib/local-examples.toml"
+stop = "dynamic/ok"
+rules = []
+source = '''
+import os;
+
+fn outcome(result: os.Result[Int]) -> Str {
+    match result {
+        os.Result[Int].Ok { value: 8 } => "eight",
+        os.Result[Int].Ok { ... } => "other",
+        os.Result[Int].Err { error: let e } => e.reason
+    }
+}
+static ok: os.Result[Int] = os.Result[Int].Ok { value: 7 };
+static err: os.Result[Int] = os.Result[Int].Err { error: os.Error { reason: "first error" } };
+fn next(n: Int) -> os.Result[Int] {
+    os.Result[Int].Err { error: os.Error { reason: "next error" } }
+}
+static mapped: Str = outcome(ok.map(n => n + 1));
+static mapped_error: Str = outcome(err.map(n => n + 1));
+static chained: Str = outcome(ok.and_then(next));
+static chained_error: Str = outcome(err.and_then(next));
+'''
+bindings.chained = { type = "Str", value = "\"next error\"" }
+bindings.chained_error = { type = "Str", value = "\"first error\"" }
+bindings.mapped = { type = "Str", value = "\"eight\"" }
+bindings.mapped_error = { type = "Str", value = "\"first error\"" }
+
+[os-open-dir]
+file = "stdlib/local-examples.toml"
+stop = "static/accept"
+rules = []
+source = '''
+import os;
+
+fn from_path(fs: os.FileRead, path: os.Path) ~> os.Result[os.Directory] {
+    os.open_dir(fs, path)
+}
+fn current(fs: os.FileRead) ~> os.Result[os.Directory] {
+    os.open_dir(fs, ".")
+}
+fn configured(fs: os.FileRead, result: os.Result[Str]) ~> os.Result[os.Directory] {
+    result.and_then(text => os.open_dir(fs, text))
+}
+'''
+bindings = {}

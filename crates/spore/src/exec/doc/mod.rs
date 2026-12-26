@@ -128,7 +128,7 @@ fn run(options: Options) -> Result<()> {
     let directory = options.stdlib.as_deref();
     let mut reference = Reference::read(directory)?;
     let programs = Examples::load(options.spec_repo.as_deref(), directory, &reference.entries)?;
-    reference.examples = programs.select(&reference.entries)?;
+    reference.examples = programs.select(&reference.entries, directory)?;
     let key = options
         .name
         .as_deref()

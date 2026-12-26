@@ -156,7 +156,7 @@
       "D-app",
       "D-lit"
     ],
-    "source": "import os;\n\nfn inc(x: os.Byte, h: when (x.value < 255)) -> os.Byte {\n    let lo = Int.succ_nonneg(x.value, _);\n    let hi = Int.succ_lt_succ(x.value, 255, h);\n    x.value + 1\n}\n\nfn inc_sat(x: os.Byte) -> os.Byte {\n    if h: x.value < 255 { inc(x, h) } else { x }\n}\n\nfn end_of_item(i: Int, n: Int, h: when (i < n)) -> Int when self <= n {\n    let ok = Int.add_one_le_of_lt(i, n, h);\n    i + 1\n}\n\nstatic first = inc_sat(0).value;\nstatic last = inc_sat(254).value;\nstatic retained = inc_sat(255).value;\nstatic endpoint = end_of_item(0, 1, ()).value;\n",
+    "source": "fn inc(x: Byte, h: when (x.value < 255)) -> Byte {\n    let lo = Int.succ_nonneg(x.value, _);\n    let hi = Int.succ_lt_succ(x.value, 255, h);\n    x.value + 1\n}\n\nfn inc_sat(x: Byte) -> Byte {\n    if h: x.value < 255 { inc(x, h) } else { x }\n}\n\nfn end_of_item(i: Int, n: Int, h: when (i < n)) -> Int when self <= n {\n    let ok = Int.add_one_le_of_lt(i, n, h);\n    i + 1\n}\n\nstatic first = inc_sat(0).value;\nstatic last = inc_sat(254).value;\nstatic retained = inc_sat(255).value;\nstatic endpoint = end_of_item(0, 1, ()).value;\n",
     "stop": "dynamic/ok"
   },
   "false-reflexivity": {
@@ -489,78 +489,6 @@
     "source": "static one: Nat = Nat.Succ { previous: Nat.Zero {} };\nstatic two = one + one;\nstatic four = two * two;\nstatic sum = 1 + 2;\nstatic opposite = -sum;\nstatic difference = 1 - sum;\nstatic product = difference * -3;\nstatic integer_equal = product == 6;\nstatic natural_equal = two == one + one;\nstatic natural_le = two <= two;\nstatic natural_lt = one < two;\nstatic natural_ge = one >= two;\nstatic natural_gt = four > two;\nstatic text_equal = \"枝\" == \"枝\";\nstatic text_distinct = \"é\" != \"é\";\nstatic integer_distinct = -2 != difference;\nstatic natural_distinct = one != two;\n",
     "stop": "dynamic/ok"
   },
-  "os-path-bytes": {
-    "bindings": {
-      "byte_relative": {
-        "type": "Bool",
-        "value": "false"
-      },
-      "empty_absolute": {
-        "type": "Bool",
-        "value": "false"
-      },
-      "empty_relative": {
-        "type": "List[Int]",
-        "value": "List[Int].Item { value: 47, rest: List[Int].Item { value: 97, rest: List[Int].Empty {} } }"
-      },
-      "missing_slash": {
-        "type": "List[Int]",
-        "value": "List[Int].Item { value: 47, rest: List[Int].Item { value: 97, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 98, rest: List[Int].Empty {} } } } }"
-      },
-      "raw": {
-        "type": "List[Int]",
-        "value": "List[Int].Item { value: 47, rest: List[Int].Item { value: 255, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 46, rest: List[Int].Item { value: 46, rest: List[Int].Item { value: 47, rest: List[Int].Item { value: 0, rest: List[Int].Empty {} } } } } } } } }"
-      },
-      "root": {
-        "type": "List[Int]",
-        "value": "List[Int].Item { value: 47, rest: List[Int].Item { value: 97, rest: List[Int].Empty {} } }"
-      },
-      "slash_absolute": {
-        "type": "Bool",
-        "value": "true"
-      }
-    },
-    "file": "spec/conformance/cases/dynamic/ok/os-path-bytes.sp",
-    "rules": [
-      "D-os-path",
-      "S-list-literals",
-      "S-refinement-intro",
-      "S-refinement-pattern",
-      "D-builtin-mltt",
-      "D-nat-match"
-    ],
-    "source": "import os;\n\nfn path(bytes: List[os.Byte]) -> os.Path { os.Path { bytes: bytes } }\nfn joined(base: os.Path, relative: os.Path) -> List[Int] {\n    List.induct[os.Byte](\n        xs => List[Int], [], (byte, tail, ints) => List[Int].Item { value: byte.value, rest: ints },\n        os.Path.join(base, relative).bytes\n    )\n}\n\nstatic root = joined(path([47]), path([97]));\nstatic missing_slash = joined(path([47, 97]), path([98]));\nstatic empty_relative = joined(path([47, 97]), path([]));\nstatic raw = joined(path([47, 255, 47, 47]), path([46, 46, 47, 0]));\nstatic empty_absolute: Bool = path([]).is_absolute();\nstatic slash_absolute: Bool = path([47, 255]).is_absolute();\nstatic byte_relative: Bool = path([255]).is_absolute();\n",
-    "stop": "dynamic/ok"
-  },
-  "os-result-branches": {
-    "bindings": {
-      "chained": {
-        "type": "Str",
-        "value": "\"next error\""
-      },
-      "chained_error": {
-        "type": "Str",
-        "value": "\"first error\""
-      },
-      "mapped": {
-        "type": "Str",
-        "value": "\"eight\""
-      },
-      "mapped_error": {
-        "type": "Str",
-        "value": "\"first error\""
-      }
-    },
-    "file": "spec/conformance/cases/dynamic/ok/os-result-branches.sp",
-    "rules": [
-      "D-os-result",
-      "S-member-lookup",
-      "D-app",
-      "D-nat-match"
-    ],
-    "source": "import os;\n\nfn outcome(result: os.Result[Int]) -> Str {\n    match result {\n        os.Result[Int].Ok { value: 8 } => \"eight\",\n        os.Result[Int].Ok { ... } => \"other\",\n        os.Result[Int].Err { error: let e } => e.reason\n    }\n}\nstatic ok: os.Result[Int] = os.Result[Int].Ok { value: 7 };\nstatic err: os.Result[Int] = os.Result[Int].Err { error: os.Error { reason: \"first error\" } };\nfn next(n: Int) -> os.Result[Int] {\n    os.Result[Int].Err { error: os.Error { reason: \"next error\" } }\n}\nstatic mapped: Str = outcome(ok.map(n => n + 1));\nstatic mapped_error: Str = outcome(err.map(n => n + 1));\nstatic chained: Str = outcome(ok.and_then(next));\nstatic chained_error: Str = outcome(err.and_then(next));\n",
-    "stop": "dynamic/ok"
-  },
   "overload-arithmetic": {
     "bindings": {
       "indirect": {
@@ -602,19 +530,6 @@
     ],
     "source": "static one: Nat = Nat.Succ { previous: Nat.Zero {} };\nstatic integer = add(1, 2);\nstatic natural = add(one, one);\nstatic product = multiply(integer, 4);\nstatic text = same(\"spore\", \"spore\");\nstatic numeric = same(integer, 1 + 2);\nstatic structural = same(natural, one + one);\nstatic via_lambda: (Int, Int) -> Int = (x, y) => add(x, y);\nstatic indirect = via_lambda(2, 3);\n",
     "stop": "dynamic/ok"
-  },
-  "overload-directory": {
-    "bindings": {},
-    "file": "spec/conformance/cases/static/accept/overload-directory.sp",
-    "rules": [
-      "S-overload",
-      "S-purity",
-      "S-generic-inference",
-      "S-container-scope",
-      "S-visibility"
-    ],
-    "source": "import os;\n\nfn from_path(fs: os.FileRead, path: os.Path) ~> os.Result[os.Directory] {\n    os.open_dir(fs, path)\n}\nfn current(fs: os.FileRead) ~> os.Result[os.Directory] {\n    os.open_dir(fs, \".\")\n}\nfn configured(fs: os.FileRead, result: os.Result[Str]) ~> os.Result[os.Directory] {\n    result.and_then(text => os.open_dir(fs, text))\n}\n",
-    "stop": "static/accept"
   },
   "path-induction-refl-not-defeq": {
     "bindings": {},
@@ -693,10 +608,6 @@
         "type": "Int",
         "value": "20013"
       },
-      "utf8": {
-        "type": "Int",
-        "value": "173184228"
-      },
       "verbatim": {
         "type": "Int",
         "value": "65255000"
@@ -710,7 +621,7 @@
       "D-lit",
       "D-app"
     ],
-    "source": "import os;\n\nstatic codes: Str.scalars(\"A\\0中🪴\") ~= [65, 0, 20013, 129716] = refl([65, 0, 20013, 129716]);\nstatic encoded: os.Path.from_text(\"中\").bytes ~= [228, 184, 173] = refl([228, 184, 173]);\n\nstatic middle = List.induct[Int](_ => Int, 0, (x, _, _) => x, Str.scalars(\"中\"));\nstatic utf8 = List.induct[os.Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, os.Path.from_text(\"中\").bytes);\nstatic verbatim = List.induct[os.Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, [0, 255, 65]);\n",
+    "source": "static codes: Str.scalars(\"A\\0中🪴\") ~= [65, 0, 20013, 129716] = refl([65, 0, 20013, 129716]);\n\nstatic middle = List.induct[Int](_ => Int, 0, (x, _, _) => x, Str.scalars(\"中\"));\nstatic verbatim = List.induct[Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, [0, 255, 65]);\n",
     "stop": "dynamic/ok"
   },
   "task-fresh-ticket": {

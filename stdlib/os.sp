@@ -41,6 +41,7 @@ pub type Path {
     This operation leaves `..` intact and does not check whether the target exists.
     Use `os.Directory.open` to validate a directory.
     """)
+    @doc.example("os-path-bytes#root")
     @doc.example("os-path-bytes#empty_relative")
     @doc.example("os-path-bytes#missing_slash")
     @doc.example("os-path-bytes#raw")
@@ -237,5 +238,5 @@ fn open_text(fs: FileRead, text: Str) ~> Result[Directory] {
 }
 
 ## Opens a directory through `fs` given a byte path or a string. Only the string is encoded as UTF-8.
-@doc.example("overload-directory")
+@doc.example("os-open-dir")
 pub overload open_dir { Directory.open; open_text; }

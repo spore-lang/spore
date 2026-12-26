@@ -89,19 +89,19 @@ text = "判断两个整数是否相等。"
 [[entry]]
 kind = "fn"
 name = "builtin.Int.succ_nonneg"
-based_on = "v1:sha256:93c5b0be92e3dcf77d28debde5fa7cbe84c6a76cb811021ad86fe8929fdc3cd6"
+based_on = "v1:sha256:14a925e65e2c6404f7e93a4d42f3ad056b425bff768d843e9580a40c08cba06e"
 text = "证明非负整数加一后仍然非负。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.Int.succ_lt_succ"
-based_on = "v1:sha256:94eedd71d3ffcf565e16866dc5099ec2eba95ee1ce4a218866c87d3234fc4b2e"
+based_on = "v1:sha256:df35139936b07ca208af96856b1a210a8a254629a0b2c9dbb2c712b96545a050"
 text = "证明严格不等式两边同时加一仍然成立，包括跨过零的情形。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.Int.add_one_le_of_lt"
-based_on = "v1:sha256:e3b30336df76f560fa0bada1deaa6b0918644243c8ee2d23c2198ef7a827e6d7"
+based_on = "v1:sha256:e776909c95c926cf44a9eb58a2b31b09fa1fd4fdda5b4b9043c10794dfdd26f5"
 text = "把严格上界转换为后继的非严格上界。"
 
 [[entry]]
@@ -173,7 +173,7 @@ text = "逐个比较 Unicode 标量值，判断两个字符串是否相等。比
 [[entry]]
 kind = "fn"
 name = "builtin.Str.scalars"
-based_on = "v1:sha256:7307b48b374e244cb4d31271d1374b6ae859c21d105ece2631014344b8269c04"
+based_on = "v1:sha256:9231b13fc0e5640cb5d35c4ed18983f077e84fb4034a53ee06dddfb04a1e184d"
 text = "按原顺序返回 Unicode 标量值，保留 NUL 和组合字符。"
 
 [[entry]]

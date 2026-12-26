@@ -88,7 +88,30 @@ impl Examples {
         )?)?)
     }
 
-    pub fn select(&self, entries: &IndexMap<String, Entry>) -> Result<IndexMap<String, Example>> {
+    pub fn select(
+        &self,
+        entries: &IndexMap<String, Entry>,
+        directory: Option<&Path>,
+    ) -> Result<IndexMap<String, Example>> {
+        // Library examples have no spec verdict and must not enter the exported spec bundle.
+        let local: BTreeMap<String, Case> = if let Some(dir) = directory {
+            let path = dir.join("local-examples.toml");
+            if path.try_exists()? {
+                toml::from_str(&fs::read_to_string(path)?)?
+            } else {
+                BTreeMap::new()
+            }
+        } else {
+            toml::from_str(include_str!("../../../../../stdlib/local-examples.toml"))?
+        };
+        for (id, case) in &local {
+            if self.cases.contains_key(id) {
+                return Err(format!("{id}: example defined by both library and spec").into());
+            }
+            if case.file != "stdlib/local-examples.toml" || !case.rules.is_empty() {
+                return Err(format!("{id}: invalid local example file or rules").into());
+            }
+        }
         let mut result = IndexMap::new();
         let mut parsed = BTreeMap::new();
         for key in entries.values().flat_map(|entry| &entry.examples) {
@@ -101,6 +124,7 @@ impl Examples {
             let case = self
                 .cases
                 .get(id)
+                .or_else(|| local.get(id))
                 .filter(|case| {
                     matches!(
                         case.stop.as_str(),
