@@ -517,15 +517,16 @@ impl Checker {
                     let ty = self.definition(&q)?;
                     let level_sub = self.level_instance(env, &q, ls, x.span)?;
                     let mut ty = self.resolve_levels(&ty).sub(&level_sub);
-                    let levels = self
+                    let levels: Vec<_> = self
                         .level_parameters(&q, &self.headers[&q])
                         .into_iter()
                         .map(|k| level_sub[&k].clone())
                         .collect();
-                    let mut t = self.reference_term(&q, levels);
+                    let mut t = self.reference_term(&q, levels.clone());
                     let owner_name = outer(&q);
                     if let Some(owner) = self.headers.get(owner_name).cloned() {
                         let owner_levels = self.level_parameters(owner_name, &owner);
+                        let mut instance = None;
                         if let Some(view) = self.applied_owner(env, head, alias)? {
                             self.kan_member(env, &q, view.args(), None, x.span);
                             let sub = self.instance_substitution(env, &q, &view, x.span)?;
@@ -537,19 +538,8 @@ impl Checker {
                                 }
                             }
                             ty = self.resolve_levels(&self.resolve_levels(&ty).sub(&sub));
-                            if let Some(def) = self.report.image.definitions.get(&q) {
-                                t = self.resolve_levels(
-                                    &self
-                                        .resolve_levels(self.open_body(&q, &def.body))
-                                        .sub(&level_sub)
-                                        .sub(&sub),
-                                );
-                            }
-                        } else if env.scope == owner_name && !owner.generics.is_empty() {
-                            let args = owner.generics.iter().map(Slot::term).collect::<Vec<_>>();
-                            self.kan_member(env, &q, &args, None, x.span);
+                            instance = Some((view, sub));
                         } else if (!owner.generics.is_empty() || !owner_levels.is_empty())
-                            && env.scope != owner_name
                             && self.owner_dependency(
                                 &q,
                                 &owner.generics,
@@ -557,11 +547,36 @@ impl Checker {
                                 &mut BTreeSet::new(),
                             )
                         {
-                            return Err(error(
-                                x.span,
-                                "missing_arguments",
-                                format!("'{q}' requires an applied family"),
-                            ));
+                            if env.scope != owner_name {
+                                return Err(error(
+                                    x.span,
+                                    "missing_arguments",
+                                    format!("'{q}' requires an applied family"),
+                                ));
+                            }
+                            // A sibling reference must carry the current family arguments
+                            // when it escapes through an open body or an exported law.
+                            let view = self.generic_view(owner_name, &owner.generics);
+                            self.kan_member(env, &q, view.args(), None, x.span);
+                            instance = Some((view, Subst::new()));
+                        } else if env.scope == owner_name && !owner.generics.is_empty() {
+                            let args = owner.generics.iter().map(Slot::term).collect::<Vec<_>>();
+                            self.kan_member(env, &q, &args, None, x.span);
+                        }
+                        if let Some((view, sub)) = instance {
+                            let body = if let Some(def) = self.report.image.definitions.get(&q) {
+                                self.resolve_levels(
+                                    &self
+                                        .resolve_levels(self.open_body(&q, &def.body))
+                                        .sub(&level_sub)
+                                        .sub(&sub),
+                                )
+                            } else {
+                                t
+                            };
+                            let mut args = vec![view];
+                            args.extend(levels);
+                            t = Specialized(q.clone(), args, body).into();
                         }
                     }
                     let value = Value::new(t, ty);

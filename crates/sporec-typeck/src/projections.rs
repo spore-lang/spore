@@ -18,6 +18,7 @@ impl Checker {
 
     fn collect_projections(
         &self,
+        env: &Env,
         view: &T,
         active: &mut BTreeMap<String, T>,
         fields: &mut Vec<String>,
@@ -27,12 +28,12 @@ impl Checker {
             let q = view.head().unwrap();
             let prev = active.insert(q.into(), view.clone());
             if let Some(t) = prev.as_ref()
-                && !self.descending(t, view)
+                && !self.descending(env, t, view)
             {
                 return Err(q.into());
             }
             fields.push(name);
-            let target = self.whnf(&target);
+            let target = self.reduce(env, &target);
             if !paths
                 .iter()
                 .any(|p| p.fields == *fields && p.target == target)
@@ -41,7 +42,7 @@ impl Checker {
                     fields: fields.clone(),
                     target: target.clone(),
                 });
-                self.collect_projections(&target, active, fields, paths)?;
+                self.collect_projections(env, &target, active, fields, paths)?;
             }
             fields.pop();
             if let Some(t) = prev {
@@ -51,19 +52,23 @@ impl Checker {
             }
         }
         for parent in self.parents(view) {
-            self.collect_projections(&parent, active, fields, paths)?;
+            self.collect_projections(env, &parent, active, fields, paths)?;
         }
         Ok(())
     }
 
-    fn projections_from(&self, view: &T) -> std::result::Result<Vec<Projection>, String> {
+    fn projections_from(
+        &self,
+        env: &Env,
+        view: &T,
+    ) -> std::result::Result<Vec<Projection>, String> {
         let mut paths = Vec::new();
-        self.collect_projections(view, &mut BTreeMap::new(), &mut Vec::new(), &mut paths)?;
+        self.collect_projections(env, view, &mut BTreeMap::new(), &mut Vec::new(), &mut paths)?;
         Ok(paths)
     }
 
     pub(super) fn project_to(&self, env: &Env, from: &T, to: &T) -> Option<Projection> {
-        self.projections_from(from)
+        self.projections_from(env, from)
             .ok()?
             .into_iter()
             .find(|p| self.directly_compatible(env, &p.target, to))
@@ -71,7 +76,7 @@ impl Checker {
 
     pub(super) fn validate_projections(&self, env: &Env, source: &T) -> Result<()> {
         let d = &self.world.defs[source.head().unwrap()];
-        let paths = self.projections_from(source).map_err(|n| {
+        let paths = self.projections_from(env, source).map_err(|n| {
             d.error(
                 "projection_cycle",
                 format!("projection revisits '{n}' without a smaller instance"),
@@ -115,7 +120,7 @@ impl Checker {
     }
 
     pub(super) fn conflicts_with(&self, env: &Env, from: &T, to: &T) -> bool {
-        self.projections_from(from)
+        self.projections_from(env, from)
             .is_ok_and(|routes| routes.iter().any(|p| self.equal(env, &p.target, to)))
     }
 }

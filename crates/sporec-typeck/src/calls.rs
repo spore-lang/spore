@@ -306,7 +306,7 @@ impl Checker {
             env = h.env;
             env.scope = d.scope.clone();
         }
-        let result = self.check_overload(&env, &d.item);
+        let result = self.in_scope(&d.scope, |c| c.check_overload(&env, &d.item));
         self.resolving.remove(q);
         let mut set = result?;
         if let Some((call_env, view, span)) = owner {

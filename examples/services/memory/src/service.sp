@@ -1,7 +1,7 @@
 import os;
 import task;
 
-pub static Bytes = List[os.Byte];
+pub open static Bytes = List[os.Byte];
 
 # Both services share one request type. Each request selects its own reply.
 pub type Request {
@@ -13,7 +13,7 @@ pub type Request {
     }
 }
 
-pub fn Reply(q: Request) -> Type {
+pub open fn Reply(q: Request) -> Type {
     match q {
         Request.Open { ... } => HostHandle,
         Request.Read { ... } => HandleResult[Bytes],

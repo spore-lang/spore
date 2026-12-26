@@ -84,6 +84,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 - **整组声明，逐臂匹配。** 用 `type Flag { cases { Off; On; } }` 声明分支，用 `match x { Flag.Off {} => false, Flag.On {} => true }` 匹配。`cases {}` 显式声明零个分支，`type T {}` 则是空记录。`cases` 是上下文关键字，`case` 是普通名字。
 - **类型可以依赖值。** 例如，精化类型 `Int.NonZero` 用 `when` 要求除法的调用方提供除数非零的证据。用 `~=` 表达相等，也可以用[立方路径](examples/paths.sp) `~~` 描述两个端点之间的联系。
+- **决定证明能展开哪些定义。** 在 `grow` 所属的模块里，证明可以展开函数体。写 `pub fn grow` 时，调用方可以使用 `grows_by_one` 这样的公开定理。写 `pub open fn grow` 时，调用方还可以展开函数体。每个辅助函数都要单独标记 `open` 才能跨模块展开，不写 `pub` 就仍是私有名字。
 - **从签名就能看出纯度。** `->` 表示纯且终止的计算，可在类型中求值。`~>` 允许修改状态、调用宿主和一般递归。[高阶函数](examples/tick.sp)还可以用 `-[p]->` 让纯度取决于传入的回调。
 - **先描述任务，再执行。** `task { ... }` 和 `await` 构造一棵纯任务树。运行时，`task.run` 和[驱动](examples/platform/README.md#implement-a-driver)协作处理请求、取消和清理。应用能使用哪些 I/O 操作，由它选择的 [Platform](examples/platform/README.md) 提供。
 

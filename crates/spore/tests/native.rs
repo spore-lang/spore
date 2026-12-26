@@ -23,6 +23,11 @@ fn standalone_results_agree_with_the_evaluator_without_sources_or_tools() {
         (include_str!("../../../examples/calendar.sp"), "146097"),
         ("fn main() -> Unit { () }", "()"),
         (
+            "module api { pub type Box[A:Type] { pub fn keep(x:A) -> A { x } } }
+             static main = api.Box[Int].keep(42);",
+            "42",
+        ),
+        (
             "static answer = -9223372036854775808;",
             "-9223372036854775808",
         ),

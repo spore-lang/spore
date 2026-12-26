@@ -12,6 +12,7 @@ use Recovery::*;
 
 pub(super) struct Site {
     file: usize,
+    scope: String,
     binders: Vec<(Span, Slot)>,
     sources: Vec<T>,
     family: Option<T>,
@@ -53,6 +54,7 @@ impl Checker {
             .collect();
         self.sites.push(Site {
             file: env.file,
+            scope: env.scope.clone(),
             binders,
             sources,
             family,
@@ -111,79 +113,83 @@ impl Checker {
             if d.trusted {
                 continue;
             }
-            let item = d.contract();
-            let definition = self.report.image.definitions.get(&q).cloned();
-            let Some(ty) = definition
-                .as_ref()
-                .map(|def| def.ty.clone())
-                .or_else(|| h.ty(world::callable(item.kind)))
-            else {
-                continue;
-            };
-            let mut body = definition.map(|def| self.open_body(&q, &def.body).clone());
-            if world::instance(item.kind)
-                && let Some(r) = &h.env.receiver
-            {
-                body = body.map(|b| b.call(vec![r.term.clone()]));
-            }
-            let mut ty = ty;
-            if !item.generics.is_empty()
-                && world::callable(item.kind)
-                && let Forall(ps, r) = &*ty
-            {
-                body = body.map(|b| b.instantiate(ps.iter().map(Slot::term).collect()));
-                self.telescope(&h.env, &item.generics, ps, r, body.as_ref());
-                ty = r.clone();
-            }
-            if world::callable(item.kind)
-                && let Pi(ps, _, r) = &*ty
-            {
-                body = body.map(|b| b.call(ps.iter().map(Slot::term).collect()));
-                ty = r.clone();
-            }
-            if let Some(x) = &item.annotation
-                && let Term::Arrow {
-                    implicit: true,
-                    params,
-                    ..
-                } = &x.node
-                && let Forall(ps, r) = &*ty
-                && let Some(b) = body
-            {
-                let implementation = b.instantiate(ps.iter().map(Slot::term).collect());
-                self.telescope(&h.env, params, ps, r, Some(&implementation));
-            }
+            self.in_scope(&d.scope, |c| {
+                let item = d.contract();
+                let definition = c.report.image.definitions.get(&q).cloned();
+                let Some(ty) = definition
+                    .as_ref()
+                    .map(|def| def.ty.clone())
+                    .or_else(|| h.ty(world::callable(item.kind)))
+                else {
+                    return;
+                };
+                let mut body = definition.map(|def| c.open_body(&q, &def.body).clone());
+                if world::instance(item.kind)
+                    && let Some(r) = &h.env.receiver
+                {
+                    body = body.map(|b| b.call(vec![r.term.clone()]));
+                }
+                let mut ty = ty;
+                if !item.generics.is_empty()
+                    && world::callable(item.kind)
+                    && let Forall(ps, r) = &*ty
+                {
+                    body = body.map(|b| b.instantiate(ps.iter().map(Slot::term).collect()));
+                    c.telescope(&h.env, &item.generics, ps, r, body.as_ref());
+                    ty = r.clone();
+                }
+                if world::callable(item.kind)
+                    && let Pi(ps, _, r) = &*ty
+                {
+                    body = body.map(|b| b.call(ps.iter().map(Slot::term).collect()));
+                    ty = r.clone();
+                }
+                if let Some(x) = &item.annotation
+                    && let Term::Arrow {
+                        implicit: true,
+                        params,
+                        ..
+                    } = &x.node
+                    && let Forall(ps, r) = &*ty
+                    && let Some(b) = body
+                {
+                    let implementation = b.instantiate(ps.iter().map(Slot::term).collect());
+                    c.telescope(&h.env, params, ps, r, Some(&implementation));
+                }
+            });
         }
         let mut warned = BTreeSet::new();
         for site in std::mem::take(&mut self.sites) {
-            let mut sources = site.sources;
-            if let Some(t) = site.family {
-                sources.push(self.whnf(&t));
-            }
-            // Each binder can mention only earlier binders. One reverse
-            // traversal computes the dependency closure, without seeding
-            // disconnected groups or comparing source spellings.
-            for (span, p) in site.binders.into_iter().rev() {
-                if p.key == "_" {
-                    continue;
+            self.in_scope(&site.scope, |c| {
+                let mut sources = site.sources;
+                if let Some(t) = site.family {
+                    sources.push(c.whnf(&t));
                 }
-                let status = sources
-                    .iter()
-                    .map(|t| self.source(t, &p.key, 64))
-                    .max()
-                    .unwrap_or(Missing);
-                if status != Missing {
-                    sources.push(p.ty);
-                } else if warned.insert((site.file, span.start, span.end)) {
-                    let name = core::name(&p.key);
-                    let msg = format!(
-                        "implicit parameter '{name}' has no inference source, supply it explicitly"
-                    );
-                    self.report
-                        .warnings
-                        .push(error(span, "W_IMPLICIT_UNINFERABLE", msg).at(site.file));
+                // Each binder can mention only earlier binders. One reverse
+                // traversal computes the dependency closure, without seeding
+                // disconnected groups or comparing source spellings.
+                for (span, p) in site.binders.into_iter().rev() {
+                    if p.key == "_" {
+                        continue;
+                    }
+                    let status = sources
+                        .iter()
+                        .map(|t| c.source(t, &p.key, 64))
+                        .max()
+                        .unwrap_or(Missing);
+                    if status != Missing {
+                        sources.push(p.ty);
+                    } else if warned.insert((site.file, span.start, span.end)) {
+                        let name = core::name(&p.key);
+                        let msg = format!(
+                            "implicit parameter '{name}' has no inference source, supply it explicitly"
+                        );
+                        c.report
+                            .warnings
+                            .push(error(span, "W_IMPLICIT_UNINFERABLE", msg).at(site.file));
+                    }
                 }
-            }
+            });
         }
     }
 }

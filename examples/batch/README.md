@@ -42,6 +42,12 @@ use [one dependent protocol](platform/src/jobs.sp), so a single task
 can combine a process result and a CPU result. Running the same plan
 twice submits two jobs and checks both invocations.
 
+`process.capture` exposes the result type `jobs.Outcome`. A raw request has
+result type `jobs.Reply(request)` instead. Outside `jobs` the implementation
+of `Reply` is opaque. The [raw request test](../../crates/spore-batch/tests/platform.rs)
+uses `jobs.capture_reply(cmd)` and `Id.transport` to obtain the outcome without
+unfolding `Reply`.
+
 ## Decide what each instance may do
 
 The embedding application chooses a trusted platform directory in

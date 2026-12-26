@@ -33,12 +33,13 @@ impl Checker {
         let Lambda(_, body) = &**self.open_body(key, &def.body) else {
             return Err(d.error("invalid_default", "missing field binder"));
         };
-        Ok(self.resolve_levels(&self.resolve_levels(body).sub(&sub)))
+        let body = self.resolve_levels(&self.resolve_levels(body).sub(&sub));
+        Ok(Specialized(key.into(), vec![view.clone()], body).into())
     }
 
-    pub(super) fn descending(&self, previous: &T, next: &T) -> bool {
+    pub(super) fn descending(&self, env: &Env, previous: &T, next: &T) -> bool {
         previous.args().iter().any(|arg| {
-            let t = self.whnf(arg);
+            let t = self.reduce(env, arg);
             t == *next || t.any(&|f| f == &**next)
         })
     }
@@ -56,7 +57,7 @@ impl Checker {
         let mut seen = BTreeMap::new();
         while let Some(name) = self.refinement(&base) {
             if let Some(previous) = seen.insert(name.to_owned(), base.clone())
-                && !self.descending(&previous, &base)
+                && !self.descending(env, &previous, &base)
             {
                 return false;
             }
@@ -80,7 +81,7 @@ impl Checker {
         };
         self.layout(q)?;
         if let Some(previous) = self.constructing.iter().rev().find(|t| t.head() == Some(q))
-            && !self.descending(previous, to)
+            && !self.descending(env, previous, to)
         {
             return Err(error(
                 x.span,

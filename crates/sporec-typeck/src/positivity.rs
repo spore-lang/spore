@@ -59,22 +59,27 @@ impl Checker {
     pub(super) fn check_positivity(&mut self) -> Result<()> {
         let mut shapes = BTreeMap::<String, Vec<T>>::new();
         for q in self.bases.keys().cloned().collect::<Vec<_>>() {
-            let h = &self.headers[&q];
-            let env = h.env.clone();
-            let self_ty = T::from(Nominal(
-                q.clone(),
-                h.generics.iter().map(Slot::term).collect(),
-            ));
-            let mut fields = vec![];
-            for (_, k, owner) in self.fields(&self_ty) {
-                fields.push(self.member_type(&env, &k, &owner, &T::local("#receiver"))?);
-            }
-            if let Some(cases) = self.world.branches.get(&q) {
-                for case in cases {
-                    let args = self_ty.args().to_vec();
-                    fields.push(Nominal(case.clone(), args).into());
+            let fields = self.in_scope(&q, |c| -> Result<Vec<T>> {
+                let h = &c.headers[&q];
+                let env = h.env.clone();
+                let self_ty = T::from(Nominal(
+                    q.clone(),
+                    h.generics.iter().map(Slot::term).collect(),
+                ));
+                let mut fields = c.parents(&self_ty);
+                for k in c.world.children_of(&q).cloned().collect::<Vec<_>>() {
+                    if c.world.defs[&k].item.kind == Kind::Field {
+                        fields.push(c.member_type(&env, &k, &self_ty, &T::local("#receiver"))?);
+                    }
                 }
-            }
+                if let Some(cases) = c.world.branches.get(&q) {
+                    for case in cases {
+                        let args = self_ty.args().to_vec();
+                        fields.push(Nominal(case.clone(), args).into());
+                    }
+                }
+                Ok(fields)
+            })?;
             shapes.insert(q, fields);
         }
         // Propagate through nested families and mutual recursion before
@@ -84,10 +89,13 @@ impl Checker {
             let before = unsafe_slots.len();
             let mut edges = BTreeMap::new();
             for (q, fields) in &shapes {
-                let mut uses = Uses::default();
-                for ty in fields {
-                    uses.walk(self, ty, false, &unsafe_slots);
-                }
+                let uses = self.in_scope(q, |c| {
+                    let mut uses = Uses::default();
+                    for ty in fields {
+                        uses.walk(c, ty, false, &unsafe_slots);
+                    }
+                    uses
+                });
                 unsafe_slots.extend(uses.negative_parameters);
                 edges.insert(q.clone(), uses.families);
             }

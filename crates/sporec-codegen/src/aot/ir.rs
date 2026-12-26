@@ -246,6 +246,7 @@ impl<'a> Lower<'a> {
                 Op::Call(self.id(name), vec![])
             }
             Block(body)
+            | Specialized(_, _, body)
             | Argument {
                 value: body,
                 execute: false,
@@ -282,22 +283,30 @@ impl<'a> Lower<'a> {
                 let input = self.value(subject, base, ops)?;
                 self.branches(arms, &input, base + ops.len())?
             }
-            Call(f, args) => match &**f {
-                Global(name, levels) if levels.is_empty() => self.call(f, name, args, base, ops)?,
-                // Some operators (notably !=) elaborate to an immediately
-                // applied lambda. Its arguments are evaluated just once.
-                Lambda(params, body) => {
-                    for (p, arg) in params.iter().zip(args) {
-                        reject_effect(arg)?;
-                        if !p.erased {
-                            let value = self.value(arg, base, ops)?;
-                            self.locals.insert(&p.key, value);
-                        }
-                    }
-                    return self.value(body, base, ops);
+            Call(f, args) => {
+                let mut f = f;
+                while let Specialized(_, _, body) = &**f {
+                    f = body;
                 }
-                _ => return Err("unsupported indirect or polymorphic call".into()),
-            },
+                match &**f {
+                    Global(name, levels) if levels.is_empty() => {
+                        self.call(f, name, args, base, ops)?
+                    }
+                    // Some operators (notably !=) elaborate to an immediately
+                    // applied lambda. Its arguments are evaluated just once.
+                    Lambda(params, body) => {
+                        for (p, arg) in params.iter().zip(args) {
+                            reject_effect(arg)?;
+                            if !p.erased {
+                                let value = self.value(arg, base, ops)?;
+                                self.locals.insert(&p.key, value);
+                            }
+                        }
+                        return self.value(body, base, ops);
+                    }
+                    _ => return Err("unsupported indirect or polymorphic call".into()),
+                }
+            }
             _ => return Err(format!("unsupported native expression: {t}")),
         };
         let r = base + ops.len();

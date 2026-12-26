@@ -284,6 +284,18 @@ mod tests {
     }
 
     #[test]
+    fn the_os_module_can_prove_its_private_computation_laws() {
+        let source = sporec_stdlib::MODULES[1].source;
+        let laws = r#"
+            static bytes: Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);
+            static out: Either[Int, List[Byte]] = Either[Int, List[Byte]].Right { value: [228,184,173] };
+            static encoded: encode_scalars([20013]) ~= out = refl(out);
+        "#;
+        let input = ast::parse(&format!("{source}\n{laws}")).unwrap();
+        check_standard(StandardModule::Os, &input).unwrap();
+    }
+
+    #[test]
     fn embedded_contracts_and_bodies_are_checked() {
         for (module, source) in [
             StandardModule::Builtin,

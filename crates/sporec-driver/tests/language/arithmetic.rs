@@ -194,14 +194,13 @@ fn scalar_encoding_rejects_the_first_invalid_index_not_the_byte_offset() {
 }
 
 #[test]
-fn scalar_and_utf8_reductions_agree_with_closed_lists_and_leave_open_text_neutral() {
+fn scalar_reduction_is_public_but_the_utf8_encoder_is_not_a_primitive() {
     check(
-        r#"import os;
-        static codes: Str.scalars("A\0中🪴") ~= [65,0,20013,129716] = refl([65,0,20013,129716]);
-        static bytes: os.Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);
-        static out: Either[Int, List[os.Byte]] = Either[Int, List[os.Byte]].Right { value: [228,184,173] };
-        static encoded: os.encode_scalars([20013]) ~= out = refl(out);
-    "#,
+        r#"static codes: Str.scalars("A\0中🪴") ~= [65,0,20013,129716] = refl([65,0,20013,129716]);"#,
+    );
+    reject(
+        r#"import os; static bytes: os.Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);"#,
+        "type_mismatch",
     );
     reject(
         "fn bad(s:Str) -> (Str.scalars(s) ~= [65]) {refl([65])}",

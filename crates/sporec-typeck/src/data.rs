@@ -15,6 +15,10 @@ impl Checker {
     }
 
     pub(super) fn layout(&mut self, q: &str) -> Result<()> {
+        self.in_scope(q, |c| c.check_layout(q))
+    }
+
+    fn check_layout(&mut self, q: &str) -> Result<()> {
         descend(|| {
             if self.bases.contains_key(q) {
                 return Ok(());
@@ -503,11 +507,23 @@ impl Checker {
         {
             let mut sub = self.instance_substitution(env, key, owner, span)?;
             sub.insert(self_type, complete.clone());
-            self.resolve_levels(
+            let body = self.resolve_levels(
                 &self
                     .resolve_levels(self.open_body(key, &def.body))
                     .sub(&sub),
-            )
+            );
+            T::from(Specialized(
+                key.into(),
+                vec![owner.clone(), complete.clone()],
+                body,
+            ))
+        } else if !owner.args().is_empty() {
+            let body = self.reference_term(key, vec![]);
+            T::from(Specialized(
+                key.into(),
+                vec![owner.clone(), complete.clone()],
+                body,
+            ))
         } else {
             self.reference_term(key, vec![])
         };

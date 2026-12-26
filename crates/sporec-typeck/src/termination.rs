@@ -75,8 +75,8 @@ impl Edge {
     }
 }
 
-fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
-    let trace = |t: &T| origin(checker, t, locals);
+fn origin(checker: &Checker, scope: &str, x: &T, locals: &Locals) -> Option<Origin> {
+    let trace = |t: &T| origin(checker, scope, t, locals);
     match &**x {
         Local(n) => locals.origins.get(n)?.clone(),
         // Packing a value and projecting it again is not a decrease.
@@ -116,8 +116,8 @@ fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
         {
             Some(bound)
         }
-        Global(..) => {
-            let head = checker.whnf(x);
+        Global(..) | Specialized(..) => {
+            let head = checker.whnf_in(scope, x, &Subst::new());
             let target = match &*head {
                 Instantiate(f, _) => f,
                 _ => &head,
@@ -134,7 +134,7 @@ fn origin(checker: &Checker, x: &T, locals: &Locals) -> Option<Origin> {
 // Strict positivity makes the output of a pure recursive field a direct
 // subtree, e.g. a tree child or the next cleanup after an answer. Do not
 // infer a decrease for a function supplied as an unrelated parameter.
-fn recursive_child(c: &Checker, tag: &str, name: &str) -> bool {
+fn recursive_child(c: &Checker, scope: &str, tag: &str, name: &str) -> bool {
     let Some(decl) = c.world.defs.get(tag) else {
         return false;
     };
@@ -152,12 +152,14 @@ fn recursive_child(c: &Checker, tag: &str, name: &str) -> bool {
     let Some(ty) = c.headers.get(&key).and_then(|h| h.result.as_ref()) else {
         return false;
     };
-    c.whnf(ty)
+    c.whnf_in(scope, ty, &Subst::new())
         .function()
-        .is_some_and(|(_, p, result)| p.is_pure() && result.is(family))
+        .is_some_and(|(_, p, result)| {
+            p.is_pure() && c.whnf_in(scope, result, &Subst::new()).is(family)
+        })
 }
 
-fn pattern_origins(c: &Checker, p: &Pat, v: Option<Origin>, locals: &mut Locals) {
+fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals: &mut Locals) {
     match p {
         Pat::Bind(k) => {
             locals.origins.insert(k.clone(), v);
@@ -167,13 +169,13 @@ fn pattern_origins(c: &Checker, p: &Pat, v: Option<Origin>, locals: &mut Locals)
                 let sub = match &v {
                     _ if core::is_index(name) => None,
                     Some(Origin::Fields(fields)) => fields.get(name).cloned(),
-                    Some(Origin::Value(i, _)) if recursive_child(c, tag, name) => {
+                    Some(Origin::Value(i, _)) if recursive_child(c, scope, tag, name) => {
                         Some(Origin::Children(*i))
                     }
                     Some(Origin::Value(i, _)) => Some(Origin::Value(*i, Change::Smaller)),
                     _ => None,
                 };
-                pattern_origins(c, p, sub, locals);
+                pattern_origins(c, scope, p, sub, locals);
             }
         }
         _ => {}
@@ -334,7 +336,9 @@ impl Checker {
                     for q in &group {
                         let d = self.world.defs[q].clone();
                         let h = self.headers[q].clone();
-                        let v = self.body(q, &d, &h).map_err(|e| e.at(d.file))?;
+                        let v = self
+                            .in_scope(&d.scope, |c| c.body(q, &d, &h))
+                            .map_err(|e| e.at(d.file))?;
                         if h.result.is_none()
                             && rounds > group.len() * 2 + 1
                             && !v.flow.is_subset(&self.necessary[q])
@@ -418,6 +422,10 @@ impl Checker {
     fn member_dependencies(&self, view: &T, t: &T, refs: &mut Vec<String>) {
         match &**t {
             Global(q, _) => refs.push(q.clone()),
+            Specialized(q, _, body) => {
+                refs.push(q.clone());
+                self.member_dependencies(view, body, refs);
+            }
             Select(x, n) if matches!(&**x,Local(k) if k.ends_with("#self")) => {
                 if let Some((q, _)) = self.lookup_member(view, n) {
                     refs.push(q);

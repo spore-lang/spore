@@ -270,6 +270,15 @@ struct Header {
     result: Option<T>,
 }
 impl Header {
+    fn receiver_slot(&self) -> Slot {
+        let receiver = self.env.receiver.as_ref().unwrap();
+        Slot::new(receiver.term.head().unwrap(), receiver.ty.clone())
+    }
+
+    fn with_receiver(&self, ty: T) -> T {
+        Pi(vec![self.receiver_slot()], Purity::default(), ty).into()
+    }
+
     fn ty(&self, callable: bool) -> Option<T> {
         let result = self.result.clone()?;
         let ty = if callable {
@@ -284,6 +293,7 @@ impl Header {
 #[derive(Default)]
 struct Checker {
     world: World,
+    module: String,
     frames: BTreeMap<String, Env>,
     captures: BTreeMap<String, Vec<Slot>>,
     fixed_captures: BTreeSet<String>,
@@ -316,6 +326,19 @@ struct Checker {
     fresh: usize,
 }
 impl Checker {
+    // Headers and bodies are elaborated lazily, possibly while checking a caller
+    // in a different module. Restore the caller before doing any conversion.
+    fn in_scope<A>(&mut self, scope: &str, check: impl FnOnce(&mut Self) -> A) -> A {
+        let module = self.world.module(scope);
+        if self.module == module {
+            return check(self);
+        }
+        let previous = std::mem::replace(&mut self.module, module.to_owned());
+        let result = check(self);
+        self.module = previous;
+        result
+    }
+
     fn key(&mut self, n: &str) -> String {
         if n == "_" {
             return "_".into();

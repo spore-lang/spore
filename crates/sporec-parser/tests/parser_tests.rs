@@ -36,6 +36,11 @@ fn declarations_follow_their_immediate_scope() {
         "type T { method read() -> Int; }",
         "static t = T { @<u> x: Int };",
         "[erased A: Type] x: A;",
+        "open pub fn f() { 0 }",
+        "pub open axiom fn f() -> Int;",
+        "open primitive static T: Type;",
+        "open type T;",
+        "type T { open field n: Int; }",
         "axiom fn f() ~> Int;",
         "axiom fn f[p: Purity]() -[p]-> Int;",
     ] {
@@ -55,6 +60,7 @@ fn declarations_follow_their_immediate_scope() {
         "primitive fn IO() ~> Int;",
         "x: Int;",
         "pub fn g() { 0 }",
+        "open fn g() { 0 }",
         r#"@doc("孢") axiom static x: Int;"#,
     ] {
         let source = format!("fn f() {{ {item} 0 }}");
@@ -83,6 +89,8 @@ fn valid_binders_and_local_declarations_round_trip() {
                 primitive fn io() ~> Int;
                 primitive fn apply[p:Purity](f:()-[p]->Int) -[p]-> Int;
                 [erased:Type] x: erased;
+                pub(m) open fn open(n: Int) -> Int { n }
+                open static value = open(0);
             }
             fn run() {
                 axiom fn f(erased x:Int) -> Int;

@@ -134,9 +134,17 @@ pub(super) fn analyze(checker: &Checker) -> Calls {
 }
 
 pub(super) fn references(term: &T, names: &mut BTreeSet<String>) {
-    if let Global(q, _) = &**term {
-        names.insert(q.clone());
-        return;
+    match &**term {
+        Global(q, _) => {
+            names.insert(q.clone());
+            return;
+        }
+        Specialized(q, _, body) => {
+            names.insert(q.clone());
+            references(body, names);
+            return;
+        }
+        _ => {}
     }
     term.map(&mut |t| {
         references(t, names);
@@ -440,6 +448,95 @@ struct Routine<'a> {
     owner: &'a str,
 }
 impl Routine<'_> {
+    fn scope(&self) -> &str {
+        self.checker
+            .world
+            .defs
+            .get(self.owner)
+            .map_or("", |d| d.scope.as_str())
+    }
+
+    fn specialized(&mut self, g: &mut Graph, n: &str, x: &T, env: &Locals) -> Point {
+        if matches!(&**x, Global(..)) {
+            return self.walk(g, x, env);
+        }
+        let Some(decl) = self.checker.world.defs.get(n) else {
+            return self.walk(g, x, env);
+        };
+        if decl.item.kind == Kind::Field {
+            return self.walk(g, x, env);
+        }
+        if n != self.owner && g.contextual.contains(n) {
+            return self.walk(g, x, env);
+        }
+        if g.eager.contains(n) {
+            g.calls.edges.insert(Edge {
+                from: self.name.clone(),
+                to: n.to_owned(),
+                pairs: BTreeMap::new(),
+            });
+        }
+        let Some(h) = self.checker.headers.get(n) else {
+            return self.walk(g, x, env);
+        };
+        let named = world::callable(decl.item.kind);
+        let layers = usize::from(named)
+            + usize::from(!h.generics.is_empty())
+            + usize::from(world::instance(decl.item.kind));
+        if layers == 0 || !matches!(&**x, Lambda(..)) {
+            return self.walk(g, x, env);
+        }
+        let entry = g.point();
+        let outer = g.locals.clone();
+        let mut term = x;
+        let mut output = entry;
+        let mut origins = Locals::default();
+        for (k, from) in &env.origins {
+            if matches!(from, Some(Origin::Inductor(_) | Origin::Hypothesis)) {
+                origins.origins.insert(k.clone(), from.clone());
+            }
+        }
+        for layer in 0..layers {
+            let Lambda(params, body) = &**term else {
+                break;
+            };
+            let enters = layer + 1 == layers;
+            if enters && named {
+                origins.origins.extend(
+                    params
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.key != "_")
+                        .map(|(i, p)| {
+                            (
+                                p.key.clone(),
+                                Some(Origin::Value(Parameter::Input(i), Change::Same)),
+                            )
+                        }),
+                );
+                if decl.item.kind == Kind::Method
+                    && let Some(receiver) = &h.env.receiver
+                {
+                    origins.origins.insert(
+                        receiver.term.head().unwrap().to_owned(),
+                        Some(Origin::Value(Parameter::Receiver, Change::Same)),
+                    );
+                }
+            }
+            output = g.function(output, enters.then(|| n.to_owned()), params);
+            term = body;
+        }
+        let mut routine = Routine {
+            checker: self.checker,
+            name: n.to_owned(),
+            owner: n,
+        };
+        let result = routine.walk(g, term, &origins);
+        g.locals = outer;
+        g.link(result, output);
+        entry
+    }
+
     // Separate callbacks at distinct uses of a higher-order helper. A nested
     // helper shares its inner reference to induct, so include one enclosing
     // site without growing an unbounded call string; recursion shares the
@@ -529,6 +626,7 @@ impl Routine<'_> {
                     p
                 }
                 AtLevels(x, _) | Block(x) | Argument { value: x, .. } => self.walk(g, x, env),
+                Specialized(n, _, x) => self.specialized(g, n, x, env),
                 At(x, coords, _) => {
                     // Projecting a line enters its body. Merely obtaining
                     // the line does not. The returned value might itself
@@ -560,7 +658,7 @@ impl Routine<'_> {
                     let mut scope = env.clone();
                     scope
                         .origins
-                        .insert(k.clone(), origin(self.checker, x, env));
+                        .insert(k.clone(), origin(self.checker, self.scope(), x, env));
                     if self.checker.measures.contains_key(&self.name) {
                         scope.facts.bind(k, x);
                     }
@@ -570,7 +668,7 @@ impl Routine<'_> {
                 }
                 Call(f, args) | Instantiate(f, args) => {
                     let mut target = self.walk(g, f, env);
-                    let callee = origin(self.checker, f, env);
+                    let callee = origin(self.checker, self.scope(), f, env);
                     let induction = match (&**term, &callee) {
                         (Call(..), Some(Origin::Inductor(n))) => Some(n),
                         _ => None,
@@ -608,7 +706,7 @@ impl Routine<'_> {
                     let mut pairs: Changes = args
                         .iter()
                         .enumerate()
-                        .filter_map(|(j, x)| match origin(self.checker, x, env) {
+                        .filter_map(|(j, x)| match origin(self.checker, self.scope(), x, env) {
                             Some(Origin::Value(i, c)) => Some(((i, Parameter::Input(j)), c)),
                             _ => None,
                         })
@@ -725,8 +823,8 @@ impl Routine<'_> {
                             .chain(arm.guards.iter().map(|(pat, t)| (pat, t, None)))
                         {
                             let source = input.unwrap_or_else(|| self.walk(g, tested, &scope));
-                            let from = origin(self.checker, tested, &scope);
-                            pattern_origins(self.checker, pat, from, &mut scope);
+                            let from = origin(self.checker, self.scope(), tested, &scope);
+                            pattern_origins(self.checker, self.scope(), pat, from, &mut scope);
                             if self.checker.measures.contains_key(&self.name) {
                                 scope.facts.refine(self.checker, tested, pat);
                             }

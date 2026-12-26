@@ -78,6 +78,7 @@ impl Graph {
 
     fn term(&mut self, image: &Image, mut t: &T) -> Option<Value> {
         while let Block(x)
+        | Specialized(_, _, x)
         | Argument {
             value: x,
             erased: false,

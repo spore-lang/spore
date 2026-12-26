@@ -2,10 +2,10 @@ import os;
 import service;
 import task;
 
-static Q = service.Request;
-static P = service.Reply;
+open static Q = service.Request;
+open static P = service.Reply;
 static Read = HandleResult[service.Bytes];
-static Job = task.Task[Q, P, Int];
+open static Job = task.Task[Q, P, Int];
 
 fn first(result: Read) -> Int {
     match result {

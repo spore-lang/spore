@@ -6,7 +6,7 @@ Write `import os;` to use the path, result and directory interfaces.
 import builtin;
 
 ## Compatibility alias for the preloaded `Byte` type.
-pub static Byte = builtin.Byte;
+pub open static Byte = builtin.Byte;
 
 @doc("""
 Stores Unix path bytes verbatim.

@@ -6,7 +6,7 @@ pub type Token {
     pub field kind: Kind;
 }
 
-pub static Tokens = List[Token];
+pub open static Tokens = List[Token];
 
 pub type Kind {
     cases {

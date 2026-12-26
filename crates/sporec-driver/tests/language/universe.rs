@@ -89,6 +89,36 @@ fn levels_specialize_dependent_fields_and_identify_nominal_instances() {
 }
 
 #[test]
+fn opaque_members_keep_their_declared_universe_after_specialization() {
+    let api = "module api {
+        pub type@<u> Box[A: Type@<u>] {
+            pub static Element: Type@<u> = A;
+            pub fn get() -> Type@<u> { A }
+            pub field value: Type@<u> = A;
+            pub property element: Type@<u> = A;
+            pub method read() -> Type@<u> { A }
+        }
+        pub type Plain { pub property element: Type@<1> = Type@<0>; }
+    }
+    static box = api.Box[Type@<0>] {};
+    static plain = api.Plain {};";
+    for member in [
+        "api.Box[Type@<0>].Element",
+        "api.Box[Type@<0>].get()",
+        "box.value",
+        "box.element",
+        "box.read()",
+        "plain.element",
+    ] {
+        check(&format!("{api} static high: Type@<1> = List[{member}];"));
+        reject(
+            &format!("{api} static low: Type@<0> = List[{member}];"),
+            "universe_mismatch",
+        );
+    }
+}
+
+#[test]
 fn sum_formation_counts_each_branch_but_ignores_derived_members() {
     reject(
         "type Summed:Type@<0> {cases {A {pub field ty: Type@<0>;} B;}}",
@@ -344,6 +374,55 @@ fn generalized_owner_levels_stay_polymorphic_across_member_uses() {
     );
     reject(
         &defaults.replace("d: Type@<1>", "d: Type@<0>"),
+        "universe_mismatch",
+    );
+}
+
+#[test]
+fn opaque_types_under_open_and_closed_universe_aliases_cannot_lower_to_zero() {
+    let open_universe = r#"
+        module api {
+            pub open static U: Type@<2> = Type@<1>;
+            pub static T: U = Type@<0>;
+        }
+    "#;
+    check(&format!(
+        "{open_universe} static ok: Type@<1> = List[api.T];"
+    ));
+    reject(
+        &format!("{open_universe} static bad: Type@<0> = List[api.T];"),
+        "universe_mismatch",
+    );
+
+    let closed_universe_field = r#"
+        module api {
+            static U: Type@<2> = Type@<1>;
+            static T: U = Type@<0>;
+            pub type Wrap { field x: T; }
+        }
+    "#;
+    check(&format!(
+        "{closed_universe_field} static ok: Type@<1> = List[api.Wrap];"
+    ));
+    reject(
+        &format!("{closed_universe_field} static bad: Type@<0> = List[api.Wrap];"),
+        "universe_mismatch",
+    );
+
+    let inferred_owner = r#"
+        module api {
+            pub type Box[A: Type] {
+                pub static Element = A;
+            }
+        }
+    "#;
+    check(&format!(
+        "{inferred_owner}
+        static low: Type@<0> = List[api.Box[Int].Element];
+        static high: Type@<1> = List[api.Box[Type@<0>].Element];"
+    ));
+    reject(
+        &format!("{inferred_owner} static bad: Type@<0> = List[api.Box[Type@<0>].Element];"),
         "universe_mismatch",
     );
 }

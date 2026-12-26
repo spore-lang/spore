@@ -8,7 +8,7 @@ static Q = jobs.Request;
 static P = jobs.Reply;
 static Job = task.Task[Q, P, jobs.Outcome];
 static Results = List[jobs.Outcome];
-static Args = List[Str];
+open static Args = List[Str];
 
 fn seconds(xs: List[Int], n: Int) -> Int {
     match xs {

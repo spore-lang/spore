@@ -75,18 +75,30 @@ pub fn arithmetic(n: &str, x: &BigInt, y: &BigInt) -> Option<T> {
 struct Reduction<'a> {
     locals: &'a Subst,
     steps: Cell<usize>,
+    client: Option<(&'a World, &'a str)>,
+}
+
+impl Reduction<'_> {
+    fn can_unfold(&self, name: &str) -> bool {
+        // Keep the original client throughout reduction, even inside an open body.
+        self.client.is_none_or(|(world, module)| {
+            world.module(world::outer(name)) == module
+                || world.defs.get(name).is_some_and(|d| d.item.open)
+        })
+    }
 }
 
 impl Image {
     pub fn whnf(&self, t: &T) -> T {
-        self.whnf_in(t, &Subst::new())
+        self.whnf_in(t, &Subst::new(), None)
     }
-    fn whnf_in(&self, t: &T, locals: &Subst) -> T {
+    fn whnf_in(&self, t: &T, locals: &Subst, client: Option<(&World, &str)>) -> T {
         // Pending mutual definitions may still lack a termination proof.
         // Share the reduction allowance among branches. Exhaustion keeps
         // a neutral term and can never supply a missing equality proof.
         let budget = Reduction {
             locals,
+            client,
             steps: Cell::new(4096),
         };
         let head = self.head_step(t, &budget);
@@ -134,7 +146,7 @@ impl Image {
                     if n == "builtin.true" || n == "builtin.false" {
                         return Bool(n == "builtin.true").into();
                     }
-                    let Some(d) = self.definitions.get(n) else {
+                    let Some(d) = self.definitions.get(n).filter(|_| budget.can_unfold(n)) else {
                         return t.clone();
                     };
                     if remaining == 0
@@ -144,6 +156,21 @@ impl Image {
                     }
                     remaining -= 1;
                     current = d.at_levels(levels);
+                }
+                Specialized(q, args, body) => {
+                    if !budget.can_unfold(q) || !self.definitions.contains_key(q) {
+                        return t.clone();
+                    }
+                    let Some(resolved) = self.specialize_body(q, args, body) else {
+                        return t.clone();
+                    };
+                    if remaining == 0
+                        || matches!(&*resolved, Lambda(ps, _) if !core::dimension_slots(ps))
+                    {
+                        return t.clone();
+                    }
+                    remaining -= 1;
+                    current = resolved;
                 }
                 Block(body)
                 | Argument {
@@ -193,7 +220,7 @@ impl Image {
                     return t.clone();
                 }
                 let base = if let Instantiate(x, _) = &**f { x } else { f };
-                if let Global(n, _) = &**base
+                if let Global(n, _) | Specialized(n, _, _) = &**base
                     && n.starts_with("builtin.")
                 {
                     if matches!(&**t, Call(..))
@@ -219,16 +246,37 @@ impl Image {
                     };
                     return go(&applied);
                 }
-                if let Global(n, levels) = &*target
-                    && let Some(d) = self.definitions.get(n)
-                {
-                    if d.ty
-                        .function()
-                        .is_some_and(|(_, purity, _)| !purity.is_pure())
-                    {
-                        return t.clone();
+                match &*target {
+                    Global(n, levels) => {
+                        if let Some(d) = self.definitions.get(n)
+                            && budget.can_unfold(n)
+                        {
+                            if d.ty
+                                .function()
+                                .is_some_and(|(_, purity, _)| !purity.is_pure())
+                            {
+                                return t.clone();
+                            }
+                            target = d.at_levels(levels);
+                        }
                     }
-                    target = d.at_levels(levels);
+                    Specialized(n, spec_args, body) => {
+                        if let Some(d) = self.definitions.get(n)
+                            && budget.can_unfold(n)
+                        {
+                            if d.ty
+                                .function()
+                                .is_some_and(|(_, purity, _)| !purity.is_pure())
+                            {
+                                return t.clone();
+                            }
+                            let Some(resolved) = self.specialize_body(n, spec_args, body) else {
+                                return t.clone();
+                            };
+                            target = resolved;
+                        }
+                    }
+                    _ => {}
                 }
                 if let Lambda(ps, body) = &*target
                     && ps.len() == args.len()
@@ -571,8 +619,25 @@ impl Image {
 }
 
 impl Checker {
+    pub(super) fn whnf_in(&self, scope: &str, t: &T, locals: &Subst) -> T {
+        // A deferred obligation outlives the declaration's in_scope frame.
+        // Never fall back to unrestricted unfolding when no module is active.
+        let module = if self.module.is_empty() {
+            self.world.module(scope)
+        } else {
+            &self.module
+        };
+        debug_assert!(
+            !module.is_empty(),
+            "Checker::whnf called without an active module scope"
+        );
+        self.report
+            .image
+            .whnf_in(t, locals, Some((&self.world, module)))
+    }
+
     pub(super) fn whnf(&self, t: &T) -> T {
-        self.report.image.whnf(t)
+        self.whnf_in("", t, &Subst::new())
     }
 
     pub(super) fn reduce(&self, env: &Env, t: &T) -> T {
@@ -587,19 +652,23 @@ impl Checker {
                 })
                 .collect();
             value = value.sub(&subst);
+            let bare = Env {
+                scope: env.scope.clone(),
+                ..Env::default()
+            };
             for (x, y) in env.facts.iter().rev() {
                 if &value == x
                     || value != *y
                         && matches!(&**x, Call(..) | Select(..))
-                        && self.conv(&Env::default(), &value, x, 16)
+                        && self.conv(&bare, &value, x, 16)
                 {
                     value = y.clone();
                     break;
                 }
             }
-            return self.report.image.whnf_in(&value, &subst);
+            return self.whnf_in(&env.scope, &value, &subst);
         }
-        self.whnf(&value)
+        self.whnf_in(&env.scope, &value, &Subst::new())
     }
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
         // Equal recursive calls may contain different holes solved to the same
@@ -631,7 +700,9 @@ impl Checker {
             (Cube(..), _) | (_, Cube(..)) => self.same_cube(env, &a, &b),
             (Nominal(x, xs), Nominal(y, ys)) => x == y && all(xs, ys),
             (Universe(x), Universe(y)) => self.resolve_height(x) == self.resolve_height(y),
-            (Global(x, l), Global(y, r)) => x == y && all(l, r),
+            (Global(x, l), Global(y, r)) | (Specialized(x, l, _), Specialized(y, r, _)) => {
+                x == y && all(l, r)
+            }
             (Select(x, k), Select(y, l)) => k == l && same(x, y),
             (Call(x, xs), Call(y, ys)) | (Instantiate(x, xs), Instantiate(y, ys)) => {
                 same(x, y) && all(xs, ys)
@@ -739,6 +810,23 @@ fn align_patterns(a: &Pat, b: &Pat, names: &mut Subst) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_deferred_type_check_keeps_the_original_clients_scope() {
+        let source = "module api {
+            pub static T: Type@<0> = Int;
+            pub fn local(x:T) -> T { x }
+        }
+        fn client(x:api.T) -> api.T { x }";
+        let world = World::collect(&[ast::parse(source).unwrap()]).unwrap();
+        let checker = elaborate(world).unwrap();
+        let client = &checker.headers["#root.client"];
+        let local = &checker.headers["#root.api.local"];
+        let ty = &client.params[0].ty;
+        assert_eq!(checker.reduce(&client.env, ty), *ty);
+        assert_eq!(checker.reduce(&local.env, ty), T::builtin("Int"));
+        assert_eq!(checker.report.image.whnf(ty), T::builtin("Int"));
+    }
 
     #[test]
     fn reduction_projects_every_branch_and_ignores_erased_field_order() {

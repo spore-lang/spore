@@ -35,7 +35,7 @@ target = "memory"
 "#;
 
 const API: &str = r#"import native;
-pub static App = Str ~> Int;
+pub open static App = Str ~> Int;
 pub fn print(s: Str) ~> Int { native.write(s) }"#;
 
 const BRIDGE: &str = r#"import api;

@@ -384,3 +384,70 @@ fn recursive_field_termination_reads_instance_namespace_on_collision() {
         "1"
     );
 }
+
+#[test]
+fn mutually_recursive_decreases_works_inside_generic_types() {
+    let source = r#"
+        type Box[A: Type] {
+            pub fn even(n: Nat, x: A) -> A decreases n {
+                match n {
+                    Nat.Zero {} => x,
+                    Nat.Succ { previous: let k } => Box.odd(k, x),
+                }
+            }
+            pub fn odd(n: Nat, x: A) -> A decreases n {
+                match n {
+                    Nat.Zero {} => x,
+                    Nat.Succ { previous: let k } => Box.even(k, x),
+                }
+            }
+        }
+        fn main() -> Int {
+            Box[Int].even(Nat.Succ { previous: Nat.Succ { previous: Nat.Zero {} } }, 42)
+        }
+    "#;
+    assert_eq!(run(source), "42");
+    reject(
+        &source.replace("Box.odd(k, x)", "Box.odd(n, x)"),
+        "invalid_decreases",
+    );
+
+    // Higher-order mutual recursion with decreases inside a generic type.
+    assert_eq!(
+        run(r#"
+        type Box[A: Type] {
+            pub fn even(n: Nat, f: A -> A, x: A) -> A decreases n {
+                match n {
+                    Nat.Zero {} => x,
+                    Nat.Succ { previous: let k } => Box.odd(k, f, f(x)),
+                }
+            }
+            pub fn odd(n: Nat, f: A -> A, x: A) -> A decreases n {
+                match n {
+                    Nat.Zero {} => x,
+                    Nat.Succ { previous: let k } => Box.even(k, f, f(x)),
+                }
+            }
+        }
+        fn main() -> Int {
+            Box[Int].even(
+                Nat.Succ { previous: Nat.Succ { previous: Nat.Zero {} } },
+                x => x + 1,
+                40,
+            )
+        }
+    "#),
+        "42"
+    );
+
+    // A generic type parameter supplying a recursive callback cannot hide divergence.
+    reject(
+        r#"
+        type Caller[f: Int -> Int] {
+            pub fn run(x: Int) -> Int { f(x) }
+        }
+        fn loop(x: Int) -> Int { Caller[loop].run(x) }
+    "#,
+        "purity_mismatch",
+    );
+}

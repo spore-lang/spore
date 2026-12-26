@@ -146,6 +146,19 @@ impl World {
         matches!(q, "builtin" | "os" | "task") || self.files.contains(q)
     }
 
+    pub(super) fn module<'a>(&self, mut scope: &'a str) -> &'a str {
+        while !scope.is_empty()
+            && !self.is_file(scope)
+            && !self
+                .defs
+                .get(scope)
+                .is_some_and(|d| d.item.kind == Kind::Module)
+        {
+            scope = outer(scope);
+        }
+        scope
+    }
+
     pub(super) fn validate(&self, q: &str) -> Result<()> {
         let d = &self.defs[q];
         if d.item.kind == Kind::Import {
@@ -239,7 +252,8 @@ impl World {
                     }
                     let s = prev.contract();
                     let b = &prev.item;
-                    if b.public != s.public || b.levels.len() != s.levels.len() {
+                    if b.public != s.public || b.open != s.open || b.levels.len() != s.levels.len()
+                    {
                         return Err(prev.error(
                             "incompatible_signature",
                             format!("definition of '{q}' disagrees with its signature"),

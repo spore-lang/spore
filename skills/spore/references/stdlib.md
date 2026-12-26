@@ -8,6 +8,8 @@ Spore provides three built-in core standard library modules:
 
 Use `spore doc Id.induct` to check a declaration and its examples, `spore doc -f json` for the installed public index, or `spore doc -l zh-Hans -f html -o stdlib.html` for a searchable offline manual. Expected results are not implementation observations.
 
+Ordinary definitions unfold within their module. Across modules, `pub` controls names and `open` allows a `fn` or `static` definition to unfold in proofs. Each step needs its own permission: `Array.from_list` uses private `open` helpers, so `refl` can check a known index without making `Array.lookup` callable. An alias cannot unlock a closed definition. Use exported laws such as `List.fold_left_append` for arbitrary inputs.
+
 ## `builtin` (Preloaded)
 
 ### Numbers and Order

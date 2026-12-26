@@ -21,7 +21,8 @@ impl Checker {
         self.check_variance()?;
         self.check_positivity()?;
         for d in std::mem::take(&mut self.world.assertions) {
-            self.assertion(&d).map_err(|e| e.at(d.file))?;
+            self.in_scope(&d.scope, |c| c.assertion(&d))
+                .map_err(|e| e.at(d.file))?;
         }
         self.analyze()?;
         self.check_carriers()?;
@@ -84,7 +85,7 @@ impl Checker {
         }
         if outermost && let Some(bounds) = self.layout_bounds.take() {
             for (env, from, to, span) in bounds {
-                self.require_bound(&env, &from, &to, span)
+                self.in_scope(&env.scope, |c| c.require_bound(&env, &from, &to, span))
                     .map_err(|e| e.at(env.file))?;
             }
         }
@@ -92,7 +93,8 @@ impl Checker {
             let d = &self.world.defs[q];
             if !d.trusted && matches!(d.item.kind, Kind::Type | Kind::Case) {
                 let file = d.file;
-                self.validate_layout(q).map_err(|e| e.at(file))?;
+                self.in_scope(q, |c| c.validate_layout(q))
+                    .map_err(|e| e.at(file))?;
             }
         }
         for q in &keys {
@@ -131,7 +133,7 @@ impl Checker {
             return Err(d.error("recursive_signature", format!("cyclic signature of {q}")));
         }
         self.capture_frame(q, &d);
-        let result = self.complete_header(q, &d);
+        let result = self.in_scope(&d.scope, |c| c.complete_header(q, &d));
         self.declaring.remove(q);
         let header = result?;
         if container(d.item.kind) {
@@ -356,6 +358,10 @@ impl Checker {
         if let Some(def) = self.report.image.definitions.get(q) {
             return Ok(def.ty.clone());
         }
+        self.in_scope(world::outer(q), |c| c.check_definition(q))
+    }
+
+    fn check_definition(&mut self, q: &str) -> Result<T> {
         let d = self.world.defs[q].clone();
         let mut h = self.header(q)?;
         let callable = callable(d.item.kind);
@@ -444,11 +450,7 @@ impl Checker {
             body = body.implicit_lambda(&h.generics)
         }
         if instance(d.item.kind) {
-            let receiver = h.env.receiver.as_ref().unwrap();
-            body = body.lambda(&[Slot::new(
-                receiver.term.head().unwrap(),
-                receiver.ty.clone(),
-            )]);
+            body = body.lambda(&[h.receiver_slot()]);
             if d.item.kind != Kind::Field {
                 self.report
                     .image
