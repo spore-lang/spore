@@ -121,6 +121,51 @@ the result. On success (0), `Bool` uses 0 or 1 and `Unit` uses 0. Overflow
 returns status 1, including inside a helper or a comparison. This target
 does not compile managed applications or expose platform capabilities.
 
+### Process columns of inputs in WebAssembly
+
+Use `sporec build --wasm-batch` for multiple calls to the same checked
+function. It retains `spore_main` and adds two exports, `memory` and
+`spore_batch(n: i32) -> i32`. This target can emit standard WebAssembly
+SIMD instructions. Use `--wasm` for a scalar-only host.
+
+The caller owns memory, initially one 64 KiB page. Starting at byte zero,
+store one column per argument, followed by a status column and a result
+column. Each column contains `n` little-endian signed 64-bit words. Grow
+memory before creating views. Refresh them after any further growth.
+
+```sh
+echo 'fn main(x: Int, y: Int) -> Int { x + y }' > target/add.sp
+target/debug/sporec build --wasm-batch target/add.sp -o target/add.wasm
+node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+const { instance } = await WebAssembly.instantiate(await readFile("target/add.wasm"))
+const { memory, spore_batch } = instance.exports
+const n = 3
+const view = new DataView(memory.buffer)
+const get = i => view.getBigInt64(8 * i, true)
+const inputs = [1n, (1n << 63n) - 1n, -5n, 2n, 1n, 4n]
+inputs.forEach((v, i) => view.setBigInt64(8 * i, v, true))
+if (spore_batch(n) !== 0) throw new Error("batch exceeds memory")
+for (let i = 0; i < n; ++i) {
+  console.log(get(2 * n + i) === 0n ? get(3 * n + i) : "overflow")
+}
+// 3n, overflow, -1n
+JS
+```
+
+The count is an unsigned memory32 length. A return value of 1 means the
+layout does not fit. Memory is unchanged. Zero rows succeed. On success
+(0), check each row's status independently. Arithmetic failure sets the
+row's status to 1 and its result to 0. All other rows keep their own values.
+
+The compiler can combine two rows of a bounded pure expression using
+`i64x2`. It checks signed addition and subtraction and only multiplies
+lanes whose inputs fit in signed 32 bits. A range check failure resumes
+scalar evaluation at the same row. Division, remainder and expressions
+exceeding the compiler's inlining budget use the scalar loop throughout.
+After a scalar fallback the next row can pair with its successor.
+A single remaining row always uses the scalar entry.
+
 ## SemVer
 
 ```sh

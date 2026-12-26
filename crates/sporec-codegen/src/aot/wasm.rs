@@ -1,5 +1,7 @@
 //! Scalar WebAssembly. Reuse the checked first-order IR and its register
 //! numbering. Every call carries an explicit status, including nested calls.
+mod batch;
+use super::Wasm;
 use super::ir::{Arm, Binary, Block, Function, Op};
 use wasm_encoder::{
     BlockType, CodeSection, ExportKind, ExportSection, FunctionSection, InstructionSink as Code,
@@ -7,7 +9,7 @@ use wasm_encoder::{
     ValType::{I32, I64},
 };
 
-pub(super) fn module(functions: &[Function]) -> Vec<u8> {
+pub(super) fn module(functions: &[Function], target: Wasm) -> Vec<u8> {
     let mut types = TypeSection::new();
     let mut declarations = FunctionSection::new();
     let mut bodies = CodeSection::new();
@@ -28,12 +30,28 @@ pub(super) fn module(functions: &[Function]) -> Vec<u8> {
     }
     let mut exports = ExportSection::new();
     exports.export("spore_main", ExportKind::Func, 0);
+    let mut memory = wasm_encoder::MemorySection::new();
+    if let Wasm::Batch = target {
+        let id = functions.len() as u32;
+        types.ty().function([I32], [I32]);
+        declarations.function(id);
+        bodies.function(&batch::entry(functions));
+        memory.memory(wasm_encoder::MemoryType {
+            minimum: 1,
+            maximum: None,
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        exports.export("memory", ExportKind::Memory, 0);
+        exports.export("spore_batch", ExportKind::Func, id);
+    }
     let mut module = Module::new();
-    module
-        .section(&types)
-        .section(&declarations)
-        .section(&exports)
-        .section(&bodies);
+    module.section(&types).section(&declarations);
+    if !memory.is_empty() {
+        module.section(&memory);
+    }
+    module.section(&exports).section(&bodies);
     module.finish()
 }
 
