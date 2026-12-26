@@ -61,7 +61,7 @@ To try this with a coding agent, leave `@{}` in `grow`, give the agent the [Spor
 
 > Fill only the hole in `examples/grow.sp`. Keep the signatures and proof unchanged. Run `cargo run --locked -p spore -- check examples/grow.sp` and show me the diff.
 
-Two user-facing skills live under `skills/`:
+Two self-contained, user-facing skills live under `skills/` (copy or install either directory into your agent's skills folder; repository maintainer skills live separately under `.agents/skills/`):
 
 - [`skills/spore`](skills/spore/SKILL.md) — authoring, debugging, and proving Spore programs (`*.sp`, `spore.toml`, `# /// script`, proofs, and `@{}` hole filling).
 - [`skills/spore-verify`](skills/spore-verify/SKILL.md) — using Spore as a standalone formal specification and L1/L2 batch differential verification oracle for non-Spore codebases.

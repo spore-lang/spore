@@ -81,7 +81,7 @@ fn test_span_boundaries() -> Bool {
 | `if h: cond` does not rewrite compound `cond` inside unfolded calls | Expecting `refl(...)` inside `if h: x > 0` or `if h: pred(x)` to reduce nested calls (only bare local `Bool` variables substitute through unfolded definitions) | Split out `fn kernel_from_flags(c: Bool, ...) -> Bool` and branch on or apply `Bool.induct` to the concrete Boolean parameter |
 | `else` branch binder is a negated function | `else { match h {} }` | `h` has type `when (cond) -> Empty`; apply positive evidence first: `match h(proof) {}` |
 | Guard order affects `refl` reduction | Checking a symbolic `Int` comparison before a constant flag | Put constant/known-value guards *before* symbolic `Int` comparisons so `refl(false)` / `refl(true)` collapses |
-| Per-call subprocess overhead (~0.5 ms/call) | Forking `spore` once per test case or inside a hot production loop | Emit a batch vector from one Spore invocation in L2 differential tests |
+| Per-call subprocess overhead | Forking `spore` once per test case or inside a hot production loop | Emit a batch vector from one Spore invocation in L2 differential tests |
 | Scope boundaries | Modeling JSON/YAML/Protobuf/HTTP/SQLite parsing or I/O glue in Spore | Model only the pure discrete decision kernel; keep parsing and I/O in the host language |
 | Package cache path drift (project mode only) | Switching `SPORE_HOME` / `HOME` between `spore fetch --locked` and `spore check` | Keep `SPORE_HOME` and `HOME` consistent (defaults to `$HOME/.spore`; single-file zero-dependency specs avoid package caches entirely) |
 
@@ -104,4 +104,4 @@ If none is found, it prints `CHECK spore UNAVAILABLE` and exits with code `2`. T
   cargo install --git https://github.com/spore-lang/spore --locked spore
   ```
 
-  Add `--bin spore` to install only the `spore` binary, or run `cargo install --path crates/spore --locked` from a local checkout.
+  Add `--bin spore` to install only the `spore` binary.

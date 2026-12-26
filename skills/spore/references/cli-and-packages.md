@@ -1,0 +1,105 @@
+# CLI, Packages, Scripts, Native Cache, and HoleReport v1
+
+Load this reference when working with `spore.toml` projects, lockfiles, `# /// script` headers, `spx` registry tools, signed publishing, native build caching, or the `HoleReport v1` / `check-fill` protocol.
+
+## Multi-File Platform Projects (`spore.toml`)
+
+```toml
+[package]
+name = "hello-console"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "console"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+console = { path = "console" }
+```
+
+Common project commands (pass a directory or `spore.toml`, or run inside the project):
+
+```bash
+spore fetch path/to/spore.toml          # restore sources; resolve registry versions if unlocked
+spore fetch --locked path/to/spore.toml # reproduce committed spore.lock offline against cached/git pins
+spore check path/to/spore.toml          # validate project without linking a host
+spore test path/to/spore.toml           # run pure `fn test_*() -> Bool` without calling entry or host ops
+spore run path/to/spore.toml -- arg1    # compile natively and execute with application args
+spore build path/to/spore.toml -o target/app
+```
+
+- Review and commit the application's `spore.lock`.
+- Use `spore add NAME[@REQUIREMENT]` for a new direct registry dependency, and `spore update` only to re-resolve versions deliberately.
+- Inspect pins with `spore why NAME --json` and preview updates with `spore update --dry-run --json` (reads the index without installing sources or modifying files).
+- Keep `SPORE_HOME` (default `$HOME/.spore`) consistent between `spore fetch --locked` and later `check`/`test`/`run`/`build` calls.
+
+## Inline Scripts (`# /// script`)
+
+Standalone `.sp` files can declare dependencies and a platform in a leading TOML comment block before the first import or declaration:
+
+```text
+#!/usr/bin/env -S spore run --script
+# /// script
+# requires-spore = ">=0.1.0"
+# platform = "basic-cli"
+#
+# [dependencies]
+# basic-cli = "=0.1.0"
+# ///
+```
+
+- Inline headers share `requires-spore`, `platform`, `entry` (default `main`), `platform-packages`, and `[dependencies]` with `spore.toml`. `requires-spore` checks the installed CLI version and never downloads another compiler.
+- Leading `# /// script` headers are auto-detected by `fetch`, `check`, `test`, `run`, `build`, `update`, `why`, and `spx`.
+- Pass `--script` explicitly in shebangs, to isolate a plain `.sp` file from any surrounding project, or to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret`, and `--allow-*`).
+- Commit the sidecar `FILE.sp.lock` next to `FILE.sp` for registry dependencies.
+- Put host grants (`--allow-*`) **before** the script path; metadata cannot grant permissions.
+
+## Shortcuts, Registry Tools (`spx`), and Signed Publishing
+
+- Installed CLI shortcuts: `sp` is `spore`; `spx` and `sporex` are `spore x`; `spc` is the compiler `sporec`.
+- `spore x` (`spx`) runs an explicit local path (`spx ./path`) or an already-prepared registry tool (`spx name`).
+- **Never add `--fetch` implicitly**: `spx --fetch` authorizes fetching **and executing** a tool with its own lock. An unversioned fetch prefers a stable release, falling back to the newest active prerelease if no stable release exists. Put host grants before the target, never in application arguments.
+- For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` pushes a signed tag and submits a separate signed request. Only `published` confirms an active pin. On `accepted` or `unknown`, check `spore publish --status` at the same commit; never move the tag.
+
+## Native Builds and Shared Cache
+
+- `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (subject to a fixed managed text reservation; no automatic interpreter fallback on build failure).
+- Report native build errors rather than silently switching modes to make a test pass. For differential checks, run the exact same inputs and explicit grants with `spore run --interpret` (or `spore run --interpret --script`).
+- When `SPORE_NATIVE_CACHE` is configured to a private trusted absolute path, warning-free exact hits reuse verified executables and skip elaboration (even edits to erased proofs invalidate a hit). Always use `spore check` to recheck proofs unconditionally.
+- Cache controls: `SPORE_NATIVE_CACHE_MODE` (`read-write` | `read-only` | `off`), `SPORE_NATIVE_CACHE_SALT`, `SPORE_NATIVE_CACHE_BYTES`, `spore cache stats`, and `spore cache gc --dry-run`.
+
+## HoleReport v1
+
+`spore check --json PATH` exits nonzero on `@{}` and attaches a `hole` object to the `unsolved_hole` diagnostic. Checking stops at the first error; `_` never gets a hole ID.
+
+Required fields on `diagnostics[i].hole` (and LSP diagnostic `data`):
+
+| Field | JSON type | Meaning |
+| --- | --- | --- |
+| `schema_version` | integer | `1`. Reject unknown versions; ignore extra fields within v1. |
+| `id` | string | Opaque ID bound to the hole's file/offset, ordered sources, resolved manifests, and lockfile. |
+| `byte_start`, `byte_end` | integers | Zero-based half-open UTF-8 byte span of `@{}` in the target file. |
+| `definition` | string or null | Unqualified name of the enclosing module or type member if supported, else `null`. |
+| `expected_type` | string or null | Displayed goal type, or `null` when synthesis is required. |
+| `static_position` | boolean | Whether the hole occurs in a static position. |
+| `bindings` | array | Visible locals (`name`, `ty`, `erased`); erased bindings are not runtime inputs. |
+| `evidence` | array of strings | Distinct branch propositions currently in scope (display only, no proof search). |
+| `related_signatures` | array of strings | Same-scope signature hints mentioning the enclosing declaration name (non-exhaustive). |
+
+`check-fill` rules:
+
+```bash
+spore check-fill PATH --hole ID --expr 'EXPRESSION'          # preview JSON edit in memory
+spore check-fill --script FILE.sp --hole ID --expr 'EXPR'    # script mode must match `check --script`
+spore check-fill PATH --hole ID --expr 'EXPRESSION' --apply  # write only after explicit author approval
+```
+
+- Eligible targets are bodies of module- or type-scoped `fn`, `static`, `method`, and `property` declarations (signatures, local declarations, assertions, and `test_*` are report-only).
+- Use the exact same target and mode (`--script` or project root, not an isolated project source file) for both `check --json` and `check-fill`.
+- A candidate expression cannot introduce a new `@{}` hole, `axiom`, `primitive`, or `import`, and the entire modified snapshot must pass checking with zero remaining holes.
+- Without `--apply`, `check-fill` checks in memory and prints one JSON edit (`file`, `byte_start`, `byte_end`, `replacement`). An ID detects staleness; it is **not** write authorization—only pass `--apply` after explicit author approval of that exact reviewed expression.

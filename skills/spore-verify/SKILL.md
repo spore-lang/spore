@@ -56,7 +56,7 @@ Write 15-30 lines of valid pure Spore in design notes or review briefs so humans
 
    This runs `spore check --json` (type, purity, termination, erasure, and proof checking) and `spore test` (when `fn test_*() -> Bool` definitions exist). Pass `--interpret` (with a zero-argument `fn main()` or `static main`) to cross-check native codegen against the reference interpreter.
 
-2. **L2 — Batch differential testing vs. host implementation:** Follow the **batch-output rule** to avoid per-call subprocess startup overhead (~0.5 ms/call): emit the entire boundary grid plus 1k-20k fixed-seed vectors from one Spore invocation, then parse and compare once in the host language harness. See [references/differential-testing.md](references/differential-testing.md).
+2. **L2 — Batch differential testing vs. host implementation:** Follow the **batch-output rule** to avoid per-call subprocess startup overhead: emit the entire boundary grid plus 1k-20k fixed-seed vectors from one Spore invocation, then parse and compare once in the host language harness. See [references/differential-testing.md](references/differential-testing.md).
 
    Treat every mismatch as high-confidence: decide whether it is a host implementation bug or a specification misunderstanding. When it is a host bug, lock the minimal counterexample into a parameterized host regression unit test, fix the implementation, and rerun until `0 mismatches`.
 
