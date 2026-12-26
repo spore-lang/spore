@@ -89,6 +89,11 @@ pub(crate) enum Cmd {
         package: String,
         file: String,
     },
+    Publish {
+        mode: sporec_driver::platform::Publish,
+        file: String,
+        json: bool,
+    },
     Test {
         script: bool,
         file: String,
@@ -282,6 +287,24 @@ fn build_parser() -> OptionParser<Cmd> {
             .descr("Add a registry dependency to spore.toml and lock its sources")
             .command("add")
     };
+    let publish_cmd = {
+        use sporec_driver::platform::Publish;
+        let preview = long("dry-run")
+            .help("Inspect committed inputs without creating a tag")
+            .req_flag(Publish::Preview);
+        let status = long("status")
+            .help("Check the index without signing or pushing")
+            .req_flag(Publish::Status);
+        let mode = construct!([preview, status]).fallback(Publish::Submit);
+        let json = json_flag();
+        let file = positional::<String>("PATH")
+            .help("Project directory or spore.toml (default: current directory)")
+            .fallback(".".to_owned());
+        construct!(Cmd::Publish { mode, json, file })
+            .to_options()
+            .descr("Sign and submit a registered package or tool at HEAD (exit 3 until indexed)")
+            .command("publish")
+    };
     let test_cmd = {
         let script = script();
         let file = input();
@@ -419,7 +442,8 @@ fn build_parser() -> OptionParser<Cmd> {
         doc_cmd
     ])
     .group_help("Develop");
-    let packages = construct!([fetch_cmd, add_cmd, why_cmd, update_cmd]).group_help("Dependencies");
+    let packages = construct!([fetch_cmd, add_cmd, why_cmd, update_cmd, publish_cmd])
+        .group_help("Dependencies");
     let tools = construct!([tool_cmd, cache_cmd]).group_help("Tools");
     construct!([projects, packages, tools])
     .to_options()

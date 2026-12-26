@@ -162,6 +162,8 @@ Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to
 
 Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
 
+For a registered package or tool, `spore publish --dry-run` previews the committed release. [Signed publication](examples/platform/README.md#signed-publication) requires an opted-in registry. A signed tag is a request, not proof of publication; check `spore publish --status`.
+
 ### Run a tool without adding a dependency
 
 `spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. The [registry tools](examples/platform/README.md#registry-tools) at `0.0.1-alpha.1` pin source files that use the old branch syntax. With this checkout's compiler, run the migrated examples by path on Unix:

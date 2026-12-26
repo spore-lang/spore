@@ -79,18 +79,48 @@ pub(in super::super) fn tool(
         "spore.lock",
     )?;
     let app = pinned(name, pin, package)?;
-    if lock.root != app.manifest.dependencies
-        || !lock.inputs.is_empty()
-        || app.manifest.entries.len() != 1
+    let mut pins = tool_pins(name, &app.manifest, lock, index)?;
+    let mut graph = Graph::from([(name.to_owned(), app)]);
+    install(&mut graph, &pins, index.is_some(), &restore)?;
+    pins.insert(name.to_owned(), pin.clone());
+    assemble(graph, name.to_owned(), &pins)
+}
+
+pub(super) fn check_tool_lock(
+    manifest: &Manifest,
+    text: &str,
+    index: &registry::Index,
+) -> Result<(), String> {
+    tool_pins(
+        &manifest.package.name,
+        manifest,
+        load(text, "spore.lock")?,
+        Some(index),
+    )?;
+    Ok(())
+}
+
+fn tool_pins(
+    name: &str,
+    manifest: &Manifest,
+    lock: Lock,
+    index: Option<&registry::Index>,
+) -> Result<registry::Releases, String> {
+    if lock.root != manifest.dependencies || !lock.inputs.is_empty() || manifest.entries.len() != 1
     {
         return Err("expected one tool entry and a matching registry-only lock".into());
     }
-    let needs = pin
-        .dependencies
+    let needs = lock
+        .root
         .iter()
-        .map(|(dep, req)| Ok((dep.clone(), vec![registry::requirement(dep, req)?])))
+        .map(|(dep, spec)| {
+            let Dependency::Registry(req) = spec else {
+                return Err("expected a registry-only tool lock".into());
+            };
+            Ok((dep.clone(), vec![registry::requirement(dep, req)?]))
+        })
         .collect::<Result<_, String>>()?;
-    let mut pins = registry::locked(
+    let pins = registry::locked(
         &needs,
         &BTreeSet::from([name]),
         &lock.packages,
@@ -109,10 +139,7 @@ pub(in super::super) fn tool(
             }
         }
     }
-    let mut graph = Graph::from([(name.to_owned(), app)]);
-    install(&mut graph, &pins, index.is_some(), &restore)?;
-    pins.insert(name.to_owned(), pin.clone());
-    assemble(graph, name.to_owned(), &pins)
+    Ok(pins)
 }
 
 pub(super) fn plan(

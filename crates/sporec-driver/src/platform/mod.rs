@@ -55,8 +55,8 @@ pub struct Program<S> {
 }
 
 pub use manifest::{
-    CheckedScript, ResolvedScript, is_inline_script, preview, preview_script, script_packages, why,
-    why_script,
+    CheckedScript, Publication, Publish, ResolvedScript, is_inline_script, preview, preview_script,
+    publish, script_packages, why, why_script,
 };
 pub use registry::Tool;
 

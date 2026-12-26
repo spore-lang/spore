@@ -158,6 +158,49 @@ and never modifies the caller's manifest or lock. Treat this cache and the
 index as trusted local inputs. Even on a native cache hit, Spore verifies the
 tool sources and pins and uses only this invocation’s grants. This is not an OS sandbox.
 
+## Signed publication
+
+This requires an opted-in [registry](https://github.com/spore-lang/spore-registry).
+Without `publish.toml` on its `main` branch, the public client still reads
+releases from `main` and refuses to publish. With the marker, it reads policy
+from `main` and all release records from a single `index` commit. If that
+fetch fails it does not fall back to old pins. Locked restoration is unchanged.
+
+Register the name, public GitHub repository, role and OpenPGP primary key
+fingerprint by registry PR. Libraries and platforms live at the repository
+root. Register each tool separately, including its directory (empty for the
+root). Use only registry dependencies. Tools need a single default entry and
+a committed `spore.lock` with active pins. Test first: publication checks
+metadata, not compilation, host compatibility or runtime permissions.
+
+```sh
+spore publish --dry-run              # inspect HEAD, no signature or push
+spore publish                        # submit the root project
+spore publish --status --json        # check this exact revision
+spore publish --dry-run apps/echo    # preview a registered tool
+```
+
+All three modes accept `--json` and a directory or manifest. Commit the
+version in `spore.toml` and the source changes first. Preview and submit
+reject dirty inputs. Status uses the commit even if local edits exist.
+Submit uses Git's OpenPGP signing key and the registered `origin` push URL
+(HTTPS or `git@github.com:OWNER/REPO`, optionally ending in `.git`). It
+creates a signed tag such as `spore/tools/echo/v1.0.0` and pushes only that
+request. Keep the commit reachable. Never move a published tag.
+
+- `preview` (exit 0) reports the planned tag, source URL, commit and digest.
+- `pending` (exit 3) means a request was made, not that the index accepted it.
+  Retry a failed push at the same commit to reuse the signed tag.
+- `--status` reports `unpublished` (exit 3) until the record exists. It does
+  not inspect the job queue. If a request stalls, check the registry's
+  verification log before retrying. `published` (exit 0) requires an exact
+  active record. An incompatible tag, changed pin or withdrawal is an error.
+
+For isolated testing, `SPORE_REGISTRY` still reads **only** a trusted
+checkout's committed `HEAD`. Publication requires a local scope and the
+registration and records in that snapshot. It creates a local-only request
+and never pushes. A local signature is not valid for the public registry.
+
 ## Select and connect a platform
 
 1. The [application manifest](spore.toml) names one direct platform

@@ -56,16 +56,22 @@ fn cache(url: &str, rev: &str) -> Result<PathBuf, String> {
     Ok(home()?.join("git/github.com").join(repo).join(rev))
 }
 
-pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let result = Command::new("git")
-        .current_dir(root)
+pub(super) fn command(root: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(root)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
+        .env_remove("GIT_INDEX_FILE")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    cmd
+}
+
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let result = command(root)
         .env("GIT_ALLOW_PROTOCOL", "https")
         .args(["--git-dir=.", "-c", "credential.helper="])
         .args(args)
@@ -161,6 +167,15 @@ pub(super) fn read_tree(url: &str, rev: &str, directory: Option<&str>) -> Result
     if object != b"commit\n" {
         return Err(format!("{url}@{rev} is not a commit"));
     }
+    committed(root, url, rev, directory)
+}
+
+pub(super) fn committed(
+    root: PathBuf,
+    url: &str,
+    rev: &str,
+    directory: Option<&str>,
+) -> Result<Package, String> {
     let treeish = match directory {
         Some(dir) if !dir.is_empty() => format!("{rev}:{dir}"),
         _ => rev.to_owned(),

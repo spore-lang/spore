@@ -1,7 +1,9 @@
 //! Assemble a closed source graph. Package metadata never supplies native bindings.
 mod lock;
+mod publish;
 mod script;
 pub(super) use lock::tool;
+pub use publish::{Publication, Publish, publish};
 pub use script::{
     CheckedScript, ResolvedScript, is_inline_script, preview_script, script_packages, why_script,
 };
@@ -468,6 +470,44 @@ fn why_graph(
     })
 }
 
+impl Platform {
+    fn validate(&self, name: &str, has_module: impl Fn(&str) -> bool) -> Result<(), String> {
+        if !has_module(&self.contract_module)
+            || !has_module(&self.host_module)
+            || self.contract_module == self.host_module
+            || !identifier(&self.adapter_function)
+            || self.target.is_empty()
+        {
+            return Err(format!(
+                "invalid contract, host module or target for '{name}'"
+            ));
+        }
+        for exposed in &self.exposes {
+            if !has_module(exposed) || exposed == &self.host_module {
+                return Err(format!("invalid exposed module '{name}::{exposed}'"));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Manifest {
+    fn entry(&self, has_module: impl Fn(&str) -> bool) -> Result<(&str, &str), String> {
+        let entry = self
+            .project
+            .as_ref()
+            .and_then(|project| project.default_entry.as_ref())
+            .and_then(|key| self.entries.get(key))
+            .ok_or("missing default application entry")?;
+        let stem = entry
+            .path
+            .strip_suffix(".sp")
+            .filter(|n| has_module(n) && identifier(&entry.binding))
+            .ok_or("expected an application entry file under src and a binding name")?;
+        Ok((stem, &entry.binding))
+    }
+}
+
 fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Snapshot, String> {
     let app = &graph[&name];
     let project = app
@@ -492,31 +532,10 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
             return Err(format!("unknown platform-specific package '{pkg}'"));
         }
     }
-    if !platform.modules.contains_key(&config.contract_module)
-        || !platform.modules.contains_key(&config.host_module)
-        || config.contract_module == config.host_module
-        || !identifier(&config.adapter_function)
-        || config.target.is_empty()
-    {
-        return Err(format!(
-            "invalid contract, host module or target for '{dep}'"
-        ));
-    }
-    for exposed in &config.exposes {
-        if !platform.modules.contains_key(exposed) || exposed == &config.host_module {
-            return Err(format!("invalid exposed module '{dep}::{exposed}'"));
-        }
-    }
-    let entry = project
-        .default_entry
-        .as_ref()
-        .and_then(|key| app.manifest.entries.get(key))
-        .ok_or("missing default application entry")?;
-    let stem = entry
-        .path
-        .strip_suffix(".sp")
-        .filter(|n| app.modules.contains_key(*n) && identifier(&entry.binding))
-        .ok_or("expected an application entry file under src and a binding name")?;
+    config.validate(dep, |module| platform.modules.contains_key(module))?;
+    let (stem, binding) = app
+        .manifest
+        .entry(|module| app.modules.contains_key(module))?;
     // These are the inputs to imports(), entry selection and provider resolution.
     // Exclude checkout paths, but not the selected sources in the lock.
     #[cfg(feature = "native")]
@@ -543,11 +562,7 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
         sources: vec![],
         manifests: vec![],
         assembly: Box::new(Assembly {
-            entry: format!(
-                "{}.{}",
-                qualified(&app.manifest.package.name, stem),
-                entry.binding
-            ),
+            entry: format!("{}.{binding}", qualified(&app.manifest.package.name, stem)),
             adapter: format!(
                 "{}.{}",
                 qualified(dep, &config.contract_module),

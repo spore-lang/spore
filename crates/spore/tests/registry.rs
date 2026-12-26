@@ -181,6 +181,21 @@ impl Project {
         )
     }
 
+    fn register(&self, subject: &str, role: &str) {
+        fs::write(
+            self.registry.join("publish.toml"),
+            "format=1\nregistry='local'\n",
+        )
+        .unwrap();
+        let path = self.registry.join(format!("publishers/{subject}.toml"));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fingerprint = "A".repeat(40);
+        let rule = format!(
+            "repository='example/console'\nrepository-id=12\nowner-id=34\n{role}\n[publish]\nkeys=['{fingerprint}']\n"
+        );
+        fs::write(path, rule).unwrap();
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_spore"));
         command
@@ -205,6 +220,100 @@ impl Project {
         );
         assert_eq!(files(), before);
     }
+}
+
+#[test]
+fn publication_needs_committed_authorization_and_an_exact_index_record() {
+    let p = Project::new();
+    let console = p.app.join("console");
+    git(&console, &["init", "--template=", "-q"]);
+    let rev = commit(&console);
+    commit(&p.registry);
+    p.register("packages/console", "type='platform'");
+    p.reject(&["publish", "console"], "not enabled");
+    commit(&p.registry);
+    let inspect = |flag: &str, code| {
+        let out = p
+            .command()
+            .args(["publish", flag, "--json", "console/spore.toml"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    let preview = inspect("--dry-run", 0);
+    assert_eq!(preview["status"], "preview");
+    assert_eq!(preview["registry"], "local");
+    assert_eq!(preview["rev"], rev);
+    assert_eq!(preview["tag"], "spore/packages/console/v0.0.1-alpha.1");
+    assert!(git(&console, &["tag", "--list"]).is_empty());
+    git(
+        &console,
+        &[
+            "-c",
+            "tag.gpgsign=false",
+            "tag",
+            preview["tag"].as_str().unwrap(),
+        ],
+    );
+    p.reject(&["publish", "console"], "signed annotated tag");
+    let path = p.console();
+    let mut record = read(&path);
+    assert_eq!(preview["sha256"], record["sha256"].as_str().unwrap());
+    record.insert("rev".into(), rev.into());
+    fs::write(&path, toml::to_string(&record).unwrap()).unwrap();
+    assert_eq!(inspect("--status", 3)["status"], "unpublished");
+    commit(&p.registry);
+    assert_eq!(inspect("--status", 0)["status"], "published");
+    p.ok(&["publish", "console"]);
+    fs::write(console.join("src/new.sp"), "static n = 42;\n").unwrap();
+    p.reject(&["publish", "--dry-run", "console"], "commit");
+    assert_eq!(inspect("--status", 0)["status"], "published");
+    commit(&console);
+    p.reject(&["publish", "console"], "immutable release");
+}
+
+#[test]
+fn tool_publication_checks_the_registered_directory_entry_and_active_pins() {
+    let p = Project::new();
+    let platform = p.console();
+    p.register("tools/echo", "type='application'\ndirectory='apps/echo'");
+    commit(&p.registry);
+    git(&p.app, &["init", "--template=", "-q"]);
+    let tool = p.app.join("apps/echo");
+    fs::create_dir_all(tool.join("src")).unwrap();
+    fs::copy(p.app.join("src/main.sp"), tool.join("src/main.sp")).unwrap();
+    let manifest = fs::read_to_string(p.app.join("spore.toml"))
+        .unwrap()
+        .replace("{ path = \"console\" }", "'=0.0.1-alpha.1'");
+    fs::write(tool.join("spore.toml"), &manifest).unwrap();
+    commit(&p.app);
+    p.reject(&["publish", "--dry-run"], "publisher registration");
+    let preview = ["publish", "--dry-run", "apps/echo"];
+    p.reject(&preview, "missing committed spore.lock");
+    p.ok(&["fetch", "apps/echo"]);
+    commit(&p.app);
+    p.ok(&preview);
+    assert!(git(&p.app, &["tag", "--list"]).is_empty());
+    let mut pin = read(&platform);
+    pin.insert("yanked".into(), true.into());
+    fs::write(&platform, toml::to_string(&pin).unwrap()).unwrap();
+    commit(&p.registry);
+    p.reject(&preview, "not an active registry release");
+    fs::write(
+        tool.join("spore.toml"),
+        manifest.replace("main.sp", "absent.sp"),
+    )
+    .unwrap();
+    commit(&p.app);
+    p.reject(&preview, "application entry file");
+    fs::write(
+        tool.join("spore.toml"),
+        manifest.replace("=0.0.1-alpha.1", "0.x"),
+    )
+    .unwrap();
+    commit(&p.app);
+    p.reject(&preview, "unsupported registry requirement");
 }
 
 #[test]

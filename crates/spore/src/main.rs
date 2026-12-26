@@ -147,6 +147,41 @@ fn main() -> ExitCode {
         }
         Cmd::Update { file, script, .. } => packages(&file, script, Packages::Update),
         Cmd::Add { package, file } => packages(&file, false, Packages::Add(&package)),
+        Cmd::Publish { mode, file, json } => {
+            let Some(root) = target::project(&file) else {
+                return util::fail_message("expected a project directory or spore.toml", json);
+            };
+            let report = match platform::publish(root, mode) {
+                Ok(report) => report,
+                Err(err) => return util::fail_message(&err, json),
+            };
+            if json {
+                sporec_diagnostics::print_json(&report);
+            } else {
+                println!(
+                    "{} ({}): {}\n{}@{}\nSHA-256: {}",
+                    report.status,
+                    report.registry,
+                    report.tag,
+                    report.git,
+                    report.rev,
+                    report.sha256
+                );
+                if report.status == "pending" {
+                    if report.registry == "local" {
+                        println!("Local tag only; nothing was pushed.");
+                    }
+                    println!(
+                        "Not yet indexed. Check again with `spore publish --status` at this commit."
+                    );
+                }
+            }
+            if matches!(report.status, "pending" | "unpublished") {
+                ExitCode::from(3)
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
         Cmd::Test { file, script } => exec::check::exec_test(&file, script),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {
