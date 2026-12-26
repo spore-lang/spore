@@ -510,6 +510,12 @@ based_on = "v1:sha256:9cdfe5153297f3d9ac9b0274f52a9837a3bacda9f5b3b5a2f97b419867
 text = "从左向右检查元素，遇到第一个不满足条件的元素就停止。空列表返回 `true`。"
 
 [[entry]]
+kind = "fn"
+name = "builtin.List.sort_by"
+based_on = "v1:sha256:aa862b5fbe5c031cc6ac74a0ef3ed4aa312957b705ec2cdb7bcc4a2f00bd0a49"
+text = "按严格弱序对 `xs` 进行稳定排序。若 `a` 应排在 `b` 前面，传入的 `less(a, b)` 应返回 `true`。两个元素按两个方向比较都为假时，保留它们在输入中的相对顺序。最坏情况下需要 O(n log n) 次比较。"
+
+[[entry]]
 kind = "type"
 name = "builtin.Array"
 based_on = "v1:sha256:068017bc28d87ec6d39f599d91910c469a934eb8e7272dd9014f7b52bb5fad28"

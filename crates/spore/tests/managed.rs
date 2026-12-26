@@ -393,6 +393,26 @@ fn concurrent_checkouts_share_one_link_but_not_the_executable_or_checks() {
 }
 
 #[test]
+fn sorting_preserves_arrival_order_across_runs_in_both_directions() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Job { field id: Int; field rank: Int; }
+        fn job(i: Int, rank: Int) -> Job { Job { id: i, rank: rank } }
+        fn sequence(descending: Bool) -> Int {
+            let pending = [job(1, 2), job(2, 1), job(3, 2), job(4, 1), job(5, 2), job(6, 3), job(7, 1)];
+            let sorted = List.sort_by[Job](pending, (a, b) =>
+                if descending { a.rank > b.rank } else { a.rank < b.rank });
+            List.fold_left[Job, Int]((n, x) => n * 10 + x.id, 0, sorted)
+        }
+        static main = (sequence(false), sequence(true));
+        "#,
+    );
+    assert_eq!(output, "(2471356, 6135247)\n");
+}
+
+#[test]
 fn managed_build_requires_a_valid_entry_and_proofs() {
     let dir = tempfile::tempdir().unwrap();
     for (source, reason) in [
