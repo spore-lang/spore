@@ -137,8 +137,7 @@ impl Checker {
         self.declaring.remove(q);
         let header = result?;
         if container(d.item.kind) {
-            self.report
-                .image
+            self.image_mut()
                 .types
                 .insert(q.into(), header.generics.clone());
         }
@@ -452,8 +451,7 @@ impl Checker {
         if instance(d.item.kind) {
             body = body.lambda(&[h.receiver_slot()]);
             if d.item.kind != Kind::Field {
-                self.report
-                    .image
+                self.image_mut()
                     .methods
                     .insert((d.scope.clone(), world::local_name(&d.item)), q.to_owned());
             }
@@ -463,16 +461,14 @@ impl Checker {
             self.report.signatures.insert(q.into(), self.whnf(&ty));
         }
         self.summaries.insert(q.into(), v.flow);
-        self.report.image.definitions.insert(
-            q.into(),
-            core::Definition {
-                levels: self.level_parameters(q, &h),
-                ty: ty.clone(),
-                // Conversion can instantiate this body before close_levels.
-                // Expose inferred references to the definition's level binders first.
-                body: self.resolve_levels(&body),
-            },
-        );
+        let definition = core::Definition {
+            levels: self.level_parameters(q, &h),
+            ty: ty.clone(),
+            // Conversion can instantiate this body before close_levels.
+            // Expose inferred references to the definition's level binders first.
+            body: self.resolve_levels(&body),
+        };
+        self.image_mut().definitions.insert(q.into(), definition);
         Ok(ty)
     }
 
@@ -487,7 +483,7 @@ impl Checker {
         if item.kind == Kind::Field {
             ctx.receiver = None;
         }
-        let val = self.result_body(&ctx, x, h.result.as_ref(), &h.purity)?;
+        let val = self.with_fact_heads(|c| c.result_body(&ctx, x, h.result.as_ref(), &h.purity))?;
         if item.kind == Kind::AsType && !matches!(&*val.ty, Universe(_)) {
             return Err(d.error("E_AS_BODY", "as type must select a type"));
         }

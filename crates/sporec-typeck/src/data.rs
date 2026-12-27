@@ -126,7 +126,7 @@ impl Checker {
                     }
                 }
             }
-            self.report.image.parents.insert(q.into(), hierarchy);
+            self.image_mut().parents.insert(q.into(), hierarchy);
             self.bases.insert(q.into(), bases);
             self.rebuilding.remove(q);
             let target = self.generic_view(q, &h.generics);
