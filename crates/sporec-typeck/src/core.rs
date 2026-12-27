@@ -432,14 +432,42 @@ impl T {
             self.sub(&levels)
         }
     }
+
+    // Substitution inserts an argument at every occurrence of a binder.
+    // Keep that DAG shared through subsequent substitutions. The original
+    // term owns every key for the lifetime of this one traversal.
     pub fn sub(&self, subst: &Subst) -> Self {
+        fn visit(t: &T, sub: &Subst, seen: &mut BTreeMap<*const Form, T>) -> T {
+            let shared = Rc::strong_count(&t.0) > 1;
+            let key = Rc::as_ptr(&t.0);
+            if shared && let Some(result) = seen.get(&key) {
+                return result.clone();
+            }
+            let result = t.sub_step(sub, &mut |child, inner| {
+                // Under binders substitution can only lose entries. A
+                // shadowed name starts a separate substitution environment.
+                if inner.len() == sub.len() {
+                    visit(child, inner, seen)
+                } else {
+                    child.sub(inner)
+                }
+            });
+            if shared {
+                seen.insert(key, result.clone());
+            }
+            result
+        }
         if subst.is_empty() {
             return self.clone();
         }
+        visit(self, subst, &mut BTreeMap::new())
+    }
+
+    fn sub_step(&self, subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Self {
         match &**self {
             Local(n) | Meta(n) => subst.get(n).cloned().unwrap_or_else(|| self.clone()),
             Nominal(n, xs) if n == "#purity" => {
-                xs.iter().map(|v| v.sub(subst)).collect::<Purity>().term()
+                xs.iter().map(|v| go(v, subst)).collect::<Purity>().term()
             }
             Universe(h) if !h.1.is_empty() => {
                 let mut result = Height(h.0.clone(), BTreeMap::new());
@@ -452,19 +480,19 @@ impl T {
                 }
                 Universe(result).into()
             }
-            AtLevels(x, levels) => x.sub(subst).at_levels(
+            AtLevels(x, levels) => go(x, subst).at_levels(
                 levels
                     .iter()
-                    .map(|(k, v)| (k.clone(), v.sub(subst)))
+                    .map(|(k, v)| (k.clone(), go(v, subst)))
                     .collect(),
             ),
-            Predicate(cs) => Predicate(sub_tests(cs, &mut subst.clone())).into(),
+            Predicate(cs) => Predicate(sub_tests(cs, &mut subst.clone(), go)).into(),
             // β-reduction of an eliminator reinserts its step inside
             // itself. The inner copy binds the same keys again.
             Lambda(ps, body) | Forall(ps, body) => {
                 let mut inner = subst.clone();
-                let ps = telescope(ps, &mut inner);
-                let body = body.sub(&inner);
+                let ps = telescope(ps, &mut inner, go);
+                let body = go(body, &inner);
                 if matches!(&**self, Lambda(..)) {
                     Lambda(ps, body)
                 } else {
@@ -472,11 +500,11 @@ impl T {
                 }
                 .into()
             }
-            Sigma(ps) => Sigma(telescope(ps, &mut subst.clone())).into(),
+            Sigma(ps) => Sigma(telescope(ps, &mut subst.clone(), go)).into(),
             Let(key, x, r) => {
                 let mut inner = subst.clone();
                 inner.remove(key);
-                Let(key.clone(), x.sub(subst), r.sub(&inner)).into()
+                Let(key.clone(), go(x, subst), go(r, &inner)).into()
             }
             Rebuild {
                 input,
@@ -490,12 +518,12 @@ impl T {
                 Rebuild {
                     input: input.clone(),
                     recur: recur.clone(),
-                    value: value.sub(subst),
-                    body: body.sub(&inner),
+                    value: go(value, subst),
+                    body: go(body, &inner),
                 }
                 .into()
             }
-            Match(x, arms) => Match(x.sub(subst), sub_branches(arms, subst)).into(),
+            Match(x, arms) => Match(go(x, subst), sub_branches(arms, subst, go)).into(),
             Cube(names, b, faces) => {
                 let mut inner = subst.clone();
                 for k in names {
@@ -503,28 +531,28 @@ impl T {
                 }
                 Cube(
                     names.clone(),
-                    b.sub(&inner),
+                    go(b, &inner),
                     faces
                         .iter()
-                        .map(|(p, x)| (p.clone(), x.sub(&inner)))
+                        .map(|(p, x)| (p.clone(), go(x, &inner)))
                         .collect(),
                 )
                 .into()
             }
             At(t, is, extent) => At(
-                t.sub(subst),
+                go(t, subst),
                 is.iter()
                     .map(|i| subst.get(i).and_then(T::head).unwrap_or(i).to_owned())
                     .collect(),
-                extent.sub(subst),
+                go(extent, subst),
             )
             .into(),
             Pi(xs, e, r) => {
                 let mut inner = subst.clone();
-                let xs = telescope(xs, &mut inner);
-                Pi(xs, e.sub(&inner), r.sub(&inner)).into()
+                let xs = telescope(xs, &mut inner, go);
+                Pi(xs, e.sub(&inner), go(r, &inner)).into()
             }
-            _ => self.map(&mut |t| t.sub(subst)),
+            _ => self.map(&mut |t| go(t, subst)),
         }
     }
     pub fn map(&self, f: &mut impl FnMut(&T) -> T) -> T {
@@ -633,39 +661,43 @@ impl T {
         })
     }
 }
-fn telescope(xs: &[Slot], scope: &mut Subst) -> Vec<Slot> {
+fn telescope(xs: &[Slot], scope: &mut Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Vec<Slot> {
     xs.iter()
         .map(|x| {
-            let ty = x.ty.sub(scope);
+            let ty = go(&x.ty, scope);
             scope.remove(&x.key);
             Slot { ty, ..x.clone() }
         })
         .collect()
 }
 
-fn sub_tests(tests: &[(Pat, T)], subst: &mut Subst) -> Vec<(Pat, T)> {
+fn sub_tests(
+    tests: &[(Pat, T)],
+    subst: &mut Subst,
+    go: &mut impl FnMut(&T, &Subst) -> T,
+) -> Vec<(Pat, T)> {
     tests
         .iter()
         .map(|(pat, x)| {
-            let value = x.sub(subst);
+            let value = go(x, subst);
             pat.shadow(subst);
             (pat.clone(), value)
         })
         .collect()
 }
 
-fn sub_branches(arms: &[Arm], subst: &Subst) -> Alternatives {
+fn sub_branches(arms: &[Arm], subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Alternatives {
     arms.iter()
         .map(|(head, body)| {
             let mut inner = subst.clone();
             head.pattern.shadow(&mut inner);
-            let guards = sub_tests(&head.guards, &mut inner);
+            let guards = sub_tests(&head.guards, &mut inner, go);
             (
                 ArmHead {
                     pattern: head.pattern.clone(),
                     guards,
                 },
-                body.sub(&inner),
+                go(body, &inner),
             )
         })
         .collect()
@@ -971,5 +1003,33 @@ impl Image {
             }
         }
         args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_substitution_respects_rebound_names() {
+        let item: T = Nominal("Box".into(), vec![T::local("x"), T::local("y")]).into();
+        let pair: T = Nominal("Pair".into(), vec![item.clone(), item]).into();
+        let term: T = Let("x".into(), pair.clone(), pair).into();
+        let sub = Subst::from([
+            ("x".into(), T::builtin("Int")),
+            ("y".into(), T::builtin("Bool")),
+        ]);
+        let result = term.sub(&sub);
+        let Let(_, outer, inner) = &*result else {
+            panic!()
+        };
+        for side in [outer, inner] {
+            assert!(Rc::ptr_eq(&side.args()[0].0, &side.args()[1].0));
+        }
+        assert_eq!(
+            outer.args()[0].args(),
+            [T::builtin("Int"), T::builtin("Bool")]
+        );
+        assert_eq!(inner.args()[0].args(), [T::local("x"), T::builtin("Bool")]);
     }
 }
