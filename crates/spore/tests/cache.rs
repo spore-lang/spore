@@ -4,7 +4,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
     time::SystemTime,
 };
 
@@ -344,4 +344,171 @@ fn only_writable_hits_refresh_age_and_collection_respects_the_budget() {
     );
     assert_eq!(inspect(&["stats"])["entries"], 1);
     assert!(second.exists() && !first.exists());
+}
+
+fn check(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+    cmd.current_dir(root)
+        .env_clear()
+        .env("SPORE_CHECK_CACHE", root.join("cache"))
+        .env("SPORE_CHECK_CACHE_REPORT", "1")
+        .arg("check");
+    cmd
+}
+
+#[test]
+fn clean_checks_follow_the_full_source_graph_across_checkouts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let flag = "pub open fn flag() -> Bool { true  }";
+    for tree in ["a", "b"] {
+        let dir = root.join(tree);
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("flag.sp"), flag).unwrap();
+        fs::write(
+            dir.join("bridge.sp"),
+            "import flag; pub open fn out() -> Bool { flag.flag() }",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("main.sp"),
+            "import bridge; fn law() -> (bridge.out() ~= true) { refl(true) }",
+        )
+        .unwrap();
+    }
+    let first = run(check(root).arg("a/main.sp"));
+    assert!(String::from_utf8_lossy(&first.stderr).contains("miss check"));
+    let hit = run(check(root).args(["--deny-warnings", "--json", "b/main.sp"]));
+    assert!(String::from_utf8_lossy(&hit.stderr).contains("hit check"));
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&hit.stdout).unwrap()["status"],
+        "ok"
+    );
+    let verbose = run(check(root).args(["--verbose", "b/main.sp"]));
+    assert!(String::from_utf8_lossy(&verbose.stdout).contains("main.law:"));
+    let file = root.join("b/flag.sp");
+    let stamp = file.metadata().unwrap().modified().unwrap();
+    fs::write(&file, flag.replace("true ", "false")).unwrap();
+    fs::File::open(&file).unwrap().set_modified(stamp).unwrap();
+    for _ in 0..2 {
+        let bad = check(root).arg("b/main.sp").output().unwrap();
+        assert!(!bad.status.success());
+        assert!(
+            String::from_utf8_lossy(&bad.stderr).contains("type_mismatch"),
+            "{bad:?}"
+        );
+    }
+    fs::write(file, flag).unwrap();
+    let restored = run(check(root).arg("b/main.sp"));
+    assert_eq!(restored.stdout, first.stdout);
+    assert!(String::from_utf8_lossy(&restored.stderr).contains("hit check"));
+}
+
+#[test]
+fn concurrent_checks_share_one_successful_producer() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("main.sp"), "static main = 42;").unwrap();
+    let children: Vec<_> = (0..8)
+        .map(|_| {
+            check(root)
+                .arg("main.sp")
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    let mut misses = 0;
+    for child in children {
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"no errors (1 files)\n");
+        let event = String::from_utf8_lossy(&out.stderr);
+        if event.contains("miss check") {
+            misses += 1;
+        } else {
+            assert!(event.contains("hit check"), "{out:?}");
+        }
+    }
+    assert_eq!(misses, 1);
+}
+
+#[test]
+fn check_cache_preserves_warnings_and_deny_policy() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("main.sp"),
+        "fn keep[A, unused:A](item:A) -> A { item }",
+    )
+    .unwrap();
+    let warning = run(check(root).arg("main.sp"));
+    assert!(String::from_utf8_lossy(&warning.stderr).contains("W_IMPLICIT_UNINFERABLE"));
+    let denied = check(root)
+        .args(["--deny-warnings", "--json", "main.sp"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stdout).contains("W_IMPLICIT_UNINFERABLE"));
+}
+
+#[test]
+fn check_cache_is_independent_bounded_and_optional() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(root.join("main.sp"), "static main = 42;").unwrap();
+    let invoke = |cmd: &mut Command, expected: &str| {
+        let out = run(cmd.arg("main.sp"));
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(expected),
+            "{out:?}"
+        );
+    };
+    let cache = root.join("cache/spore-check-v1");
+    invoke(check(root).env("SPORE_CHECK_CACHE_MODE", "off"), "bypass");
+    invoke(
+        check(root).env("SPORE_CHECK_CACHE_MODE", "read-only"),
+        "bypass",
+    );
+    assert!(!cache.exists());
+    invoke(&mut check(root), "miss check");
+    let bucket = fs::read_dir(&cache)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_none())
+        .unwrap();
+    let key = fs::read(&bucket).unwrap();
+    assert_eq!(key.len(), 32);
+    invoke(
+        check(root).env("SPORE_CHECK_CACHE_MODE", "read-only"),
+        "hit check",
+    );
+    invoke(
+        check(root)
+            .env("SPORE_CHECK_CACHE_MODE", "read-only")
+            .env("SPORE_CHECK_CACHE_SALT", "other"),
+        "miss check",
+    );
+    assert_eq!(fs::read(&bucket).unwrap(), key);
+    invoke(
+        check(root).env("SPORE_CHECK_CACHE_SALT", "other"),
+        "miss check",
+    );
+    // A full stripe with no matching fingerprint drops its oldest record.
+    let mut full = vec![0; 4096];
+    full[4096 - 32..].fill(1);
+    fs::write(&bucket, full).unwrap();
+    invoke(&mut check(root), "miss check");
+    let after = fs::read(&bucket).unwrap();
+    assert_eq!(after.len(), 4096);
+    assert_eq!(&after[..32], key);
+    assert!(after[32..].iter().all(|&byte| byte == 0));
+    invoke(&mut check(root), "hit check");
+    fs::write(&bucket, [0; 3]).unwrap();
+    invoke(&mut check(root), "miss check");
+    assert_eq!(fs::read(&bucket).unwrap(), key);
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
+    invoke(&mut check(root), "bypass");
+    assert!(!root.join("cache/spore-native-v1").exists());
 }

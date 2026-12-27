@@ -214,11 +214,26 @@ spore cache gc --dry-run
 
 For native `run`, `build` and `x`, Spore first reads the source graph, verifies locked dependencies and selects the provider using this invocation’s permissions. If the toolchain, module names and contents, manifests, pins, provider interface and grant rules match a warning-free build, Spore verifies its executable and skips type checking, proof checking and lowering. Even an edit to an erased proof invalidates that hit. A miss or damaged entry goes through the full compiler.
 
-`check`, `test` and `run --interpret` always check the sources. Programs with warnings are rechecked so diagnostics use the current paths. `run` launches the verified file directly; `build` publishes an independent file. The cache never supplies runtime permissions or results. It is separate from `SPORE_HOME`.
+`test` and `run --interpret` always check the sources. Programs with warnings are rechecked so diagnostics use the current paths. `run` launches the verified file directly; `build` publishes an independent file. The cache never supplies runtime permissions or results. It is separate from `SPORE_HOME`.
 
 - `spore-native-v1/` must be private and owned by you. Checksums detect accidental corruption, not hostile writers. A failed lookup does not prevent compilation.
 - `SPORE_NATIVE_CACHE_MODE` defaults to `read-write`. `read-only` neither stores misses nor refreshes hits. `off` bypasses the cache. Change `SPORE_NATIVE_CACHE_SALT` to isolate builds.
 - `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first, skipping executables in use. The cache can exceed its budget until a later collection. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
+
+### Reusing successful checks
+
+On Unix, opt in separately with a trusted, user-owned cache outside the checkout. It can share the parent directory with the native cache.
+
+```sh
+export SPORE_CHECK_CACHE="$HOME/.cache/spore"
+SPORE_CHECK_CACHE_REPORT=1 spore check examples/exprc.sp
+SPORE_CHECK_CACHE_REPORT=1 spore check --json examples/exprc.sp
+SPORE_CHECK_CACHE_MODE=off spore check examples/exprc.sp
+```
+
+`spore check`, `spore watch` and `sporec check` still resolve the current inputs. They can reuse a warning-free success for the same toolchain, ordered module names, exact sources, entry, manifests and locked dependencies. The CLI renders the current output on a hit. Errors and warnings are never stored. Use `--verbose` or `SPORE_CHECK_CACHE_MODE=off` to force a full check.
+
+`SPORE_CHECK_CACHE_MODE` defaults to `read-write`. Use `read-only` to reuse existing results without writing, or change `SPORE_CHECK_CACHE_SALT` to isolate results. Keep `spore-check-v1/` private to your account. It stores up to 128 full fingerprints per first byte (1 MiB total), replacing the oldest in each group on insertion. This keeps checks independent of the native byte budget and `spore cache gc`.
 
 ## Verification and open questions
 

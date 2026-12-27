@@ -214,11 +214,26 @@ spore cache gc --dry-run
 
 原生 `run`、`build` 和 `x` 每次先读取源码图、校验锁定依赖，再按本次权限选择宿主。工具链、模块名和源码内容、清单、锁定来源、宿主接口及授权规则都相同，且无警告构建的可执行文件通过校验时，才跳过类型检查、证明检查和降级。即使只改了会被擦除的证明，也会使这次命中失效。未命中或产物损坏时走完整编译流程。
 
-`check`、`test` 和 `run --interpret` 始终检查源码。有警告的程序会重新检查，确保诊断指向当前路径。`run` 直接启动校验通过的文件，`build` 输出独立文件。缓存不提供运行时权限或执行结果，与 `SPORE_HOME` 下的包缓存相互独立。
+`test` 和 `run --interpret` 始终检查源码。有警告的程序会重新检查，确保诊断指向当前路径。`run` 直接启动校验通过的文件，`build` 输出独立文件。缓存不提供运行时权限或执行结果，与 `SPORE_HOME` 下的包缓存相互独立。
 
 - `spore-native-v1/` 必须归当前用户所有且仅本人可访问。校验和能检测意外损坏，不能防范恶意写入。查找失败时照常编译。
 - `SPORE_NATIVE_CACHE_MODE` 默认为 `read-write`。`read-only` 不写入也不刷新访问时间，`off` 绕过缓存。可用 `SPORE_NATIVE_CACHE_SALT` 隔离不同构建。
 - `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目，跳过正在运行的程序，因此缓存可能暂时超出预算，留待下次回收。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
+
+### 复用成功的检查
+
+Unix 上可单独启用检查缓存。请选择工作树外可信的本机绝对路径，可以与原生缓存共用父目录。
+
+```sh
+export SPORE_CHECK_CACHE="$HOME/.cache/spore"
+SPORE_CHECK_CACHE_REPORT=1 spore check examples/exprc.sp
+SPORE_CHECK_CACHE_REPORT=1 spore check --json examples/exprc.sp
+SPORE_CHECK_CACHE_MODE=off spore check examples/exprc.sp
+```
+
+`spore check`、`spore watch` 和 `sporec check` 每次都重新确定输入。工具链、有序模块名、源码字节、入口、清单和锁定依赖全部匹配时，可以复用上次无警告的成功结果。命中后按当前格式输出。错误和警告都不会写入缓存。使用 `--verbose` 或 `SPORE_CHECK_CACHE_MODE=off` 可强制完整检查。
+
+`SPORE_CHECK_CACHE_MODE` 默认为 `read-write`。`read-only` 只读已有结果。用 `SPORE_CHECK_CACHE_SALT` 隔离不同构建。`spore-check-v1/` 须由当前用户所有且仅自己可访问。按首字节分组，每组最多保存 128 个完整指纹，总计最多 1 MiB。组满时替换最早写入的记录，独立于原生构建的容量预算和 `spore cache gc`。
 
 ## 验证边界与开放问题
 

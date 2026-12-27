@@ -70,7 +70,8 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 
 - `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (subject to a fixed managed text reservation; no automatic interpreter fallback on build failure).
 - Report native build errors rather than silently switching modes to make a test pass. For differential checks, run the exact same inputs and explicit grants with `spore run --interpret` (or `spore run --interpret --script`).
-- When `SPORE_NATIVE_CACHE` is configured to a private trusted absolute path, warning-free exact hits reuse verified executables and skip elaboration (even edits to erased proofs invalidate a hit). Always use `spore check` to recheck proofs unconditionally.
+- When `SPORE_NATIVE_CACHE` is configured to a private trusted absolute path, warning-free exact hits reuse verified executables and skip elaboration (even edits to erased proofs invalidate a hit). Use `SPORE_CHECK_CACHE_MODE=off spore check` to recheck proofs unconditionally.
+- `SPORE_CHECK_CACHE` separately opts into sharing clean check results on Unix. Use a trusted absolute path. Changes to the resolved source graph invalidate the result. `SPORE_CHECK_CACHE_REPORT=1` traces hits and misses. `SPORE_CHECK_CACHE_MODE=read-only` suppresses writes and `SPORE_CHECK_CACHE_SALT` isolates results.
 - Cache controls: `SPORE_NATIVE_CACHE_MODE` (`read-write` | `read-only` | `off`), `SPORE_NATIVE_CACHE_SALT`, `SPORE_NATIVE_CACHE_BYTES`, `spore cache stats`, and `spore cache gc --dry-run`.
 
 ## HoleReport v1

@@ -1,11 +1,11 @@
 //! Only a fully checked, warning-free build can populate the source cache.
 //! Neither diagnostics, runtime grants nor application results are restored.
-mod key;
 mod store;
 
 use super::{APP, Artifact, CheckedFiles, Entry, Host, Object, Program, Result};
 use crate::{
     CheckFailure,
+    cache::NATIVE,
     check::ParsedFiles,
     cli,
     platform::{Bindings, Snapshot},
@@ -15,7 +15,7 @@ use sporec_codegen::aot::CacheKvStore;
 use std::{
     borrow::Cow,
     cell::Cell,
-    env, fs,
+    fs,
     io::{self, Write},
     ops::ControlFlow::{self, Break, Continue},
     path::Path,
@@ -30,14 +30,12 @@ enum Kind {
 }
 
 fn report(kind: Kind, status: &str, detail: impl std::fmt::Display) {
-    if env::var_os("SPORE_NATIVE_CACHE_REPORT").is_some_and(|s| s == "1") {
-        let kind = match kind {
-            Kind::Function => "function",
-            Kind::Managed => "managed",
-            Kind::Project => "project",
-        };
-        eprintln!("sporec cache: {status} {kind} {detail}");
-    }
+    let label = match kind {
+        Kind::Function => "function",
+        Kind::Managed => "managed",
+        Kind::Project => "project",
+    };
+    NATIVE.report(label, status, detail);
 }
 
 struct Functions {
@@ -81,7 +79,7 @@ impl CacheKvStore for Functions {
 pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
     let setup = Store::open(true).map(|store| Functions {
         store,
-        compiler: key::compiler(),
+        compiler: NATIVE.compiler(),
         pending: Cell::new(None),
         wrote: false,
     });
@@ -166,7 +164,7 @@ impl From<Program> for Prepared {
             Kind::Managed
         };
         match lookup(kind, || {
-            let mut hash = blake3::Hasher::new_keyed(key::compiler().as_bytes());
+            let mut hash = blake3::Hasher::new_keyed(NATIVE.compiler().as_bytes());
             hash.update(b"spore-app-v1").update(&program.key()?);
             Ok(hash.finalize())
         }) {
@@ -183,7 +181,7 @@ impl Prepared {
         json: bool,
     ) -> std::result::Result<Self, CheckFailure> {
         let probe = lookup(Kind::Managed, || {
-            Ok(key::sources(
+            Ok(NATIVE.sources(
                 &files.names,
                 &files.sources,
                 ("standalone", &files.entry, host),
@@ -203,7 +201,7 @@ impl Prepared {
         entry: Entry,
     ) -> std::result::Result<Self, CheckFailure> {
         let probe = lookup(Kind::Project, || {
-            Ok(key::sources(
+            Ok(NATIVE.sources(
                 &snapshot.names,
                 &snapshot.sources,
                 (

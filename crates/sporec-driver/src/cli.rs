@@ -1,5 +1,9 @@
 //! Shared check and run output for the `spore` and `sporec` entry points.
-use crate::{CheckFailure, CheckedFiles, Host};
+use crate::{
+    CheckFailure, CheckedFiles, Host,
+    check::ParsedFiles,
+    platform::{CheckedScript, ResolvedScript},
+};
 use sporec_diagnostics::{
     self as diagnostics, Diagnostic, JsonReport, ReportStatus, Severity, SourceFile, print_json,
 };
@@ -26,11 +30,62 @@ pub fn cache_command() -> impl bpaf::Parser<bool> {
 }
 
 pub fn check(paths: &[&str], verbose: bool, json: bool, deny_warnings: bool) -> ExitCode {
-    let checked = match CheckedFiles::check(paths) {
-        Ok(checked) => checked,
+    check_target(
+        ParsedFiles::read(paths).map(ResolvedScript::Standalone),
+        verbose,
+        json,
+        deny_warnings,
+    )
+}
+
+/// Only the CLI status path can use a previous success. Callers that need
+/// signatures, an image or a fill must still consume the resolved target.
+pub fn check_target(
+    input: Result<ResolvedScript, CheckFailure>,
+    verbose: bool,
+    json: bool,
+    deny_warnings: bool,
+) -> ExitCode {
+    let target = match input {
+        Ok(target) => target,
         Err(err) => return report_failure(err, json),
     };
-    report_files(&checked, verbose, json, deny_warnings)
+    #[cfg(feature = "native")]
+    let pending = if verbose {
+        None
+    } else {
+        use std::ops::ControlFlow;
+        match crate::cache::check::lookup(&target) {
+            ControlFlow::Break(sources) => return report_check(sources, &[], json, deny_warnings),
+            ControlFlow::Continue(pending) => pending,
+        }
+    };
+    let (sources, warnings) = match target.check() {
+        Ok(CheckedScript::Standalone(files)) => {
+            if verbose {
+                return report_files(&files, verbose, json, deny_warnings);
+            }
+            (files.sources, files.warnings)
+        }
+        Ok(CheckedScript::Application(app)) => {
+            if verbose && !json {
+                println!(
+                    "checked platform {} ({})",
+                    app.origin().package,
+                    app.origin().target
+                );
+            }
+            (app.sources, app.warnings)
+        }
+        Err(err) => return report_failure(err, json),
+    };
+    #[cfg(feature = "native")]
+    if warnings.is_empty()
+        && let Some(pending) = pending
+    {
+        pending.publish();
+    }
+    report_check(&sources, &warnings, json, deny_warnings)
 }
 
 pub fn report_files(

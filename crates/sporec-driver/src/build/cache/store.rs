@@ -1,5 +1,8 @@
 use super::{Kind, Result, report};
-use crate::build::{CAPACITY, OFFSET};
+use crate::{
+    build::{CAPACITY, OFFSET},
+    cache::{NATIVE, lock},
+};
 use blake3::Hash;
 use std::{
     env,
@@ -47,58 +50,16 @@ pub(super) enum Lookup {
 
 impl Store {
     pub(super) fn open(create: bool) -> Result<Self> {
-        let root = env::var_os("SPORE_NATIVE_CACHE").ok_or("not configured")?;
-        let root = Path::new(&root).join("spore-native-v1");
-        if !root.is_absolute() {
-            return Err("SPORE_NATIVE_CACHE must be absolute".into());
-        }
-        let read_only = match env::var("SPORE_NATIVE_CACHE_MODE").as_deref() {
-            Ok("read-only") => true,
-            Ok("read-write") | Err(env::VarError::NotPresent) => false,
-            Ok("off") => return Err("disabled".into()),
-            _ => return Err("invalid SPORE_NATIVE_CACHE_MODE".into()),
-        };
         let budget = match env::var_os("SPORE_NATIVE_CACHE_BYTES") {
             Some(n) => n.to_string_lossy().parse()?,
             None => DEFAULT_BYTES,
         };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-            if create && !read_only {
-                fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&root)?;
-            }
-            let meta = fs::symlink_metadata(&root)?;
-            if !meta.is_dir()
-                || meta.uid() != rustix::process::geteuid().as_raw()
-                || meta.mode() & 0o077 != 0
-            {
-                return Err("expected a private, user-owned native cache directory".into());
-            }
-        }
-        if !cfg!(unix) {
-            return Err("native caching requires Unix".into());
-        }
+        let (root, read_only) = NATIVE.open(create)?;
         Ok(Self {
             root,
             budget,
             read_only,
         })
-    }
-
-    fn lock(&self, name: &str) -> io::Result<File> {
-        let path = self.root.join(format!("{name}.lock"));
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        file.lock()?;
-        Ok(file)
     }
 
     fn entry(&self, key: &Hash, kind: Kind) -> PathBuf {
@@ -121,7 +82,7 @@ impl Store {
         let lock = if self.read_only {
             None
         } else {
-            Some(self.lock(&format!("{:02x}", key.as_bytes()[0]))?)
+            Some(lock(&self.root, &format!("{:02x}", key.as_bytes()[0]))?)
         };
         if let Some((bytes, file)) = self.read(key, kind)? {
             report(kind, "hit", key);
@@ -207,7 +168,7 @@ impl Store {
             None
         };
         // GC must not remove a replacement based on the old entry's age.
-        let _lock = self.lock("store")?;
+        let _lock = lock(&self.root, "store")?;
         let path = self.entry(key, kind);
         let Some(app) = app else {
             return Ok(temp.persist(path)?);
@@ -235,7 +196,7 @@ impl Store {
             return Err(io::Error::other("read-only native cache"));
         }
         let _lock = if remove {
-            Some(self.lock("store")?)
+            Some(lock(&self.root, "store")?)
         } else {
             None
         };
