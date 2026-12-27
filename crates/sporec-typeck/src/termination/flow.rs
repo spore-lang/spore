@@ -305,6 +305,13 @@ impl Graph {
         let mut values = self.values.clone();
         let mut links = self.links.clone();
         let mut edges = BTreeSet::new();
+        // Active declarations stay fixed during this resolution. Call
+        // targets still grow with the values discovered on each pass.
+        let sites: Vec<_> = self
+            .sites
+            .iter()
+            .filter(|s| active.is_none_or(|a| a.contains(&self.calls.owners[&s.caller])))
+            .collect();
         // Every iteration adds links or objects to finite sets. Newly
         // discovered call targets can in turn return callable values.
         loop {
@@ -317,10 +324,7 @@ impl Graph {
                     }
                 }
             }
-            for site in &self.sites {
-                if active.is_some_and(|a| !a.contains(&self.calls.owners[&site.caller])) {
-                    continue;
-                }
+            for site in &sites {
                 for tag in &values[site.target] {
                     if matches!(self.objects[tag], Object::Sign) {
                         // Only the positive or negative branch is called.

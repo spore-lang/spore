@@ -30,6 +30,25 @@ fn distinguish_acquisition_from_invocation_through_aliases_and_arguments() {
 }
 
 #[test]
+fn resolve_returned_callbacks_within_each_recursive_group() {
+    let program = |inner: &str, outer: &str| {
+        format!(
+            r#"
+            type Route {{ pub field choose: () -> (() -> Int); }}
+            fn call(r: Route) -> Int {{ let f = r.choose(); f() }}
+            fn leaf() -> Int {{ 41 }}
+            fn step() -> Int {{ call(Route {{ choose: () => {inner} }}) + 1 }}
+            fn main() -> Int {{ call(Route {{ choose: () => {outer} }}) }}
+        "#
+        )
+    };
+    // The route supplied by main must not create a cycle inside step.
+    assert_eq!(run(&program("leaf", "step")), "42");
+    // The same cycle is real when step itself supplies the callback.
+    reject(&program("step", "leaf"), "purity_mismatch");
+}
+
+#[test]
 fn reevaluate_use_sites_when_recursion_changes_an_inferred_arrow() {
     let group = r#"
       fn fast() { if true {slow()} else {2} }
