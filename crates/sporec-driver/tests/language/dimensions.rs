@@ -266,6 +266,19 @@ fn sharing_an_arrow_type_does_not_share_the_implementations_obligations() {
 }
 
 #[test]
+fn repeated_forwarding_keeps_distinct_arguments_of_the_same_callback() {
+    let defs = "static Arrow = Type@<0> -> Int;
+                fn hidden(A: Type@<0>) -> Int { let p = Path.refl[A]; 1 }
+                fn apply(f: Arrow, t: Type@<0>) -> Int { f(t) }
+                fn twice(f: Arrow, t: Type@<0>) -> Int { apply(f,t) + apply(f,t) }";
+    check(&format!("{defs} static ok = twice(hidden,Int);"));
+    reject(
+        &format!("{defs} static bad = twice(hidden,Int) + twice(hidden,Ref[Int]);"),
+        "non_kan_carrier",
+    );
+}
+
+#[test]
 fn renaming_binders_or_passing_the_motive_does_not_drop_kan_requirements() {
     reject(
         "fn hidden[A:Type](x:A) -> A { Path.refl(x)@0 }
