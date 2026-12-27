@@ -2,7 +2,10 @@
 //! neutral. In particular a proof of Id is never an equality reflection rule.
 use super::*;
 use num_bigint::{BigInt, Sign};
-use std::{cell::Cell, rc::Weak};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Weak,
+};
 
 pub fn divide(a: &BigInt, b: &BigInt) -> Option<(BigInt, BigInt)> {
     if b.sign() == Sign::NoSign {
@@ -625,6 +628,50 @@ pub(super) struct FactHeads {
     entries: Vec<(Weak<core::Form>, T)>,
 }
 
+// One equality check compares all its subterms in the same immutable
+// environment. Only reuse whole reductions, never the outcome of conversion.
+#[derive(Default)]
+struct ConversionHeads {
+    skipped: usize,
+    entries: BTreeMap<T, T>,
+}
+
+impl ConversionHeads {
+    // Count pairs that need reduction across the whole comparison, not
+    // recursion depth. Short comparisons never populate the map.
+    const WARMUP: usize = 4;
+    const MAX_ENTRIES: usize = 512;
+    const MAX_KEY_NODES: usize = 512;
+
+    fn pair(&mut self, x: &T, y: &T, reduce: impl Fn(&T) -> T) -> (T, T) {
+        if self.skipped < Self::WARMUP {
+            self.skipped += 1;
+            return (reduce(x), reduce(y));
+        }
+        let mut head = |t: &T| {
+            if let Some(value) = self.entries.get(t) {
+                return value.clone();
+            }
+            let value = reduce(t);
+            if self.entries.len() < Self::MAX_ENTRIES && Self::small_key(t) {
+                self.entries.insert(t.clone(), value.clone());
+            }
+            value
+        };
+        (head(x), head(y))
+    }
+
+    // Structural ordering can traverse a shared subterm once per occurrence.
+    // Bound that work even for a small graph with a large tree expansion.
+    fn small_key(t: &T) -> bool {
+        let nodes = Cell::new(0);
+        !t.any(&|_| {
+            nodes.set(nodes.get() + 1);
+            nodes.get() > Self::MAX_KEY_NODES
+        })
+    }
+}
+
 impl Checker {
     // Nested declarations may publish new definitions. Resume an enclosing
     // body with an empty table even when the nested check returns an error.
@@ -726,7 +773,8 @@ impl Checker {
                     }
                     let head = subject.get_or_insert_with(|| self.reduce(&bare, &value));
                     let fact = self.fact_head(&bare.scope, x);
-                    if !self.compare_heads(&bare, head.clone(), fact, 16) {
+                    // The bare environment does not share the caller's facts.
+                    if !self.compare_heads(&bare, head.clone(), fact, 16, None) {
                         continue;
                     }
                 }
@@ -740,28 +788,51 @@ impl Checker {
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
         // Equal recursive calls may contain different holes solved to the same
         // level. Compare their instances before unfolding either body.
-        x == y || self.conv(env, &self.resolve_levels(x), &self.resolve_levels(y), 48)
+        x == y
+            || self.conv(
+                env,
+                &self.resolve_levels(x),
+                &self.resolve_levels(y),
+                48,
+                Some(&RefCell::new(ConversionHeads::default())),
+            )
     }
-    fn conv(&self, env: &Env, x: &T, y: &T, n: usize) -> bool {
+    fn conv(
+        &self,
+        env: &Env,
+        x: &T,
+        y: &T,
+        n: usize,
+        heads: Option<&RefCell<ConversionHeads>>,
+    ) -> bool {
         if x == y {
             return true;
         }
         if n == 0 {
             return false;
         }
-        let a = self.reduce(env, x);
-        let b = self.reduce(env, y);
-        self.compare_heads(env, a, b, n)
+        let (a, b) = match heads {
+            Some(cache) => cache.borrow_mut().pair(x, y, |t| self.reduce(env, t)),
+            None => (self.reduce(env, x), self.reduce(env, y)),
+        };
+        self.compare_heads(env, a, b, n, heads)
     }
 
-    fn compare_heads(&self, env: &Env, a: T, b: T, n: usize) -> bool {
+    fn compare_heads(
+        &self,
+        env: &Env,
+        a: T,
+        b: T,
+        n: usize,
+        heads: Option<&RefCell<ConversionHeads>>,
+    ) -> bool {
         fn independent(fields: &[(String, T)]) -> impl Iterator<Item = &(String, T)> {
             fields.iter().filter(|(k, _)| !core::is_index(k))
         }
         if a == b {
             return true;
         }
-        let same = |a: &T, b: &T| self.conv(env, a, b, n - 1);
+        let same = |a: &T, b: &T| self.conv(env, a, b, n - 1, heads);
         let eta = |f: &T| {
             self.neutral_type(env, f)
                 .is_some_and(|ty| matches!(&*self.whnf(&ty), Pi(_, p, _) if p.is_pure()))
@@ -881,6 +952,73 @@ fn align_patterns(a: &Pat, b: &Pat, names: &mut Subst) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conversion_reuses_heads_only_after_warmup_and_with_depth_left() {
+        let checker = Checker {
+            module: "#root".into(),
+            ..Checker::default()
+        };
+        let env = Env::default();
+        let cache = RefCell::new(ConversionHeads::default());
+        let wrapped = || T::from(Let("b".into(), Bool(true).into(), T::local("b")));
+        let compare = |n| checker.conv(&env, &wrapped(), &Bool(true).into(), n, Some(&cache));
+        for _ in 0..ConversionHeads::WARMUP {
+            assert!(compare(1));
+        }
+        assert!(cache.borrow().entries.is_empty());
+        assert!(compare(1));
+        assert_eq!(cache.borrow().entries.len(), 2);
+        assert!(!compare(0));
+        cache
+            .borrow_mut()
+            .pair(&wrapped(), &Bool(true).into(), |_| {
+                panic!("structurally equal operands should hit")
+            });
+    }
+
+    #[test]
+    fn conversion_bounds_both_key_expansion_and_entry_count() {
+        let mut cache = ConversionHeads {
+            skipped: ConversionHeads::WARMUP,
+            ..ConversionHeads::default()
+        };
+        let mut shared = T::local("x");
+        for _ in 0..30 {
+            shared = Nominal("Pair".into(), vec![shared.clone(), shared]).into();
+        }
+        cache.pair(&shared, &T::local("y"), Clone::clone);
+        assert_eq!(cache.entries.len(), 1);
+        for i in 0..ConversionHeads::MAX_ENTRIES {
+            cache.pair(&Integer(i.into()).into(), &T::local("y"), Clone::clone);
+        }
+        assert_eq!(cache.entries.len(), ConversionHeads::MAX_ENTRIES);
+    }
+
+    #[test]
+    fn long_conversions_keep_branch_assumptions_separate() {
+        let tuple = |item| [item; ConversionHeads::WARMUP + 4].join(", ");
+        let proof = |expected| {
+            let source = format!(
+                "fn id(b: Bool) -> Bool {{ b }}
+                 fn proof(b: Bool) -> Unit {{
+                     if b {{
+                         let yes: ({xs}) ~= ({ts}) = refl(({ts}));
+                         ()
+                     }} else {{
+                         let no: ({xs}) ~= ({fs}) = refl(({fs}));
+                         ()
+                     }}
+                 }}",
+                xs = tuple("id(b)"),
+                ts = tuple("true"),
+                fs = tuple(expected),
+            );
+            check(&[ast::parse(&source).unwrap()])
+        };
+        proof("false").unwrap();
+        assert_eq!(proof("true").unwrap_err().code, "type_mismatch");
+    }
 
     #[test]
     fn fact_heads_follow_publication_and_module_visibility() {
