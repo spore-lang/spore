@@ -349,7 +349,9 @@ fn only_writable_hits_refresh_age_and_collection_respects_the_budget() {
 fn check(root: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
     cmd.current_dir(root)
-        .env_clear()
+        .env("SPORE_CHECK_CACHE_MODE", "read-write")
+        .env_remove("SPORE_CHECK_CACHE_SALT")
+        .env("SPORE_NATIVE_CACHE", root.join("cache"))
         .env("SPORE_CHECK_CACHE", root.join("cache"))
         .env("SPORE_CHECK_CACHE_REPORT", "1")
         .arg("check");
@@ -466,6 +468,7 @@ fn check_cache_is_independent_bounded_and_optional() {
         );
     };
     let cache = root.join("cache/spore-check-v1");
+    invoke(check(root).env("SPORE_CHECK_CACHE", "relative"), "bypass");
     invoke(check(root).env("SPORE_CHECK_CACHE_MODE", "off"), "bypass");
     invoke(
         check(root).env("SPORE_CHECK_CACHE_MODE", "read-only"),
@@ -508,6 +511,10 @@ fn check_cache_is_independent_bounded_and_optional() {
     fs::write(&bucket, [0; 3]).unwrap();
     invoke(&mut check(root), "miss check");
     assert_eq!(fs::read(&bucket).unwrap(), key);
+    fs::remove_file(&bucket).unwrap();
+    fs::create_dir(&bucket).unwrap();
+    invoke(&mut check(root), "skip-store");
+    assert!(bucket.is_dir());
     fs::set_permissions(&cache, fs::Permissions::from_mode(0o755)).unwrap();
     invoke(&mut check(root), "bypass");
     assert!(!root.join("cache/spore-native-v1").exists());

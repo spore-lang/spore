@@ -35,25 +35,35 @@ fn cached_project_checks_still_validate_private_files_and_platform_selection() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     copy_platform(root);
-    let check = || {
+    let check = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_spore"))
             .current_dir(root)
-            .env_clear()
+            .env("SPORE_HOME", root.join("home"))
+            .env("SPORE_CHECK_CACHE_MODE", "read-write")
+            .env_remove("SPORE_CHECK_CACHE_SALT")
             .env("SPORE_CHECK_CACHE", root.join("cache"))
             .env("SPORE_CHECK_CACHE_REPORT", "1")
-            .args(["check", "spore.toml"])
+            .arg("check")
+            .args(args)
+            .arg("spore.toml")
             .output()
             .unwrap()
     };
-    assert!(check().status.success());
-    let hit = check();
+    assert!(check(&[]).status.success());
+    let hit = check(&[]);
     assert!(
         hit.status.success() && String::from_utf8_lossy(&hit.stderr).contains("hit check"),
         "{hit:?}"
     );
+    let verbose = check(&["--verbose"]);
+    assert!(verbose.status.success(), "{verbose:?}");
+    assert!(
+        String::from_utf8_lossy(&verbose.stdout)
+            .contains("checked platform console (spore-console-v1)")
+    );
     let hidden = root.join("src/hidden.sp");
     fs::write(&hidden, "fn private() -> Bool { () }").unwrap();
-    let bad = check();
+    let bad = check(&[]);
     assert!(
         !bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("type_mismatch"),
         "{bad:?}"
@@ -69,7 +79,7 @@ fn cached_project_checks_still_validate_private_files_and_platform_selection() {
         ),
     )
     .unwrap();
-    let bad = check();
+    let bad = check(&[]);
     assert!(
         !bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("platform_contract"),
         "{bad:?}"
