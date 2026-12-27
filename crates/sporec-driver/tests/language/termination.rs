@@ -72,6 +72,46 @@ fn recursive_callbacks_can_flow_through_both_sides_of_a_record() {
 }
 
 #[test]
+fn recursive_groups_can_share_a_scope_but_not_their_decrease_checks() {
+    // Taking a reference to the other function makes both declaration
+    // sets identical. Neither function invokes the other.
+    let source = r#"
+        fn ignore(f: Nat -> Int) -> Int { 21 }
+        fn left(n: Nat) -> Int decreases n {
+            match n {
+                Nat.Zero {} => ignore(right),
+                Nat.Succ { previous: let k } => left(k),
+            }
+        }
+        fn right(n: Nat) -> Int decreases n {
+            match n {
+                Nat.Zero {} => ignore(left),
+                Nat.Succ { previous: let k } => right(k),
+            }
+        }
+        fn main() -> Int { left(Nat.Zero {}) + right(Nat.Zero {}) }
+    "#;
+    assert_eq!(run(source), "42");
+    for name in ["left", "right"] {
+        reject(
+            &source.replace(&format!("{name}(k)"), &format!("{name}(n)")),
+            "invalid_decreases",
+        );
+    }
+}
+
+#[test]
+fn report_the_smallest_reachable_set_first_then_break_ties_by_name() {
+    let source = r#"
+        fn leaf() -> Int { 2 }
+        fn a(n: Nat) -> Int decreases n { leaf() + a(n) }
+        static z: Int = z;
+    "#;
+    reject(source, "cyclic_definition");
+    reject(&source.replace("leaf() + ", ""), "invalid_decreases");
+}
+
+#[test]
 fn cyclic_initializers_are_not_total_constants() {
     reject("static never: Int = never;", "cyclic_definition");
     reject(
