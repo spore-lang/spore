@@ -300,14 +300,14 @@ impl Pat {
         }
     }
 
-    fn shadow(&self, s: &mut Subst) {
+    fn shadow(&self, scope: &mut Cow<'_, Subst>) {
         match self {
             Pat::Bind(n) => {
-                s.remove(n);
+                shadow_name(scope, n);
             }
             Pat::Record(_, fields) => {
                 for (_, p) in fields {
-                    p.shadow(s)
+                    p.shadow(scope)
                 }
             }
             _ => {}
@@ -486,11 +486,11 @@ impl T {
                     .map(|(k, v)| (k.clone(), go(v, subst)))
                     .collect(),
             ),
-            Predicate(cs) => Predicate(sub_tests(cs, &mut subst.clone(), go)).into(),
+            Predicate(cs) => Predicate(sub_tests(cs, &mut Cow::Borrowed(subst), go)).into(),
             // β-reduction of an eliminator reinserts its step inside
             // itself. The inner copy binds the same keys again.
             Lambda(ps, body) | Forall(ps, body) => {
-                let mut inner = subst.clone();
+                let mut inner = Cow::Borrowed(subst);
                 let ps = telescope(ps, &mut inner, go);
                 let body = go(body, &inner);
                 if matches!(&**self, Lambda(..)) {
@@ -500,10 +500,10 @@ impl T {
                 }
                 .into()
             }
-            Sigma(ps) => Sigma(telescope(ps, &mut subst.clone(), go)).into(),
+            Sigma(ps) => Sigma(telescope(ps, &mut Cow::Borrowed(subst), go)).into(),
             Let(key, x, r) => {
-                let mut inner = subst.clone();
-                inner.remove(key);
+                let mut inner = Cow::Borrowed(subst);
+                shadow_name(&mut inner, key);
                 Let(key.clone(), go(x, subst), go(r, &inner)).into()
             }
             Rebuild {
@@ -512,9 +512,9 @@ impl T {
                 value,
                 body,
             } => {
-                let mut inner = subst.clone();
-                inner.remove(input);
-                inner.remove(recur);
+                let mut inner = Cow::Borrowed(subst);
+                shadow_name(&mut inner, input);
+                shadow_name(&mut inner, recur);
                 Rebuild {
                     input: input.clone(),
                     recur: recur.clone(),
@@ -525,9 +525,9 @@ impl T {
             }
             Match(x, arms) => Match(go(x, subst), sub_branches(arms, subst, go)).into(),
             Cube(names, b, faces) => {
-                let mut inner = subst.clone();
+                let mut inner = Cow::Borrowed(subst);
                 for k in names {
-                    inner.remove(k);
+                    shadow_name(&mut inner, k);
                 }
                 Cube(
                     names.clone(),
@@ -548,7 +548,7 @@ impl T {
             )
             .into(),
             Pi(xs, e, r) => {
-                let mut inner = subst.clone();
+                let mut inner = Cow::Borrowed(subst);
                 let xs = telescope(xs, &mut inner, go);
                 Pi(xs, e.sub(&inner), go(r, &inner)).into()
             }
@@ -684,11 +684,22 @@ impl T {
         })
     }
 }
-fn telescope(xs: &[Slot], scope: &mut Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Vec<Slot> {
+// Most binders do not occur in the substitution, especially when applying
+// universe solutions. Copy the map only on the first actual shadowing.
+fn shadow_name(scope: &mut Cow<'_, Subst>, key: &str) {
+    if scope.contains_key(key) {
+        scope.to_mut().remove(key);
+    }
+}
+fn telescope(
+    xs: &[Slot],
+    scope: &mut Cow<'_, Subst>,
+    go: &mut impl FnMut(&T, &Subst) -> T,
+) -> Vec<Slot> {
     xs.iter()
         .map(|x| {
             let ty = go(&x.ty, scope);
-            scope.remove(&x.key);
+            shadow_name(scope, &x.key);
             Slot { ty, ..x.clone() }
         })
         .collect()
@@ -696,7 +707,7 @@ fn telescope(xs: &[Slot], scope: &mut Subst, go: &mut impl FnMut(&T, &Subst) -> 
 
 fn sub_tests(
     tests: &[(Pat, T)],
-    subst: &mut Subst,
+    subst: &mut Cow<'_, Subst>,
     go: &mut impl FnMut(&T, &Subst) -> T,
 ) -> Vec<(Pat, T)> {
     tests
@@ -712,7 +723,7 @@ fn sub_tests(
 fn sub_branches(arms: &[Arm], subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Alternatives {
     arms.iter()
         .map(|(head, body)| {
-            let mut inner = subst.clone();
+            let mut inner = Cow::Borrowed(subst);
             head.pattern.shadow(&mut inner);
             let guards = sub_tests(&head.guards, &mut inner, go);
             (
@@ -1058,6 +1069,36 @@ mod tests {
         );
         assert!(term.contains("result"));
         assert!(!term.contains("absent"));
+    }
+
+    #[test]
+    fn guard_bindings_shadow_only_the_following_tests() {
+        let x = T::local("x");
+        let value = T::builtin("Int");
+        let subst = Subst::from([("x".into(), value.clone())]);
+        let mut scope = Cow::Borrowed(&subst);
+        Pat::Bind("other".into()).shadow(&mut scope);
+        assert!(matches!(scope, Cow::Borrowed(_)));
+
+        let tests = [(Pat::Bind("x".into()), x.clone()), (Pat::Any, x.clone())];
+        let result = sub_tests(&tests, &mut scope, &mut T::sub);
+        assert_eq!(result[0].1, value);
+        assert_eq!(result[1].1, x);
+        assert_eq!(x.sub(&subst), value);
+    }
+
+    #[test]
+    fn substituted_match_keeps_the_fallback_separate() {
+        let proof = |expected| {
+            let source = format!(
+                "fn pick(x: Bool, y: Int) -> Int {{ match x {{ _ when x => y, _ => 42 }} }}
+                 static yes: pick(true, 7) ~= 7 = refl(7);
+                 static no: pick(false, 7) ~= {expected} = refl({expected});"
+            );
+            crate::check(&[sporec_parser::parse(&source).unwrap()])
+        };
+        proof(42).unwrap();
+        assert_eq!(proof(7).unwrap_err().code, "type_mismatch");
     }
 
     #[test]
