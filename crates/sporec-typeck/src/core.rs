@@ -635,16 +635,39 @@ impl T {
         }
         .into()
     }
+    /// Search in the same order as `map` without rebuilding the visited terms.
     pub fn any(&self, pred: &impl Fn(&Form) -> bool) -> bool {
         if pred(self) {
             return true;
         }
-        let mut found = false;
-        self.map(&mut |x| {
-            found = found || x.any(pred);
-            x.clone()
-        });
-        found
+        let visit = |t: &T| t.any(pred);
+        let slots = |ps: &[Slot]| ps.iter().any(|p| visit(&p.ty));
+        match &**self {
+            Nominal(_, ts) | Global(_, ts) | Witness(ts) | Impossible(ts) => ts.iter().any(visit),
+            Pi(ps, effects, body) => slots(ps) || effects.iter().any(visit) || visit(body),
+            Forall(ps, body) | Lambda(ps, body) => slots(ps) || visit(body),
+            Sigma(ps) => slots(ps),
+            Argument { value: t, .. } | Select(t, _) | Block(t) => visit(t),
+            Instantiate(t, args) | Call(t, args) => visit(t) || args.iter().any(visit),
+            Record(t, fields) => visit(t) || fields.iter().any(|(_, x)| visit(x)),
+            Rebuild {
+                body: x, value: y, ..
+            }
+            | Let(_, x, y)
+            | At(x, _, y) => visit(x) || visit(y),
+            Match(t, arms) => {
+                visit(t)
+                    || arms.iter().any(|(head, body)| {
+                        head.guards.iter().any(|(_, x)| visit(x)) || visit(body)
+                    })
+            }
+            Specialized(_, args, body) => args.iter().any(visit) || visit(body),
+            AtLevels(t, levels) => visit(t) || levels.values().any(visit),
+            Predicate(tests) => tests.iter().any(|(_, x)| visit(x)),
+            Cube(_, ty, faces) => visit(ty) || faces.iter().any(|(_, x)| visit(x)),
+            Universe(_) | Local(_) | Integer(_) | Text(_) | Bool(_) | Unit | Natural(_)
+            | Meta(_) => false,
+        }
     }
     pub(super) fn free(&self, key: &str) -> bool {
         // Use the same binding scopes as substitution, in particular
@@ -1009,6 +1032,33 @@ impl Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_visits_effects_and_guards_in_order_and_stops_at_a_match() {
+        let head = ArmHead {
+            pattern: Pat::Any,
+            guards: vec![(Pat::Bool(true), T::local("guard"))],
+        };
+        let body = Match(T::local("subject"), vec![(head, T::local("result"))]);
+        let term: T = Pi(
+            vec![Slot::unnamed(T::local("input"))],
+            [T::local("effect")].into_iter().collect(),
+            body.into(),
+        )
+        .into();
+        let visited = std::cell::RefCell::new(Vec::new());
+        assert!(term.any(&|node| {
+            let Local(name) = node else { return false };
+            visited.borrow_mut().push(name.clone());
+            name == "guard"
+        }));
+        assert_eq!(
+            visited.into_inner(),
+            ["input", "effect", "subject", "guard"]
+        );
+        assert!(term.contains("result"));
+        assert!(!term.contains("absent"));
+    }
 
     #[test]
     fn shared_substitution_respects_rebound_names() {
