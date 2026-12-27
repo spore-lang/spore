@@ -398,9 +398,98 @@ fn signed_publication_reuses_only_the_request_for_the_current_registration() {
 }
 
 #[cfg(unix)]
+fn shim(bin: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bin.join(name);
+    fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(unix)]
+fn public_registry(p: &Project, bin: &Path) -> impl Fn() -> Command {
+    git(&p.registry, &["branch", "-M", "main"]);
+    shim(
+        bin,
+        "git",
+        r#"
+export PATH="$REAL_PATH" GIT_ALLOW_PROTOCOL=file
+case "$1" in
+  push) exec git -c "url.file://$HOME/source.git.pushInsteadOf=https://github.com/example/console" "$@" ;;
+  remote) exec git "$@" ;;
+  *) exec git -c "url.file://$REGISTRY.insteadOf=https://github.com/spore-lang/spore-registry" \
+              -c "url.file://$HOME/source.git.insteadOf=https://github.com/example/console" "$@" ;;
+esac"#,
+    );
+    let path = std::env::var_os("PATH").unwrap();
+    move || {
+        let mut cmd = p.command();
+        cmd.env_remove("SPORE_REGISTRY")
+            .env("HOME", bin)
+            .env("REAL_PATH", &path)
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), path.to_string_lossy()),
+            )
+            .env("REGISTRY", &p.registry);
+        cmd
+    }
+}
+
+#[cfg(unix)]
+const PUBLIC_SCOPE: &str = "format=1\nregistry='https://github.com/spore-lang/spore-registry'\n";
+
+#[cfg(unix)]
+#[test]
+fn activation_switches_updates_and_tool_installs_together_without_fallback() {
+    let p = Project::new();
+    let bin = tempfile::tempdir().unwrap();
+    p.publish("number", "1.0.0", "", "pub fn get() -> Int { 1 }");
+    let seed = commit(&p.registry);
+    let command = public_registry(&p, bin.path());
+    let run = |args: &[&str]| {
+        let out = command().args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    };
+    run(&["add", "number@1"]);
+    let lock = p.app.join("spore.lock");
+    let before = fs::read(&lock).unwrap();
+    fs::write(p.registry.join("publish.toml"), PUBLIC_SCOPE).unwrap();
+    commit(&p.registry);
+    let missing = command().arg("update").output().unwrap();
+    assert!(!missing.status.success(), "{missing:?}");
+    assert_eq!(fs::read(&lock).unwrap(), before);
+
+    git(&p.registry, &["switch", "-c", "index", &seed]);
+    let next = read(&p.publish("number", "1.1.0", "", "pub fn get() -> Int { 2 }"));
+    let console = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    p.tool("1.0.0", &console, echo);
+    commit(&p.registry);
+    git(&p.registry, &["switch", "main"]);
+    let results = run(&["search", "talk", "--json"]);
+    let results: Vec<serde_json::Value> = serde_json::from_slice(&results).unwrap();
+    assert_eq!(results[0]["name"], "talk");
+    run(&["install", "talk"]);
+    assert_eq!(fs::read(&lock).unwrap(), before);
+    run(&["update"]);
+    let after = read(&lock);
+    let pin = &after["packages"]["number"];
+    for field in ["version", "git", "rev", "sha256"] {
+        assert_eq!(pin[field], next[field]);
+    }
+    let offline = command()
+        .env("PATH", "")
+        .args(["x", "talk", "ok"])
+        .output()
+        .unwrap();
+    assert!(offline.status.success(), "{offline:?}");
+    assert_eq!(offline.stdout, b"ok");
+}
+
+#[cfg(unix)]
 #[test]
 fn public_publication_requires_a_receipt_then_the_exact_git_record() {
-    use std::os::unix::fs::PermissionsExt;
     let p = Project::new();
     let source = p.app.join("console");
     git(&source, &["init", "--template=", "-q"]);
@@ -417,34 +506,15 @@ fn public_publication_requires_a_receipt_then_the_exact_git_record() {
         ],
     );
     p.register("packages/console", "type='platform'", &fingerprint);
-    fs::write(
-        p.registry.join("publish.toml"),
-        "format=1\nregistry='https://github.com/spore-lang/spore-registry'\n",
-    )
-    .unwrap();
+    fs::write(p.registry.join("publish.toml"), PUBLIC_SCOPE).unwrap();
     commit(&p.registry);
-    git(&p.registry, &["branch", "-M", "main"]);
-    git(&p.registry, &["branch", "index"]);
     let bin = keys.0.path();
+    let command = public_registry(&p, bin);
+    git(&p.registry, &["branch", "index"]);
     let remote = bin.join("source.git");
     git(bin, &["init", "--bare", "--template=", "-q", "source.git"]);
-    let shim = |name: &str, body: &str| {
-        let path = bin.join(name);
-        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-    };
     shim(
-        "git",
-        r#"
-export PATH="$REAL_PATH" GIT_ALLOW_PROTOCOL=file
-case "$1" in
-  push) exec git -c "url.file://$HOME/source.git.pushInsteadOf=https://github.com/example/console" "$@" ;;
-  remote) exec git "$@" ;;
-  *) exec git -c "url.file://$REGISTRY.insteadOf=https://github.com/spore-lang/spore-registry" \
-              -c "url.file://$HOME/source.git.insteadOf=https://github.com/example/console" "$@" ;;
-esac"#,
-    );
-    shim(
+        bin,
         "curl",
         r#"
 tag=spore/packages/console/v0.0.1-alpha.1
@@ -465,7 +535,7 @@ if test "$method" = POST; then
     connect) exit 7 ;;
     timeout) exit 28 ;;
     wrong) oid=wrong ;;
-    success|lost|disconnect) REPLY=accepted ;;
+    success|lost|disconnect|throttled) REPLY=accepted ;;
   esac
 fi
 case "$REPLY" in
@@ -473,6 +543,7 @@ case "$REPLY" in
   rejected) code=422 ;;
   missing|lost) code=404; REPLY=unpublished ;;
   unavailable|failed) code=503 ;;
+  throttled) code=503; REPLY=unavailable ;;
   disconnect) exit 7 ;;
   malformed) printf 'not JSON\n502'; exit 0 ;;
   mismatch) code=202; REPLY=indexed ;;
@@ -481,18 +552,9 @@ case "$REPLY" in
 esac
 printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$code""#,
     );
-    let path = std::env::var_os("PATH").unwrap();
     let publish = |checkout: &Path, args: &[&str], reply, code| {
-        let mut cmd = p.command();
-        cmd.env_remove("SPORE_REGISTRY")
-            .env("REAL_PATH", &path)
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), path.to_string_lossy()),
-            )
-            .env("REGISTRY", &p.registry)
-            .env("REPLY", reply)
-            .args(["publish", "--json"]);
+        let mut cmd = command();
+        cmd.env("REPLY", reply).args(["publish", "--json"]);
         let output = keys.run(cmd, checkout, args);
         assert_eq!(
             output.status.code(),
@@ -525,6 +587,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
         ("missing", "invalid registry receipt"),
         ("lost", "submission accepted"),
         ("disconnect", "submission accepted"),
+        ("throttled", "registry status unavailable"),
     ];
     for (fault, reason) in unknown {
         let result = run(&[], fault, 1);
@@ -609,6 +672,9 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     for fault in ["malformed", "mismatch", "failed"] {
         assert_eq!(run(&status, fault, 1)["status"], "unknown");
     }
+    let busy = run(&status, "unavailable", 1);
+    assert_eq!(busy["status"], "error");
+    assert!(busy["message"].as_str().unwrap().contains("unavailable"));
     assert_eq!(run(&status, "missing", 3)["status"], "unpublished");
     assert_eq!(run(&status, "accepted", 3)["status"], "accepted");
     assert_eq!(run(&status, "rejected", 1)["status"], "rejected");

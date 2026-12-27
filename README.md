@@ -90,7 +90,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## Install and explore
 
-The commands above need no global installation. To install the CLI from the same checkout:
+For the registry commands, use the `0.0.1-alpha.4` CLI. Once [published](docs/release.md#consuming-published-releases), install the matching native release or pin `uv tool install 'spore-lang==0.0.1a4'`. Check `spore --version`. To install from this checkout instead:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -168,23 +168,24 @@ Run `spore search` to browse the registry, or `spore search cli --json` to inspe
 
 Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
 
-Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
+Run `sp why basic-cli hello-app` to see which requirements select the platform. The template pins an exact version, so `spore update` will not change it automatically. To upgrade an older project, [migrate the source and change the requirement](examples/platform/README.md#package-sources) in `spore.toml`. Keep the old lock, run `spore update --dry-run hello-app` to preview, then `spore update hello-app` to apply. The preview reads the index without downloading sources or editing the project.
 
 With [signed publication](examples/platform/README.md#signed-publication) enabled, preview a registered package or tool with `spore publish --dry-run`. `spore publish` pushes a signed tag, submits a separately signed request and waits for the release to appear in the Git index. If the reply is lost, check `spore publish --status`.
 
 ### Run a tool without adding a dependency
 
-`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. The [registry tools](examples/platform/README.md#registry-tools) at `0.0.1-alpha.1` pin source files that use the old branch syntax. With this checkout's compiler, run the migrated examples by path on Unix:
+With Spore `0.0.1-alpha.4`, check that [SemVer](examples/platform/README.md#registry-tools) is at least `0.0.1-alpha.2` in the registry. The original `0.0.1-alpha.1` uses the old branch syntax.
 
 ```sh
-spore fetch --locked examples/semver
-spx ./examples/semver compare 1.0.0 2.0.0  # less
-spx ./examples/semver validate 1.0.0       # valid
-spore fetch --locked examples/utf8check
-spx --allow-argv-read ./examples/utf8check README.md
+spore search semver --json
+spore install semver                      # build without running
+spx semver compare 1.0.0 2.0.0            # less, offline
+spx semver validate 1.0.0                 # valid
 ```
 
-With a compatible release, use `spore install semver` to check and build the tool **without running it**, then `spx semver compare 1.0.0 2.0.0` to run offline. This does not add a command to `PATH`. The shortcut `spx --fetch semver compare 1.0.0 2.0.0` fetches **and runs** the tool. Check the name and source first. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+Repeat `spore install semver` to upgrade the offline default. It prefers the latest active stable release, falling back to prereleases. An exact install (`semver@0.0.1-alpha.2`) leaves the default alone. Neither form edits your project or `PATH`.
+
+`spx name` never downloads or searches for a local program. For a checkout use `spore fetch --locked examples/semver` and `spx ./examples/semver compare 1.0.0 2.0.0`. `spx --fetch name` fetches **and runs** a registry tool. Check the name and source first. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 

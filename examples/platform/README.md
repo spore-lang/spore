@@ -151,15 +151,15 @@ same version selection, lock checks and cache as `spx --fetch`, not a second
 installation on `PATH`. It takes no application arguments or host grants.
 `spore install NAME@X.Y.Z` prepares only that version; run it with
 `spx NAME@X.Y.Z`. Neither form edits the calling project. A failed install
-does not change the default. `search` and `install` require a CLI newer
-than the released 0.0.1-alpha.3.
+does not change the default. Repeat `spore install NAME` to upgrade it;
+`spore update` changes a project's lock, not installed tools.
 
-For example, with the released compiler 0.0.1-alpha.2, fetch and run
-the older SemVer tool once, then use that exact version offline:
+With CLI 0.0.1-alpha.4 and the compatible SemVer release in the index:
 
 ```sh
-spx --fetch semver@0.0.1-alpha.1 compare 1.0.0-rc.1 1.0.0
-spx semver@0.0.1-alpha.1 validate 1.0.0
+spore search semver
+spore install semver@0.0.1-alpha.2
+spx semver@0.0.1-alpha.2 compare 1.0.0-rc.1 1.0.0
 ```
 
 - `--fetch NAME` and `--fetch NAME@latest` ignore yanked releases and choose
@@ -253,7 +253,7 @@ steps:
       persist-credentials: false
   - uses: spore-lang/setup-spore@6d8a0063017336adc67456f54b45ca88bd7886b2 # v0.1.0
     with:
-      version: 0.0.1-alpha.3
+      version: 0.0.1-alpha.4
   - run: spore fetch --locked
   - run: spore test
   - run: spore publish --dry-run
@@ -263,9 +263,9 @@ Use a separate, protected release job on a trusted commit for `spore publish`.
 Only that job needs permission to push the source tag and access to the
 registered signing key. Configure Git's tagger identity and signing key there,
 not in setup or a pull request job. No registry token is needed. Check the
-exit status; do not turn exit 3 into success. With the released Alpha.3 CLI,
-fetch the original tag before retrying in a fresh checkout (`fetch-depth: 0`
-on checkout); automatic remote lookup requires a newer CLI.
+exit status; do not turn exit 3 into success. CLI 0.0.1-alpha.4 can recover
+the original tag in a shallow checkout. With 0.0.1-alpha.3, fetch it before
+querying or retrying (`fetch-depth: 0` on checkout).
 
 ### Local rehearsal
 
