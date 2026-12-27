@@ -404,23 +404,20 @@ impl Graph {
         // clients may call the same helper with different callbacks.
         // Recompute using just the declarations visible through references
         // from this group, retaining opaque parameters at their contracts.
-        for group in self
-            .calls
-            .groups(self.calls.owners.keys().cloned().collect())
-        {
-            if group.len() == 1
-                && !self
-                    .calls
-                    .edges
-                    .iter()
-                    .any(|e| e.from == e.to && group.contains(&e.from))
-            {
+        let mut scopes = BTreeMap::<_, Vec<_>>::new();
+        for group in self.calls.components().groups {
+            if group.edges.is_empty() {
                 continue;
             }
             let active = dependencies(
                 &self.refs,
-                group.iter().map(|n| self.calls.owners[n].clone()),
+                group.names.iter().map(|n| self.calls.owners[n].clone()),
             );
+            scopes.entry(active).or_default().extend(group.edges);
+        }
+        // Equal declaration sets select the same sites on this graph. Only
+        // the original intra-group edges are candidates for removal.
+        for (active, edges) in scopes {
             if self
                 .sites
                 .iter()
@@ -429,12 +426,11 @@ impl Graph {
                 continue;
             }
             let viable = self.resolve(Some(&active)).edges;
-            self.calls.edges.retain(|e| {
-                !group.contains(&e.from)
-                    || !group.contains(&e.to)
-                    || immediate.contains(e)
-                    || viable.contains(e)
-            });
+            for edge in edges {
+                if !immediate.contains(&edge) && !viable.contains(&edge) {
+                    self.calls.edges.remove(&edge);
+                }
+            }
         }
         self.calls
     }
