@@ -407,6 +407,26 @@ fn clean_checks_follow_the_full_source_graph_across_checkouts() {
 }
 
 #[test]
+fn cached_checks_keep_module_identity_for_restricted_exports() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    fs::write(
+        root.join("leaf.sp"),
+        "pub(client) open fn next(n: Int) -> Int { n + 1 }",
+    )
+    .unwrap();
+    let proof = "import leaf; fn law(n: Int) -> (leaf.next(n) ~= n + 1) { refl(n + 1) }";
+    fs::write(root.join("client.sp"), proof).unwrap();
+    run(check(root).arg("client.sp"));
+    let hit = run(check(root).arg("client.sp"));
+    assert!(String::from_utf8_lossy(&hit.stderr).contains("hit check"));
+    fs::rename(root.join("client.sp"), root.join("outsider.sp")).unwrap();
+    let denied = check(root).arg("outsider.sp").output().unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("private_member"));
+}
+
+#[test]
 fn concurrent_checks_share_one_successful_producer() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
