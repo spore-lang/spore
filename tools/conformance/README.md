@@ -115,11 +115,12 @@ parses each selected file once. It produces two independent inputs to Agda.
 
 - [Source projection](../../crates/sporec-typeck/examples/replay_calls/source.rs)
   reads the declared binders, return expression, caller context, placeholders,
-  operands, expected type and face from the unelaborated AST. Agda resolves
-  each distinct signature and body to a kernel interpretation for every
-  caller context. Callee and parameter names play no role in this selection.
-  The selected declarations currently have instances in `Cartesian.CallContext`
-  built from `Cartesian.CallDefinitions`.
+  operands, expected type and face from the unelaborated AST. Agda derives an
+  open kernel interpretation for each distinct signature and body by
+  walking the binders in order. `Cartesian.CallDefinitions` checks types,
+  values of earlier types and witnesses of `Id[A, x, x]` for earlier values.
+  A body can return an empty list, a bound value or a bound witness.
+  Adding such a declaration needs no per-function Agda instance.
 - [Core readback](../../crates/sporec-typeck/examples/replay_calls/readback.rs)
   runs on the image returned by `check_package`. It uses fresh local keys and
   reads the selected global, `Instantiate`, `Call` and each `Cube` wall. It
@@ -134,11 +135,16 @@ ordered list of walls. Assignments within a conjunction use binder order.
 The generated module extracts a typing derivation for each successful
 observation and a refutation for each rejected query, within this fragment.
 For each successful query, the derivation is also used to construct an open
-kernel term and a proof of its reduction. `Cartesian.CallContext.Match.Exact`
-compares every such result with the image, including each live wall. For
-example, when `v` and `w` are both proofs about `y`, `forward(y, w)` must
-return `w`. Only fixed constructors and numeric indices encode the source
-and image.
+kernel term and a proof of its reduction. `Trace.aligned` equates the full
+sequence of calls derived from the source with the sequence in the image.
+`Cartesian.CallContext.Elaborated.exact` proves that each kernel reduction
+agrees with its entry in this sequence, including each live wall. For
+example, `unpack(r, q)` recovers `[Int, Bool, x, y]` from two witnesses in
+reverse order. The type of `w` alone determines both placeholders in
+`choose[_, _, w]()`. In `across(x, y, q, r)` the result is `q`, whose type mentions
+`x` across the intervening binder `y`. Even when `v` and `w` have exactly
+the same type, `forward(y, w)` must return `w`. Only fixed constructors and
+numeric indices encode the source and image.
 
 The replay covers the listed pure calls at the small universe, a path with
 one source guard, and `refl(z)` against `f(args) ~= z`. It assumes a uniquely

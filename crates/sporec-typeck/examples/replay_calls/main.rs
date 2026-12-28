@@ -54,10 +54,7 @@ fn main() {
         "{{-# OPTIONS --safe --without-K --two-level #-}}
 module ObservedCalls where
 open import Cartesian.CallReplay
-import Cartesian.CallContext as C
-
-resolve : ∀ {{Γ f}} → ⦃ r : Realization Γ f ⦄ → Realization Γ f
-resolve ⦃ r ⦄ = r"
+import Cartesian.CallContext as C"
     );
     let cases: &[(&str, &[(&str, Site)])] = &[
         (
@@ -82,6 +79,9 @@ resolve ⦃ r ⦄ = r"
                 ("from_input", Body),
                 ("other", Body),
                 ("last_proof", Refl),
+                ("reordered", Body),
+                ("earlier", Refl),
+                ("implicit_proof", Refl),
             ],
         ),
         ("reject/implicit-missing-context", &[("missing", Body)]),
@@ -91,6 +91,7 @@ resolve ⦃ r ⦄ = r"
         ("reject/dependent-implicit-result", &[("wrong", Body)]),
         ("reject/dependent-implicit-conversion", &[("wrong", Refl)]),
         ("reject/dependent-implicit-witness", &[("wrong", Refl)]),
+        ("reject/dependent-implicit-supplied", &[("wrong", Body)]),
     ];
     for &(case, callers) in cases {
         let text = fs::read_to_string(root.join(case).with_extension("sp")).expect("missing case");
@@ -111,13 +112,15 @@ resolve ⦃ r ⦄ = r"
             "verdict changed in {case}"
         );
         for (caller, site, query) in inputs {
-            // Resolve each distinct signature and body once for every
-            // context. No mapping from source names to proofs is needed.
+            // Agda derives the binder structure once per declaration,
+            // before seeing the caller, inputs or expected result.
             let next = schemas.len() + 1;
             let n = *schemas.entry(query.declaration).or_insert_with_key(|decl| {
                 println!("\nprogram{next} : Program\nprogram{next} = {decl}");
+                // Bind the checked declaration once. A module alias would
+                // specialize every nested theorem for the entire telescope.
                 println!(
-                    "schema{next} : ∀ Γ → Realization Γ program{next}\nschema{next} _ = resolve"
+                    "schema{next} : C.Elaborated program{next}\nschema{next} = C.elaborate program{next}"
                 );
                 next
             });
@@ -149,12 +152,13 @@ resolve ⦃ r ⦄ = r"
             println!("example{count} : Case{count}.replay ≡ {observed}\nexample{count} = refl");
             println!("evidence{count} = Case{count}.{proof} example{count}");
             if checked.is_ok() {
-                // The declaration and open local context must determine a
-                // kernel interpretation before the observation can be used.
-                println!("module Core{count} = Case{count}.Kernel ⦃ schema{n} _ ⦄ example{count}");
-                let pair = format!("Core{count}.outcomes Core{count}.observation");
+                // The trace ties each solution to the same observed row.
+                // Instantiate the declaration's readback theorem on it.
                 println!(
-                    "normal{count} : C.Match.Exact {pair}\nnormal{count} = C.Match.exact {pair}"
+                    "module Core{count} = Case{count}.Kernel ⦃ C.Elaborated.schema schema{n} _ ⦄ example{count} using (source-trace)"
+                );
+                println!(
+                    "normal{count} : C.Elaborated.Exact schema{n} Core{count}.source-trace\nnormal{count} = C.Elaborated.exact schema{n} Core{count}.source-trace"
                 );
             }
         }
