@@ -110,6 +110,29 @@ fn global_functions_keep_calls_and_level_specializations_independent() {
 }
 
 #[test]
+fn forwarded_levels_keep_shifts_joins_and_constant_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type@<u> Mark;
+        fn@<u> mark() -> Mark@<u> { Mark@<u> {} }
+        fn@<i, j> levels() -> (: Mark@<i>, : Mark@<i + 1>, : Mark@<i \/ j>, : Mark@<i \/ 3>) {
+            (mark@<i>(), mark@<i + 1>(), mark@<i \/ j>(), mark@<i \/ 3>())
+        }
+        static main = (levels@<1, 4>(), levels@<5, 0>());
+        "#,
+    );
+    assert_eq!(
+        output,
+        concat!(
+            "((Mark@<1> {}, Mark@<2> {}, Mark@<4> {}, Mark@<3> {}), ",
+            "(Mark@<5> {}, Mark@<6> {}, Mark@<5> {}, Mark@<5> {}))\n"
+        )
+    );
+}
+
+#[test]
 fn induction_preserves_predecessors_lazy_subtrees_and_path_endpoints() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
