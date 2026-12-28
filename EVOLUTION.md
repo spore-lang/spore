@@ -177,7 +177,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 6. [批处理平台](examples/batch/README.md)用同一协议组合进程捕获和计算工作。宿主逐次检查实例授权，独立排空两路输出，在交付前等待所负责的工作停止并完成清理。普通 Spore 包用状态、拉取任务和自然数归纳实现有限消费。
 7. `check` 和 `test` 不链接宿主。`fetch` 按固定提交保存依赖源码，其他命令离线读取并重新检查。`spore build` 与 `spore run` 直接用 Cranelift 编译已检查的程序。CLI 自带预链接的运行时和宿主，构建者选择授权规则，宿主每次启动按实参签发权限。`run --interpret` 保留为显式对照。见[四个应用](examples/applications.md)。
 8. [原生运行时](crates/spore-rt)管理闭包、尾调用和任意精度整数，与解释器共用[任务调度器](crates/spore-rt/src/task.rs)的提交、应答、取消和清理规则。`sporec build --object` 另行导出标量 C 接口，供[独立调用者](crates/spore/tests/native.rs)在编译完成后提供输入。
-9. 构建者可显式启用[本机共享缓存](README.md#sharing-native-builds-across-checkouts)。标量后端按函数复用机器码，在新模块中重新定位；应用按编译器、运行时、编译后的程序表示及授权规则复用可执行文件。
+9. 构建者可配置[本机共享缓存](README.md#sharing-native-builds-across-checkouts)。标量后端按函数复用机器码，在新模块中重新定位；应用按编译器、运行时、编译后的程序表示及授权规则复用可执行文件。
 
 ### 理由
 
@@ -319,8 +319,8 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 变化
 
-在 Unix 上通过[用户配置](README.zh-CN.md#配置本机缓存)选择启用原生缓存、[检查缓存](README.zh-CN.md#复用成功的检查)或两者。当前输入与上次无警告检查的完整指纹相同时，命令直接报告成功。详细输出、填洞、测试和解释执行仍做完整检查。
+在 Unix 上默认复用原生构建和[无警告的检查结果](README.zh-CN.md#复用成功的检查)。[用户配置](README.zh-CN.md#配置本机缓存)可列出要启用的缓存，单次命令可用 `SPORE_CACHE` 覆盖整个列表。当前输入与上次无警告检查的完整指纹相同时，命令直接报告成功。详细输出、填洞、测试和解释执行仍做完整检查。
 
 ### 理由
 
-检查成功只需记住指纹。按首字节分组并限制每组容量，写入时只需替换一组记录。缓存默认关闭，调用方可以用 `SPORE_CACHE=off` 强制重算。
+检查成功只需记住指纹。按首字节分组并限制每组容量，写入时只需替换一组记录。调用方可以用 `SPORE_CACHE=off` 强制重算。

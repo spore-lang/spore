@@ -4,6 +4,7 @@ pub(crate) mod check;
 use blake3::{Hash, Hasher};
 use sporec_diagnostics::SourceFile;
 use std::{
+    collections::BTreeSet,
     env,
     fs::{self, File},
     io,
@@ -22,10 +23,42 @@ pub(crate) static CACHE: LazyLock<Cache> = LazyLock::new(|| {
     })
 });
 
+const CACHES: [&str; 2] = ["check", "native"];
+
+fn selection(text: &str) -> BTreeSet<String> {
+    match text.trim() {
+        "all" => CACHES.map(String::from).into(),
+        "off" => BTreeSet::new(),
+        list => list.split(',').map(|s| s.trim().to_owned()).collect(),
+    }
+}
+
+// TOML arrays select exact names. Keep the original string shortcuts and
+// use the same comma-separated spelling as SPORE_CACHE for string values.
+fn enabled<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<BTreeSet<String>, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Input {
+        Names(BTreeSet<String>),
+        Text(String),
+    }
+    Ok(match serde::Deserialize::deserialize(d)? {
+        Input::Names(names) => names,
+        Input::Text(text) => selection(&text),
+    })
+}
+
 #[derive(Default, serde::Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+#[serde(
+    default = "Cache::local",
+    deny_unknown_fields,
+    rename_all = "kebab-case"
+)]
 pub(crate) struct Cache {
-    enabled: Option<String>,
+    #[serde(deserialize_with = "enabled")]
+    enabled: BTreeSet<String>,
     dir: Option<PathBuf>,
     pub(crate) read_only: bool,
     report: bool,
@@ -34,10 +67,19 @@ pub(crate) struct Cache {
 }
 
 impl Cache {
+    // An absent setting selects every cache. The empty Default is reserved
+    // for explicit opt-out, unsupported hosts and unusable configuration.
+    fn local() -> Self {
+        Self {
+            enabled: selection("all"),
+            ..Self::default()
+        }
+    }
+
     fn load() -> Result<Self> {
         #[derive(serde::Deserialize)]
         struct User {
-            #[serde(default)]
+            #[serde(default = "Cache::local")]
             cache: Cache,
         }
 
@@ -48,7 +90,7 @@ impl Cache {
         let home = env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute());
-        let mut cache = Self::default();
+        let mut cache = Self::local();
         if let Some(home) = &home {
             let path = home.join(".config/spore/config.toml");
             match fs::read_to_string(&path) {
@@ -62,22 +104,26 @@ impl Cache {
             }
         }
         if let Some(choice) = choice {
-            cache.enabled = Some(choice.into_string().map_err(|_| "invalid SPORE_CACHE")?);
+            cache.enabled = selection(choice.to_str().ok_or("invalid SPORE_CACHE")?);
         }
-        match cache.enabled.as_deref() {
-            None | Some("off") => return Ok(Self::default()),
-            Some("native" | "check" | "all") => (),
-            _ => return Err("expected native, check, all or off for cache selection".into()),
+        if cache.enabled.iter().any(|s| !CACHES.contains(&s.as_str())) {
+            return Err("expected a list of check and native, or all or off alone".into());
+        }
+        if cache.enabled.is_empty() {
+            return Ok(Self::default());
         }
         cache.dir = env::var_os("SPORE_CACHE_DIR")
             .map(PathBuf::from)
             .or(cache.dir)
             .or_else(|| home.map(|p| p.join(".cache/spore")));
+        if cache.dir.is_none() {
+            return Ok(Self::default());
+        }
         Ok(cache)
     }
 
     pub(crate) fn enabled(&self, name: &str) -> bool {
-        matches!(self.enabled.as_deref(), Some(value) if value == "all" || value == name)
+        self.enabled.contains(name)
     }
 
     /// Inspection can find a configured but still empty store. Never create
@@ -118,7 +164,7 @@ impl Cache {
     }
 
     pub(crate) fn describe(&self, stats: &mut serde_json::Value) -> Result<()> {
-        stats["enabled"] = self.enabled.as_deref().unwrap_or("off").into();
+        stats["enabled"] = serde_json::json!(self.enabled);
         stats["dir"] = self.dir.as_ref().map(|p| p.display().to_string()).into();
         stats["read_only"] = self.read_only.into();
         stats["report"] = self.report.into();

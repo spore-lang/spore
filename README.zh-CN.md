@@ -119,7 +119,7 @@ spc run examples/grow.sp        # 参考解释器
 
 ### 运行脚本
 
-`spore run --script examples/grow.sp` 默认以原生编译（可启用[原生缓存](#配置本机缓存)）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
+`spore run --script examples/grow.sp` 默认以原生编译（Unix 上默认复用[原生缓存](#配置本机缓存)）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
 
 ```spore
 #!/usr/bin/env -S spore run --script
@@ -195,30 +195,30 @@ target/echo hello
 
 `spore build` 检查入口、证明和宿主接口，然后生成机器码，不执行应用。安装好的 `spore` 自带编译器和运行时。构建应用不需要另外安装 Rust 或链接器。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换能识别的 Spore 产物，不会覆盖无关文件。
 
-`spore run` 默认编译并运行原生代码。未配置缓存时使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
+`spore run` 默认编译并运行原生代码。禁用原生缓存或缓存不可用时，使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
 
 未选择平台的单文件编译后不具备宿主能力。平台脚本和项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
 
 ### 配置本机缓存
 
-在 Unix 上，两种缓存都默认关闭。要在工作树之间共享缓存，在 `~/.config/spore/config.toml` 中加入以下配置。
+在 Unix 上，Spore 默认在 `~/.cache/spore` 复用无警告的检查结果（`check`）和原生构建（`native`）。无需创建配置文件。要只缓存检查结果，在 `~/.config/spore/config.toml` 中写入以下配置。
 
 ```toml
 [cache]
-enabled = "all"
+enabled = ["check"]
 ```
 
-`"native"` 只复用原生构建，`"check"` 只复用成功的检查，`"all"` 同时启用两者，`"off"` 全部关闭。默认目录为 `~/.cache/spore`。可用 `dir` 指定工作树之外的可信绝对路径。单独设置目录不会启用缓存。
+`enabled` 列出要启用的缓存。`["native"]` 只复用原生构建，`["check", "native"]` 指定这两种，`[]` 全部关闭。省略 `enabled` 会启用所有可用缓存。可用 `dir` 指定工作树之外的可信绝对路径。
 
-新版 CLI 忽略原来按缓存类别命名的环境变量。单次命令可以用 `SPORE_CACHE` 覆盖 `enabled`，用 `SPORE_CACHE_DIR` 覆盖 `dir`。
+单次命令可用 `SPORE_CACHE` 覆盖整个列表，名称用逗号分隔。单独用 `all` 全开，`off` 全关。`SPORE_CACHE_DIR` 只覆盖目录。旧的分项环境变量不再生效。
 
 ```sh
+SPORE_CACHE=check,native spore cache stats
 SPORE_CACHE=off spore check examples/exprc.sp
 SPORE_CACHE=check SPORE_CACHE_DIR="$HOME/.cache/spore-ci" spore check examples/exprc.sp
-spore cache stats
 ```
 
-`spore` 和 `sporec` 每个进程读取一次用户配置。项目文件和包存储目录 `SPORE_HOME` 都不提供缓存设置。在 `[cache]` 下，`report = true` 把命中情况写到标准错误，`read-only = true` 禁止写入和刷新访问时间，`salt = "ci"` 可隔离不同构建的指纹。这些选项对两种缓存都生效。`spore cache stats` 以 JSON 显示当前启用范围、目录和用量。
+`spore` 和 `sporec` 每个进程读取一次用户配置。项目文件和包存储目录 `SPORE_HOME` 都不提供缓存设置。在 `[cache]` 下，`report = true` 把命中情况写到标准错误，`read-only = true` 禁止写入和刷新访问时间，`salt = "ci"` 可隔离不同构建的指纹。这些选项对两种缓存都生效。`spore cache stats` 以 JSON 显示生效的列表、目录和用量。
 
 两个缓存子目录都必须由当前用户所有且仅本人可访问。校验和能检测意外损坏，所有可写入缓存的程序仍须可信。缓存不可用时照常编译。
 

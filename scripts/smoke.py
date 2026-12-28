@@ -256,7 +256,6 @@ def verify_bin_dir(
             "TMPDIR": str(tmp_dir),
             "SPORE_HOME": str(spore_home),
             "SPORE_CACHE_DIR": str(cache_dir),
-            "SPORE_CACHE": "all",
         }
 
         for name in VERSIONED_CLI_BINARIES:

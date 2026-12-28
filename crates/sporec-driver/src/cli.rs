@@ -26,7 +26,12 @@ pub fn cache_command() -> impl bpaf::Parser<bool> {
     construct!([stats, gc])
         .to_options()
         .descr("Inspect local check and native caches")
-        .footer("Set [cache] enabled in ~/.config/spore/config.toml or use SPORE_CACHE=all|native|check|off. SPORE_CACHE_DIR overrides the directory (default ~/.cache/spore).")
+        .footer(
+            "On Unix, check and native are enabled by default. Select a list under [cache] in \
+             ~/.config/spore/config.toml (enabled = [\"check\"] or [] to disable). \
+             SPORE_CACHE accepts comma-separated names (check,native), all or off. \
+             SPORE_CACHE_DIR overrides the directory (default ~/.cache/spore).",
+        )
         .command("cache")
 }
 

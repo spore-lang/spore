@@ -390,7 +390,7 @@ def check_spore_verify_script(spore_bin: Path) -> list[str]:
         # 11. Cache reports go to stderr, separate from the compared outputs.
         config = Path(base_env["HOME"]) / ".config" / "spore" / "config.toml"
         config.parent.mkdir(parents=True)
-        config.write_text('[cache]\nenabled = "all"\nreport = true\n', encoding="utf-8")
+        config.write_text('[cache]\nenabled = ["native"]\nreport = true\n', encoding="utf-8")
         run_case(
             "interpret-cache-report",
             ["--interpret", str(valid_main)],

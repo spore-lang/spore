@@ -119,7 +119,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 ### Run a script
 
-`spore run --script examples/grow.sp` runs a standalone `.sp` file natively (using the [native cache](#configuring-local-caches) when enabled). Pass `--interpret` to select the reference interpreter explicitly. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
+`spore run --script examples/grow.sp` runs a standalone `.sp` file natively (using the [native cache](#configuring-local-caches) by default on Unix). Pass `--interpret` to select the reference interpreter explicitly. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
 
 ```spore
 #!/usr/bin/env -S spore run --script
@@ -195,30 +195,30 @@ target/echo hello
 
 `spore build` checks the entry point, proofs and host interface, then compiles to machine code without running the application. The installed `spore` includes the compiler and runtime. You don't need Rust or a separate linker to build applications. Without `-o`, the output is `target/<name>`. A rebuild can replace a recognized Spore executable, not an unrelated file.
 
-By default, `spore run` compiles and runs native code. Without a configured cache, it uses a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
+By default, `spore run` compiles and runs native code. If the native cache is disabled or unavailable, it uses a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
 
 Built plain files have no host capabilities. Platform scripts and projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
 
 ### Configuring local caches
 
-On Unix, both caches are off by default. To use them across checkouts, add this section to `~/.config/spore/config.toml`.
+On Unix, Spore caches warning-free checks (`check`) and native builds (`native`) in `~/.cache/spore` by default. No configuration file is required. To cache only checks, add this to `~/.config/spore/config.toml`.
 
 ```toml
 [cache]
-enabled = "all"
+enabled = ["check"]
 ```
 
-Choose `"native"` for builds and runs, `"check"` for successful checks, `"all"` for both, or `"off"` for neither. The default directory is `~/.cache/spore`. Set `dir` to a trusted absolute path outside the checkout to move it. Setting a directory alone leaves caching off.
+List the caches you want in `enabled`. Use `["native"]` for native builds only, `["check", "native"]` for exactly these two, or `[]` to disable caching. Omit `enabled` to use all available caches. To move the cache, set `dir` to a trusted absolute path outside the checkout.
 
-The CLI ignores older per-cache environment variables. Use `SPORE_CACHE` to override `enabled` and `SPORE_CACHE_DIR` to override `dir` for a command.
+For one command, `SPORE_CACHE` replaces the entire list with comma-separated names. Use `all` or `off` alone to enable or disable every cache. `SPORE_CACHE_DIR` overrides only the directory. The CLI ignores older per-cache environment variables.
 
 ```sh
+SPORE_CACHE=check,native spore cache stats
 SPORE_CACHE=off spore check examples/exprc.sp
 SPORE_CACHE=check SPORE_CACHE_DIR="$HOME/.cache/spore-ci" spore check examples/exprc.sp
-spore cache stats
 ```
 
-`spore` and `sporec` read the user file once per process. Neither project files nor `SPORE_HOME` (package storage) supply cache settings. In `[cache]`, set `report = true` to trace hits and misses on stderr, `read-only = true` to prevent writes and age updates, or `salt = "ci"` to isolate keys. These options apply to both caches. Use `spore cache stats` to see the effective selection, directory and usage as JSON.
+`spore` and `sporec` read the user file once per process. Neither project files nor `SPORE_HOME` (package storage) supply cache settings. In `[cache]`, set `report = true` to trace hits and misses on stderr, `read-only = true` to prevent writes and age updates, or `salt = "ci"` to isolate keys. These options apply to both caches. Use `spore cache stats` to see the effective list, directory and usage as JSON.
 
 Keep both cache subdirectories private to your account. The compiler checks ownership and permissions. Checksums can detect accidental damage, but anyone who can write to the cache must be trusted. If the cache is unavailable, compilation proceeds normally.
 

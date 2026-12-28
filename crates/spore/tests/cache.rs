@@ -528,15 +528,18 @@ fn user_command(root: &Path, bin: &str) -> Command {
     cmd
 }
 
+fn stats(cmd: &mut Command) -> serde_json::Value {
+    let out = run(cmd.args(["cache", "stats"]));
+    assert!(out.stderr.is_empty(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
 #[test]
 fn cache_selection_is_user_scoped_and_shared_by_both_clis() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let spore = || user_command(root, env!("CARGO_BIN_EXE_spore"));
     let compiler = || user_command(root, env!("CARGO_BIN_EXE_sporec"));
-    let stats = |cmd: &mut Command| -> serde_json::Value {
-        serde_json::from_slice(&run(cmd.args(["cache", "stats"])).stdout).unwrap()
-    };
     let config = root.join("user/.config/spore/config.toml");
     let cache = root.join("user/.cache/spore");
     fs::write(root.join("main.sp"), "static main = 42;").unwrap();
@@ -546,18 +549,35 @@ fn cache_selection_is_user_scoped_and_shared_by_both_clis() {
         root.join(".config/spore"),
     ] {
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("config.toml"), "[cache]\nenabled = 'all'").unwrap();
+        fs::write(dir.join("config.toml"), "[cache]\nenabled = []").unwrap();
     }
-    assert_eq!(stats(&mut spore())["enabled"], "off");
+    let both = serde_json::json!(["check", "native"]);
+    assert_eq!(stats(&mut spore())["enabled"], both);
+    assert_eq!(
+        stats(spore().env_remove("HOME"))["enabled"],
+        serde_json::json!([])
+    );
+    assert!(!cache.exists());
+    let alternate = root.join("default cache");
     run(spore()
-        .env("SPORE_CACHE_DIR", &cache)
+        .env("SPORE_CACHE_DIR", &alternate)
         .args(["check", "main.sp"]));
+    run(compiler()
+        .env("SPORE_CACHE_DIR", &alternate)
+        .args(["run", "main.sp"]));
+    assert!(alternate.join("spore-check-v1").is_dir());
+    // sporec run interprets. Only spore run asks for native code.
+    assert!(!alternate.join("spore-native-v1").exists());
+    run(spore()
+        .env("SPORE_CACHE_DIR", &alternate)
+        .args(["run", "main.sp"]));
+    assert!(alternate.join("spore-native-v1").is_dir());
     assert!(!cache.exists());
 
     fs::create_dir_all(config.parent().unwrap()).unwrap();
-    fs::write(&config, "[cache]\nenabled = 'check'\nreport = true").unwrap();
+    fs::write(&config, "[cache]\nenabled = ['check']\nreport = true").unwrap();
     let empty = stats(&mut compiler());
-    assert_eq!(empty["enabled"], "check");
+    assert_eq!(empty["enabled"], serde_json::json!(["check"]));
     assert_eq!(empty["report"], true);
     assert_eq!(empty["dir"], cache.to_str().unwrap());
     assert_eq!(empty["check"]["entries"], 0);
@@ -591,7 +611,7 @@ fn cache_selection_is_user_scoped_and_shared_by_both_clis() {
     assert!(!other.exists());
     run(native().args(["run", "--script", "main.sp"]));
     let usage = stats(&mut native());
-    assert_eq!(usage["enabled"], "native");
+    assert_eq!(usage["enabled"], serde_json::json!(["native"]));
     assert_eq!(usage["entries"], 1);
     assert!(usage.get("check").is_none());
     assert!(!other.join("spore-check-v1").exists());
@@ -606,6 +626,7 @@ fn cache_selection_is_user_scoped_and_shared_by_both_clis() {
     )
     .unwrap();
     let preview = stats(&mut spore());
+    assert_eq!(preview["enabled"], both);
     assert_eq!(preview["read_only"], true);
     assert_eq!(preview["budget"], 0);
     assert_eq!(preview["entries"], 1);
@@ -616,6 +637,44 @@ fn cache_selection_is_user_scoped_and_shared_by_both_clis() {
     assert_eq!(stats(&mut native())["entries"], 1);
     run(spore().args(["check", "main.sp"]));
     assert!(!other.join("spore-check-v1").exists());
+}
+
+#[test]
+fn cache_lists_replace_the_default_and_each_other() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let config = root.join("user/.config/spore/config.toml");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    let command = || user_command(root, env!("CARGO_BIN_EXE_spore"));
+    let both = serde_json::json!(["check", "native"]);
+    for setting in [
+        "report = true",
+        "enabled = ['native', 'check', 'native']",
+        "enabled = 'all'",
+    ] {
+        fs::write(&config, format!("[cache]\n{setting}")).unwrap();
+        assert_eq!(stats(&mut command())["enabled"], both);
+    }
+    fs::write(&config, "[cache]\nenabled = []").unwrap();
+    let dir_only = stats(command().env("SPORE_CACHE_DIR", root.join("custom")));
+    assert_eq!(dir_only["enabled"], serde_json::json!([]));
+    for list in ["check,native", "native, check, native", "all"] {
+        assert_eq!(stats(command().env("SPORE_CACHE", list))["enabled"], both);
+    }
+    fs::write(&config, "[cache]\nenabled = ['native']").unwrap();
+    assert_eq!(
+        stats(command().env("SPORE_CACHE", "check"))["enabled"],
+        serde_json::json!(["check"])
+    );
+    assert_eq!(
+        stats(command().env("SPORE_CACHE", "off"))["enabled"],
+        serde_json::json!([])
+    );
+    assert_eq!(
+        stats(&mut command())["enabled"],
+        serde_json::json!(["native"])
+    );
+    assert!(!root.join("user/.cache").exists());
 }
 
 #[test]
@@ -631,12 +690,15 @@ fn invalid_cache_settings_never_fall_back_to_writable_defaults() {
         cmd
     };
     for field in [
+        "enabled = ['check', 'typo']",
+        "enabled = ['off', 'check']",
+        "enabled = ['native,check']",
         "read_only = true",
         "native-bytes = -1",
         "dir = 'relative'",
         "broken = [",
     ] {
-        fs::write(&config, format!("[cache]\nenabled = 'all'\n{field}")).unwrap();
+        fs::write(&config, format!("[cache]\n{field}")).unwrap();
         let out = run(&mut check());
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()["status"],
@@ -647,7 +709,16 @@ fn invalid_cache_settings_never_fall_back_to_writable_defaults() {
     }
     assert!(run(check().env("SPORE_CACHE", "off")).stderr.is_empty());
     fs::write(&config, "[cache]\nenabled = 'all'").unwrap();
-    run(check().env("SPORE_CACHE", "unknown"));
+    for choice in [
+        "unknown",
+        "check,typo",
+        "native,,check",
+        "off,check",
+        "check,all",
+    ] {
+        let out = run(check().env("SPORE_CACHE", choice));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("cache: disabled"));
+    }
     run(check().env("SPORE_CACHE_DIR", "relative"));
     assert!(!root.join("user/.cache").exists());
     assert!(!root.join("relative").exists());

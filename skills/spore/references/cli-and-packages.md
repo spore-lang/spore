@@ -70,8 +70,8 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 
 - `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (subject to a fixed managed text reservation; no automatic interpreter fallback on build failure).
 - Report native build errors rather than silently switching modes to make a test pass. For differential checks, run the exact same inputs and explicit grants with `spore run --interpret` (or `spore run --interpret --script`).
-- Unix caches default to off. Set `enabled = "all"` under `[cache]` in `~/.config/spore/config.toml` to share both caches. `"native"` selects builds and runs, `"check"` selects clean checks, and `"off"` disables both. Use a trusted private directory outside the checkout (default `~/.cache/spore`).
-- `SPORE_CACHE` and `SPORE_CACHE_DIR` override `enabled` and `dir`. To recheck proofs unconditionally, use `SPORE_CACHE=off spore check PATH`. Native hits verify executables. Both caches invalidate on source edits, even to erased proofs.
+- Unix enables `check` (warning-free checks) and `native` (builds and runs) by default. In `~/.config/spore/config.toml`, list the caches you want under `[cache]`. For example, `enabled = ["check"]` selects only checks and `enabled = []` disables both. Use a trusted private directory outside the checkout (default `~/.cache/spore`).
+- `SPORE_CACHE` replaces the list for one command with comma-separated names (e.g. `check,native`), `all` or `off`. `SPORE_CACHE_DIR` overrides only `dir`. To recheck proofs unconditionally, use `SPORE_CACHE=off spore check PATH`. Native hits verify executables. Both caches invalidate on source edits, even to erased proofs.
 - `spore cache stats` shows effective settings and usage. In `[cache]`, use `report = true` for stderr traces, `read-only = true` to prevent writes, `salt` to isolate keys and `native-bytes` for the native budget. Preview native eviction with `spore cache gc --dry-run`.
 
 ## HoleReport v1
