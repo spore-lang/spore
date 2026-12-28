@@ -17,9 +17,10 @@ Use fresh output paths.
 ```sh
 cargo run --locked -p spore -- fetch --locked examples/semver
 cargo run --locked -p spore -- fetch --locked examples/utf8check
-cargo run --release --locked -p spore --example build-web -- examples/semver target/versions.wasm
-cargo run --release --locked -p spore --example build-web -- examples/utf8check target/utf8.wasm
-node examples/web/check.mjs target/versions.wasm target/utf8.wasm
+mkdir -p .artifacts/web
+cargo run --release --locked -p spore --example build-web -- examples/semver .artifacts/web/versions.wasm
+cargo run --release --locked -p spore --example build-web -- examples/utf8check .artifacts/web/utf8.wasm
+node examples/web/check.mjs
 ```
 
 The [smoke test](check.mjs) exercises both existing projects, including

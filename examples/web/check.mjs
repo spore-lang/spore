@@ -3,14 +3,14 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {createRunner} from "./runner.mjs";
 
-async function load(path) {
-  const bytes = await readFile(path);
+async function load(url) {
+  const bytes = await readFile(url);
   assert.deepEqual(WebAssembly.Module.imports(await WebAssembly.compile(bytes)), []);
   return createRunner(bytes);
 }
 
-const versions = await load(process.argv[2]);
-const check = await load(process.argv[3]);
+const versions = await load(new URL("../../.artifacts/web/versions.wasm", import.meta.url));
+const check = await load(new URL("../../.artifacts/web/utf8.wasm", import.meta.url));
 const encode = s => new TextEncoder().encode(s);
 const first = await versions(["compare", "1.0.0-rc.2", "1.0.0"]);
 assert.equal(first.code, 0);
