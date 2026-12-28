@@ -1,7 +1,7 @@
 //! A safety use is a different root from a runtime read. Resolve
 //! function values once, then follow actual-to-formal, result, field,
 //! pattern and request links even for terms the evaluator can skip.
-use super::*;
+use super::{propagate::Resolution, *};
 
 fn reachable(
     count: usize,
@@ -23,13 +23,13 @@ fn reachable(
 }
 
 impl Graph {
-    pub(super) fn check_premises(&self, c: &Checker, r: &Resolution) -> Option<String> {
+    pub(super) fn check_premises(&self, c: &Checker, r: &Resolution<'_>) -> Option<String> {
         let assumed = &c.report.image.assumptions;
         if assumed.is_empty() {
             return None;
         }
         let links = || r.links.iter().copied();
-        let count = self.values.len();
+        let count = self.points;
         // The refined divisor and the input to empty elimination are
         // both the second explicit operand of their respective primitive.
         // The primitive can itself have been passed as a function value.
@@ -71,15 +71,16 @@ impl Graph {
                 premises.extend([(*p, name.clone()), (target, name.clone())]);
             }
             dependencies.push((target, carrier(site.result)));
-            for tag in &r.values[site.target] {
+            let targets = r.targets(site.target);
+            for tag in targets {
                 if let Object::Function { params, .. } = &self.objects[tag] {
                     dependencies.extend(params.iter().map(|p| (target, carrier(*p))));
                 }
             }
             // A signed eliminator chooses a branch using its integer.
             // Opaque implementations have no precise parameter links.
-            if r.values[site.target].is_empty()
-                || r.values[site.target]
+            if targets.is_empty()
+                || targets
                     .iter()
                     .any(|p| matches!(self.objects[p], Object::Sign))
             {
