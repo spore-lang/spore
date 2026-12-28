@@ -100,6 +100,45 @@ and stream fixtures. Pass `--batch-report FILE` for
 the optional Unix report example, or `--all-scalars` to compare all 1,112,064
 Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
+## Replay dependent calls
+
+Use a trusted local `spore-spec` checkout that includes
+`proofs/Cartesian/CallReplay.agda` and the `dependent-implicit-*` cases.
+This opt-in check is independent of the pinned conformance catalog.
+
+```bash
+SPORE_SPEC="$(cd ../spore-spec && pwd)" mise run replay:calls
+```
+
+The [replay example](../../crates/sporec-typeck/examples/replay_calls/main.rs)
+parses each selected file once. It produces two independent inputs to Agda.
+
+- [Source projection](../../crates/sporec-typeck/examples/replay_calls/source.rs)
+  reads the declared binders, return expression, caller context, placeholders,
+  operands, expected type and face from the unelaborated AST. Agda checks the
+  projected declaration against a program interpreted in `Cartesian.CallDefinitions`.
+- [Core readback](../../crates/sporec-typeck/examples/replay_calls/readback.rs)
+  runs on the image returned by `check_package`. It uses fresh local keys and
+  reads the selected global, `Instantiate`, `Call` and each `Cube` wall. It
+  substitutes the actual arguments into the checked signature in binder order
+  and asks `Image::whnf` to reduce the call. For a rejection the diagnostic
+  must be an inference or type error inside the selected expression.
+
+Agda recomputes the result from the source projection, including the implicit
+values and the domains of later arguments. A successful comparison also
+checks the caller context, result, reduced constructor or local, and the
+ordered list of walls. Assignments within a conjunction use binder order.
+The generated module extracts a typing derivation for each successful
+observation and a refutation for each rejected query, within this fragment.
+Only fixed constructors and numeric indices encode the source and image.
+
+The replay covers the listed pure calls at the small universe, a path with
+one source guard, and `refl(z)` against `f(args) ~= z`. It assumes a uniquely
+resolved head and independently synthesizable operands. Unsupported selected
+syntax or core stops the run. The comparison checks these observations.
+The parser, the two projections, general conversion and the full checker
+remain outside the proof.
+
 ## Standard library examples
 
 `stdlib/examples.json` is the offline copy of the referenced spec cases.

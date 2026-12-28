@@ -59,6 +59,23 @@ depends = ["fetch:fixtures"]
 env.SPORE_HOME = "{{config_root}}/.artifacts/spore-home"
 run = "cargo test --workspace --locked"
 
+[tasks."replay:calls"]
+description = "Check inferred calls and cube walls against a local Spore Spec checkout"
+extends = "no-args"
+tools = { "github:agda/agda" = "2.9.0" }
+run = '''
+set -eu
+: "${SPORE_SPEC:?set SPORE_SPEC to a trusted spore-spec checkout}"
+mkdir -p .artifacts
+scratch=$(mktemp -d .artifacts/calls.XXXXXXXX)
+trap 'rm -rf "$scratch"' EXIT
+cp -R "$SPORE_SPEC/proofs" "$scratch/proofs"
+cargo run --locked -p sporec-typeck --example replay_calls -- \
+  "$SPORE_SPEC/spec/conformance/cases/static" > "$scratch/ObservedCalls.agda"
+agda --safe --without-K --warning=error --no-libraries --ignore-interfaces \
+  -i "$scratch" -i "$scratch/proofs" "$scratch/ObservedCalls.agda"
+'''
+
 [tasks.coverage]
 description = "Collect workspace Rust test coverage into .artifacts/quality/lcov.info"
 extends = "no-args"
