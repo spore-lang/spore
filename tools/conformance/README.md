@@ -118,7 +118,8 @@ parses each selected file once. It produces two independent inputs to Agda.
   operands, expected type and face from the unelaborated AST. Agda derives an
   open kernel interpretation for each distinct signature and body by
   walking the binders in order. `Cartesian.CallDefinitions` checks types,
-  values of earlier types and witnesses of `Id[A, x, x]` for earlier values.
+  values of earlier types and witnesses of `Id[A, x, y]` for two earlier
+  values of the same type. Either endpoint can be implicit or explicit.
   A body can return an empty list, a bound value or a bound witness.
   Adding such a declaration needs no per-function Agda instance.
 - [Core readback](../../crates/sporec-typeck/examples/replay_calls/readback.rs)
@@ -128,8 +129,9 @@ parses each selected file once. It produces two independent inputs to Agda.
   and asks `Image::whnf` to reduce the call. For a rejection the diagnostic
   must be an inference or type error inside the selected expression.
 
-Agda recomputes the result from the source projection, including the implicit
-values and the domains of later arguments. A successful comparison also
+Agda checks each caller annotation against the preceding binders, even for
+a rejected query. It recomputes the implicit values and the domains of
+later arguments from the source projection. A successful comparison also
 checks the caller context, result, reduced constructor or local, and the
 ordered list of walls. Assignments within a conjunction use binder order.
 The generated module extracts a typing derivation for each successful
@@ -143,7 +145,13 @@ example, `unpack(r, q)` recovers `[Int, Bool, x, y]` from two witnesses in
 reverse order. The type of `w` alone determines both placeholders in
 `choose[_, _, w]()`. In `across(x, y, q, r)` the result is `q`, whose type mentions
 `x` across the intervening binder `y`. Even when `v` and `w` have exactly
-the same type, `forward(y, w)` must return `w`. Only fixed constructors and
+the same type, `forward(y, w)` must return `w`.
+
+With `q : Id[Int, x, y]`, the result of `finish(q)` reduces to `y`. A
+`refl(x)` check against `finish(q) ~= x` still fails. Supplying `q` to
+`carry[_, _, _, q]()` recovers `[Int, x, y, q]` and returns `q`.
+For `relay(q, r)`, the end of the first witness and the start of the
+second must infer the same middle argument. Only fixed constructors and
 numeric indices encode the source and image.
 
 The replay covers the listed pure calls at the small universe, a path with

@@ -92,6 +92,20 @@ import Cartesian.CallContext as C"
         ("reject/dependent-implicit-conversion", &[("wrong", Refl)]),
         ("reject/dependent-implicit-witness", &[("wrong", Refl)]),
         ("reject/dependent-implicit-supplied", &[("wrong", Body)]),
+        (
+            "accept/dependent-implicit-endpoints",
+            &[
+                ("last", Body),
+                ("last_value", Refl),
+                ("parallel", Refl),
+                ("chain", Refl),
+                ("mixed", Refl),
+                ("reversed", Body),
+            ],
+        ),
+        ("reject/dependent-implicit-orientation", &[("wrong", Body)]),
+        ("reject/dependent-implicit-middle", &[("wrong", Body)]),
+        ("reject/dependent-implicit-reflection", &[("wrong", Refl)]),
     ];
     for &(case, callers) in cases {
         let text = fs::read_to_string(root.join(case).with_extension("sp")).expect("missing case");
@@ -146,16 +160,18 @@ import Cartesian.CallContext as C"
                 ("impossible", "impossible")
             };
             println!(
-                "\nmodule Case{count} = {} program{n} {} using (replay; {names})",
+                "\nmodule Case{count} = {} program{n} {} using (locals; replay; {names})",
                 query.scope, query.application
             );
+            // A malformed caller must not count as rejection of the call.
+            println!("context{count} = Case{count}.locals tt");
             println!("example{count} : Case{count}.replay ≡ {observed}\nexample{count} = refl");
             println!("evidence{count} = Case{count}.{proof} example{count}");
             if checked.is_ok() {
                 // The trace ties each solution to the same observed row.
                 // Instantiate the declaration's readback theorem on it.
                 println!(
-                    "module Core{count} = Case{count}.Kernel ⦃ C.Elaborated.schema schema{n} _ ⦄ example{count} using (source-trace)"
+                    "module Core{count} = Case{count}.Kernel ⦃ C.Elaborated.schema schema{n} _ ⦄ example{count} context{count} using (source-trace)"
                 );
                 println!(
                     "normal{count} : C.Elaborated.Exact schema{n} Core{count}.source-trace\nnormal{count} = C.Elaborated.exact schema{n} Core{count}.source-trace"
