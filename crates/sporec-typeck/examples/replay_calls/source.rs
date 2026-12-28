@@ -184,9 +184,10 @@ fn wall<'a>(locals: &mut &'a [Param], expr: &'a Expr) -> Option<(&'a Expr, Strin
 }
 
 pub struct Query {
-    pub checker: String,
+    pub scope: String,
+    pub declaration: String,
+    pub application: String,
     pub span: Span,
-    pub implements: String,
 }
 
 // For a parameter annotation only its predecessors are in scope.
@@ -269,21 +270,11 @@ pub fn project(module: &Module, caller: &Item, site: Site) -> Option<Query> {
         return None;
     }
     let pos = key(module, name)?;
-    let decl = declaration(&module.items[pos])?;
-    // Agda proves that the parsed program is the one whose open
-    // definition and dependent application are checked in the kernel.
-    let schema = match name.as_str() {
-        "empty" => "empty-list",
-        "build" => "build",
-        "recall" => "recall",
-        "forward" => "forward",
-        "pick" => "pick",
-        _ => return None,
-    };
     let operands = seq(values.iter().map(|v| scope.code(v)))?;
     Some(Query {
-        implements: format!("{decl} ≡ D.{schema}"),
-        checker: format!("{mode} {context} {pos} {decl} (args {written} {operands}) {goal}"),
+        scope: format!("{mode} {context} {pos}"),
+        declaration: declaration(&module.items[pos])?,
+        application: format!("(args {written} {operands}) {goal}"),
         span,
     })
 }

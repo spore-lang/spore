@@ -49,9 +49,15 @@ fn main() {
             .expect("expected static case directory"),
     );
     let mut count = 0;
-    let mut schemas = std::collections::BTreeSet::new();
+    let mut schemas = std::collections::BTreeMap::new();
     println!(
-        "{{-# OPTIONS --safe --without-K --two-level #-}}\nmodule ObservedCalls where\nopen import Cartesian.CallReplay\nimport Cartesian.CallDefinitions as D\nimport Cartesian.CallContext as C"
+        "{{-# OPTIONS --safe --without-K --two-level #-}}
+module ObservedCalls where
+open import Cartesian.CallReplay
+import Cartesian.CallContext as C
+
+resolve : ∀ {{Γ f}} → ⦃ r : Realization Γ f ⦄ → Realization Γ f
+resolve ⦃ r ⦄ = r"
     );
     let cases: &[(&str, &[(&str, Site)])] = &[
         (
@@ -105,10 +111,16 @@ fn main() {
             "verdict changed in {case}"
         );
         for (caller, site, query) in inputs {
-            if schemas.insert(query.implements.clone()) {
-                let n = schemas.len();
-                println!("\nprogram{n} : {}\nprogram{n} = refl", query.implements);
-            }
+            // Resolve each distinct signature and body once for every
+            // context. No mapping from source names to proofs is needed.
+            let next = schemas.len() + 1;
+            let n = *schemas.entry(query.declaration).or_insert_with_key(|decl| {
+                println!("\nprogram{next} : Program\nprogram{next} = {decl}");
+                println!(
+                    "schema{next} : ∀ Γ → Realization Γ program{next}\nschema{next} _ = resolve"
+                );
+                next
+            });
             let observed = match &checked {
                 Ok(report) => readback::project(&module, caller, site, report)
                     .map(|value| format!("hit ({value})"))
@@ -131,15 +143,15 @@ fn main() {
                 ("impossible", "impossible")
             };
             println!(
-                "\nmodule Case{count} = {} using (replay; {names})",
-                query.checker
+                "\nmodule Case{count} = {} program{n} {} using (replay; {names})",
+                query.scope, query.application
             );
             println!("example{count} : Case{count}.replay ≡ {observed}\nexample{count} = refl");
             println!("evidence{count} = Case{count}.{proof} example{count}");
             if checked.is_ok() {
                 // The declaration and open local context must determine a
                 // kernel interpretation before the observation can be used.
-                println!("module Core{count} = Case{count}.Kernel example{count}");
+                println!("module Core{count} = Case{count}.Kernel ⦃ schema{n} _ ⦄ example{count}");
                 let pair = format!("Core{count}.outcomes Core{count}.observation");
                 println!(
                     "normal{count} : C.Match.Exact {pair}\nnormal{count} = C.Match.exact {pair}"

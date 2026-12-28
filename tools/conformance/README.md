@@ -115,8 +115,11 @@ parses each selected file once. It produces two independent inputs to Agda.
 
 - [Source projection](../../crates/sporec-typeck/examples/replay_calls/source.rs)
   reads the declared binders, return expression, caller context, placeholders,
-  operands, expected type and face from the unelaborated AST. Agda checks the
-  projected declaration against a program interpreted in `Cartesian.CallDefinitions`.
+  operands, expected type and face from the unelaborated AST. Agda resolves
+  each distinct signature and body to a kernel interpretation for every
+  caller context. Callee and parameter names play no role in this selection.
+  The selected declarations currently have instances in `Cartesian.CallContext`
+  built from `Cartesian.CallDefinitions`.
 - [Core readback](../../crates/sporec-typeck/examples/replay_calls/readback.rs)
   runs on the image returned by `check_package`. It uses fresh local keys and
   reads the selected global, `Instantiate`, `Call` and each `Cube` wall. It
