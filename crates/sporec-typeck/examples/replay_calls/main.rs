@@ -51,7 +51,7 @@ fn main() {
     let mut count = 0;
     let mut schemas = std::collections::BTreeSet::new();
     println!(
-        "{{-# OPTIONS --safe --without-K --two-level #-}}\nmodule ObservedCalls where\nopen import Cartesian.CallReplay\nimport Cartesian.CallDefinitions as D"
+        "{{-# OPTIONS --safe --without-K --two-level #-}}\nmodule ObservedCalls where\nopen import Cartesian.CallReplay\nimport Cartesian.CallDefinitions as D\nimport Cartesian.CallContext as C"
     );
     let cases: &[(&str, &[(&str, Site)])] = &[
         (
@@ -74,6 +74,8 @@ fn main() {
                 ("recall_value", Refl),
                 ("forward_proof", Refl),
                 ("from_input", Body),
+                ("other", Body),
+                ("last_proof", Refl),
             ],
         ),
         ("reject/implicit-missing-context", &[("missing", Body)]),
@@ -82,6 +84,7 @@ fn main() {
         ("reject/dependent-implicit-index", &[("wrong", Body)]),
         ("reject/dependent-implicit-result", &[("wrong", Body)]),
         ("reject/dependent-implicit-conversion", &[("wrong", Refl)]),
+        ("reject/dependent-implicit-witness", &[("wrong", Refl)]),
     ];
     for &(case, callers) in cases {
         let text = fs::read_to_string(root.join(case).with_extension("sp")).expect("missing case");
@@ -122,17 +125,26 @@ fn main() {
             count += 1;
             // Extract the typing derivation or its refutation from the
             // equality. The test never supplies such a derivation to Agda.
-            let proof = if checked.is_ok() {
-                "verified"
+            let (proof, names) = if checked.is_ok() {
+                ("verified", "verified; module Kernel")
             } else {
-                "impossible"
+                ("impossible", "impossible")
             };
             println!(
-                "\nmodule Case{count} = {} using (replay; {proof})",
+                "\nmodule Case{count} = {} using (replay; {names})",
                 query.checker
             );
             println!("example{count} : Case{count}.replay ≡ {observed}\nexample{count} = refl");
             println!("evidence{count} = Case{count}.{proof} example{count}");
+            if checked.is_ok() {
+                // The declaration and open local context must determine a
+                // kernel interpretation before the observation can be used.
+                println!("module Core{count} = Case{count}.Kernel example{count}");
+                let pair = format!("Core{count}.outcomes Core{count}.observation");
+                println!(
+                    "normal{count} : C.Match.Exact {pair}\nnormal{count} = C.Match.exact {pair}"
+                );
+            }
         }
     }
     eprintln!(

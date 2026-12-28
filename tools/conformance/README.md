@@ -103,7 +103,7 @@ Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 ## Replay dependent calls
 
 Use a trusted local `spore-spec` checkout that includes
-`proofs/Cartesian/CallReplay.agda` and the `dependent-implicit-*` cases.
+`Cartesian.CallReplay`, `Cartesian.CallContext` and the `dependent-implicit-*` cases.
 This opt-in check is independent of the pinned conformance catalog.
 
 ```bash
@@ -130,7 +130,12 @@ checks the caller context, result, reduced constructor or local, and the
 ordered list of walls. Assignments within a conjunction use binder order.
 The generated module extracts a typing derivation for each successful
 observation and a refutation for each rejected query, within this fragment.
-Only fixed constructors and numeric indices encode the source and image.
+For each successful query, the derivation is also used to construct an open
+kernel term and a proof of its reduction. `Cartesian.CallContext.Match.Exact`
+compares every such result with the image, including each live wall. For
+example, when `v` and `w` are both proofs about `y`, `forward(y, w)` must
+return `w`. Only fixed constructors and numeric indices encode the source
+and image.
 
 The replay covers the listed pure calls at the small universe, a path with
 one source guard, and `refl(z)` against `f(args) ~= z`. It assumes a uniquely
