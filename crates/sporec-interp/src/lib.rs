@@ -217,7 +217,7 @@ impl<'a> Machine<'a> {
                 }
             }
             Select(x, key) => {
-                self.stack.push(Frame::Select(key.clone()));
+                self.stack.push(Frame::Select(key.name.clone()));
                 Eval(x.clone(), env)
             }
             Call(f, args) | Instantiate(f, args) => {

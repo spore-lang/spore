@@ -214,7 +214,7 @@ impl Checker {
             }
             let term = self.whnf(&env.subject(&t));
             match &*term {
-                Select(root, k) => {
+                Select(root, core::Projection { name: k, .. }) => {
                     used.push((root.clone(), k.clone()));
                     stack.push(root.clone());
                 }

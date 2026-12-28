@@ -640,7 +640,7 @@ impl Routine<'_> {
                     g.object(p, Object::Record(fs));
                     p
                 }
-                Select(obj, name) => {
+                Select(obj, core::Projection { name, .. }) => {
                     let p = self.walk(g, obj, env);
                     g.project(p, name)
                 }
