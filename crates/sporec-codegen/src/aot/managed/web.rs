@@ -61,6 +61,85 @@ mod tests {
     use super::*;
     use aot::Api;
 
+    fn basic(read: bool, terminal: bool, exec: Option<(usize, String)>) -> Entry {
+        Entry::Basic {
+            read,
+            terminal,
+            exec,
+        }
+    }
+
+    fn data(entry: Entry) -> aot::Data {
+        aot::Data {
+            entry,
+            strings: vec!["hello".into()],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![],
+        }
+    }
+
+    #[test]
+    fn packing_preserves_function_order_frame_sizes_and_shared_strings() {
+        let mut root = Function::default();
+        let result = root.slot();
+        root.call(Api::Global, result, 1, 0);
+        root.call(Api::Return, result, 0, 0);
+        let mut child = Function::default();
+        let text = child.slot();
+        let copy = child.slot();
+        child.call(Api::Text, text, 0, 0);
+        child.call(Api::Copy, copy, text, 0);
+        child.call(Api::Return, copy, 0, 0);
+        let program = Program {
+            data: data(basic(true, false, None)),
+            functions: vec![root, child],
+        };
+        let mut expected = data(basic(true, false, None));
+        expected.functions = vec![
+            aot::Function {
+                offset: 0,
+                slots: 1,
+            },
+            aot::Function {
+                offset: 1,
+                slots: 2,
+            },
+        ];
+        let image = Image {
+            data: expected,
+            functions: vec![
+                vec![
+                    Op::Call(Api::Global, [0, 1, 0], None),
+                    Op::Call(Api::Return, [0, 0, 0], None),
+                ],
+                vec![
+                    Op::Call(Api::Text, [0, 0, 0], None),
+                    Op::Call(Api::Copy, [1, 0, 0], None),
+                    Op::Call(Api::Return, [1, 0, 0], None),
+                ],
+            ],
+        };
+        assert_eq!(program.web().unwrap(), aot::encode(&image).unwrap());
+    }
+
+    #[test]
+    fn packing_rejects_other_host_contracts() {
+        for entry in [
+            Entry::Script(aot::Script::Value),
+            Entry::Console,
+            basic(false, false, None),
+            basic(true, true, None),
+            basic(true, false, Some((0, "exec".into()))),
+        ] {
+            let program = Program {
+                data: data(entry),
+                functions: vec![],
+            };
+            assert!(program.web().is_err());
+        }
+    }
+
     #[test]
     fn jumps_and_pattern_failures_count_only_executable_steps() {
         let mut f = Function::default();
