@@ -1,11 +1,10 @@
 use super::{Kind, Result, report};
 use crate::{
     build::{CAPACITY, OFFSET},
-    cache::{NATIVE, lock},
+    cache::{CACHE, lock},
 };
 use blake3::Hash;
 use std::{
-    env,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -14,7 +13,20 @@ use std::{
 use tempfile::NamedTempFile;
 
 const HEADER: usize = blake3::OUT_LEN;
-const DEFAULT_BYTES: u64 = 512 * 1024 * 1024;
+
+fn budget() -> u64 {
+    CACHE.native_bytes.unwrap_or(512 * 1024 * 1024)
+}
+
+// Automatic collection after a write needs no JSON allocation.
+#[derive(Default, serde::Serialize)]
+pub(super) struct Usage {
+    entries: usize,
+    bytes: u64,
+    budget: u64,
+    reclaimable: u64,
+    removed: u64,
+}
 
 fn digest(key: &Hash, kind: Kind, bytes: &[u8]) -> Hash {
     if kind == Kind::Function {
@@ -49,17 +61,33 @@ pub(super) enum Lookup {
 }
 
 impl Store {
-    pub(super) fn open(create: bool) -> Result<Self> {
-        let budget = match env::var_os("SPORE_NATIVE_CACHE_BYTES") {
-            Some(n) => n.to_string_lossy().parse()?,
-            None => DEFAULT_BYTES,
-        };
-        let (root, read_only) = NATIVE.open(create)?;
-        Ok(Self {
+    pub(super) fn open() -> Result<Self> {
+        let root = CACHE
+            .directory("native", true)?
+            .ok_or("missing native cache")?;
+        Ok(Self::new(root))
+    }
+
+    fn new(root: PathBuf) -> Self {
+        Self {
             root,
-            budget,
-            read_only,
-        })
+            budget: budget(),
+            read_only: CACHE.read_only,
+        }
+    }
+
+    pub(super) fn inspect(remove: bool) -> Result<serde_json::Value> {
+        if remove && CACHE.read_only {
+            return Err("read-only native cache".into());
+        }
+        let usage = match CACHE.directory("native", false)? {
+            Some(root) => Self::new(root).collect(remove)?,
+            None => Usage {
+                budget: budget(),
+                ..Usage::default()
+            },
+        };
+        Ok(serde_json::to_value(usage)?)
     }
 
     fn entry(&self, key: &Hash, kind: Kind) -> PathBuf {
@@ -191,7 +219,7 @@ impl Store {
         Ok(entry)
     }
 
-    pub(super) fn collect(&self, remove: bool) -> io::Result<serde_json::Value> {
+    pub(super) fn collect(&self, remove: bool) -> io::Result<Usage> {
         if self.read_only && remove {
             return Err(io::Error::other("read-only native cache"));
         }
@@ -259,13 +287,13 @@ impl Store {
             }
             freed += bytes;
         }
-        Ok(serde_json::json!({
-            "entries": entries.len(),
-            "bytes": total,
-            "budget": self.budget,
-            "reclaimable": freed,
-            "removed": if remove { freed } else { 0 },
-        }))
+        Ok(Usage {
+            entries: entries.len(),
+            bytes: total,
+            budget: self.budget,
+            reclaimable: freed,
+            removed: if remove { freed } else { 0 },
+        })
     }
 }
 

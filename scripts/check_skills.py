@@ -387,14 +387,14 @@ def check_spore_verify_script(spore_bin: Path) -> list[str]:
             0,
             expect_stdout=("CHECK spore-interpret skipped",),
         )
-        # 11. SPORE_NATIVE_CACHE_REPORT=1 must not break --interpret comparison
-        cache_env = dict(base_env)
-        cache_env["SPORE_NATIVE_CACHE_REPORT"] = "1"
+        # 11. Cache reports go to stderr, separate from the compared outputs.
+        config = Path(base_env["HOME"]) / ".config" / "spore" / "config.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text('[cache]\nenabled = "all"\nreport = true\n', encoding="utf-8")
         run_case(
-            "interpret-cache-report-env",
+            "interpret-cache-report",
             ["--interpret", str(valid_main)],
             0,
-            env=cache_env,
             expect_stdout=("CHECK spore-interpret exit=0 run_rc=0",),
         )
 

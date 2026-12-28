@@ -14,7 +14,7 @@ pub fn cache_command() -> impl bpaf::Parser<bool> {
     use bpaf::*;
     let stats = pure(false)
         .to_options()
-        .descr("Show native cache usage as JSON")
+        .descr("Show active caches, directory and usage as JSON")
         .command("stats");
     let gc = long("dry-run")
         .help("Preview removal without writing")
@@ -25,7 +25,8 @@ pub fn cache_command() -> impl bpaf::Parser<bool> {
         .command("gc");
     construct!([stats, gc])
         .to_options()
-        .descr("Inspect the builder's SPORE_NATIVE_CACHE")
+        .descr("Inspect local check and native caches")
+        .footer("Set [cache] enabled in ~/.config/spore/config.toml or use SPORE_CACHE=all|native|check|off. SPORE_CACHE_DIR overrides the directory (default ~/.cache/spore).")
         .command("cache")
 }
 

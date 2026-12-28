@@ -1,4 +1,7 @@
 //! Real Git objects in an isolated package cache, without a network dependency.
+#[path = "support/cache.rs"]
+mod cache;
+
 use sha2::{Digest, Sha256};
 use std::{
     fmt::Write,
@@ -675,13 +678,11 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         read(&lock)["packages"]["console"]["version"].as_str(),
         Some(version.as_str())
     );
-    let cache = p.home.join("native-cache");
     let offline = |args: &[&str]| {
         p.command()
             .env("PATH", "")
             .env("SPORE_REGISTRY", "unused")
-            .env("SPORE_NATIVE_CACHE", &cache)
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
+            .envs(cache::env(&p.home, ""))
             .args(args)
             .output()
             .unwrap()
@@ -825,10 +826,7 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
         p.command()
             .env("PATH", "")
             .env("SPORE_REGISTRY", "unused")
-            .env("SPORE_NATIVE_CACHE", p.home.join("native-cache"))
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
-            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .envs(cache::env(&p.home, "report = true"))
             .args(["x", name, "--help"])
             .output()
             .unwrap()

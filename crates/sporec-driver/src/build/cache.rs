@@ -5,7 +5,7 @@ mod store;
 use super::{APP, Artifact, CheckedFiles, Entry, Host, Object, Program, Result};
 use crate::{
     CheckFailure,
-    cache::NATIVE,
+    cache::CACHE,
     check::ParsedFiles,
     cli,
     platform::{Bindings, Snapshot},
@@ -35,7 +35,7 @@ fn report(kind: Kind, status: &str, detail: impl std::fmt::Display) {
         Kind::Managed => "managed",
         Kind::Project => "project",
     };
-    NATIVE.report(label, status, detail);
+    CACHE.report(label, status, detail);
 }
 
 struct Functions {
@@ -77,9 +77,9 @@ impl CacheKvStore for Functions {
 }
 
 pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
-    let setup = Store::open(true).map(|store| Functions {
+    let setup = Store::open().map(|store| Functions {
         store,
-        compiler: NATIVE.compiler(),
+        compiler: CACHE.compiler(),
         pending: Cell::new(None),
         wrote: false,
     });
@@ -130,7 +130,7 @@ fn lookup(
     fingerprint: impl FnOnce() -> Result<Hash>,
 ) -> ControlFlow<Prepared, Option<Pending>> {
     let probe = || -> Result<_> {
-        let store = Store::open(true)?;
+        let store = Store::open()?;
         let key = fingerprint()?;
         let entry = store.lookup(&key, kind)?;
         Ok((store, key, entry))
@@ -164,7 +164,7 @@ impl From<Program> for Prepared {
             Kind::Managed
         };
         match lookup(kind, || {
-            let mut hash = blake3::Hasher::new_keyed(NATIVE.compiler().as_bytes());
+            let mut hash = blake3::Hasher::new_keyed(CACHE.compiler().as_bytes());
             hash.update(b"spore-app-v1").update(&program.key()?);
             Ok(hash.finalize())
         }) {
@@ -181,7 +181,7 @@ impl Prepared {
         json: bool,
     ) -> std::result::Result<Self, CheckFailure> {
         let probe = lookup(Kind::Managed, || {
-            Ok(NATIVE.sources(
+            Ok(CACHE.sources(
                 &files.names,
                 &files.sources,
                 ("standalone", &files.entry, host),
@@ -201,7 +201,7 @@ impl Prepared {
         entry: Entry,
     ) -> std::result::Result<Self, CheckFailure> {
         let probe = lookup(Kind::Project, || {
-            Ok(NATIVE.sources(
+            Ok(CACHE.sources(
                 &snapshot.names,
                 &snapshot.sources,
                 (
@@ -277,6 +277,15 @@ impl Prepared {
 }
 
 pub(super) fn inspect(remove: bool) -> Result<()> {
-    println!("{}", Store::open(false)?.collect(remove)?);
+    // Preserve the native counters at the top level for existing consumers.
+    let mut stats = if remove || CACHE.enabled("native") {
+        Store::inspect(remove)?
+    } else {
+        serde_json::json!({})
+    };
+    if !remove {
+        CACHE.describe(&mut stats)?;
+    }
+    println!("{stats}");
     Ok(())
 }

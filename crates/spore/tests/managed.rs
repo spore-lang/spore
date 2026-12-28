@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "support/cache.rs"]
+mod cache;
+
 use std::{fs, path::Path, process::Command};
 
 const COMPILER: &str = env!("CARGO_BIN_EXE_sporec");
@@ -337,10 +340,7 @@ fn concurrent_checkouts_share_one_link_but_not_the_executable_or_checks() {
         Command::new(COMPILER)
             .current_dir(work)
             .env("PATH", "")
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
-            .env("SPORE_NATIVE_CACHE", root.join("cache"))
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .envs(cache::env(root, "report = true"))
             .args(["build", "--managed", "main.sp", "-o", "app"])
             .stderr(Stdio::piped())
             .spawn()

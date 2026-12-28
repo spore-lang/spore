@@ -11,7 +11,7 @@ Spore is a dependently typed language with strict purity separation (`->` pure/t
 
 | Goal | Where to read |
 | --- | --- |
-| CLI, `spore.toml`, lockfiles, `# /// script`, `spx`, publishing, native cache, `HoleReport v1` | [references/cli-and-packages.md](references/cli-and-packages.md) |
+| CLI, `spore.toml`, lockfiles, `# /// script`, `spx`, publishing, local caches, `HoleReport v1` | [references/cli-and-packages.md](references/cli-and-packages.md) |
 | Engineering apps, CLIs, tasks, state machines, and Platform hosts | [references/architecture.md](references/architecture.md), plus [references/stdlib.md](references/stdlib.md) and [references/errors.md](references/errors.md) |
 | Theorem proving and proof engineering (`~=`, `~~`, `funext`, inductors, `decreases`, stuck reductions, proof holes) | [references/proving.md](references/proving.md), plus [references/stdlib.md](references/stdlib.md) and [references/errors.md](references/errors.md) |
 | Formal contracts and L1/L2 differential verification for a non-Spore codebase (Python, Rust, Go, TypeScript, C++) | Switch to the standalone `spore-verify` skill |
@@ -30,7 +30,7 @@ spore run --interpret path/to/file.sp    # compare against the reference interpr
 spore build path/to/file.sp -o target/app
 ```
 
-For Platform projects, pass a project directory or `spore.toml`, or run inside the project (`spore fetch`, `check`, `test`, `run`, `build`). For standalone Unix scripts taking `os.FileRead`, opt in explicitly with `spore run --allow-file-read path/to/file.sp`. See [references/cli-and-packages.md](references/cli-and-packages.md) for lockfiles, `# /// script`, `spx`, `spore publish`, and native caching.
+For Platform projects, pass a project directory or `spore.toml`, or run inside the project (`spore fetch`, `check`, `test`, `run`, `build`). For standalone Unix scripts taking `os.FileRead`, opt in explicitly with `spore run --allow-file-read path/to/file.sp`. See [references/cli-and-packages.md](references/cli-and-packages.md) for lockfiles, `# /// script`, `spx`, `spore publish`, and local caches.
 
 ## Fill a hole under a fixed specification
 
@@ -107,7 +107,7 @@ fn main() ~> (: Int, : Int) {
 
 Read on demand when debugging or designing larger modules:
 
-- [references/cli-and-packages.md](references/cli-and-packages.md) — `spore.toml`, lockfiles, `# /// script`, `spx`, signed publishing, native cache, and `HoleReport v1`.
+- [references/cli-and-packages.md](references/cli-and-packages.md) — `spore.toml`, lockfiles, `# /// script`, `spx`, signed publishing, local caches, and `HoleReport v1`.
 - [references/architecture.md](references/architecture.md) — layering pure core, refinements, tasks, state machines, Platform hosts, and practical engineering boundaries.
 - [references/proving.md](references/proving.md) — term-mode proof patterns, `Bool`/branch reduction workarounds, cubical path boundaries, and induction recipes.
 - [references/errors.md](references/errors.md) — compiler diagnostic codes, root causes, and exact fixes.

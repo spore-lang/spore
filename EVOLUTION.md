@@ -225,7 +225,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 变化
 
-`spore run --script` 默认原生编译并复用编译缓存（`SPORE_NATIVE_CACHE`）运行[单文件脚本](examples/scripts/argc.sp)，`--interpret` 保持为正交的参考解释器开关。脚本可在前导 `# /// script` 注释块中声明 `requires-spore`、`platform`、`entry`、`platform-packages` 和 `[dependencies]`，并用旁路 `FILE.sp.lock` 固定索引来源；含该注释块的文件在 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 与 `spx` 中自动识别，显式 `--script` 把路径后的全部参数原样交给应用。同步在 `spore.toml` 的 `[package]` 中对齐 `requires-spore`，并补充 JSON Schema (Draft 2020-12) 校验清单、脚本元数据与锁文件。
+`spore run --script` 默认使用原生编译运行[单文件脚本](examples/scripts/argc.sp)，`--interpret` 保持为正交的参考解释器开关。脚本可在前导 `# /// script` 注释块中声明 `requires-spore`、`platform`、`entry`、`platform-packages` 和 `[dependencies]`，并用旁路 `FILE.sp.lock` 固定索引来源；含该注释块的文件在 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 与 `spx` 中自动识别，显式 `--script` 把路径后的全部参数原样交给应用。同步在 `spore.toml` 的 `[package]` 中对齐 `requires-spore`，并补充 JSON Schema (Draft 2020-12) 校验清单、脚本元数据与锁文件。
 
 ### 理由
 
@@ -319,8 +319,8 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 变化
 
-在 Unix 上用 `SPORE_CHECK_CACHE` 单独启用[检查缓存](README.zh-CN.md#复用成功的检查)。当前输入与上次无警告检查的完整指纹相同时，命令直接报告成功。详细输出、填洞、测试和解释执行仍做完整检查。
+在 Unix 上通过[用户配置](README.zh-CN.md#配置本机缓存)选择启用原生缓存、[检查缓存](README.zh-CN.md#复用成功的检查)或两者。当前输入与上次无警告检查的完整指纹相同时，命令直接报告成功。详细输出、填洞、测试和解释执行仍做完整检查。
 
 ### 理由
 
-检查成功只需记住指纹。按首字节分组并限制每组容量，写入时只需替换一组记录。独立开关保留默认完整检查，也让调用方可以在验证证明时强制重算。
+检查成功只需记住指纹。按首字节分组并限制每组容量，写入时只需替换一组记录。缓存默认关闭，调用方可以用 `SPORE_CACHE=off` 强制重算。

@@ -1,6 +1,6 @@
-# CLI, Packages, Scripts, Native Cache, and HoleReport v1
+# CLI, Packages, Scripts, Local Caches, and HoleReport v1
 
-Load this reference when working with `spore.toml` projects, lockfiles, `# /// script` headers, `spx` registry tools, signed publishing, native build caching, or the `HoleReport v1` / `check-fill` protocol.
+Load this reference when working with `spore.toml` projects, lockfiles, `# /// script` headers, `spx` registry tools, signed publishing, caching checks and builds, or the `HoleReport v1` / `check-fill` protocol.
 
 ## Multi-File Platform Projects (`spore.toml`)
 
@@ -66,13 +66,13 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 - **Never add `--fetch` implicitly**: `spx --fetch` authorizes fetching **and executing** a tool with its own lock. An unversioned fetch prefers a stable release, falling back to the newest active prerelease if no stable release exists. Put host grants before the target, never in application arguments.
 - For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` pushes a signed tag and submits a separate signed request. Only `published` confirms an active pin. On `accepted` or `unknown`, check `spore publish --status` at the same commit; never move the tag.
 
-## Native Builds and Shared Cache
+## Native Builds and Local Caches
 
 - `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (subject to a fixed managed text reservation; no automatic interpreter fallback on build failure).
 - Report native build errors rather than silently switching modes to make a test pass. For differential checks, run the exact same inputs and explicit grants with `spore run --interpret` (or `spore run --interpret --script`).
-- When `SPORE_NATIVE_CACHE` is configured to a private trusted absolute path, warning-free exact hits reuse verified executables and skip elaboration (even edits to erased proofs invalidate a hit). Use `SPORE_CHECK_CACHE_MODE=off spore check` to recheck proofs unconditionally.
-- `SPORE_CHECK_CACHE` separately opts into sharing clean check results on Unix. Use a trusted absolute path. Changes to the resolved source graph invalidate the result. `SPORE_CHECK_CACHE_REPORT=1` traces hits and misses. `SPORE_CHECK_CACHE_MODE=read-only` suppresses writes and `SPORE_CHECK_CACHE_SALT` isolates results.
-- Cache controls: `SPORE_NATIVE_CACHE_MODE` (`read-write` | `read-only` | `off`), `SPORE_NATIVE_CACHE_SALT`, `SPORE_NATIVE_CACHE_BYTES`, `spore cache stats`, and `spore cache gc --dry-run`.
+- Unix caches default to off. Set `enabled = "all"` under `[cache]` in `~/.config/spore/config.toml` to share both caches. `"native"` selects builds and runs, `"check"` selects clean checks, and `"off"` disables both. Use a trusted private directory outside the checkout (default `~/.cache/spore`).
+- `SPORE_CACHE` and `SPORE_CACHE_DIR` override `enabled` and `dir`. To recheck proofs unconditionally, use `SPORE_CACHE=off spore check PATH`. Native hits verify executables. Both caches invalidate on source edits, even to erased proofs.
+- `spore cache stats` shows effective settings and usage. In `[cache]`, use `report = true` for stderr traces, `read-only = true` to prevent writes, `salt` to isolate keys and `native-bytes` for the native budget. Preview native eviction with `spore cache gc --dry-run`.
 
 ## HoleReport v1
 

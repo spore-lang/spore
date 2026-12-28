@@ -5,81 +5,138 @@ use blake3::{Hash, Hasher};
 use sporec_diagnostics::SourceFile;
 use std::{
     env,
-    fs::File,
+    fs::{self, File},
     io,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-pub(crate) const NATIVE: Cache = Cache {
-    variable: "SPORE_NATIVE_CACHE",
-    name: "native",
-};
-const CHECK: Cache = Cache {
-    variable: "SPORE_CHECK_CACHE",
-    name: "check",
-};
+// Both CLIs take one snapshot. Never read settings from the project or
+// SPORE_HOME, which may point inside a checkout used for package fixtures.
+pub(crate) static CACHE: LazyLock<Cache> = LazyLock::new(|| {
+    Cache::load().unwrap_or_else(|reason| {
+        eprintln!("sporec cache: disabled ({reason})");
+        Cache::default()
+    })
+});
 
+#[derive(Default, serde::Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub(crate) struct Cache {
-    variable: &'static str,
-    name: &'static str,
+    enabled: Option<String>,
+    dir: Option<PathBuf>,
+    pub(crate) read_only: bool,
+    report: bool,
+    salt: String,
+    pub(crate) native_bytes: Option<u64>,
 }
 
 impl Cache {
-    pub(crate) fn open(&self, create: bool) -> Result<(PathBuf, bool)> {
-        let root = env::var_os(self.variable).ok_or("not configured")?;
-        let root = Path::new(&root).join(format!("spore-{}-v1", self.name));
-        if !root.is_absolute() {
-            return Err(format!("{} must be absolute", self.variable).into());
+    fn load() -> Result<Self> {
+        #[derive(serde::Deserialize)]
+        struct User {
+            #[serde(default)]
+            cache: Cache,
         }
-        let read_only = match env::var(format!("{}_MODE", self.variable)).as_deref() {
-            Ok("read-only") => true,
-            Ok("read-write") | Err(env::VarError::NotPresent) => false,
-            Ok("off") => return Err("disabled".into()),
-            _ => return Err(format!("invalid {}_MODE", self.variable).into()),
-        };
+
+        let choice = env::var_os("SPORE_CACHE");
+        if !cfg!(unix) || choice.as_deref() == Some("off".as_ref()) {
+            return Ok(Self::default());
+        }
+        let home = env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute());
+        let mut cache = Self::default();
+        if let Some(home) = &home {
+            let path = home.join(".config/spore/config.toml");
+            match fs::read_to_string(&path) {
+                Ok(text) => {
+                    cache = toml::from_str::<User>(&text)
+                        .map_err(|e| format!("{}: {}", path.display(), e.message()))?
+                        .cache;
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                Err(e) => return Err(format!("{}: {e}", path.display()).into()),
+            }
+        }
+        if let Some(choice) = choice {
+            cache.enabled = Some(choice.into_string().map_err(|_| "invalid SPORE_CACHE")?);
+        }
+        match cache.enabled.as_deref() {
+            None | Some("off") => return Ok(Self::default()),
+            Some("native" | "check" | "all") => (),
+            _ => return Err("expected native, check, all or off for cache selection".into()),
+        }
+        cache.dir = env::var_os("SPORE_CACHE_DIR")
+            .map(PathBuf::from)
+            .or(cache.dir)
+            .or_else(|| home.map(|p| p.join(".cache/spore")));
+        Ok(cache)
+    }
+
+    pub(crate) fn enabled(&self, name: &str) -> bool {
+        matches!(self.enabled.as_deref(), Some(value) if value == "all" || value == name)
+    }
+
+    /// Inspection can find a configured but still empty store. Never create
+    /// directories for stats, GC or a read-only lookup.
+    pub(crate) fn directory(&self, name: &str, create: bool) -> Result<Option<PathBuf>> {
+        if !self.enabled(name) {
+            return Err(format!("{name} cache disabled").into());
+        }
+        let dir = self
+            .dir
+            .as_deref()
+            .filter(|p| p.is_absolute())
+            .ok_or("set SPORE_CACHE_DIR or cache.dir to an absolute path")?;
+        let root = dir.join(format!("spore-{name}-v1"));
         #[cfg(unix)]
         {
-            use std::{
-                fs,
-                os::unix::fs::{DirBuilderExt, MetadataExt},
-            };
-            if create && !read_only {
+            use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+            if create && !self.read_only {
                 fs::DirBuilder::new()
                     .recursive(true)
                     .mode(0o700)
                     .create(&root)?;
             }
-            let meta = fs::symlink_metadata(&root)?;
+            let meta = match fs::symlink_metadata(&root) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+                result => result?,
+            };
             if !meta.is_dir()
                 || meta.uid() != rustix::process::geteuid().as_raw()
                 || meta.mode() & 0o077 != 0
             {
-                return Err(format!(
-                    "expected a private, user-owned {} cache directory",
-                    self.name
-                )
-                .into());
+                return Err(
+                    format!("expected a private, user-owned {name} cache directory").into(),
+                );
             }
         }
-        if !cfg!(unix) {
-            return Err(format!("{} caching requires Unix", self.name).into());
+        Ok(Some(root))
+    }
+
+    pub(crate) fn describe(&self, stats: &mut serde_json::Value) -> Result<()> {
+        stats["enabled"] = self.enabled.as_deref().unwrap_or("off").into();
+        stats["dir"] = self.dir.as_ref().map(|p| p.display().to_string()).into();
+        stats["read_only"] = self.read_only.into();
+        stats["report"] = self.report.into();
+        if self.enabled("check") {
+            stats["check"] = check::stats(self.directory("check", false)?)?;
         }
-        Ok((root, read_only))
+        Ok(())
     }
 
     pub(crate) fn report(&self, kind: &str, status: &str, detail: impl std::fmt::Display) {
-        if env::var_os(format!("{}_REPORT", self.variable)).is_some_and(|s| s == "1") {
+        if self.report {
             eprintln!("sporec cache: {status} {kind} {detail}");
         }
     }
 
     pub(crate) fn compiler(&self) -> Hash {
         let mut key = Hasher::new_keyed(include_bytes!(concat!(env!("OUT_DIR"), "/compiler-id")));
-        if let Some(salt) = env::var_os(format!("{}_SALT", self.variable)) {
-            key.update(salt.as_encoded_bytes());
-        }
+        key.update(self.salt.as_bytes());
         key.finalize()
     }
 

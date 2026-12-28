@@ -1,6 +1,6 @@
 //! A clean check has no payload. Keep the last 128 full fingerprints per
 //! first byte, so one write replaces at most 4 KiB without scanning a store.
-use super::{CHECK, Result, lock};
+use super::{CACHE, Result, lock};
 use crate::platform::ResolvedScript;
 use blake3::{Hash, OUT_LEN};
 use sporec_diagnostics::SourceFile;
@@ -25,22 +25,24 @@ pub(crate) fn lookup(target: &ResolvedScript) -> ControlFlow<&[SourceFile], Opti
     match probe(target) {
         Ok(result) => result,
         Err(reason) => {
-            CHECK.report("check", "bypass", reason);
+            CACHE.report("check", "bypass", reason);
             Continue(None)
         }
     }
 }
 
 fn probe(target: &ResolvedScript) -> Result<ControlFlow<&[SourceFile], Option<Pending>>> {
-    let (root, read_only) = CHECK.open(true)?;
+    let root = CACHE
+        .directory("check", true)?
+        .ok_or("missing check cache")?;
     let (sources, key) = match target {
         ResolvedScript::Standalone(s) => (
             &s.sources,
-            CHECK.sources(&s.names, &s.sources, ("check", &s.entry))?,
+            CACHE.sources(&s.names, &s.sources, ("check", &s.entry))?,
         ),
         ResolvedScript::Application(s) => (
             &s.sources,
-            CHECK.sources(
+            CACHE.sources(
                 &s.names,
                 &s.sources,
                 ("check-project", s.manifest_key.as_bytes()),
@@ -55,11 +57,11 @@ fn probe(target: &ResolvedScript) -> Result<ControlFlow<&[SourceFile], Option<Pe
     loop {
         let keys = read(&path)?;
         if keys.chunks_exact(OUT_LEN).any(|k| k == key.as_bytes()) {
-            CHECK.report("check", "hit", key);
+            CACHE.report("check", "hit", key);
             return Ok(Break(sources));
         }
-        if read_only || producer.is_some() {
-            CHECK.report("check", "miss", key);
+        if CACHE.read_only || producer.is_some() {
+            CACHE.report("check", "miss", key);
             return Ok(Continue(producer.map(|_lock| Pending {
                 _lock,
                 path,
@@ -82,16 +84,43 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
     File::open(path)?
         .take((LIMIT + 1) as u64)
         .read_to_end(&mut keys)?;
-    if keys.len() > LIMIT || !keys.len().is_multiple_of(OUT_LEN) {
+    if !valid_size(keys.len() as u64) {
         keys.clear();
     }
     Ok(keys)
 }
 
+fn valid_size(bytes: u64) -> bool {
+    bytes <= LIMIT as u64 && bytes.is_multiple_of(OUT_LEN as u64)
+}
+
+pub(super) fn stats(root: Option<PathBuf>) -> Result<serde_json::Value> {
+    let mut bytes = 0;
+    if let Some(root) = root {
+        for entry in std::fs::read_dir(root)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if !matches!(
+                name.as_encoded_bytes(),
+                [b'0'..=b'9' | b'a'..=b'f', b'0'..=b'9' | b'a'..=b'f']
+            ) {
+                continue;
+            }
+            let meta = entry.metadata()?;
+            if meta.is_file() && valid_size(meta.len()) {
+                bytes += meta.len();
+            }
+        }
+    }
+    Ok(serde_json::json!({
+        "entries": bytes / OUT_LEN as u64, "bytes": bytes, "budget": 256 * LIMIT,
+    }))
+}
+
 impl Pending {
     pub(crate) fn publish(self) {
         if let Err(reason) = self.save() {
-            CHECK.report("check", "skip-store", reason);
+            CACHE.report("check", "skip-store", reason);
         }
     }
 

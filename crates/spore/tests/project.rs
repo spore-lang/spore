@@ -1,3 +1,6 @@
+#[path = "support/cache.rs"]
+mod cache;
+
 use std::{
     fs,
     path::Path,
@@ -39,10 +42,7 @@ fn cached_project_checks_still_validate_private_files_and_platform_selection() {
         Command::new(env!("CARGO_BIN_EXE_spore"))
             .current_dir(root)
             .env("SPORE_HOME", root.join("home"))
-            .env("SPORE_CHECK_CACHE_MODE", "read-write")
-            .env_remove("SPORE_CHECK_CACHE_SALT")
-            .env("SPORE_CHECK_CACHE", root.join("cache"))
-            .env("SPORE_CHECK_CACHE_REPORT", "1")
+            .envs(cache::env(root, "report = true"))
             .arg("check")
             .args(args)
             .arg("spore.toml")
@@ -293,8 +293,7 @@ fn main(args: List[Str]) ~> cli.Exit {
         Command::new(env!("CARGO_BIN_EXE_spore"))
             .current_dir(root)
             .env_clear()
-            .env("SPORE_NATIVE_CACHE", root.join("cache"))
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .envs(cache::env(root, "report = true"))
             .args(["run", "--script", script])
             .output()
             .unwrap()

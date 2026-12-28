@@ -1,3 +1,6 @@
+#[path = "support/cache.rs"]
+mod cache;
+
 use std::{env::consts::EXE_SUFFIX, fs, path::Path, process::Command};
 
 fn spore(root: &Path) -> Command {
@@ -106,8 +109,7 @@ fn a_relocated_cli_builds_and_runs_offline_and_the_interpreter_is_explicit() {
             .current_dir(dir.path())
             .env_clear()
             .env("PATH", "")
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
-            .env("SPORE_NATIVE_CACHE", dir.path().join("cache"))
+            .envs(cache::env(dir.path(), "report = true"))
             .args(args)
             .output()
             .unwrap()
