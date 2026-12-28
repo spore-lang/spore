@@ -398,9 +398,98 @@ fn signed_publication_reuses_only_the_request_for_the_current_registration() {
 }
 
 #[cfg(unix)]
+fn shim(bin: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = bin.join(name);
+    fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[cfg(unix)]
+fn public_registry(p: &Project, bin: &Path) -> impl Fn() -> Command {
+    git(&p.registry, &["branch", "-M", "main"]);
+    shim(
+        bin,
+        "git",
+        r#"
+export PATH="$REAL_PATH" GIT_ALLOW_PROTOCOL=file
+case "$1" in
+  push) exec git -c "url.file://$HOME/source.git.pushInsteadOf=https://github.com/example/console" "$@" ;;
+  remote) exec git "$@" ;;
+  *) exec git -c "url.file://$REGISTRY.insteadOf=https://github.com/spore-lang/spore-registry" \
+              -c "url.file://$HOME/source.git.insteadOf=https://github.com/example/console" "$@" ;;
+esac"#,
+    );
+    let path = std::env::var_os("PATH").unwrap();
+    move || {
+        let mut cmd = p.command();
+        cmd.env_remove("SPORE_REGISTRY")
+            .env("HOME", bin)
+            .env("REAL_PATH", &path)
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), path.to_string_lossy()),
+            )
+            .env("REGISTRY", &p.registry);
+        cmd
+    }
+}
+
+#[cfg(unix)]
+const PUBLIC_SCOPE: &str = "format=1\nregistry='https://github.com/spore-lang/spore-registry'\n";
+
+#[cfg(unix)]
+#[test]
+fn activation_switches_updates_and_tool_installs_together_without_fallback() {
+    let p = Project::new();
+    let bin = tempfile::tempdir().unwrap();
+    p.publish("number", "1.0.0", "", "pub fn get() -> Int { 1 }");
+    let seed = commit(&p.registry);
+    let command = public_registry(&p, bin.path());
+    let run = |args: &[&str]| {
+        let out = command().args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    };
+    run(&["add", "number@1"]);
+    let lock = p.app.join("spore.lock");
+    let before = fs::read(&lock).unwrap();
+    fs::write(p.registry.join("publish.toml"), PUBLIC_SCOPE).unwrap();
+    commit(&p.registry);
+    let missing = command().arg("update").output().unwrap();
+    assert!(!missing.status.success(), "{missing:?}");
+    assert_eq!(fs::read(&lock).unwrap(), before);
+
+    git(&p.registry, &["switch", "-c", "index", &seed]);
+    let next = read(&p.publish("number", "1.1.0", "", "pub fn get() -> Int { 2 }"));
+    let console = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    p.tool("1.0.0", &console, echo);
+    commit(&p.registry);
+    git(&p.registry, &["switch", "main"]);
+    let results = run(&["search", "talk", "--json"]);
+    let results: Vec<serde_json::Value> = serde_json::from_slice(&results).unwrap();
+    assert_eq!(results[0]["name"], "talk");
+    run(&["install", "talk"]);
+    assert_eq!(fs::read(&lock).unwrap(), before);
+    run(&["update"]);
+    let after = read(&lock);
+    let pin = &after["packages"]["number"];
+    for field in ["version", "git", "rev", "sha256"] {
+        assert_eq!(pin[field], next[field]);
+    }
+    let offline = command()
+        .env("PATH", "")
+        .args(["x", "talk", "ok"])
+        .output()
+        .unwrap();
+    assert!(offline.status.success(), "{offline:?}");
+    assert_eq!(offline.stdout, b"ok");
+}
+
+#[cfg(unix)]
 #[test]
 fn public_publication_requires_a_receipt_then_the_exact_git_record() {
-    use std::os::unix::fs::PermissionsExt;
     let p = Project::new();
     let source = p.app.join("console");
     git(&source, &["init", "--template=", "-q"]);
@@ -417,32 +506,15 @@ fn public_publication_requires_a_receipt_then_the_exact_git_record() {
         ],
     );
     p.register("packages/console", "type='platform'", &fingerprint);
-    fs::write(
-        p.registry.join("publish.toml"),
-        "format=1\nregistry='https://github.com/spore-lang/spore-registry'\n",
-    )
-    .unwrap();
+    fs::write(p.registry.join("publish.toml"), PUBLIC_SCOPE).unwrap();
     commit(&p.registry);
-    git(&p.registry, &["branch", "-M", "main"]);
-    git(&p.registry, &["branch", "index"]);
     let bin = keys.0.path();
+    let command = public_registry(&p, bin);
+    git(&p.registry, &["branch", "index"]);
     let remote = bin.join("source.git");
     git(bin, &["init", "--bare", "--template=", "-q", "source.git"]);
-    let shim = |name: &str, body: &str| {
-        let path = bin.join(name);
-        fs::write(&path, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
-    };
     shim(
-        "git",
-        r#"
-export PATH="$REAL_PATH" GIT_ALLOW_PROTOCOL=file
-case "$1" in
-  push) exec git -c "url.file://$HOME/source.git.pushInsteadOf=https://github.com/example/console" "$@" ;;
-  *) exec git -c "url.file://$REGISTRY.insteadOf=https://github.com/spore-lang/spore-registry" "$@" ;;
-esac"#,
-    );
-    shim(
+        bin,
         "curl",
         r#"
 tag=spore/packages/console/v0.0.1-alpha.1
@@ -463,7 +535,7 @@ if test "$method" = POST; then
     connect) exit 7 ;;
     timeout) exit 28 ;;
     wrong) oid=wrong ;;
-    success|lost|disconnect) REPLY=accepted ;;
+    success|lost|disconnect|throttled) REPLY=accepted ;;
   esac
 fi
 case "$REPLY" in
@@ -471,6 +543,7 @@ case "$REPLY" in
   rejected) code=422 ;;
   missing|lost) code=404; REPLY=unpublished ;;
   unavailable|failed) code=503 ;;
+  throttled) code=503; REPLY=unavailable ;;
   disconnect) exit 7 ;;
   malformed) printf 'not JSON\n502'; exit 0 ;;
   mismatch) code=202; REPLY=indexed ;;
@@ -479,19 +552,10 @@ case "$REPLY" in
 esac
 printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$code""#,
     );
-    let path = std::env::var_os("PATH").unwrap();
-    let run = |args: &[&str], reply, code| {
-        let mut cmd = p.command();
-        cmd.env_remove("SPORE_REGISTRY")
-            .env("REAL_PATH", &path)
-            .env(
-                "PATH",
-                format!("{}:{}", bin.display(), path.to_string_lossy()),
-            )
-            .env("REGISTRY", &p.registry)
-            .env("REPLY", reply)
-            .args(["publish", "--json"]);
-        let output = keys.run(cmd, &source, args);
+    let publish = |checkout: &Path, args: &[&str], reply, code| {
+        let mut cmd = command();
+        cmd.env("REPLY", reply).args(["publish", "--json"]);
+        let output = keys.run(cmd, checkout, args);
         assert_eq!(
             output.status.code(),
             Some(code),
@@ -499,6 +563,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
         );
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
     };
+    let run = |args: &[&str], reply, code| publish(&source, args, reply, code);
     let preview = run(&["--dry-run"], "", 0);
     let status = ["--status"];
     assert_eq!(run(&status, "", 3)["status"], "unpublished");
@@ -522,6 +587,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
         ("missing", "invalid registry receipt"),
         ("lost", "submission accepted"),
         ("disconnect", "submission accepted"),
+        ("throttled", "registry status unavailable"),
     ];
     for (fault, reason) in unknown {
         let result = run(&[], fault, 1);
@@ -533,12 +599,82 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
             "{result}"
         );
     }
-    let attempts = failures.len() + unknown.len();
     let submissions = || fs::read_to_string(bin.join("log")).unwrap();
+    let attempts = failures.len() + unknown.len();
+
+    // A new CI job has only the source commit, not the previous job's tag.
+    let fresh = bin.join("fresh");
+    git(
+        bin,
+        &[
+            "clone",
+            "--depth=1",
+            "--no-tags",
+            &format!("file://{}", source.display()),
+            "fresh",
+        ],
+    );
+    git(
+        &fresh,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/example/console",
+        ],
+    );
+    git(&fresh, &["config", "user.signingkey", "absent@example.org"]);
+    let before = git(&fresh, &["show-ref"]);
+    let unavailable = bin.join("unavailable.git");
+    fs::rename(&remote, &unavailable).unwrap();
+    assert_eq!(publish(&fresh, &status, "", 1)["status"], "error");
+    assert_eq!(publish(&fresh, &[], "", 1)["status"], "error");
+    assert_eq!(git(&fresh, &["show-ref"]), before);
+    fs::rename(unavailable, &remote).unwrap();
+    let fetch_head = fresh.join(".git/FETCH_HEAD");
+    fs::write(&fetch_head, b"previous fetch").unwrap();
+    let receipt = publish(&fresh, &status, "accepted", 3);
+    assert_eq!(receipt["status"], "accepted");
+    assert_eq!(receipt["oid"], oid);
     assert_eq!(submissions(), format!("{oid}\n").repeat(attempts));
+    let retry = publish(&fresh, &[], "timeout", 1);
+    assert_eq!(retry["status"], "unknown", "{retry}");
+    assert_eq!(retry["oid"], oid);
+    assert_eq!(git(&fresh, &["show-ref"]), before);
+    assert_eq!(fs::read(fetch_head).unwrap(), b"previous fetch");
+    let attempts = attempts + 1;
+    assert_eq!(submissions(), format!("{oid}\n").repeat(attempts));
+    let reject_conflict = || {
+        let error = publish(&fresh, &[], "", 1);
+        assert!(
+            error["message"]
+                .as_str()
+                .unwrap()
+                .contains("conflicting publication tag"),
+            "{error}"
+        );
+    };
+    let rule = p.registry.join("publishers/packages/console.toml");
+    let original = fs::read_to_string(&rule).unwrap();
+    fs::write(&rule, format!("{original}\n")).unwrap();
+    commit(&p.registry);
+    reject_conflict();
+    fs::write(&rule, original).unwrap();
+    commit(&p.registry);
+    fs::write(fresh.join("README"), "new revision").unwrap();
+    commit(&fresh);
+    reject_conflict();
+    assert!(git(&fresh, &["tag", "--list"]).is_empty());
+    assert_eq!(
+        git(&remote, &["rev-parse", preview["tag"].as_str().unwrap()]),
+        oid
+    );
     for fault in ["malformed", "mismatch", "failed"] {
         assert_eq!(run(&status, fault, 1)["status"], "unknown");
     }
+    let busy = run(&status, "unavailable", 1);
+    assert_eq!(busy["status"], "error");
+    assert!(busy["message"].as_str().unwrap().contains("unavailable"));
     assert_eq!(run(&status, "missing", 3)["status"], "unpublished");
     assert_eq!(run(&status, "accepted", 3)["status"], "accepted");
     assert_eq!(run(&status, "rejected", 1)["status"], "rejected");
@@ -550,7 +686,6 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     assert_eq!(run(&[], "success", 0)["status"], "published");
     assert_eq!(run(&[], "", 0)["status"], "published");
 
-    let rule = p.registry.join("publishers/packages/console.toml");
     let mut registration = read(&rule);
     registration["repository"] = "transferred/console".into();
     registration["owner-id"] = 56.into();
@@ -860,9 +995,9 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
     let damaged = offline("talk");
     assert!(!damaged.status.success() && damaged.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&damaged.stderr).contains("spore x --fetch talk@0.1.10"));
-    p.reject(&["x", "talk", "--fetch"], "spore x --fetch talk@0.1.10");
-    p.ok(&["x", "--fetch", "talk", "--help"]);
+    assert!(String::from_utf8_lossy(&damaged.stderr).contains("spore install talk@0.1.10"));
+    p.reject(&["x", "talk", "--fetch"], "spore install talk@0.1.10");
+    p.ok(&["install", "talk@0.1.10"]);
     assert_eq!(fs::read(&snapshot).unwrap(), original);
     record.insert("yanked".into(), true.into());
     fs::write(active, toml::to_string(&record).unwrap()).unwrap();
@@ -886,6 +1021,94 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
         fs::read_to_string(unrelated).unwrap(),
         "not the tool's lock"
     );
+}
+
+#[test]
+fn search_uses_only_active_pins_from_the_committed_catalog() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let package = p.publish("talk", "1.0.0", "console='=0.0.1-alpha.1'", "");
+    p.publish("talk", "2.0.0-beta.1", "", "");
+    let withdrawn = p.publish("talker", "1.0.0", "", "");
+    let mut entry = read(&withdrawn);
+    entry.insert("yanked".into(), true.into());
+    fs::write(withdrawn, toml::to_string(&entry).unwrap()).unwrap();
+    p.tool("0.1.0-alpha.2", &platform, "invalid");
+    let tool = p.tool("0.1.0-alpha.10", &platform, "invalid");
+    commit(&p.registry);
+    let pin = |path: &Path, kind: &str| {
+        let mut value = serde_json::to_value(read(path)).unwrap();
+        value["name"] = "talk".into();
+        value["kind"] = kind.into();
+        value
+    };
+    let expected = [pin(&package, "package"), pin(&tool, "tool")];
+    fs::write(package, "uncommitted").unwrap();
+    let empty = tempfile::tempdir().unwrap();
+    let search = |query: &str| {
+        let output = p
+            .command()
+            .current_dir(empty.path())
+            .env("SPORE_HOME", empty.path())
+            .args(["search", query, "--json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout).unwrap()
+    };
+    assert_eq!(search("ALk"), expected);
+    assert!(search("none").is_empty());
+    let all = p.command().args(["search", "--json"]).output().unwrap();
+    assert!(all.status.success(), "{all:?}");
+    let all = serde_json::from_slice::<Vec<serde_json::Value>>(&all.stdout).unwrap();
+    assert_eq!(all[0]["name"], "console");
+    assert_eq!(&all[1..], expected);
+    assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn install_builds_without_running_and_only_promotes_a_successful_default() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    let loud = echo.replace("cli.Exit.Usage {}", "echo(\"EXECUTED\")");
+    p.tool("1.0.0", &platform, &loud);
+    p.tool("0.9.0", &platform, echo);
+    p.tool("2.0.0-rc.1", &platform, "invalid");
+    commit(&p.registry);
+    let lock = p.app.join("spore.lock");
+    fs::write(&lock, "unrelated").unwrap();
+    let installed = p.command().args(["install", "talk"]).output().unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    let stdout = String::from_utf8(installed.stdout).unwrap();
+    assert!(
+        stdout.contains("talk@1.0.0") && !stdout.contains("EXECUTED"),
+        "{stdout}"
+    );
+    p.ok(&["install", "talk@0.9.0"]);
+    p.tool("1.0.1", &platform, "invalid");
+    commit(&p.registry);
+    p.reject(&["install", "talk"], "apps/talk/src/main.sp");
+    p.reject(&["x", "talk@1.0.1"], "no prepared");
+    p.reject(&["install", "./talk"], "invalid registry name");
+    p.reject(
+        &["install", "talk", "--allow-argv-read"],
+        "--allow-argv-read",
+    );
+    let offline = |args: &[&str]| {
+        let output = p
+            .command()
+            .env("PATH", "")
+            .env("SPORE_REGISTRY", "unused")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    assert_eq!(offline(&["x", "talk"]), b"EXECUTED");
+    assert_eq!(offline(&["x", "talk@0.9.0", "offline"]), b"offline");
+    assert_eq!(fs::read(lock).unwrap(), b"unrelated");
 }
 
 #[test]

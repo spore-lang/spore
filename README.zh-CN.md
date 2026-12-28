@@ -90,7 +90,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 安装与使用
 
-上面的例子都不需要全局安装。如果想在命令行直接使用 `spore`，可以在仓库根目录执行：
+下文的包管理命令使用 `0.0.1-alpha.4` 版 CLI。[发行后](docs/release.md#consuming-published-releases)可安装对应的原生版本，或用 `uv tool install 'spore-lang==0.0.1a4'` 指定版本。用 `spore --version` 确认。也可以直接在仓库根目录从源码安装：
 
 ```sh
 cargo install --path crates/spore --locked
@@ -164,25 +164,28 @@ spore build hello-app
 ./target/hello-app
 ```
 
+用 `spore search` 浏览索引，或用 `spore search cli --json` 查看名称匹配的版本、来源和摘要，不下载包源码。`package` 可以作为依赖，`tool` 单独运行。
+
 把 `spore.lock` 和应用一起提交。用 `spore add 包名[@版本要求]` 添加索引中的包，`spore fetch --locked` 恢复已审核的依赖图，`spore update` 重新选择兼容版本。也可以继续使用[本地路径和固定 Git 提交](examples/platform/README.md#package-sources)。
 
-升级前，用 `sp why basic-cli hello-app` 查看谁依赖了这个包，用 `sp update --dry-run hello-app` 预览选版变化。两者都支持 `--json`，结果写到标准输出。预览会查询索引，但不下载包源码，也不改项目文件。
+用 `sp why basic-cli hello-app` 查看哪些依赖约束选中了这个平台。模板指定了精确版本，`spore update` 不会自动改动它。升级旧项目时，先[迁移源码并修改 `spore.toml` 里的版本要求](examples/platform/README.md#package-sources)，保留旧锁，用 `spore update --dry-run hello-app` 预览，再用 `spore update hello-app` 应用。预览会查询索引，但不下载包源码，也不改项目文件。
 
 索引启用[签名发布](examples/platform/README.md#signed-publication)后，已登记的包和工具可以用 `spore publish --dry-run` 预览当前提交。`spore publish` 推送签名标签，另行提交签名请求并等待验收。只有索引收录才算发布。没收到回执时，用 `spore publish --status` 查询。
 
 ### 不添加依赖，直接运行工具
 
-`spx ./name` 运行本地项目。`spx name` 只运行已准备好的索引工具，不会因为当前目录或 `PATH` 中有同名程序而改用它，也不会自动下载。[索引工具](examples/platform/README.md#registry-tools)的 `0.0.1-alpha.1` 版仍锁定旧语法的源码。使用本仓库的编译器时，在 Unix 下按路径运行已迁移的示例：
+使用 Spore `0.0.1-alpha.4` 时，先确认索引中的 [SemVer](examples/platform/README.md#registry-tools) 至少是 `0.0.1-alpha.2`。最初的 `0.0.1-alpha.1` 使用旧语法。
 
 ```sh
-spore fetch --locked examples/semver
-spx ./examples/semver compare 1.0.0 2.0.0  # 输出 less
-spx ./examples/semver validate 1.0.0       # 输出 valid
-spore fetch --locked examples/utf8check
-spx --allow-argv-read ./examples/utf8check README.md
+spore search semver --json
+spore install semver                      # 只构建，不执行
+spx semver compare 1.0.0 2.0.0            # 离线输出 less
+spx semver validate 1.0.0                 # 离线输出 valid
 ```
 
-索引中有兼容版本时，`spx --fetch semver compare 1.0.0 2.0.0` 会获取**并运行**工具，请先确认名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
+再次运行 `spore install semver` 即可升级离线默认版本。优先选最新的有效稳定版，没有稳定版时才选预发布版。指定精确版本（如 `semver@0.0.1-alpha.2`）不会改变默认版本。两种安装方式都不改项目文件或 `PATH`。
+
+`spx name` 不自动下载，也不查找本地同名程序。要运行仓库里的示例，用 `spore fetch --locked examples/semver` 和 `spx ./examples/semver compare 1.0.0 2.0.0`。`spx --fetch name` 会获取**并运行**索引工具，请先确认名称和来源。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
 ### 为当前机器构建程序
 
