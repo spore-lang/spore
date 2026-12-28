@@ -119,7 +119,7 @@ spc run examples/grow.sp        # 参考解释器
 
 ### 运行脚本
 
-`spore run --script examples/grow.sp` 默认以原生编译（配置 `SPORE_NATIVE_CACHE` 时复用编译缓存）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
+`spore run --script examples/grow.sp` 默认以原生编译（Unix 上默认复用[原生缓存](#配置本机缓存)）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
 
 ```spore
 #!/usr/bin/env -S spore run --script
@@ -198,30 +198,46 @@ target/echo hello
 
 `spore build` 检查入口、证明和宿主接口，然后生成机器码，不执行应用。安装好的 `spore` 自带编译器和运行时。构建应用不需要另外安装 Rust 或链接器。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换能识别的 Spore 产物，不会覆盖无关文件。
 
-`spore run` 默认编译并运行原生代码。未配置缓存时使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
+`spore run` 默认编译并运行原生代码。禁用原生缓存或缓存不可用时，使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
 
 未选择平台的单文件编译后不具备宿主能力。平台脚本和项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
 
-### 在工作树之间共享原生构建缓存
+### 配置本机缓存
 
-Unix 上默认不启用缓存。可在工作树之外指定可信的本机绝对路径：
+在 Unix 上，Spore 默认在 `~/.cache/spore` 复用无警告的检查结果（`check`）和原生构建（`native`）。无需创建配置文件。要只缓存检查结果，在 `~/.config/spore/config.toml` 中写入以下配置。
 
-```sh
-export SPORE_NATIVE_CACHE="$HOME/.cache/spore"
-export SPORE_NATIVE_CACHE_REPORT=1
-spore build examples/exprc.sp
-spore run examples/exprc.sp
-spore cache stats
-spore cache gc --dry-run
+```toml
+[cache]
+enabled = ["check"]
 ```
 
-原生 `run`、`build` 和 `x` 每次先读取源码图、校验锁定依赖，再按本次权限选择宿主。工具链、模块名和源码内容、清单、锁定来源、宿主接口及授权规则都相同，且无警告构建的可执行文件通过校验时，才跳过类型检查、证明检查和降级。即使只改了会被擦除的证明，也会使这次命中失效。未命中或产物损坏时走完整编译流程。
+`enabled` 列出要启用的缓存。`["native"]` 只复用原生构建，`["check", "native"]` 指定这两种，`[]` 全部关闭。省略 `enabled` 会启用所有可用缓存。可用 `dir` 指定工作树之外的可信绝对路径。
 
-`check`、`test` 和 `run --interpret` 始终检查源码。有警告的程序会重新检查，确保诊断指向当前路径。`run` 直接启动校验通过的文件，`build` 输出独立文件。缓存不提供运行时权限或执行结果，与 `SPORE_HOME` 下的包缓存相互独立。
+单次命令可用 `SPORE_CACHE` 覆盖整个列表，名称用逗号分隔。单独用 `all` 全开，`off` 全关。`SPORE_CACHE_DIR` 只覆盖目录。旧的分项环境变量不再生效。
 
-- `spore-native-v1/` 必须归当前用户所有且仅本人可访问。校验和能检测意外损坏，不能防范恶意写入。查找失败时照常编译。
-- `SPORE_NATIVE_CACHE_MODE` 默认为 `read-write`。`read-only` 不写入也不刷新访问时间，`off` 绕过缓存。可用 `SPORE_NATIVE_CACHE_SALT` 隔离不同构建。
-- `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目，跳过正在运行的程序，因此缓存可能暂时超出预算，留待下次回收。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
+```sh
+SPORE_CACHE=check,native spore cache stats
+SPORE_CACHE=off spore check examples/exprc.sp
+SPORE_CACHE=check SPORE_CACHE_DIR="$HOME/.cache/spore-ci" spore check examples/exprc.sp
+```
+
+`spore` 和 `sporec` 每个进程读取一次用户配置。项目文件和包存储目录 `SPORE_HOME` 都不提供缓存设置。在 `[cache]` 下，`report = true` 把命中情况写到标准错误，`read-only = true` 禁止写入和刷新访问时间，`salt = "ci"` 可隔离不同构建的指纹。这些选项对两种缓存都生效。`spore cache stats` 以 JSON 显示生效的列表、目录和用量。
+
+两个缓存子目录都必须由当前用户所有且仅本人可访问。校验和能检测意外损坏，所有可写入缓存的程序仍须可信。缓存不可用时照常编译。
+
+### 在工作树之间共享原生构建缓存
+
+原生 `run`、`build` 和 `x` 每次先读取源码图、校验锁定依赖，再按本次权限选择宿主。工具链、模块名和源码内容、清单、锁定来源、宿主接口及授权规则都相同，且无警告构建的可执行文件通过校验时，才跳过类型检查、证明检查和降级。即使只改了会被擦除的证明，也会使这次命中失效。
+
+`run` 直接启动校验通过的文件，`build` 输出独立文件。缓存不提供运行时权限或执行结果。`test` 和 `run --interpret` 始终检查源码。
+
+`spore-native-v1/` 的默认预算为 512 MiB，可用 `[cache]` 下的 `native-bytes` 调整。写入和 `spore cache gc` 优先回收旧条目，跳过正在运行的程序，因此缓存可能暂时超出预算。用 `spore cache gc --dry-run` 预览回收量。统计结果的顶层用量字段对应原生缓存。
+
+### 复用成功的检查
+
+`spore check`、`spore watch` 和 `sporec check` 每次都重新确定输入。工具链、有序模块名、源码字节、入口、清单和锁定依赖全部匹配时，可以复用上次无警告的成功结果。命中后按当前格式输出。错误和警告都不会写入缓存。使用 `--verbose` 或 `SPORE_CACHE=off` 可强制完整检查。
+
+`spore-check-v1/` 按首字节分组，每组最多保存 128 个指纹，组满时替换最早写入的记录。指纹总计最多 1 MiB，独立于原生缓存的回收机制。用量见 `spore cache stats` 的 `check` 字段。
 
 ## 验证边界与开放问题
 

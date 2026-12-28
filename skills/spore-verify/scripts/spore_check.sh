@@ -173,9 +173,9 @@ main() {
       local int_out="$log_dir/${ts}-spore-interp-$$.out"
       local int_err="$log_dir/${ts}-spore-interp-$$.err"
       set +e
-      (unset SPORE_NATIVE_CACHE_REPORT; "$spore_bin" run "$target_abs") >"$nat_out" 2>"$nat_err"
+      "$spore_bin" run "$target_abs" >"$nat_out" 2>"$nat_err"
       local nat_rc=$?
-      (unset SPORE_NATIVE_CACHE_REPORT; "$spore_bin" run --interpret "$target_abs") >"$int_out" 2>"$int_err"
+      "$spore_bin" run --interpret "$target_abs" >"$int_out" 2>"$int_err"
       local int_rc=$?
       set -e
       if [ "$nat_rc" -ne 0 ] || [ "$int_rc" -ne 0 ]; then

@@ -177,7 +177,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 6. [批处理平台](examples/batch/README.md)用同一协议组合进程捕获和计算工作。宿主逐次检查实例授权，独立排空两路输出，在交付前等待所负责的工作停止并完成清理。普通 Spore 包用状态、拉取任务和自然数归纳实现有限消费。
 7. `check` 和 `test` 不链接宿主。`fetch` 按固定提交保存依赖源码，其他命令离线读取并重新检查。`spore build` 与 `spore run` 直接用 Cranelift 编译已检查的程序。CLI 自带预链接的运行时和宿主，构建者选择授权规则，宿主每次启动按实参签发权限。`run --interpret` 保留为显式对照。见[四个应用](examples/applications.md)。
 8. [原生运行时](crates/spore-rt)管理闭包、尾调用和任意精度整数，与解释器共用[任务调度器](crates/spore-rt/src/task.rs)的提交、应答、取消和清理规则。`sporec build --object` 另行导出标量 C 接口，供[独立调用者](crates/spore/tests/native.rs)在编译完成后提供输入。
-9. 构建者可显式启用[本机共享缓存](README.md#sharing-native-builds-across-checkouts)。标量后端按函数复用机器码，在新模块中重新定位；应用按编译器、运行时、编译后的程序表示及授权规则复用可执行文件。
+9. 构建者可配置[本机共享缓存](README.md#sharing-native-builds-across-checkouts)。标量后端按函数复用机器码，在新模块中重新定位；应用按编译器、运行时、编译后的程序表示及授权规则复用可执行文件。
 
 ### 理由
 
@@ -225,7 +225,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 变化
 
-`spore run --script` 默认原生编译并复用编译缓存（`SPORE_NATIVE_CACHE`）运行[单文件脚本](examples/scripts/argc.sp)，`--interpret` 保持为正交的参考解释器开关。脚本可在前导 `# /// script` 注释块中声明 `requires-spore`、`platform`、`entry`、`platform-packages` 和 `[dependencies]`，并用旁路 `FILE.sp.lock` 固定索引来源；含该注释块的文件在 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 与 `spx` 中自动识别，显式 `--script` 把路径后的全部参数原样交给应用。同步在 `spore.toml` 的 `[package]` 中对齐 `requires-spore`，并补充 JSON Schema (Draft 2020-12) 校验清单、脚本元数据与锁文件。
+`spore run --script` 默认使用原生编译运行[单文件脚本](examples/scripts/argc.sp)，`--interpret` 保持为正交的参考解释器开关。脚本可在前导 `# /// script` 注释块中声明 `requires-spore`、`platform`、`entry`、`platform-packages` 和 `[dependencies]`，并用旁路 `FILE.sp.lock` 固定索引来源；含该注释块的文件在 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 与 `spx` 中自动识别，显式 `--script` 把路径后的全部参数原样交给应用。同步在 `spore.toml` 的 `[package]` 中对齐 `requires-spore`，并补充 JSON Schema (Draft 2020-12) 校验清单、脚本元数据与锁文件。
 
 ### 理由
 
@@ -310,3 +310,17 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 接收者已经决定查找范围。派生成员的内部表示不应限制同名接口，也不应让新增的容器成员改变方法体中裸名的含义。
 
 库作者在模块内证明实现满足性质，调用方依赖导出定理而非实现细节；`pub open fn` 明确承诺计算行为，私有的 `open fn` 可以参与归约而不增加公共名字，展开一个函数不会顺带公开其余依赖的实现。例如 [UTF-8 解码器](examples/formats/text/src/utf8.sp) 用 `List.fold_left_append` 证明分块定律，不需要知道列表如何递归。
+
+## 2026-12-27
+
+### 触发
+
+原生构建能复用无警告的产物，反复检查同一组源码仍要重做证明和终止性分析。每次保存一条小记录后扫描整个缓存目录，开销会随历史记录增加。
+
+### 变化
+
+在 Unix 上默认复用原生构建和[无警告的检查结果](README.zh-CN.md#复用成功的检查)。[用户配置](README.zh-CN.md#配置本机缓存)可列出要启用的缓存，单次命令可用 `SPORE_CACHE` 覆盖整个列表。当前输入与上次无警告检查的完整指纹相同时，命令直接报告成功。详细输出、填洞、测试和解释执行仍做完整检查。
+
+### 理由
+
+检查成功只需记住指纹。按首字节分组并限制每组容量，写入时只需替换一组记录。调用方可以用 `SPORE_CACHE=off` 强制重算。
