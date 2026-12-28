@@ -111,6 +111,11 @@ fn recursive_groups_can_share_a_scope_but_not_their_decrease_checks() {
         fn main() -> Int { left(Nat.Zero {}) + right(Nat.Zero {}) }
     "#;
     assert_eq!(run(source), "42");
+    // Invoking the other callback makes the mutual cycle real.
+    reject(
+        &source.replace("{ 21 }", "{ f(Nat.Zero {}) }"),
+        "invalid_decreases",
+    );
     for name in ["left", "right"] {
         reject(
             &source.replace(&format!("{name}(k)"), &format!("{name}(n)")),
@@ -372,6 +377,27 @@ fn projection_calls_a_dimension_abstraction_and_tracks_its_result() {
     assert_eq!(
         run("fn stop() -> Int {let p = @i => stop(); 1} static main=stop();"),
         "1"
+    );
+}
+
+#[test]
+fn a_signed_branch_can_return_a_callback_through_a_record() {
+    let source = r#"
+        type Choice { pub field callback: Nat -> (() -> Int); }
+        fn pass(c: Choice) -> (Nat -> (() -> Int)) { c.callback }
+        fn value() -> Int { 42 }
+        fn back() -> Int {
+            let select = Int.induct;
+            let branch = pass(Choice { callback: _ => value });
+            let result = select(_ => () -> Int, branch, _ => value, 2);
+            result()
+        }
+        fn main() -> Int { back() }
+    "#;
+    assert_eq!(run(source), "42");
+    reject(
+        &source.replace("callback: _ => value", "callback: _ => back"),
+        "purity_mismatch",
     );
 }
 
