@@ -297,7 +297,7 @@ struct Checker {
     frames: BTreeMap<String, Env>,
     captures: BTreeMap<String, Vec<Slot>>,
     fixed_captures: BTreeSet<String>,
-    let_bindings: Subst,
+    let_bindings: BTreeSet<String>,
     report: Report,
     fact_heads: Option<std::cell::RefCell<normalize::FactHeads>>,
     headers: BTreeMap<String, Header>,

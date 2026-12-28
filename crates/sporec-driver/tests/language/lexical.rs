@@ -110,6 +110,37 @@ fn closures_use_the_definition_scope_including_nested_receivers() {
 }
 
 #[test]
+fn forward_calls_distinguish_shadowed_lets_across_declarations() {
+    assert_eq!(
+        run(r#"
+        fn previous(x: Int) -> Int { let y = x + 100; y }
+        fn f(x: Int) -> Int {
+            let y = x;
+            fn early() -> Int { late() }
+            fn late() -> Int { y }
+            let y = x + 1;
+            early() + y
+        }
+        static main = f(3);
+    "#),
+        "7"
+    );
+    reject(
+        r#"
+        fn previous(x: Int) -> Int { let y = x + 100; y }
+        fn f(x: Int) -> Int {
+            let y = x;
+            fn early() -> Int { late() }
+            let y = x + 1;
+            fn late() -> Int { y }
+            early()
+        }
+    "#,
+        "uninitialized_capture",
+    );
+}
+
+#[test]
 fn type_members_need_a_qualifier_even_without_a_receiver() {
     for item in [
         "fn f() -> Int { n }",
