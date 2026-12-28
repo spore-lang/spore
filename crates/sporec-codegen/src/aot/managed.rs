@@ -408,9 +408,10 @@ impl<'a> Lower<'a> {
                         }
                     }
                 }
-                out.inputs(&levels);
-                out.inputs(&values);
-                out.call(Api::Record, d, self.keys(keys), levels.len() as u32);
+                // The field names determine the number of field slots. The
+                // remaining slots supply the level arguments of the label.
+                values.extend(levels);
+                out.call(Api::Record, d, self.keys(keys), self.keys(values));
             }
             Select(x, key) => {
                 let receiver = self.value(x, scope, out)?;
