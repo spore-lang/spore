@@ -13,6 +13,9 @@ use sporec_typeck::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+mod tests;
+
 type Scope = BTreeMap<String, u32>;
 
 #[derive(Serialize)]
@@ -76,11 +79,42 @@ fn accelerated(name: &str) -> bool {
     name != "builtin.WellFoundedTree.induct" && sporec_exec::accelerated(name)
 }
 
+// Only literal construction may share data. In particular, retaining a
+// computed field can keep arbitrarily large call results alive until exit.
+fn literal(image: &Image, t: &T) -> bool {
+    match &**t {
+        Unit | Bool(_) | Integer(_) | Natural(_) | Text(_) => true,
+        Argument {
+            value,
+            execute: false,
+            ..
+        } => literal(image, value),
+        Record(tag, fields) => {
+            let Nominal(name, _) = &**tag else {
+                return false;
+            };
+            !name.starts_with("task.")
+                && !matches!(name.as_str(), "builtin.Ref" | "builtin.HostHandle")
+                && fields
+                    .iter()
+                    .chain(&image.case_arguments(tag))
+                    .all(|(_, value)| literal(image, value))
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GlobalSlot {
+    id: u32,
+    share: bool,
+}
+
 struct Lower<'a> {
     image: &'a Image,
     layout: Layout,
     host: Option<&'a str>,
-    globals: Scope,
+    globals: BTreeMap<String, GlobalSlot>,
     strings: Scope,
     records: BTreeSet<T>,
     pending: Vec<String>,
@@ -110,7 +144,7 @@ impl<'a> Lower<'a> {
             image,
             layout: sporec_exec::executable_layout(image, entry, accelerated)?,
             host,
-            globals: Scope::new(),
+            globals: BTreeMap::new(),
             strings: Scope::new(),
             records: BTreeSet::new(),
             pending: vec![],
@@ -145,7 +179,7 @@ impl<'a> Lower<'a> {
             lower
                 .term(&def.body, &mut scope, &mut out, None)
                 .map_err(|e| format!("in '{}': {e}", sporec_typeck::core::show(&name)))?;
-            lower.program.functions[lower.globals[&name] as usize] = out;
+            lower.program.functions[lower.globals[&name].id as usize] = out;
         }
         Ok(lower)
     }
@@ -172,14 +206,20 @@ impl<'a> Lower<'a> {
         id
     }
 
-    fn global(&mut self, name: &str) -> u32 {
-        if let Some(&id) = self.globals.get(name) {
-            return id;
+    fn global(&mut self, name: &str) -> GlobalSlot {
+        if let Some(&slot) = self.globals.get(name) {
+            return slot;
         }
-        let id = self.reserve();
+        // Check a nested literal once per definition, not once per read.
+        let def = &self.image.definitions[name];
+        let slot = GlobalSlot {
+            id: self.reserve(),
+            share: def.levels.is_empty()
+                && (matches!(&*def.body, Lambda(..)) || literal(self.image, &def.body)),
+        };
         self.pending.push(name.into());
-        self.globals.insert(name.into(), id);
-        id
+        self.globals.insert(name.into(), slot);
+        slot
     }
 
     fn lambda<'s>(
@@ -306,14 +346,10 @@ impl<'a> Lower<'a> {
                         };
                         args.push(self.level(h, scope, out));
                     }
-                    // Only the closed lambda is shared, never a call result or
-                    // a closure specialized with the caller's universe levels.
-                    let def = &self.image.definitions[name];
-                    let closed = levels.is_empty()
-                        && def.levels.is_empty()
-                        && matches!(&*def.body, Lambda(..));
+                    let slot = self.global(name);
+                    let closed = levels.is_empty() && slot.share;
                     out.inputs(&args);
-                    out.call(Api::Global, d, self.global(name), u32::from(closed));
+                    out.call(Api::Global, d, slot.id, u32::from(closed));
                 }
             }
             AtLevels(body, levels) => {
@@ -437,7 +473,7 @@ impl<'a> Lower<'a> {
                 let tag = self.string(tag);
                 out.test(Api::Tag, [receiver, self.keys(vec![tag]), 0], next);
                 let f = out.slot();
-                out.call(Api::Global, f, self.global(method), 0);
+                out.call(Api::Global, f, self.global(method).id, 0);
                 out.inputs(&[receiver]);
                 out.call(Api::Call, d, f, 0);
                 out.body.push(Inst::Jump(done));
