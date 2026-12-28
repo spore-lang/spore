@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 pub mod text;
+pub mod web;
 
 #[derive(Serialize, Deserialize)]
 pub enum Script {
@@ -144,7 +145,7 @@ pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
 // stream or opcode dispatcher is linked into the application.
 macro_rules! services {
     ($($name:ident($s:ident, $x:ident, $y:ident, $z:ident) $body:block)*) => {
-        #[derive(Clone, Copy, Serialize)]
+        #[derive(Clone, Copy, Serialize, Deserialize)]
         #[repr(u32)]
         pub enum Api { $($name),* }
         pub static SERVICES: &[Service] = &[$({

@@ -2,6 +2,7 @@
 //! runtime's value ABI. No compiler IR is needed by a linked application.
 mod emit;
 mod labels;
+mod web;
 use super::Result;
 use serde::Serialize;
 use spore_rt::aot::{self, Api, Data, Entry};
