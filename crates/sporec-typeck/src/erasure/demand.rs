@@ -63,23 +63,28 @@ impl Image {
 }
 
 pub(super) fn exports(image: &Image) -> Layout {
-    let graph = Graph::new(image, |_| false);
-    let roots = graph.globals.values().copied().collect::<Vec<_>>();
+    let mut graph = Graph::new(image, |_| false);
+    let roots = image
+        .definitions
+        .keys()
+        .map(|name| graph.global(name))
+        .collect::<Vec<_>>();
     graph.solve(roots)
 }
 
 type Point = usize;
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Need {
     Execute,
     Tag,
     Whole,
-    Read(String, Point),
+    Read(usize),
     Apply(Point),
 }
 
 enum OnUse {
+    Define(T),
     Require(Point, Need),
     Connect(Point, Point),
 }
@@ -112,12 +117,13 @@ struct Graph<'a> {
     closures: Vec<(T, Point, Point)>,
     fields: BTreeMap<(String, String), Point>,
     indices: BTreeMap<String, Point>,
+    reads: Vec<(String, Point)>,
     queue: VecDeque<(Point, Need)>,
 }
 
 impl<'a> Graph<'a> {
     fn new(image: &'a Image, native: fn(&str) -> bool) -> Self {
-        let mut g = Self {
+        Self {
             image,
             native,
             nodes: vec![],
@@ -127,16 +133,9 @@ impl<'a> Graph<'a> {
             closures: vec![],
             fields: BTreeMap::new(),
             indices: BTreeMap::new(),
+            reads: vec![],
             queue: VecDeque::new(),
-        };
-        for (name, d) in &image.definitions {
-            if !native(name) {
-                let root = g.global(name);
-                let body = g.term(&d.body);
-                g.forward(root, body);
-            }
         }
-        g
     }
 
     fn point(&mut self) -> Point {
@@ -151,6 +150,13 @@ impl<'a> Graph<'a> {
         }
         let i = self.point();
         self.globals.insert(k.to_owned(), i);
+        // The first demand on a global opens its body exactly once. Record
+        // the point before expansion so a recursive reference reuses it.
+        if let Some(def) = self.image.definitions.get(k)
+            && !(self.native)(k)
+        {
+            self.nodes[i].activate.push(OnUse::Define(def.body.clone()));
+        }
         i
     }
 
@@ -181,6 +187,14 @@ impl<'a> Graph<'a> {
         i
     }
 
+    // A projection has a single result and field name, even if its
+    // demand reaches many producers through recursive calls.
+    fn read(&mut self, source: Point, field: &str, result: Point) {
+        let id = self.reads.len();
+        self.reads.push((field.to_owned(), result));
+        self.require(result, source, Need::Read(id));
+    }
+
     fn require(&mut self, when: Point, at: Point, need: Need) {
         self.nodes[when].activate.push(OnUse::Require(at, need));
     }
@@ -196,7 +210,7 @@ impl<'a> Graph<'a> {
     fn link(&mut self, from: Point, to: Point) {
         if self.nodes[from].edges.insert(to) {
             self.queue
-                .extend(self.nodes[from].uses.iter().cloned().map(|u| (to, u)));
+                .extend(self.nodes[from].uses.iter().copied().map(|u| (to, u)));
         }
     }
 
@@ -205,11 +219,10 @@ impl<'a> Graph<'a> {
             .extend(roots.into_iter().map(|i| (i, Need::Whole)));
         while let Some((at, need)) = self.queue.pop_front() {
             let node = &mut self.nodes[at];
-            if !node.uses.insert(need.clone()) {
+            if !node.uses.insert(need) {
                 continue;
             }
-            self.queue
-                .extend(node.edges.iter().map(|i| (*i, need.clone())));
+            self.queue.extend(node.edges.iter().map(|i| (*i, need)));
             let rules = std::mem::take(&mut node.activate);
             match (&self.nodes[at].producer, need) {
                 (Producer::Closure(body), Need::Apply(result)) => self.link(result, *body),
@@ -219,10 +232,11 @@ impl<'a> Graph<'a> {
                 (Producer::Record(_, fields), Need::Whole) => self
                     .queue
                     .extend(fields.values().map(|i| (*i, Need::Whole))),
-                (Producer::Record(tag, fields), Need::Read(k, result)) => {
-                    if let Some(&field) = fields.get(&k) {
-                        self.link(result, field);
-                    } else if let Some(name) = self.image.method(tag, &k) {
+                (Producer::Record(tag, fields), Need::Read(id)) => {
+                    let (k, result) = &self.reads[id];
+                    if let Some(&field) = fields.get(k) {
+                        self.link(*result, field);
+                    } else if let Some(name) = self.image.method(tag, k) {
                         let method = self.global(name);
                         self.queue
                             .extend([(method, Need::Whole), (at, Need::Whole)]);
@@ -232,6 +246,10 @@ impl<'a> Graph<'a> {
             }
             for rule in rules {
                 match rule {
+                    OnUse::Define(t) => {
+                        let body = self.term(&t);
+                        self.link(at, body);
+                    }
                     OnUse::Require(i, u) => self.queue.push_back((i, u)),
                     OnUse::Connect(i, j) => self.link(i, j),
                 }
@@ -302,7 +320,7 @@ impl Graph<'_> {
                         let slot = self.slot("", k);
                         self.connect(at, field, slot);
                     } else {
-                        self.require(field, source, Need::Read(k.clone(), field));
+                        self.read(source, k, field);
                     }
                 }
             }
@@ -464,7 +482,7 @@ impl Graph<'_> {
                 Call(f, args) | Instantiate(f, args) => self.call(at, f, args),
                 Select(x, k) => {
                     let source = self.term(x);
-                    self.require(at, source, Need::Read(k.clone(), at));
+                    self.read(source, k, at);
                 }
                 Rebuild {
                     recur,
@@ -493,5 +511,86 @@ impl Graph<'_> {
             }
             at
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn define(image: &mut Image, name: &str, body: impl Into<T>) {
+        image.definitions.insert(
+            name.into(),
+            core::Definition {
+                body: body.into(),
+                ty: T::builtin("Bool"),
+                levels: vec![],
+            },
+        );
+    }
+
+    #[test]
+    fn a_discarded_field_does_not_open_its_dependency() {
+        let mut image = Image::default();
+        let record = Record(
+            T::named("Pair"),
+            vec![
+                ("keep".into(), T::global("yes")),
+                ("skip".into(), T::global("unused")),
+            ],
+        );
+        define(&mut image, "entry", Select(record.into(), "keep".into()));
+        define(&mut image, "yes", T::global("proof"));
+        define(&mut image, "unused", T::global("unreachable").call(vec![]));
+        image
+            .assumptions
+            .extend(["proof".into(), "unreachable".into()]);
+
+        let layout = image.layout("entry", |name| {
+            assert_ne!(name, "unreachable", "visited an unused definition body");
+            false
+        });
+        assert_eq!(layout.assumptions, BTreeSet::from(["proof".into()]));
+        assert_eq!(exports(&image).assumptions, image.assumptions);
+    }
+
+    #[test]
+    fn method_demands_open_once_even_through_a_back_edge() {
+        let mut image = Image::default();
+        image
+            .methods
+            .insert(("Item".into(), "read".into()), "reader".into());
+        define(
+            &mut image,
+            "entry",
+            Select(Record(T::named("Item"), vec![]).into(), "read".into()),
+        );
+        define(
+            &mut image,
+            "reader",
+            Lambda(
+                vec![],
+                Record(
+                    T::named("Result"),
+                    vec![
+                        ("again".into(), T::global("entry")),
+                        ("data".into(), T::global("axiom")),
+                    ],
+                )
+                .into(),
+            ),
+        );
+        image.assumptions.insert("axiom".into());
+
+        assert_eq!(
+            image.layout("entry", |_| false).assumptions,
+            image.assumptions
+        );
+        assert!(
+            image
+                .layout("entry", |s| s == "reader")
+                .assumptions
+                .is_empty()
+        );
     }
 }
