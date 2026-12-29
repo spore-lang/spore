@@ -9,6 +9,26 @@ use sporec_diagnostics::{
 };
 use std::process::ExitCode;
 
+/// Interpreted and native cases share one ordered test report.
+pub fn report_tests<N: std::fmt::Display>(
+    tests: impl IntoIterator<Item = (N, Result<bool, String>)>,
+) -> u8 {
+    let mut status = 0;
+    for (name, test) in tests {
+        match test {
+            Ok(true) => println!("ok {name}"),
+            other => {
+                status = 1;
+                eprintln!(
+                    "FAILED {name}: {}",
+                    other.err().as_deref().unwrap_or("returned false")
+                );
+            }
+        }
+    }
+    status
+}
+
 #[cfg(feature = "native")]
 pub fn cache_command() -> impl bpaf::Parser<bool> {
     use bpaf::*;

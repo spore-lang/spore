@@ -107,9 +107,11 @@ fn checking_and_pure_tests_do_not_require_the_selected_host() {
     )
     .unwrap();
     assert!(invoke(root, &["check"]).status.success());
-    let run = invoke(root, &["test"]);
-    assert!(run.status.success(), "{run:?}");
-    assert_eq!(run.stdout, b"ok laws.test_size\n");
+    for args in [&["test"][..], &["test", "--native"]] {
+        let run = invoke(root, args);
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"ok laws.test_size\n");
+    }
     assert!(!invoke(root, &["run", "--", "hello"]).status.success());
 }
 
@@ -285,8 +287,12 @@ fn main(args: List[Str]) ~> cli.Exit {
     )
     .unwrap();
     fs::write(root.join("scripts/other.sp"), "invalid").unwrap();
-    for cmd in ["check", "test"] {
-        let out = invoke(root, &[cmd, "--script", script]);
+    for args in [
+        &["check", "--script", script][..],
+        &["test", "--script", script],
+        &["test", "--native", "--script", script],
+    ] {
+        let out = invoke(root, args);
         assert!(out.status.success(), "{out:?}");
     }
     let run = || {
@@ -354,7 +360,21 @@ fn standalone_tests_execute_all_cases_and_reject_invalid_or_empty_suites() {
         "fn test_io() ~> Bool { true }",
     ] {
         fs::write(&file, source).unwrap();
-        assert!(!invoke(dir.path(), &["test", "tests.sp"]).status.success());
+        let plain = invoke(dir.path(), &["test", "tests.sp"]);
+        let native = invoke(dir.path(), &["test", "--native", "tests.sp"]);
+        assert_eq!(plain.stderr, native.stderr);
+        for run in [plain, native] {
+            assert!(!run.status.success(), "{run:?}");
+            let message = if source.contains("main") {
+                "no test_ functions found"
+            } else {
+                "a test must have type () -> Bool"
+            };
+            assert!(
+                String::from_utf8_lossy(&run.stderr).contains(message),
+                "{run:?}"
+            );
+        }
     }
     fs::write(
         &file,
@@ -365,4 +385,70 @@ fn standalone_tests_execute_all_cases_and_reject_invalid_or_empty_suites() {
     assert!(!result.status.success());
     assert_eq!(result.stdout, b"ok test_b\n");
     assert_eq!(result.stderr, b"FAILED test_a: returned false\n");
+}
+
+#[test]
+fn native_tests_share_code_and_report_each_result_in_discovery_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("suite.sp"),
+        r#"
+        type Pair { field x: Int; field y: Int; }
+        fn pair(n: Int) -> Pair { Pair { x: n - 1, y: n + 1 } }
+        fn test_z() -> Bool { pair(20).x == 19 }
+        fn test_bad() ~> Bool { true }
+        fn test_arg(i: Int) -> Bool { i == 0 }
+        fn test_a() -> Bool { pair(40).y == 41 }
+        fn test_false() -> Bool { pair(2).y == 2 }
+        axiom static unavailable: Int;
+        fn main() -> Int { unavailable }
+    "#,
+    )
+    .unwrap();
+    let baseline = invoke(root, &["test", "suite.sp"]);
+    let native = invoke(root, &["test", "--native", "suite.sp"]);
+    assert_eq!(native.status.code(), Some(1), "{native:?}");
+    assert_eq!(native.stdout, b"ok test_a\nok test_z\n");
+    assert_eq!(native.stdout, baseline.stdout);
+    assert_eq!(native.stderr, baseline.stderr);
+    assert_eq!(String::from_utf8_lossy(&native.stderr).lines().count(), 3);
+}
+
+#[test]
+fn native_tests_do_not_admit_an_executable_axiom() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("suite.sp"),
+        "axiom static missing: Bool; fn test_ok() -> Bool { true } fn test_bad() -> Bool { missing }"
+    ).unwrap();
+    let run = invoke(root, &["test", "--native", "suite.sp"]);
+    assert!(!run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"ok test_ok\n");
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("runtime axiom"),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn native_tests_isolate_incompatible_demands_on_a_shared_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("suite.sp"),
+        r#"
+        axiom static ghost: Int;
+        type Row { pub field number: Int; pub field extra: Int = ghost; }
+        fn forward(r: Row) -> Row { r }
+        fn test_number() -> Bool { forward(Row {number: 42}).number == 42 }
+        fn test_extra() -> Bool { forward(Row {number: 9, extra: 7}).extra == 7 }
+    "#,
+    )
+    .unwrap();
+    for args in [&["test", "suite.sp"][..], &["test", "--native", "suite.sp"]] {
+        let run = invoke(root, args);
+        assert!(run.status.success(), "{run:?}");
+        assert_eq!(run.stdout, b"ok test_extra\nok test_number\n");
+    }
 }

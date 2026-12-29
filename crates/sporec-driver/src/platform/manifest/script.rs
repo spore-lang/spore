@@ -237,6 +237,15 @@ pub enum CheckedScript {
 }
 
 impl CheckedScript {
+    #[cfg(feature = "native")]
+    pub fn native_tests(&self) -> Result<crate::build::TestPlan, String> {
+        match self {
+            Self::Application(app) => app.suite(),
+            Self::Standalone(plain) => plain.suite(),
+        }
+        .native()
+    }
+
     pub fn load(path: &Path) -> Result<Self, CheckFailure> {
         ResolvedScript::load(path)?.check()
     }

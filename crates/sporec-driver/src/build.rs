@@ -7,7 +7,7 @@ pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
 use spore_rt::aot::text;
 use sporec_codegen::aot::{Object, Scalar};
-pub use sporec_codegen::aot::{Program, Wasm};
+pub use sporec_codegen::aot::{Program, TestPlan, Wasm};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},

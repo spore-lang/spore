@@ -26,6 +26,7 @@ pub enum Entry {
         terminal: bool,
         exec: Option<(usize, String)>,
     },
+    Tests(Vec<(String, Result<u32>)>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,7 +88,20 @@ pub struct Program {
 }
 
 impl Program {
+    /// Each test starts with fresh cells and no platform bindings.
+    pub fn test(self, id: u32) -> Result<bool> {
+        let mut vm = Runtime {
+            program: Some(self),
+            ..Runtime::default()
+        };
+        let function = vm.call(compiled(id, vec![]), vec![])?;
+        vm.call(function, vec![])?.as_bool()
+    }
+
     pub fn start(self, vm: &mut Runtime) -> Result<Value> {
+        if matches!(self.data.entry, Entry::Tests(_)) {
+            return Err("test suites have no main entry".into());
+        }
         vm.program = Some(self);
         vm.closed_functions.clear();
         vm.constants = Constants::default();
@@ -98,6 +112,7 @@ impl Program {
             #[cfg(unix)]
             Entry::Script(Script::FileRead) => vm.call(root, vec![super::file::capability()]),
             Entry::Console | Entry::Basic { .. } => vm.call(root.required("run")?, vec![]),
+            Entry::Tests(_) => unreachable!(),
         }
     }
 
