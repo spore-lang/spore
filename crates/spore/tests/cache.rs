@@ -723,3 +723,46 @@ fn invalid_cache_settings_never_fall_back_to_writable_defaults() {
     assert!(!root.join("user/.cache").exists());
     assert!(!root.join("relative").exists());
 }
+
+#[test]
+fn native_build_chooses_the_smallest_slot_and_rebuilds_across_sizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let source = root.join("main.sp");
+    let app = root.join("app");
+    let build = |output: &Path| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
+        cmd.envs(cache::env(root, ""))
+            .args(["build", "--script"])
+            .arg(&source)
+            .arg("-o")
+            .arg(output);
+        cmd
+    };
+    let mut sizes = vec![];
+    const MIB: usize = 1024 * 1024;
+    for n in [1, 256 * 1024, 4 * MIB, 16 * MIB, 1] {
+        let literal = "x".repeat(n);
+        fs::write(
+            &source,
+            format!(r#"fn main() -> Bool {{ "{literal}" == "x" }}"#),
+        )
+        .unwrap();
+        run(&mut build(&app));
+        let expected = if n == 1 { "true\n" } else { "false\n" };
+        assert_eq!(run(&mut Command::new(&app)).stdout, expected.as_bytes());
+        sizes.push(fs::metadata(&app).unwrap().len());
+        if sizes.len() == 3 {
+            let broken = root.join("broken");
+            let original = fs::read(&app).unwrap();
+            let cut = &original[..sizes[0] as usize];
+            fs::write(&broken, cut).unwrap();
+            let refused = build(&broken).output().unwrap();
+            assert!(!refused.status.success());
+            assert!(String::from_utf8_lossy(&refused.stderr).contains("refusing to overwrite"));
+            assert_eq!(fs::read(&broken).unwrap(), cut);
+        }
+    }
+    assert!(sizes[..4].windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(sizes[0], sizes[4]);
+}

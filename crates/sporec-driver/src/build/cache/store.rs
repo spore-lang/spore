@@ -1,6 +1,6 @@
 use super::{Kind, Result, report};
 use crate::{
-    build::{CAPACITY, OFFSET},
+    build::slots,
     cache::{CACHE, lock},
 };
 use blake3::Hash;
@@ -32,12 +32,13 @@ fn digest(key: &Hash, kind: Kind, bytes: &[u8]) -> Hash {
     if kind == Kind::Function {
         return blake3::keyed_hash(key.as_bytes(), bytes);
     }
-    // Most of the fixed text reservation is zero. Compare every padding
+    // Most of the reserved text is zero. Compare every padding
     // block, hashing its exact length instead of hashing megabytes of zeros.
     // Derive the split from the bytes, never from an untrusted code length.
-    let (mut prefix, suffix) = bytes.split_at(bytes.len().min(OFFSET + CAPACITY));
+    let slot = slots(bytes.len()).next().unwrap_or(0..0);
+    let (mut prefix, suffix) = bytes.split_at(slot.end);
     const ZERO: &[u8] = &[0; 16 * 1024];
-    while prefix.len() >= OFFSET + ZERO.len() && prefix.ends_with(ZERO) {
+    while prefix.len() >= slot.start + ZERO.len() && prefix.ends_with(ZERO) {
         prefix = &prefix[..prefix.len() - ZERO.len()];
     }
     blake3::Hasher::new_keyed(key.as_bytes())
