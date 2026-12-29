@@ -192,6 +192,30 @@ pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
 // Keep the ABI index and function pointer in one declaration. No instruction
 // stream or opcode dispatcher is linked into the application.
 macro_rules! services {
+    // Both calling conventions use the same arithmetic, including unwrapping
+    // refined operands. Keep the existing service indices by appending these.
+    (integers { $($api:ident($op:ident, $a:ident, $b:ident) => $value:expr;)* } $($rest:tt)*) => {
+        $(
+            fn $op(left: &Value, right: &Value) -> Result<Value> {
+                let $a = left.integer()?;
+                let $b = right.integer()?;
+                Ok($value)
+            }
+        )*
+        pub fn binary_int(name: &str) -> Option<(Api, super::Code)> {
+            Some(match name {
+                $(concat!("builtin.Int.", stringify!($op)) => (
+                    Api::$api,
+                    |_, _, args| Ok(Next::Done($op(&args[0], &args[1])?)),
+                ),)*
+                _ => return None,
+            })
+        }
+        services! {
+            $($rest)*
+            $($api(s,d,x,y) { s.put(d, $op(s.get(x), s.get(y))?) })*
+        }
+    };
     ($($name:ident($s:ident, $x:ident, $y:ident, $z:ident) $body:block)*) => {
         #[derive(Clone, Copy, Serialize, Deserialize)]
         #[repr(u32)]
@@ -213,6 +237,18 @@ macro_rules! services {
 }
 
 services! {
+    integers {
+        IntAdd(add, x, y) => Value::int(x + y);
+        IntSubtract(subtract, x, y) => Value::int(x - y);
+        IntMultiply(multiply, x, y) => Value::int(x * y);
+        IntDivide(divide, x, y) => Value::int(super::divide(x, y)?.0);
+        IntRemainder(remainder, x, y) => Value::int(super::divide(x, y)?.1);
+        IntSame(same, x, y) => Value::boolean(x == y);
+        IntLe(le, x, y) => Value::boolean(x <= y);
+        IntGe(ge, x, y) => Value::boolean(x >= y);
+        IntLt(lt, x, y) => Value::boolean(x < y);
+        IntGt(gt, x, y) => Value::boolean(x > y);
+    }
     Unit(s,d,_y,_z) { s.put(d, Value::unit()) }
     Bool(s,d,b,_z) { s.put(d, Value::boolean(b != 0)) }
     Int(s,d,n,_z) {

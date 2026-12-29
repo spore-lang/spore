@@ -296,6 +296,26 @@ impl<'a> Lower<'a> {
         Ok(result)
     }
 
+    fn import<'n>(&self, name: &'n str) -> Option<&'n str> {
+        name.strip_prefix(self.host?)?.strip_prefix('.')
+    }
+
+    fn primitive(&self, name: &str) -> bool {
+        // Let the source definitions determine demands on closures
+        // and elements before replacing the list traversals.
+        accelerated(name)
+            || matches!(name, "builtin.List.fold_left" | "builtin.Array.index")
+            || !self.image.definitions.contains_key(name)
+    }
+
+    fn binary_int(&self, f: &T) -> Option<Api> {
+        let Global(name, levels) = &**f else {
+            return None;
+        };
+        let (op, _) = aot::binary_int(name)?;
+        (levels.is_empty() && self.import(name).is_none() && self.primitive(name)).then_some(op)
+    }
+
     fn value(&mut self, t: &T, scope: &mut Scope, out: &mut Function) -> Result<u32> {
         if let Local(k) = &**t {
             return scope
@@ -364,21 +384,9 @@ impl<'a> Lower<'a> {
                 out.call(Api::Copy, d, i, 0);
             }
             Global(name, levels) => {
-                // Let the source definitions determine demands on closures
-                // and elements before replacing the list traversals.
-                if let Some(op) = self
-                    .host
-                    .and_then(|host| name.strip_prefix(host))
-                    .and_then(|s| s.strip_prefix('.'))
-                {
+                if let Some(op) = self.import(name) {
                     out.call(Api::Import, d, self.string(op), 0);
-                } else if accelerated(name)
-                    || matches!(
-                        name.as_str(),
-                        "builtin.List.fold_left" | "builtin.Array.index"
-                    )
-                    || !self.image.definitions.contains_key(name)
-                {
+                } else if self.primitive(name) {
                     if aot::primitive(name).is_none() {
                         return Err(format!(
                             "unsupported native primitive '{}'",
@@ -452,6 +460,16 @@ impl<'a> Lower<'a> {
                     out,
                     dest,
                 );
+            }
+            Call(f, args)
+                if let [left, right] = args.as_slice()
+                    && let Some(op) = self.binary_int(f) =>
+            {
+                // Only the primitive handle is elided. Evaluate each strict
+                // operand once in source order before borrowing either slot.
+                let x = self.value(left, scope, out)?;
+                let y = self.value(right, scope, out)?;
+                out.call(op, d, x, y);
             }
             Call(f, args) | Instantiate(f, args) => {
                 let callee = self.value(f, scope, out)?;
@@ -611,4 +629,27 @@ fn level_keys(t: &T, keys: &mut BTreeSet<String>) {
 
 fn strict(t: &T) -> bool {
     matches!(&**t, Argument { execute: true, .. })
+}
+
+#[test]
+fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
+    use sporec_typeck::core::Definition;
+    let mut image = Image::default();
+    let op = Global("builtin.Int.subtract".into(), vec![]).into();
+    let args = vec![Integer(7.into()).into(), Integer(3.into()).into()];
+    image.definitions.insert(
+        "main".into(),
+        Definition {
+            body: Call(op, args).into(),
+            ty: Nominal("builtin.Int".into(), vec![]).into(),
+            levels: vec![],
+        },
+    );
+    let program = Lower::new(&image, "main", Entry::Script(aot::Script::Value), None)
+        .unwrap()
+        .program;
+    assert!(!program.functions[0].body.iter().any(|ins| matches!(
+        ins,
+        Inst::Call(Api::Primitive | Api::Push | Api::Call | Api::Tail, ..)
+    )));
 }
