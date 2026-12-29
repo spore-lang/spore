@@ -1,3 +1,19 @@
+[list-map]
+file = "stdlib/local-examples.toml"
+stop = "dynamic/ok"
+rules = []
+source = '''
+fn size(text: Str) -> Int { List.length[Int](Str.scalars(text)) }
+static sizes = List.map[Str, Int](size, ["ab", "", "葉"]);
+static empty = List.map[Str, Int](size, []);
+fn duplicate(xs: List[Byte]) -> List[Byte] { List.append[Byte](xs, xs) }
+static chunks = List.parallel_map[List[Byte], List[Byte]](duplicate, [[7, 8], [9]]);
+static lengths = List.map[List[Byte], Int](List.length[Byte], chunks);
+'''
+bindings.sizes = { type = "List[Int]", value = "List[Int].Item { value: 2, rest: List[Int].Item { value: 0, rest: List[Int].Item { value: 1, rest: List[Int].Empty {} } } }" }
+bindings.empty = { type = "List[Int]", value = "List[Int].Empty {}" }
+bindings.lengths = { type = "List[Int]", value = "List[Int].Item { value: 4, rest: List[Int].Item { value: 2, rest: List[Int].Empty {} } }" }
+
 [os-path-bytes]
 file = "stdlib/local-examples.toml"
 stop = "dynamic/ok"
