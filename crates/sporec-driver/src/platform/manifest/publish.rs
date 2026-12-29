@@ -238,17 +238,39 @@ fn committed(root: &Path, mode: Publish) -> Result<(git::Package, String, String
     Ok((source, rev, dir.to_owned()))
 }
 
+// Check the committed spelling before VersionReq normalizes wildcards and drops build metadata.
+fn registry_requirement(name: &str, req: &str) -> Result<(), String> {
+    if req != "*"
+        && (req.contains('+')
+            || req.split(',').any(|part| {
+                part.split('-')
+                    .next()
+                    .is_some_and(|core| core.contains(['*', 'x', 'X']))
+            }))
+    {
+        return Err(format!(
+            "unsupported registry requirement for '{name}': {req}"
+        ));
+    }
+    Ok(())
+}
+
 fn manifest(source: &git::Package) -> Result<Manifest, String> {
-    let manifest: Manifest =
-        toml::from_str(&source.manifest).map_err(|e| format!("invalid spore.toml: {e}"))?;
+    let invalid = |e| format!("invalid spore.toml: {e}");
+    let document: toml::Table = toml::from_str(&source.manifest).map_err(invalid)?;
+    if let Some(req) = document
+        .get("package")
+        .and_then(|pkg| pkg.get("requires-spore"))
+        .and_then(toml::Value::as_str)
+    {
+        registry_requirement("requires-spore", req)?;
+    }
+    let manifest: Manifest = document.try_into().map_err(invalid)?;
     let package = &manifest.package;
     registry::validate_name(&package.name)?;
     let tool = package.kind == Kind::Application;
     if source.sources.is_empty() || source.sources.iter().any(|(name, _)| !module_name(name)) {
         return Err("expected valid committed modules under src/".into());
-    }
-    if package.requires_spore.is_some() {
-        return Err("registry v1 does not support requires-spore".into());
     }
     if (package.kind == Kind::Platform) != manifest.platform.is_some()
         || (!tool && !manifest.entries.is_empty())
@@ -306,6 +328,12 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let manifest = manifest(&source)?;
     let package = &manifest.package;
     let name = &package.name;
+    if mode != Publish::Status {
+        check_requires_spore(
+            package.requires_spore.as_ref(),
+            &format!("package '{name}'"),
+        )?;
+    }
     let tool = package.kind == Kind::Application;
     if !tool {
         if !dir.is_empty() {
@@ -363,19 +391,7 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         if dep == name || !index.packages.contains_key(dep) {
             return Err(format!("invalid or unregistered dependency '{dep}'"));
         }
-        // The v1 wire format is narrower than semver::VersionReq.
-        if req != "*"
-            && (req.contains('+')
-                || req.split(',').any(|part| {
-                    part.split('-')
-                        .next()
-                        .is_some_and(|core| core.contains(['*', 'x', 'X']))
-                }))
-        {
-            return Err(format!(
-                "unsupported registry requirement for '{dep}': {req}"
-            ));
-        }
+        registry_requirement(dep, req)?;
         dependencies.insert(dep.clone(), req.clone());
     }
     let pin = registry::Release {

@@ -198,6 +198,13 @@ root). Use only registry dependencies. Tools need a single default entry and
 a committed `spore.lock` with active pins. Test first: publication checks
 metadata, not compilation, host compatibility or runtime permissions.
 
+For a package that needs a particular compiler, set `requires-spore` in
+`[package]`, for example `requires-spore = ">=0.0.1-alpha.3"`. Use the same
+requirement syntax as registry dependencies. Preview and submission check
+the installed compiler. The signed source includes the original requirement.
+Consumers check it when loading the package, including from a lockfile.
+`--status` can still inspect a release from a different compiler version.
+
 ```sh
 spore publish --dry-run              # inspect HEAD, no signature or push
 spore publish                        # submit the root project
