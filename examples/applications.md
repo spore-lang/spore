@@ -62,8 +62,9 @@ for arbitrary-precision integers, closures, tasks and host operations. The
 application contains machine code and constants, not checked core. The header,
 code and constants must fit a fixed 4 MiB text reservation, even for a small
 application. Overflow or unsupported code fails the build. There is no
-interpreter fallback. The [optional native cache](../README.md#sharing-native-builds-across-checkouts)
-can reuse a warning-free build across checkouts before type checking. Spore
+interpreter fallback. The [native cache](../README.md#sharing-native-builds-across-checkouts)
+is on by default on Unix and can reuse a warning-free build across checkouts
+before type checking. Spore
 fingerprints the toolchain at build time. Each invocation still reads the
 resolved inputs, including proofs, and checks the provider and grant rules
 against the cache key. `spore run` keeps the verified entry in use until the

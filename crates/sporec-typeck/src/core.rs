@@ -300,14 +300,14 @@ impl Pat {
         }
     }
 
-    fn shadow(&self, s: &mut Subst) {
+    fn shadow(&self, scope: &mut Cow<'_, Subst>) {
         match self {
             Pat::Bind(n) => {
-                s.remove(n);
+                shadow_name(scope, n);
             }
             Pat::Record(_, fields) => {
                 for (_, p) in fields {
-                    p.shadow(s)
+                    p.shadow(scope)
                 }
             }
             _ => {}
@@ -432,14 +432,42 @@ impl T {
             self.sub(&levels)
         }
     }
+
+    // Substitution inserts an argument at every occurrence of a binder.
+    // Keep that DAG shared through subsequent substitutions. The original
+    // term owns every key for the lifetime of this one traversal.
     pub fn sub(&self, subst: &Subst) -> Self {
+        fn visit(t: &T, sub: &Subst, seen: &mut BTreeMap<*const Form, T>) -> T {
+            let shared = Rc::strong_count(&t.0) > 1;
+            let key = Rc::as_ptr(&t.0);
+            if shared && let Some(result) = seen.get(&key) {
+                return result.clone();
+            }
+            let result = t.sub_step(sub, &mut |child, inner| {
+                // Under binders substitution can only lose entries. A
+                // shadowed name starts a separate substitution environment.
+                if inner.len() == sub.len() {
+                    visit(child, inner, seen)
+                } else {
+                    child.sub(inner)
+                }
+            });
+            if shared {
+                seen.insert(key, result.clone());
+            }
+            result
+        }
         if subst.is_empty() {
             return self.clone();
         }
+        visit(self, subst, &mut BTreeMap::new())
+    }
+
+    fn sub_step(&self, subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Self {
         match &**self {
             Local(n) | Meta(n) => subst.get(n).cloned().unwrap_or_else(|| self.clone()),
             Nominal(n, xs) if n == "#purity" => {
-                xs.iter().map(|v| v.sub(subst)).collect::<Purity>().term()
+                xs.iter().map(|v| go(v, subst)).collect::<Purity>().term()
             }
             Universe(h) if !h.1.is_empty() => {
                 let mut result = Height(h.0.clone(), BTreeMap::new());
@@ -452,19 +480,19 @@ impl T {
                 }
                 Universe(result).into()
             }
-            AtLevels(x, levels) => x.sub(subst).at_levels(
+            AtLevels(x, levels) => go(x, subst).at_levels(
                 levels
                     .iter()
-                    .map(|(k, v)| (k.clone(), v.sub(subst)))
+                    .map(|(k, v)| (k.clone(), go(v, subst)))
                     .collect(),
             ),
-            Predicate(cs) => Predicate(sub_tests(cs, &mut subst.clone())).into(),
+            Predicate(cs) => Predicate(sub_tests(cs, &mut Cow::Borrowed(subst), go)).into(),
             // β-reduction of an eliminator reinserts its step inside
             // itself. The inner copy binds the same keys again.
             Lambda(ps, body) | Forall(ps, body) => {
-                let mut inner = subst.clone();
-                let ps = telescope(ps, &mut inner);
-                let body = body.sub(&inner);
+                let mut inner = Cow::Borrowed(subst);
+                let ps = telescope(ps, &mut inner, go);
+                let body = go(body, &inner);
                 if matches!(&**self, Lambda(..)) {
                     Lambda(ps, body)
                 } else {
@@ -472,11 +500,11 @@ impl T {
                 }
                 .into()
             }
-            Sigma(ps) => Sigma(telescope(ps, &mut subst.clone())).into(),
+            Sigma(ps) => Sigma(telescope(ps, &mut Cow::Borrowed(subst), go)).into(),
             Let(key, x, r) => {
-                let mut inner = subst.clone();
-                inner.remove(key);
-                Let(key.clone(), x.sub(subst), r.sub(&inner)).into()
+                let mut inner = Cow::Borrowed(subst);
+                shadow_name(&mut inner, key);
+                Let(key.clone(), go(x, subst), go(r, &inner)).into()
             }
             Rebuild {
                 input,
@@ -484,47 +512,47 @@ impl T {
                 value,
                 body,
             } => {
-                let mut inner = subst.clone();
-                inner.remove(input);
-                inner.remove(recur);
+                let mut inner = Cow::Borrowed(subst);
+                shadow_name(&mut inner, input);
+                shadow_name(&mut inner, recur);
                 Rebuild {
                     input: input.clone(),
                     recur: recur.clone(),
-                    value: value.sub(subst),
-                    body: body.sub(&inner),
+                    value: go(value, subst),
+                    body: go(body, &inner),
                 }
                 .into()
             }
-            Match(x, arms) => Match(x.sub(subst), sub_branches(arms, subst)).into(),
+            Match(x, arms) => Match(go(x, subst), sub_branches(arms, subst, go)).into(),
             Cube(names, b, faces) => {
-                let mut inner = subst.clone();
+                let mut inner = Cow::Borrowed(subst);
                 for k in names {
-                    inner.remove(k);
+                    shadow_name(&mut inner, k);
                 }
                 Cube(
                     names.clone(),
-                    b.sub(&inner),
+                    go(b, &inner),
                     faces
                         .iter()
-                        .map(|(p, x)| (p.clone(), x.sub(&inner)))
+                        .map(|(p, x)| (p.clone(), go(x, &inner)))
                         .collect(),
                 )
                 .into()
             }
             At(t, is, extent) => At(
-                t.sub(subst),
+                go(t, subst),
                 is.iter()
                     .map(|i| subst.get(i).and_then(T::head).unwrap_or(i).to_owned())
                     .collect(),
-                extent.sub(subst),
+                go(extent, subst),
             )
             .into(),
             Pi(xs, e, r) => {
-                let mut inner = subst.clone();
-                let xs = telescope(xs, &mut inner);
-                Pi(xs, e.sub(&inner), r.sub(&inner)).into()
+                let mut inner = Cow::Borrowed(subst);
+                let xs = telescope(xs, &mut inner, go);
+                Pi(xs, e.sub(&inner), go(r, &inner)).into()
             }
-            _ => self.map(&mut |t| t.sub(subst)),
+            _ => self.map(&mut |t| go(t, subst)),
         }
     }
     pub fn map(&self, f: &mut impl FnMut(&T) -> T) -> T {
@@ -607,16 +635,39 @@ impl T {
         }
         .into()
     }
+    /// Search in the same order as `map` without rebuilding the visited terms.
     pub fn any(&self, pred: &impl Fn(&Form) -> bool) -> bool {
         if pred(self) {
             return true;
         }
-        let mut found = false;
-        self.map(&mut |x| {
-            found = found || x.any(pred);
-            x.clone()
-        });
-        found
+        let visit = |t: &T| t.any(pred);
+        let slots = |ps: &[Slot]| ps.iter().any(|p| visit(&p.ty));
+        match &**self {
+            Nominal(_, ts) | Global(_, ts) | Witness(ts) | Impossible(ts) => ts.iter().any(visit),
+            Pi(ps, effects, body) => slots(ps) || effects.iter().any(visit) || visit(body),
+            Forall(ps, body) | Lambda(ps, body) => slots(ps) || visit(body),
+            Sigma(ps) => slots(ps),
+            Argument { value: t, .. } | Select(t, _) | Block(t) => visit(t),
+            Instantiate(t, args) | Call(t, args) => visit(t) || args.iter().any(visit),
+            Record(t, fields) => visit(t) || fields.iter().any(|(_, x)| visit(x)),
+            Rebuild {
+                body: x, value: y, ..
+            }
+            | Let(_, x, y)
+            | At(x, _, y) => visit(x) || visit(y),
+            Match(t, arms) => {
+                visit(t)
+                    || arms.iter().any(|(head, body)| {
+                        head.guards.iter().any(|(_, x)| visit(x)) || visit(body)
+                    })
+            }
+            Specialized(_, args, body) => args.iter().any(visit) || visit(body),
+            AtLevels(t, levels) => visit(t) || levels.values().any(visit),
+            Predicate(tests) => tests.iter().any(|(_, x)| visit(x)),
+            Cube(_, ty, faces) => visit(ty) || faces.iter().any(|(_, x)| visit(x)),
+            Universe(_) | Local(_) | Integer(_) | Text(_) | Bool(_) | Unit | Natural(_)
+            | Meta(_) => false,
+        }
     }
     pub(super) fn free(&self, key: &str) -> bool {
         // Use the same binding scopes as substitution, in particular
@@ -633,39 +684,54 @@ impl T {
         })
     }
 }
-fn telescope(xs: &[Slot], scope: &mut Subst) -> Vec<Slot> {
+// Most binders do not occur in the substitution, especially when applying
+// universe solutions. Copy the map only on the first actual shadowing.
+fn shadow_name(scope: &mut Cow<'_, Subst>, key: &str) {
+    if scope.contains_key(key) {
+        scope.to_mut().remove(key);
+    }
+}
+fn telescope(
+    xs: &[Slot],
+    scope: &mut Cow<'_, Subst>,
+    go: &mut impl FnMut(&T, &Subst) -> T,
+) -> Vec<Slot> {
     xs.iter()
         .map(|x| {
-            let ty = x.ty.sub(scope);
-            scope.remove(&x.key);
+            let ty = go(&x.ty, scope);
+            shadow_name(scope, &x.key);
             Slot { ty, ..x.clone() }
         })
         .collect()
 }
 
-fn sub_tests(tests: &[(Pat, T)], subst: &mut Subst) -> Vec<(Pat, T)> {
+fn sub_tests(
+    tests: &[(Pat, T)],
+    subst: &mut Cow<'_, Subst>,
+    go: &mut impl FnMut(&T, &Subst) -> T,
+) -> Vec<(Pat, T)> {
     tests
         .iter()
         .map(|(pat, x)| {
-            let value = x.sub(subst);
+            let value = go(x, subst);
             pat.shadow(subst);
             (pat.clone(), value)
         })
         .collect()
 }
 
-fn sub_branches(arms: &[Arm], subst: &Subst) -> Alternatives {
+fn sub_branches(arms: &[Arm], subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Alternatives {
     arms.iter()
         .map(|(head, body)| {
-            let mut inner = subst.clone();
+            let mut inner = Cow::Borrowed(subst);
             head.pattern.shadow(&mut inner);
-            let guards = sub_tests(&head.guards, &mut inner);
+            let guards = sub_tests(&head.guards, &mut inner, go);
             (
                 ArmHead {
                     pattern: head.pattern.clone(),
                     guards,
                 },
-                body.sub(&inner),
+                go(body, &inner),
             )
         })
         .collect()
@@ -971,5 +1037,90 @@ impl Image {
             }
         }
         args
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_visits_effects_and_guards_in_order_and_stops_at_a_match() {
+        let head = ArmHead {
+            pattern: Pat::Any,
+            guards: vec![(Pat::Bool(true), T::local("guard"))],
+        };
+        let body = Match(T::local("subject"), vec![(head, T::local("result"))]);
+        let term: T = Pi(
+            vec![Slot::unnamed(T::local("input"))],
+            [T::local("effect")].into_iter().collect(),
+            body.into(),
+        )
+        .into();
+        let visited = std::cell::RefCell::new(Vec::new());
+        assert!(term.any(&|node| {
+            let Local(name) = node else { return false };
+            visited.borrow_mut().push(name.clone());
+            name == "guard"
+        }));
+        assert_eq!(
+            visited.into_inner(),
+            ["input", "effect", "subject", "guard"]
+        );
+        assert!(term.contains("result"));
+        assert!(!term.contains("absent"));
+    }
+
+    #[test]
+    fn guard_bindings_shadow_only_the_following_tests() {
+        let x = T::local("x");
+        let value = T::builtin("Int");
+        let subst = Subst::from([("x".into(), value.clone())]);
+        let mut scope = Cow::Borrowed(&subst);
+        Pat::Bind("other".into()).shadow(&mut scope);
+        assert!(matches!(scope, Cow::Borrowed(_)));
+
+        let tests = [(Pat::Bind("x".into()), x.clone()), (Pat::Any, x.clone())];
+        let result = sub_tests(&tests, &mut scope, &mut T::sub);
+        assert_eq!(result[0].1, value);
+        assert_eq!(result[1].1, x);
+        assert_eq!(x.sub(&subst), value);
+    }
+
+    #[test]
+    fn substituted_match_keeps_the_fallback_separate() {
+        let proof = |expected| {
+            let source = format!(
+                "fn pick(x: Bool, y: Int) -> Int {{ match x {{ _ when x => y, _ => 42 }} }}
+                 static yes: pick(true, 7) ~= 7 = refl(7);
+                 static no: pick(false, 7) ~= {expected} = refl({expected});"
+            );
+            crate::check(&[sporec_parser::parse(&source).unwrap()])
+        };
+        proof(42).unwrap();
+        assert_eq!(proof(7).unwrap_err().code, "type_mismatch");
+    }
+
+    #[test]
+    fn shared_substitution_respects_rebound_names() {
+        let item: T = Nominal("Box".into(), vec![T::local("x"), T::local("y")]).into();
+        let pair: T = Nominal("Pair".into(), vec![item.clone(), item]).into();
+        let term: T = Let("x".into(), pair.clone(), pair).into();
+        let sub = Subst::from([
+            ("x".into(), T::builtin("Int")),
+            ("y".into(), T::builtin("Bool")),
+        ]);
+        let result = term.sub(&sub);
+        let Let(_, outer, inner) = &*result else {
+            panic!()
+        };
+        for side in [outer, inner] {
+            assert!(Rc::ptr_eq(&side.args()[0].0, &side.args()[1].0));
+        }
+        assert_eq!(
+            outer.args()[0].args(),
+            [T::builtin("Int"), T::builtin("Bool")]
+        );
+        assert_eq!(inner.args()[0].args(), [T::local("x"), T::builtin("Bool")]);
     }
 }

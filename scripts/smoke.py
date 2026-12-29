@@ -244,10 +244,10 @@ def verify_bin_dir(
         tmp_path = Path(tmp)
         home_dir = tmp_path / "home"
         spore_home = tmp_path / "spore-home"
-        native_cache = tmp_path / "native-cache"
+        cache_dir = tmp_path / "cache"
         tmp_dir = tmp_path / "tmp"
         work_dir = tmp_path / "work"
-        for directory in (home_dir, spore_home, native_cache, tmp_dir, work_dir):
+        for directory in (home_dir, spore_home, cache_dir, tmp_dir, work_dir):
             directory.mkdir()
 
         isolated_env = {
@@ -255,8 +255,7 @@ def verify_bin_dir(
             "HOME": str(home_dir),
             "TMPDIR": str(tmp_dir),
             "SPORE_HOME": str(spore_home),
-            "SPORE_NATIVE_CACHE": str(native_cache),
-            "SPORE_NATIVE_CACHE_MODE": "read-write",
+            "SPORE_CACHE_DIR": str(cache_dir),
         }
 
         for name in VERSIONED_CLI_BINARIES:

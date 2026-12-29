@@ -1091,7 +1091,7 @@ checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 
 [[package]]
 name = "spore"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "bpaf",
  "icu_locale",
@@ -1115,7 +1115,7 @@ dependencies = [
 
 [[package]]
 name = "spore-batch"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "nix",
  "rustix",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "spore-bootstrap"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "spore-rt",
  "sporec-codegen",
@@ -1137,7 +1137,7 @@ dependencies = [
 
 [[package]]
 name = "spore-lsp"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "serde_json",
  "sporec-diagnostics",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "spore-rt"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "blake3",
  "num-bigint",
@@ -1159,7 +1159,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-codegen"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -1176,7 +1176,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-diagnostics"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "ariadne",
  "serde",
@@ -1187,7 +1187,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-driver"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "blake3",
  "bpaf",
@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-exec"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "num-bigint",
  "serde",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-interp"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "num-bigint",
  "spore-rt",
@@ -1232,7 +1232,7 @@ dependencies = [
 
 [[package]]
 name = "sporec-parser"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "sporec-stdlib",
  "stacker",
@@ -1240,11 +1240,11 @@ dependencies = [
 
 [[package]]
 name = "sporec-stdlib"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 
 [[package]]
 name = "sporec-typeck"
-version = "0.0.1-alpha.3"
+version = "0.0.1-alpha.4"
 dependencies = [
  "num-bigint",
  "serde",

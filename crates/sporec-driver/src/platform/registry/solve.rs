@@ -1,4 +1,4 @@
-use super::{Index, Release, Releases, Requirements, index, requirement};
+use super::{Index, Release, Releases, Requirements, Tools, index, requirement};
 use std::collections::BTreeSet;
 
 pub(in super::super) fn locked(
@@ -25,7 +25,7 @@ pub(in super::super) fn resolve(
     locked: Option<&Releases>,
     prefer_locked: bool,
 ) -> Result<Releases, String> {
-    let mut available = index(None)?.packages;
+    let mut available = index(Tools::Skip)?.packages;
     for (name, pin) in locked.into_iter().flatten() {
         let versions = available
             .get_mut(name)

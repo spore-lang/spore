@@ -1,8 +1,10 @@
 use super::{Kind, Result, report};
-use crate::build::{CAPACITY, OFFSET};
+use crate::{
+    build::{CAPACITY, OFFSET},
+    cache::{CACHE, lock},
+};
 use blake3::Hash;
 use std::{
-    env,
     fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -11,7 +13,20 @@ use std::{
 use tempfile::NamedTempFile;
 
 const HEADER: usize = blake3::OUT_LEN;
-const DEFAULT_BYTES: u64 = 512 * 1024 * 1024;
+
+fn budget() -> u64 {
+    CACHE.native_bytes.unwrap_or(512 * 1024 * 1024)
+}
+
+// Automatic collection after a write needs no JSON allocation.
+#[derive(Default, serde::Serialize)]
+pub(super) struct Usage {
+    entries: usize,
+    bytes: u64,
+    budget: u64,
+    reclaimable: u64,
+    removed: u64,
+}
 
 fn digest(key: &Hash, kind: Kind, bytes: &[u8]) -> Hash {
     if kind == Kind::Function {
@@ -46,59 +61,33 @@ pub(super) enum Lookup {
 }
 
 impl Store {
-    pub(super) fn open(create: bool) -> Result<Self> {
-        let root = env::var_os("SPORE_NATIVE_CACHE").ok_or("not configured")?;
-        let root = Path::new(&root).join("spore-native-v1");
-        if !root.is_absolute() {
-            return Err("SPORE_NATIVE_CACHE must be absolute".into());
-        }
-        let read_only = match env::var("SPORE_NATIVE_CACHE_MODE").as_deref() {
-            Ok("read-only") => true,
-            Ok("read-write") | Err(env::VarError::NotPresent) => false,
-            Ok("off") => return Err("disabled".into()),
-            _ => return Err("invalid SPORE_NATIVE_CACHE_MODE".into()),
-        };
-        let budget = match env::var_os("SPORE_NATIVE_CACHE_BYTES") {
-            Some(n) => n.to_string_lossy().parse()?,
-            None => DEFAULT_BYTES,
-        };
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-            if create && !read_only {
-                fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&root)?;
-            }
-            let meta = fs::symlink_metadata(&root)?;
-            if !meta.is_dir()
-                || meta.uid() != rustix::process::geteuid().as_raw()
-                || meta.mode() & 0o077 != 0
-            {
-                return Err("expected a private, user-owned native cache directory".into());
-            }
-        }
-        if !cfg!(unix) {
-            return Err("native caching requires Unix".into());
-        }
-        Ok(Self {
-            root,
-            budget,
-            read_only,
-        })
+    pub(super) fn open() -> Result<Self> {
+        let root = CACHE
+            .directory("native", true)?
+            .ok_or("missing native cache")?;
+        Ok(Self::new(root))
     }
 
-    fn lock(&self, name: &str) -> io::Result<File> {
-        let path = self.root.join(format!("{name}.lock"));
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(path)?;
-        file.lock()?;
-        Ok(file)
+    fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            budget: budget(),
+            read_only: CACHE.read_only,
+        }
+    }
+
+    pub(super) fn inspect(remove: bool) -> Result<serde_json::Value> {
+        if remove && CACHE.read_only {
+            return Err("read-only native cache".into());
+        }
+        let usage = match CACHE.directory("native", false)? {
+            Some(root) => Self::new(root).collect(remove)?,
+            None => Usage {
+                budget: budget(),
+                ..Usage::default()
+            },
+        };
+        Ok(serde_json::to_value(usage)?)
     }
 
     fn entry(&self, key: &Hash, kind: Kind) -> PathBuf {
@@ -121,7 +110,7 @@ impl Store {
         let lock = if self.read_only {
             None
         } else {
-            Some(self.lock(&format!("{:02x}", key.as_bytes()[0]))?)
+            Some(lock(&self.root, &format!("{:02x}", key.as_bytes()[0]))?)
         };
         if let Some((bytes, file)) = self.read(key, kind)? {
             report(kind, "hit", key);
@@ -207,7 +196,7 @@ impl Store {
             None
         };
         // GC must not remove a replacement based on the old entry's age.
-        let _lock = self.lock("store")?;
+        let _lock = lock(&self.root, "store")?;
         let path = self.entry(key, kind);
         let Some(app) = app else {
             return Ok(temp.persist(path)?);
@@ -230,12 +219,12 @@ impl Store {
         Ok(entry)
     }
 
-    pub(super) fn collect(&self, remove: bool) -> io::Result<serde_json::Value> {
+    pub(super) fn collect(&self, remove: bool) -> io::Result<Usage> {
         if self.read_only && remove {
             return Err(io::Error::other("read-only native cache"));
         }
         let _lock = if remove {
-            Some(self.lock("store")?)
+            Some(lock(&self.root, "store")?)
         } else {
             None
         };
@@ -298,13 +287,13 @@ impl Store {
             }
             freed += bytes;
         }
-        Ok(serde_json::json!({
-            "entries": entries.len(),
-            "bytes": total,
-            "budget": self.budget,
-            "reclaimable": freed,
-            "removed": if remove { freed } else { 0 },
-        }))
+        Ok(Usage {
+            entries: entries.len(),
+            bytes: total,
+            budget: self.budget,
+            reclaimable: freed,
+            removed: if remove { freed } else { 0 },
+        })
     }
 }
 
