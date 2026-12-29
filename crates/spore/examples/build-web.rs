@@ -20,6 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         &spore_batch::cli::operations()?,
         Entry::Basic {
             read: true,
+            output_file: false,
             terminal: false,
             exec: None,
         },

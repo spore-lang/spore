@@ -14,6 +14,7 @@ impl Program {
             self.data.entry,
             Entry::Basic {
                 read: true,
+                output_file: false,
                 terminal: false,
                 exec: None
             }
@@ -64,6 +65,7 @@ mod tests {
     fn basic(read: bool, terminal: bool, exec: Option<(usize, String)>) -> Entry {
         Entry::Basic {
             read,
+            output_file: false,
             terminal,
             exec,
         }
@@ -128,6 +130,12 @@ mod tests {
         for entry in [
             Entry::Script(aot::Script::Value),
             Entry::Console,
+            Entry::Basic {
+                read: true,
+                output_file: true,
+                terminal: false,
+                exec: None,
+            },
             basic(false, false, None),
             basic(true, true, None),
             basic(true, false, Some((0, "exec".into()))),
