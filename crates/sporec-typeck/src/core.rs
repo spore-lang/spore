@@ -322,6 +322,17 @@ impl Image {
 }
 
 use Form::*;
+
+impl Form {
+    // References at this node only. Binder names are not occurrences.
+    pub(super) fn local_names(&self) -> &[String] {
+        match self {
+            Local(n) | Meta(n) => std::slice::from_ref(n),
+            At(_, coords, _) => coords,
+            _ => &[],
+        }
+    }
+}
 impl Pat {
     pub(super) fn binders(&self, keys: &mut Vec<String>) {
         match self {
@@ -682,14 +693,23 @@ impl T {
     }
     /// Search in the same order as `map` without rebuilding the visited terms.
     pub fn any(&self, pred: &impl Fn(&Form) -> bool) -> bool {
+        self.search(&mut |node| pred(node))
+    }
+    pub(super) fn for_each(&self, mut f: impl FnMut(&Form)) {
+        self.search(&mut |node| {
+            f(node);
+            false
+        });
+    }
+    fn search(&self, pred: &mut impl FnMut(&Form) -> bool) -> bool {
         if pred(self) {
             return true;
         }
-        let visit = |t: &T| t.any(pred);
-        let slots = |ps: &[Slot]| ps.iter().any(|p| visit(&p.ty));
+        let mut visit = |t: &T| t.search(pred);
+        let mut slots = |ps: &[Slot]| ps.iter().any(|p| visit(&p.ty));
         match &**self {
             Nominal(_, ts) | Global(_, ts) | Witness(ts) | Impossible(ts) => ts.iter().any(visit),
-            Pi(ps, effects, body) => slots(ps) || effects.iter().any(visit) || visit(body),
+            Pi(ps, effects, body) => slots(ps) || effects.iter().any(&mut visit) || visit(body),
             Forall(ps, body) | Lambda(ps, body) => slots(ps) || visit(body),
             Sigma(ps) => slots(ps),
             Argument { value: t, .. } | Select(t, _) | Block(t) => visit(t),
@@ -706,7 +726,7 @@ impl T {
                         head.guards.iter().any(|(_, x)| visit(x)) || visit(body)
                     })
             }
-            Specialized(_, args, body) => args.iter().any(visit) || visit(body),
+            Specialized(_, args, body) => args.iter().any(&mut visit) || visit(body),
             AtLevels(t, levels) => visit(t) || levels.values().any(visit),
             Predicate(tests) => tests.iter().any(|(_, x)| visit(x)),
             Cube(_, ty, faces) => visit(ty) || faces.iter().any(|(_, x)| visit(x)),
@@ -723,10 +743,7 @@ impl T {
                 .contains("#free")
     }
     pub fn contains(&self, key: &str) -> bool {
-        self.any(&|v| {
-            matches!(v,Local(n)|Meta(n) if n==key)
-                || matches!(v,At(_,coords,_) if coords.iter().any(|n|n==key))
-        })
+        self.any(&|v| v.local_names().iter().any(|n| n == key))
     }
 }
 // Most binders do not occur in the substitution, especially when applying

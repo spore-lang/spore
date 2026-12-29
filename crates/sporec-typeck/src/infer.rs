@@ -389,7 +389,7 @@ impl Checker {
         let local_alias = parent
             .name()
             .and_then(|n| env.locals.get(n))
-            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains_key(key)));
+            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains(key)));
         if !local_alias
             && !self.path(env, parent).is_some_and(|alias| {
                 self.world

@@ -4,6 +4,8 @@
 //! never participates in source arity or implicit parameter inference.
 use super::*;
 
+const UNAVAILABLE: &str = "#out-of-scope";
+
 impl Checker {
     fn frame(&self, mut scope: &str) -> Option<&Env> {
         while !scope.is_empty() {
@@ -106,6 +108,28 @@ impl Checker {
         }
     }
 
+    fn referenced_lets(&self, body: &T) -> Option<Subst> {
+        if self.let_bindings.is_empty() {
+            return None;
+        }
+        // A shadowing binder can force substitution to copy the map. Only
+        // include keys referenced here, regardless of earlier declarations.
+        // As before, a local triggers the check. Once triggered, substitution
+        // also handles metas and dimension coordinates with the same keys.
+        let mut used = Subst::new();
+        let mut has_local = false;
+        body.for_each(|node| {
+            for key in node.local_names() {
+                if self.let_bindings.contains(key) {
+                    has_local |= matches!(node, Local(_));
+                    used.entry(key.clone())
+                        .or_insert_with(|| T::local(UNAVAILABLE));
+                }
+            }
+        });
+        has_local.then_some(used)
+    }
+
     pub(super) fn close_body(&mut self, q: &str, mut body: T) -> Result<T> {
         // A forward reference can fix the closure arity before its body
         // has been checked. Otherwise close over just the free inputs.
@@ -122,9 +146,8 @@ impl Checker {
         // Only a free occurrence changes under capture-avoiding
         // substitution. A reference through another declaration also
         // carries its environment explicitly, including shadowed lets.
-        if !self.let_bindings.is_empty()
-            && body.any(&|t| matches!(t,Local(k) if self.let_bindings.contains_key(k)))
-            && body.sub(&self.let_bindings).contains("#out-of-scope")
+        if let Some(used) = self.referenced_lets(&body)
+            && body.sub(&used).contains(UNAVAILABLE)
         {
             return Err(self.world.defs[q].error(
                 "uninitialized_capture",
@@ -163,5 +186,32 @@ impl Checker {
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_referenced_lets_participate_in_capture_substitution() {
+        let mut checker = Checker::default();
+        checker
+            .let_bindings
+            .extend(["earlier", "x", "i", "m"].map(String::from));
+        let at: T = At(T::named("p"), vec!["i".into()], Unit.into()).into();
+        let meta: T = Meta("m".into()).into();
+        let indices: T = Witness(vec![at, meta]).into();
+        assert!(checker.referenced_lets(&indices).is_none());
+
+        let bound: T = Let("x".into(), Unit.into(), T::local("x")).into();
+        let body: T = Witness(vec![bound.clone(), indices]).into();
+        let used = checker.referenced_lets(&body).unwrap();
+        assert_eq!(
+            used.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["i", "m", "x"]
+        );
+        assert!(!bound.sub(&used).contains(UNAVAILABLE));
+        assert!(body.sub(&used).contains(UNAVAILABLE));
     }
 }
