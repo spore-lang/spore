@@ -1,6 +1,49 @@
 use spore_rt::{Next, Runtime, Value};
 
 #[test]
+fn native_constants_follow_the_program_when_reusing_a_runtime() {
+    use spore_rt::aot::{Api::*, Data, Entry, Function, Program, SERVICES, Script};
+    use std::sync::LazyLock;
+
+    fn data(n: &str, op: &str) -> Data {
+        Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec![n.into(), op.into()],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 3,
+            }],
+        }
+    }
+    static ADD: LazyLock<Data> = LazyLock::new(|| data("18446744073709551616", "builtin.Int.add"));
+    static MUL: LazyLock<Data> = LazyLock::new(|| data("9", "builtin.Int.multiply"));
+
+    let mut vm = Runtime::default();
+    for (data, expected) in [(&*ADD, "36893488147419103232"), (&*MUL, "81")] {
+        let program = Program {
+            data,
+            invoke: |_, frame| {
+                for (op, x, y) in [
+                    (Int, 0, 0),
+                    (IsInt, 0, 0),
+                    (Primitive, 1, 1),
+                    (Push, 0, 0),
+                    (Push, 0, 0),
+                    (Call, 2, 1),
+                    (Return, 2, 0),
+                ] {
+                    assert_eq!(SERVICES[op as usize](frame, x, y, 0), 1);
+                }
+            },
+            request: |_, _, _| unreachable!(),
+        };
+        assert_eq!(program.start(&mut vm).unwrap().render().unwrap(), expected);
+    }
+}
+
+#[test]
 fn host_buffers_share_the_spore_byte_list_interface() {
     let chunk = Value::bytes(vec![0, 128, 255]);
     let tail = chunk.required("rest").unwrap();
