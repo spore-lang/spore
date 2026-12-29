@@ -740,7 +740,8 @@ fn native_build_chooses_the_smallest_slot_and_rebuilds_across_sizes() {
         cmd
     };
     let mut sizes = vec![];
-    for n in [1, 256 * 1024, 4 * 1024 * 1024, 1] {
+    const MIB: usize = 1024 * 1024;
+    for n in [1, 256 * 1024, 4 * MIB, 16 * MIB, 1] {
         let literal = "x".repeat(n);
         fs::write(
             &source,
@@ -762,6 +763,6 @@ fn native_build_chooses_the_smallest_slot_and_rebuilds_across_sizes() {
             assert_eq!(fs::read(&broken).unwrap(), cut);
         }
     }
-    assert!(sizes[0] < sizes[1] && sizes[1] < sizes[2]);
-    assert_eq!(sizes[0], sizes[3]);
+    assert!(sizes[..4].windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(sizes[0], sizes[4]);
 }

@@ -61,8 +61,8 @@ emits functions for the current machine. They call a [prelinked runtime](../crat
 for arbitrary-precision integers, closures, tasks and host operations. The
 application contains machine code and constants. The compiler selects the
 smallest prelinked runtime whose text reservation fits the header, code and
-constants. The available sizes are 256 KiB, 4 MiB and 16 MiB. A build that
-exceeds 16 MiB or uses unsupported code fails without falling back to the
+constants. The available sizes are 256 KiB, 4 MiB, 16 MiB and 32 MiB. A build that
+exceeds 32 MiB or uses unsupported code fails without falling back to the
 interpreter. The [native cache](../README.md#sharing-native-builds-across-checkouts)
 is on by default on Unix and can reuse a warning-free build across checkouts
 before type checking. Spore

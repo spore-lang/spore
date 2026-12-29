@@ -96,7 +96,8 @@ fn main() {
     let target = env::var("TARGET").unwrap();
     let mut templates = String::from("&[\n");
     let mut runtimes = Hasher::new();
-    for size in [256 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024] {
+    const MIB: usize = 1024 * 1024;
+    for size in [256 * 1024, 4 * MIB, 16 * MIB, 32 * MIB] {
         let runtime = prelink(&target, &out, size);
         field(&mut runtimes, &runtime);
         // Keep the exact linked layout, without embedding megabytes of
