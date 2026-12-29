@@ -39,12 +39,12 @@ enum Node {
     Int(BigInt),
     Natural(BigInt),
     Text(String),
-    Type(Label),
-    Level(levels::Level),
-    Bytes(Rc<[u8]>, usize),
     // Always points to the original Text node and a UTF-8 character
     // boundary. Advancing a cursor never retains earlier list cells.
     Scalars(Value, usize),
+    Type(Label),
+    Level(levels::Level),
+    Bytes(Rc<[u8]>, usize),
     Handle(Box<dyn std::any::Any>),
     Reference(usize),
     Ticket {
@@ -306,6 +306,7 @@ pub struct Runtime {
     host: Option<Box<dyn std::any::Any>>,
     program: Option<aot::Program>,
     closed_functions: Vec<Option<Value>>,
+    constants: aot::Constants,
     heap: Vec<Value>,
     next_ticket: BigInt,
 }
