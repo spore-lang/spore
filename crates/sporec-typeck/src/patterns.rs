@@ -804,7 +804,7 @@ impl Env {
                 term = body.unblock().clone();
             }
         }
-        if let Select(root, k) = &*term
+        if let Select(root, core::Projection { name: k, .. }) = &*term
             && let Record(_, fields) = &*self.subject(root)
             && let Some((_, field)) = fields.iter().find(|(name, _)| name == k)
         {

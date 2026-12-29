@@ -11,6 +11,8 @@ pub struct Layout {
     pub variables: BTreeSet<String>,
     pub indices: BTreeSet<String>,
     pub assumptions: BTreeSet<String>,
+    /// Dynamic field reads, keyed by field name and concrete receiver.
+    pub projections: Targets,
     fields: BTreeSet<(String, String)>,
     uncalled: BTreeSet<T>,
 }
@@ -72,6 +74,7 @@ pub(super) fn exports(image: &Image) -> Layout {
     graph.solve(roots)
 }
 
+type Targets = BTreeMap<String, BTreeMap<String, String>>;
 type Point = usize;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,7 +96,9 @@ enum OnUse {
 enum Producer {
     #[default]
     Other,
-    Closure(Point),
+    Closure(Point, Vec<Point>),
+    Opaque,
+    Refinements(String),
     Record(String, BTreeMap<String, Point>),
 }
 
@@ -109,6 +114,7 @@ struct Graph<'a> {
     image: &'a Image,
     native: fn(&str) -> bool,
     nodes: Vec<Node>,
+    opaque: Point,
     locals: BTreeMap<String, Point>,
     globals: BTreeMap<String, Point>,
     // Compiler-generated structural maps have a known input and body
@@ -117,7 +123,7 @@ struct Graph<'a> {
     closures: Vec<(T, Point, Point)>,
     fields: BTreeMap<(String, String), Point>,
     indices: BTreeMap<String, Point>,
-    reads: Vec<(String, Point)>,
+    reads: Vec<(core::Projection, Point)>,
     queue: VecDeque<(Point, Need)>,
 }
 
@@ -126,7 +132,11 @@ impl<'a> Graph<'a> {
         Self {
             image,
             native,
-            nodes: vec![],
+            nodes: vec![Node {
+                producer: Producer::Opaque,
+                ..Node::default()
+            }],
+            opaque: 0,
             locals: BTreeMap::new(),
             globals: BTreeMap::new(),
             mappers: BTreeMap::new(),
@@ -189,9 +199,9 @@ impl<'a> Graph<'a> {
 
     // A projection has a single result and field name, even if its
     // demand reaches many producers through recursive calls.
-    fn read(&mut self, source: Point, field: &str, result: Point) {
+    fn read(&mut self, source: Point, field: core::Projection, result: Point) {
         let id = self.reads.len();
-        self.reads.push((field.to_owned(), result));
+        self.reads.push((field, result));
         self.require(result, source, Need::Read(id));
     }
 
@@ -214,7 +224,64 @@ impl<'a> Graph<'a> {
         }
     }
 
+    // A whole record can cross an indirect call without an edge
+    // between the argument and a particular formal. Only expose the
+    // tag when it can actually replace an inherited field.
+    fn expose(&mut self, tag: &str, parents: &[String]) {
+        let replaces_field = parents
+            .iter()
+            .filter_map(|p| self.image.field_types.get(p))
+            .flat_map(|fields| fields.keys())
+            .any(|key| self.image.method(tag, key).is_some());
+        if replaces_field {
+            let receiver = self.point();
+            self.nodes[receiver].producer = Producer::Refinements(tag.into());
+            self.link(self.opaque, receiver);
+        }
+    }
+
+    fn project(&mut self, at: Point, id: usize, targets: &mut Targets) {
+        let (key, result) = &self.reads[id];
+        let result = *result;
+        let tag = match &self.nodes[at].producer {
+            Producer::Record(tag, fields) => {
+                if let Some(&field) = fields.get(&key.name) {
+                    self.link(result, field);
+                    return;
+                }
+                tag
+            }
+            Producer::Opaque => {
+                // A second projection of an indirect result is indirect too.
+                self.link(result, self.opaque);
+                return;
+            }
+            Producer::Refinements(tag) => {
+                let Some(owner) = key.owner.as_deref() else {
+                    return;
+                };
+                if !self.image.parents[tag].iter().any(|p| p == owner) {
+                    return;
+                }
+                tag
+            }
+            _ => return,
+        };
+        if let Some(name) = self.image.method(tag, &key.name) {
+            targets
+                .entry(key.name.clone())
+                .or_default()
+                .insert(tag.clone(), name.into());
+            let method = self.global(name);
+            self.queue
+                .extend([(method, Need::Whole), (at, Need::Whole)]);
+            self.link(result, self.opaque);
+        }
+    }
+
     fn solve(mut self, roots: impl IntoIterator<Item = Point>) -> Layout {
+        let mut projections = Targets::new();
+        let mut exposed = BTreeSet::new();
         self.queue
             .extend(roots.into_iter().map(|i| (i, Need::Whole)));
         while let Some((at, need)) = self.queue.pop_front() {
@@ -225,23 +292,24 @@ impl<'a> Graph<'a> {
             self.queue.extend(node.edges.iter().map(|i| (*i, need)));
             let rules = std::mem::take(&mut node.activate);
             match (&self.nodes[at].producer, need) {
-                (Producer::Closure(body), Need::Apply(result)) => self.link(result, *body),
-                (Producer::Closure(body), Need::Whole) => {
-                    self.queue.push_back((*body, Need::Whole))
-                }
-                (Producer::Record(_, fields), Need::Whole) => self
-                    .queue
-                    .extend(fields.values().map(|i| (*i, Need::Whole))),
-                (Producer::Record(tag, fields), Need::Read(id)) => {
-                    let (k, result) = &self.reads[id];
-                    if let Some(&field) = fields.get(k) {
-                        self.link(*result, field);
-                    } else if let Some(name) = self.image.method(tag, k) {
-                        let method = self.global(name);
-                        self.queue
-                            .extend([(method, Need::Whole), (at, Need::Whole)]);
+                (Producer::Closure(body, _), Need::Apply(result)) => self.link(result, *body),
+                (Producer::Closure(body, formals), Need::Whole) => {
+                    self.queue.push_back((*body, Need::Whole));
+                    for formal in formals.clone() {
+                        self.link(formal, self.opaque);
                     }
                 }
+                (Producer::Record(tag, fields), Need::Whole) => {
+                    self.queue
+                        .extend(fields.values().map(|i| (*i, Need::Whole)));
+                    if let Some((name, parents)) = self.image.parents.get_key_value(tag)
+                        && !parents.is_empty()
+                        && exposed.insert(name)
+                    {
+                        self.expose(name, parents);
+                    }
+                }
+                (_, Need::Read(id)) => self.project(at, id, &mut projections),
                 _ => {}
             }
             for rule in rules {
@@ -271,6 +339,7 @@ impl<'a> Graph<'a> {
             }
         }
         Layout {
+            projections,
             uncalled,
             variables: self
                 .locals
@@ -320,7 +389,7 @@ impl Graph<'_> {
                         let slot = self.slot("", k);
                         self.connect(at, field, slot);
                     } else {
-                        self.read(source, k, field);
+                        self.read(source, k.as_str().into(), field);
                     }
                 }
             }
@@ -354,6 +423,9 @@ impl Graph<'_> {
             return;
         }
         let slots = self.image.direct_parameters(f, self.native);
+        if slots.is_none() {
+            self.forward(at, self.opaque);
+        }
         self.require(
             at,
             target,
@@ -474,15 +546,19 @@ impl Graph<'_> {
                         self.require(at, actual, Need::Execute);
                     }
                 }
-                Lambda(_, b) => {
+                Lambda(ps, b) => {
                     let body = self.term(b);
+                    let formals = ps
+                        .iter()
+                        .filter_map(|p| self.locals.get(&p.key).copied())
+                        .collect();
                     self.closures.push((t.clone(), at, body));
-                    self.nodes[at].producer = Producer::Closure(body);
+                    self.nodes[at].producer = Producer::Closure(body, formals);
                 }
                 Call(f, args) | Instantiate(f, args) => self.call(at, f, args),
                 Select(x, k) => {
                     let source = self.term(x);
-                    self.read(source, k, at);
+                    self.read(source, k.clone(), at);
                 }
                 Rebuild {
                     recur,
@@ -494,12 +570,13 @@ impl Graph<'_> {
                     let formal = self.local(input);
                     self.mappers.insert(recur.clone(), formal);
                     let result = self.term(body);
-                    self.nodes[target].producer = Producer::Closure(result);
+                    self.nodes[target].producer = Producer::Closure(result, vec![]);
                     self.map_call(at, target, formal, value);
                 }
                 Match(x, arms) => self.branches(at, x, arms),
                 Record(tag, fields) => self.record(at, tag, fields),
                 At(p, coords, _) => {
+                    self.forward(at, self.opaque);
                     let f = self.term(p);
                     self.require(at, f, Need::Whole);
                     for n in coords.iter().filter(|i| !matches!(i.as_str(), "0" | "1")) {
