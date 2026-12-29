@@ -33,6 +33,12 @@ fn run() -> Result<u8> {
     let mut vm = Runtime::default();
     match &program.data.entry {
         Entry::Console | Entry::Basic { .. } => provider::launch(program, &mut vm),
+        Entry::Tests(cases) => {
+            let results = cases
+                .iter()
+                .map(|(name, root)| (name, root.clone().and_then(|id| program.test(id))));
+            Ok(sporec_driver::cli::report_tests(results))
+        }
         Entry::Script(_) => {
             if env::args_os().len() > 1 {
                 return Err("standalone scripts do not accept arguments".into());
