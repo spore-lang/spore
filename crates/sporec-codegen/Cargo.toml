@@ -3,7 +3,7 @@ name = "sporec-codegen"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Native code generation for checked Spore programs"
+description = "Native and WebAssembly code generation for checked Spore programs"
 repository.workspace = true
 license.workspace = true
 
@@ -18,3 +18,4 @@ spore-rt = { path = "../spore-rt" }
 sporec-exec = { path = "../sporec-exec" }
 sporec-typeck = { path = "../sporec-typeck" }
 target-lexicon = "0.13"
+wasm-encoder = { version = "0.244", default-features = false }

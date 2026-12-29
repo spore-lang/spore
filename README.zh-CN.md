@@ -102,6 +102,8 @@ spore doc -l zh-Hans -f html -o stdlib.html
 
 一次安装提供六个入口：`sp` 是 `spore` 的简写，`spx` 和 `sporex` 等同于 `spore x`，`spc` 是[编译器 `sporec`](examples/applications.md#export-a-scalar-function-to-c) 的简写。短命令启动同目录的程序，不依赖 shell 别名或 `PATH` 中的同名工具。请把它们放在一起。如果有命令重名，可以在安装时加 `--bin spore`，只安装 `spore`，仍可使用 `spore x`。
 
+用 `sporec build --wasm` 可以把纯标量函数导出成独立的 [WebAssembly 模块](examples/applications.md#export-a-scalar-function-to-webassembly)。
+
 ```sh
 sp c examples/grow.sp           # 检查
 sp r examples/grow.sp           # 运行，输出 42
