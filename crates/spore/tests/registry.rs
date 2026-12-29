@@ -229,6 +229,73 @@ impl Project {
 }
 
 #[test]
+fn publication_preserves_the_compiler_requirement_in_the_signed_source() {
+    let p = Project::new();
+    p.register("packages/math", "type='package'", &"A".repeat(40));
+    commit(&p.registry);
+    let lib = p.app.join("math");
+    fs::create_dir_all(lib.join("src")).unwrap();
+    git(&lib, &["init", "--template=", "-q"]);
+    fs::write(lib.join("src/number.sp"), "pub fn number() -> Int { 1 }\n").unwrap();
+    let set_requirement = |req: &str| {
+        fs::write(
+            lib.join("spore.toml"),
+            format!("[package]\nname=\"math\"\nversion=\"1.2.3\"\ntype=\"package\"\nrequires-spore=\"{req}\"\n"),
+        )
+        .unwrap();
+        commit(&lib);
+    };
+    let preview = ["publish", "--dry-run", "math"];
+    let status = || {
+        let out = p
+            .command()
+            .args(["publish", "--status", "--json", "math"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(3), "{out:?}");
+        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+    };
+    // Same committed bytes as the registry verifier's compatibility fixture.
+    set_requirement(">=0.0.1-alpha.3");
+    assert_eq!(
+        status()["sha256"],
+        "35b0a13b43a4703fc261406b8320fd80e2daddd7b41f08fcc162261968a25dfb"
+    );
+    set_requirement(concat!("=", env!("CARGO_PKG_VERSION")));
+    p.ok(&preview);
+    for req in ["0.x", "0.0.1-alpha.3+build", "invalid"] {
+        set_requirement(req);
+        p.reject(&preview, "requires-spore");
+    }
+    set_requirement(">=999.0.0");
+    p.reject(&preview, "requires Spore");
+    assert_eq!(status()["status"], "unpublished");
+    assert!(git(&lib, &["tag", "--list"]).is_empty());
+}
+
+#[test]
+fn locked_sources_still_check_the_installed_compiler() {
+    let p = Project::new();
+    let source = "pub fn number() -> Int { 1 }";
+    p.publish("math", "1.2.3", "", source);
+    commit(&p.registry);
+    p.ok(&["add", "math@1"]);
+    p.ok(&["fetch", "--locked"]);
+
+    let pin = p.record(None, &[
+        ("spore.toml", "[package]\nname='math'\nversion='1.2.4'\ntype='package'\nrequires-spore='>=999.0.0'\n"),
+        ("src/math.sp", source),
+    ]);
+    commit(&p.registry);
+    p.reject(&["update"], "requires Spore");
+    let lockfile = p.app.join("spore.lock");
+    let mut lock = read(&lockfile);
+    lock["packages"]["math"] = read(&pin).into();
+    fs::write(&lockfile, toml::to_string(&lock).unwrap()).unwrap();
+    p.reject(&["fetch", "--locked"], "requires Spore");
+}
+
+#[test]
 fn publication_needs_committed_authorization_and_an_exact_index_record() {
     let p = Project::new();
     let console = p.app.join("console");
