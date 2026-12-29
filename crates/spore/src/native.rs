@@ -5,7 +5,7 @@ use sporec_driver::{
     Host,
     build::{self, Prepared},
     cli,
-    platform::{ResolvedScript, Tool},
+    platform::{ResolvedScript, Snapshot, Tool},
 };
 use std::{
     env::consts::EXE_SUFFIX,
@@ -52,6 +52,35 @@ pub(crate) fn build(
     ExitCode::SUCCESS
 }
 
+pub(crate) fn install(target: &str) -> ExitCode {
+    let (snapshot, tool) = match Snapshot::tool(target, true) {
+        Ok(pair) => pair,
+        Err(err) => return cli::report_failure(err, false),
+    };
+    let program = match console::compile(snapshot, &Permissions::default()) {
+        Ok(program) => program,
+        Err(err) => return cli::report_failure(err, false),
+    };
+    match prepare_tool(program, tool) {
+        Ok((_, source)) => {
+            println!("installed {source}");
+            ExitCode::SUCCESS
+        }
+        Err(err) => fail_message(&err.to_string(), false),
+    }
+}
+
+fn prepare_tool(
+    program: Prepared,
+    tool: Tool,
+) -> Result<(build::Runnable, String), Box<dyn std::error::Error>> {
+    let app = build::runnable(program)?;
+    let source = tool
+        .ready()
+        .map_err(|e| format!("cannot save tool receipt: {e}"))?;
+    Ok((app, source))
+}
+
 pub(crate) fn run(
     program: Prepared,
     name: &str,
@@ -69,13 +98,13 @@ fn execute(
     json: bool,
     tool: Option<Tool>,
 ) -> Result<ExitCode, Box<dyn std::error::Error>> {
-    let app = build::runnable(program)?;
-    if let Some(tool) = tool {
-        let source = tool
-            .ready()
-            .map_err(|e| format!("cannot save tool receipt: {e}"))?;
+    let app = if let Some(tool) = tool {
+        let (app, source) = prepare_tool(program, tool)?;
         eprintln!("running {source}");
-    }
+        app
+    } else {
+        build::runnable(program)?
+    };
     let output = app.run(|path| {
         let mut cmd = Command::new(path);
         #[cfg(unix)]

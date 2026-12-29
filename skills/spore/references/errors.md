@@ -31,10 +31,12 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
 - **Common causes:**
   - Expected `Int.NonZero` (for `/` or `%`) when given a bare `Int` without evidence in scope.
   - Expected a definitional equality `refl(...)` that does not reduce on open variables (e.g., `x + 0 ~= x`, `Int.is_nonzero(Int.neg_succ(x)) ~= true`, or `Int.induct(_ => Int, Int.of_nat, Int.neg_succ, x) ~= x`).
+  - Expected an imported `pub fn` or `pub static` to unfold across module boundaries when it (or a helper it calls) is not marked `open`.
   - Passing a tuple value `(Int, Int)` where a tuple type `(: Int, : Int)` is required.
 - **Fixes:**
   - For division: wrap with `if Int.is_nonzero(d) { x / d } else { fallback }` or accept `erased h: when (Int.is_nonzero(d))`.
   - For open arithmetic equalities: prove propositionally with `Int.induct` / `Nat.induct` instead of bare `refl`.
+  - For cross-module opacity: mark intentionally transparent definitions `pub open fn` / `pub open static` (along with any private helpers they unfold through), or prove against exported laws instead of unfolding internals.
   - Keep `when` / `if` subjects stable (bind to a `let` once before testing and using) so evidence attaches to the same value.
 
 ### `cyclic_inference` / `missing_type`
@@ -76,10 +78,15 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
 - **Cause:** Reading an `erased` parameter or `erased field` in a runtime computation (outside types, indices, and other `erased` positions), or trying to discharge a runtime safety precondition (such as `Int.NonZero`) using an `axiom`.
 - **Fix:** Keep `erased` values strictly in type annotations, `when` evidence, and other `erased` arguments; discharge division/bounds preconditions with constructive checks or proofs.
 
-### `private_member` / `unknown_member` / `visibility_mismatch`
+### `private_member` / `unknown_member` / `visibility_mismatch` / `receiver_shadow`
 
-- **Cause:** Accessing a field, method, or function without `pub` from outside its declaring type/module, or lowering visibility when specializing a member.
-- **Fix:** Mark exported fields, functions, and methods `pub`.
+- **Cause:** Accessing a field, method, or function without `pub` from outside its declaring type/module, lowering visibility when specializing a member, mixing up type-owned vs. instance-owned member access, or shadowing an enclosing receiver/owner name with a member generic parameter.
+- **Fix:** Mark exported fields, functions, and methods `pub`, qualify type-owned members on the type (and instance members on values), and rename colliding generic parameters.
+
+### `W_UNUSED_EVIDENCE` / `W_STRICT_CONDITION` (Warnings)
+
+- **Cause:** `W_UNUSED_EVIDENCE` flags a supplied direct proof input that was not consumed; `W_STRICT_CONDITION` warns when a later component of a tuple condition (`if a(), b()`) still executes its effect even if an earlier component evaluates to `false`.
+- **Fix:** Remove unused proof arguments (or supply `valid` explicitly when ordering matters), and rewrite conditional effects with nested `if` or `match` guards.
 
 ## Dimensions and Platforms
 

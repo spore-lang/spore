@@ -9,7 +9,7 @@ Load this reference when comparing a verified pure Spore contract against a host
 
 ## Avoiding Subprocess Overhead: The Batch-Output Rule
 
-Do **not** fork `spore run` or a compiled Spore binary once per test case (~0.5 ms/call overhead turns 10,000 cases into 5+ seconds of process creation). Instead, emit the entire result vector in **one** invocation and parse it once in the host harness.
+Do **not** fork `spore run` or a compiled Spore binary once per test case (process creation overhead quickly dominates thousands of cases). Instead, emit the entire result vector in **one** invocation and parse it once in the host harness.
 
 ### Pattern A: Zero-Dependency Standalone `.sp` (Recommended Default)
 

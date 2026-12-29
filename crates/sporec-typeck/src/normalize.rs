@@ -2,7 +2,7 @@
 //! neutral. In particular a proof of Id is never an equality reflection rule.
 use super::*;
 use num_bigint::{BigInt, Sign};
-use std::cell::Cell;
+use std::{cell::Cell, rc::Weak};
 
 pub fn divide(a: &BigInt, b: &BigInt) -> Option<(BigInt, BigInt)> {
     if b.sign() == Sign::NoSign {
@@ -618,8 +618,36 @@ impl Image {
     }
 }
 
+// A weak key keeps the allocation address unique without retaining the input.
+#[derive(Default)]
+pub(super) struct FactHeads {
+    module: String,
+    entries: Vec<(Weak<core::Form>, T)>,
+}
+
 impl Checker {
-    pub(super) fn whnf_in(&self, scope: &str, t: &T, locals: &Subst) -> T {
+    // Nested declarations may publish new definitions. Resume an enclosing
+    // body with an empty table even when the nested check returns an error.
+    pub(super) fn with_fact_heads<A>(&mut self, check: impl FnOnce(&mut Self) -> A) -> A {
+        let nested = self.fact_heads.replace(Default::default()).is_some();
+        let result = check(self);
+        self.fact_heads = nested.then(Default::default);
+        result
+    }
+
+    pub(super) fn invalidate_fact_heads(&mut self) {
+        if let Some(heads) = &mut self.fact_heads {
+            heads.get_mut().entries.clear();
+        }
+    }
+
+    // Publish all changes visible to reduction through this accessor.
+    pub(super) fn image_mut(&mut self) -> &mut Image {
+        self.invalidate_fact_heads();
+        &mut self.report.image
+    }
+
+    fn reduction_module<'a>(&'a self, scope: &'a str) -> &'a str {
         // A deferred obligation outlives the declaration's in_scope frame.
         // Never fall back to unrestricted unfolding when no module is active.
         let module = if self.module.is_empty() {
@@ -631,6 +659,11 @@ impl Checker {
             !module.is_empty(),
             "Checker::whnf called without an active module scope"
         );
+        module
+    }
+
+    pub(super) fn whnf_in(&self, scope: &str, t: &T, locals: &Subst) -> T {
+        let module = self.reduction_module(scope);
         self.report
             .image
             .whnf_in(t, locals, Some((&self.world, module)))
@@ -638,6 +671,35 @@ impl Checker {
 
     pub(super) fn whnf(&self, t: &T) -> T {
         self.whnf_in("", t, &Subst::new())
+    }
+
+    // Cache only whole fact reductions with an empty substitution and
+    // their own full budget. Conversion still runs at its original depth.
+    fn fact_head(&self, scope: &str, fact: &T) -> T {
+        const LIMIT: usize = 32;
+        let reduce = || self.whnf_in(scope, fact, &Subst::new());
+        let Some(cache) = &self.fact_heads else {
+            return reduce();
+        };
+        let module = self.reduction_module(scope);
+        let mut cache = cache.borrow_mut();
+        if cache.module != module {
+            cache.entries.clear();
+            module.clone_into(&mut cache.module);
+        }
+        if let Some((_, head)) = cache
+            .entries
+            .iter()
+            .find(|(key, _)| key.as_ptr() == Rc::as_ptr(&fact.0))
+        {
+            return head.clone();
+        }
+        let head = reduce();
+        if cache.entries.len() == LIMIT {
+            cache.entries.clear();
+        }
+        cache.entries.push((Rc::downgrade(&fact.0), head.clone()));
+        head
     }
 
     pub(super) fn reduce(&self, env: &Env, t: &T) -> T {
@@ -656,15 +718,20 @@ impl Checker {
                 scope: env.scope.clone(),
                 ..Env::default()
             };
+            let mut subject = None;
             for (x, y) in env.facts.iter().rev() {
-                if &value == x
-                    || value != *y
-                        && matches!(&**x, Call(..) | Select(..))
-                        && self.conv(&bare, &value, x, 16)
-                {
-                    value = y.clone();
-                    break;
+                if &value != x {
+                    if &value == y || !matches!(&**x, Call(..) | Select(..)) {
+                        continue;
+                    }
+                    let head = subject.get_or_insert_with(|| self.reduce(&bare, &value));
+                    let fact = self.fact_head(&bare.scope, x);
+                    if !self.compare_heads(&bare, head.clone(), fact, 16) {
+                        continue;
+                    }
                 }
+                value = y.clone();
+                break;
             }
             return self.whnf_in(&env.scope, &value, &subst);
         }
@@ -676,9 +743,6 @@ impl Checker {
         x == y || self.conv(env, &self.resolve_levels(x), &self.resolve_levels(y), 48)
     }
     fn conv(&self, env: &Env, x: &T, y: &T, n: usize) -> bool {
-        fn independent(fields: &[(String, T)]) -> impl Iterator<Item = &(String, T)> {
-            fields.iter().filter(|(k, _)| !core::is_index(k))
-        }
         if x == y {
             return true;
         }
@@ -687,6 +751,13 @@ impl Checker {
         }
         let a = self.reduce(env, x);
         let b = self.reduce(env, y);
+        self.compare_heads(env, a, b, n)
+    }
+
+    fn compare_heads(&self, env: &Env, a: T, b: T, n: usize) -> bool {
+        fn independent(fields: &[(String, T)]) -> impl Iterator<Item = &(String, T)> {
+            fields.iter().filter(|(k, _)| !core::is_index(k))
+        }
         if a == b {
             return true;
         }
@@ -810,6 +881,66 @@ fn align_patterns(a: &Pat, b: &Pat, names: &mut Subst) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fact_heads_follow_publication_and_module_visibility() {
+        let source = "module api { pub fn answer() -> Bool { true } }";
+        let world = World::collect(&[ast::parse(source).unwrap()]).unwrap();
+        let mut checker = elaborate(world).unwrap();
+        let name = "#root.api.answer";
+        let fact = T::global(name).call(vec![]);
+        let answer = checker.image_mut().definitions.remove(name).unwrap();
+
+        checker.with_fact_heads(|c| {
+            assert_eq!(c.fact_head("#root.api", &fact), fact);
+            c.image_mut().definitions.insert(name.into(), answer);
+            assert_eq!(c.fact_head("#root.api", &fact), Bool(true).into());
+            assert_eq!(c.fact_head("#root", &fact), fact);
+        });
+    }
+
+    #[test]
+    fn nested_failure_resumes_an_empty_fact_cache() {
+        let mut checker = Checker {
+            module: "#root".into(),
+            ..Checker::default()
+        };
+        let fact = T::global("#root.test").call(vec![]);
+        let count = |c: &Checker| c.fact_heads.as_ref().unwrap().borrow().entries.len();
+        checker.with_fact_heads(|outer| {
+            outer.fact_head("", &fact);
+            let result = outer.with_fact_heads(|inner| {
+                assert_eq!(count(inner), 0);
+                inner.fact_head("", &fact);
+                Err::<(), _>("failed declaration")
+            });
+            assert!(result.is_err());
+            assert_eq!(count(outer), 0);
+            outer.fact_head("", &fact);
+            outer.fact_head("", &fact);
+            assert_eq!(count(outer), 1);
+        });
+        assert!(checker.fact_heads.is_none());
+    }
+
+    #[test]
+    fn branch_facts_compare_reduced_subjects_without_leaking_evidence() {
+        let proof = |subject| {
+            let source = format!(
+                "fn test(b: Bool) -> Bool {{ b }}
+                 fn use(x: Bool, y: Bool) -> Unit {{
+                     if test(x) {{
+                         let a: x ~= true = refl(true);
+                         let b: {subject} ~= true = refl(true);
+                         ()
+                     }} else {{ () }}
+                 }}"
+            );
+            check(&[ast::parse(&source).unwrap()])
+        };
+        proof("x").unwrap();
+        assert_eq!(proof("y").unwrap_err().code, "type_mismatch");
+    }
 
     #[test]
     fn a_deferred_type_check_keeps_the_original_clients_scope() {

@@ -30,6 +30,25 @@ fn distinguish_acquisition_from_invocation_through_aliases_and_arguments() {
 }
 
 #[test]
+fn resolve_returned_callbacks_within_each_recursive_group() {
+    let program = |inner: &str, outer: &str| {
+        format!(
+            r#"
+            type Route {{ pub field choose: () -> (() -> Int); }}
+            fn call(r: Route) -> Int {{ let f = r.choose(); f() }}
+            fn leaf() -> Int {{ 41 }}
+            fn step() -> Int {{ call(Route {{ choose: () => {inner} }}) + 1 }}
+            fn main() -> Int {{ call(Route {{ choose: () => {outer} }}) }}
+        "#
+        )
+    };
+    // The route supplied by main must not create a cycle inside step.
+    assert_eq!(run(&program("leaf", "step")), "42");
+    // The same cycle is real when step itself supplies the callback.
+    reject(&program("step", "leaf"), "purity_mismatch");
+}
+
+#[test]
 fn reevaluate_use_sites_when_recursion_changes_an_inferred_arrow() {
     let group = r#"
       fn fast() { if true {slow()} else {2} }
@@ -69,6 +88,51 @@ fn recursive_callbacks_can_flow_through_both_sides_of_a_record() {
     "#,
         "purity_mismatch",
     );
+}
+
+#[test]
+fn recursive_groups_can_share_a_scope_but_not_their_decrease_checks() {
+    // Taking a reference to the other function makes both declaration
+    // sets identical. Neither function invokes the other.
+    let source = r#"
+        fn ignore(f: Nat -> Int) -> Int { 21 }
+        fn left(n: Nat) -> Int decreases n {
+            match n {
+                Nat.Zero {} => ignore(right),
+                Nat.Succ { previous: let k } => left(k),
+            }
+        }
+        fn right(n: Nat) -> Int decreases n {
+            match n {
+                Nat.Zero {} => ignore(left),
+                Nat.Succ { previous: let k } => right(k),
+            }
+        }
+        fn main() -> Int { left(Nat.Zero {}) + right(Nat.Zero {}) }
+    "#;
+    assert_eq!(run(source), "42");
+    // Invoking the other callback makes the mutual cycle real.
+    reject(
+        &source.replace("{ 21 }", "{ f(Nat.Zero {}) }"),
+        "invalid_decreases",
+    );
+    for name in ["left", "right"] {
+        reject(
+            &source.replace(&format!("{name}(k)"), &format!("{name}(n)")),
+            "invalid_decreases",
+        );
+    }
+}
+
+#[test]
+fn report_the_smallest_reachable_set_first_then_break_ties_by_name() {
+    let source = r#"
+        fn leaf() -> Int { 2 }
+        fn a(n: Nat) -> Int decreases n { leaf() + a(n) }
+        static z: Int = z;
+    "#;
+    reject(source, "cyclic_definition");
+    reject(&source.replace("leaf() + ", ""), "invalid_decreases");
 }
 
 #[test]
@@ -313,6 +377,27 @@ fn projection_calls_a_dimension_abstraction_and_tracks_its_result() {
     assert_eq!(
         run("fn stop() -> Int {let p = @i => stop(); 1} static main=stop();"),
         "1"
+    );
+}
+
+#[test]
+fn a_signed_branch_can_return_a_callback_through_a_record() {
+    let source = r#"
+        type Choice { pub field callback: Nat -> (() -> Int); }
+        fn pass(c: Choice) -> (Nat -> (() -> Int)) { c.callback }
+        fn value() -> Int { 42 }
+        fn back() -> Int {
+            let select = Int.induct;
+            let branch = pass(Choice { callback: _ => value });
+            let result = select(_ => () -> Int, branch, _ => value, 2);
+            result()
+        }
+        fn main() -> Int { back() }
+    "#;
+    assert_eq!(run(source), "42");
+    reject(
+        &source.replace("callback: _ => value", "callback: _ => back"),
+        "purity_mismatch",
     );
 }
 

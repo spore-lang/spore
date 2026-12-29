@@ -58,7 +58,7 @@ pub use manifest::{
     CheckedScript, Publication, Publish, ResolvedScript, is_inline_script, preview, preview_script,
     publish, script_packages, why, why_script,
 };
-pub use registry::Tool;
+pub use registry::{SearchResult, Tool, search};
 
 #[derive(Default, serde::Serialize)]
 pub struct UpdatePlan {

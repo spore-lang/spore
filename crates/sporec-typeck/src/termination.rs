@@ -2,6 +2,7 @@
 //! parameters and columns are callee parameters. Missing pairs mean unknown.
 use super::*;
 mod flow;
+mod groups;
 mod measures;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -191,45 +192,13 @@ struct Calls {
 }
 
 impl Calls {
-    fn groups(&self, names: BTreeSet<String>) -> Vec<BTreeSet<String>> {
-        let mut deps: BTreeMap<_, _> = names
-            .iter()
-            .map(|n| (n.clone(), BTreeSet::from([n.clone()])))
-            .collect();
-        for e in &self.edges {
-            if names.contains(&e.to) {
-                deps.get_mut(&e.from).unwrap().insert(e.to.clone());
-            }
-        }
-        for n in &names {
-            let successors = deps[n].clone();
-            for other in deps.values_mut() {
-                if other.contains(n) {
-                    other.extend(successors.iter().cloned());
-                }
-            }
-        }
-        let mut rest = names;
-        let mut groups = vec![];
-        while let Some(n) = rest.iter().min_by_key(|n| deps[*n].len()) {
-            let group: BTreeSet<_> = deps[n]
-                .iter()
-                .filter(|m| deps[*m].contains(n))
-                .cloned()
-                .collect();
-            rest.retain(|n| !group.contains(n));
-            groups.push(group);
-        }
-        groups
-    }
-    fn terminates(&self, c: &Checker, group: &BTreeSet<String>) -> Result<bool> {
+    fn terminates(
+        &self,
+        c: &Checker,
+        group: &[String],
+        mut closed: BTreeSet<Edge>,
+    ) -> Result<bool> {
         let measures = |q: &str| c.measures.get(q).map_or(0, Vec::len);
-        let mut closed: BTreeSet<_> = self
-            .edges
-            .iter()
-            .filter(|e| group.contains(&e.from) && group.contains(&e.to))
-            .cloned()
-            .collect();
         if group.iter().any(|q| measures(q) > 0) {
             for e in &closed {
                 if !e.decreases(measures(&e.from), measures(&e.to)) {
@@ -285,13 +254,10 @@ impl Checker {
                 "an axiom cannot discharge an executable safety obligation",
             ));
         }
-        for group in calls.groups(calls.owners.keys().cloned().collect()) {
-            let terminates = calls.terminates(self, &group)?;
-            let recursive = group.len() > 1
-                || calls
-                    .edges
-                    .iter()
-                    .any(|e| e.from == e.to && group.contains(&e.from));
+        for group in calls.components().ordered() {
+            let recursive = !group.edges.is_empty();
+            let terminates = calls.terminates(self, &group.names, group.edges)?;
+            let group = group.names;
             if recursive
                 && !terminates
                 && !group.iter().any(|q| self.world.defs.contains_key(q))

@@ -134,6 +134,7 @@ fn response(bytes: &[u8], expected: &str, post: bool) -> Result<Receipt, String>
         ("503", "unavailable") if post => {
             return Err("registry could not accept the request".into());
         }
+        ("503", "unavailable") => return Err("registry status unavailable; try again later".into()),
         ("503", "failed") => Receipt::Unknown("registry retries exhausted".into()),
         _ => return invalid(),
     })
