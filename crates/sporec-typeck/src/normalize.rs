@@ -286,7 +286,7 @@ impl Image {
                     return t.clone();
                 }
             }
-            Select(obj, k) => {
+            Select(obj, core::Projection { name: k, .. }) => {
                 let root = go(obj);
                 let root = nat_spine(&root).unwrap_or(root);
                 if let Record(ty, fs) = &*root {

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 pub mod text;
+pub mod web;
 
 #[derive(Serialize, Deserialize)]
 pub enum Script {
@@ -47,9 +48,35 @@ pub fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
     postcard::to_allocvec(value).map_err(|e| e.to_string())
 }
 
+// String indices are local to a program. Share immutable values, never the
+// results of calling a primitive (which can allocate or mutate a reference).
+#[derive(Default)]
+pub(super) struct Constants {
+    integers: Vec<Option<Value>>,
+    primitives: Vec<Option<Value>>,
+}
+
 impl Data {
     fn text(&self, i: u32) -> &str {
         &self.strings[i as usize]
+    }
+
+    fn constant(
+        &self,
+        slots: &mut Vec<Option<Value>>,
+        i: u32,
+        build: impl FnOnce(&str) -> Result<Value>,
+    ) -> Result<Value> {
+        if slots.is_empty() {
+            slots.resize(self.strings.len(), None);
+        }
+        let slot = &mut slots[i as usize];
+        if let Some(value) = slot {
+            return Ok(value.clone());
+        }
+        let value = build(self.text(i))?;
+        *slot = Some(value.clone());
+        Ok(value)
     }
 }
 
@@ -77,6 +104,7 @@ impl Program {
         }
         vm.program = Some(self);
         vm.closed_functions.clear();
+        vm.constants = Constants::default();
         let root = vm.call(compiled(0, vec![]), vec![])?;
         match self.data.entry {
             Entry::Script(Script::Value) => Ok(root),
@@ -140,6 +168,10 @@ impl Frame<'_> {
     fn text(&self, i: u32) -> &'static str {
         self.data.text(i)
     }
+    fn integer(&mut self, i: u32) -> Result<Value> {
+        self.data
+            .constant(&mut self.vm.constants.integers, i, Value::decimal)
+    }
     fn take(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.inputs)
     }
@@ -159,7 +191,7 @@ pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
 // stream or opcode dispatcher is linked into the application.
 macro_rules! services {
     ($($name:ident($s:ident, $x:ident, $y:ident, $z:ident) $body:block)*) => {
-        #[derive(Clone, Copy, Serialize)]
+        #[derive(Clone, Copy, Serialize, Deserialize)]
         #[repr(u32)]
         pub enum Api { $($name),* }
         pub static SERVICES: &[Service] = &[$({
@@ -181,7 +213,10 @@ macro_rules! services {
 services! {
     Unit(s,d,_y,_z) { s.put(d, Value::unit()) }
     Bool(s,d,b,_z) { s.put(d, Value::boolean(b != 0)) }
-    Int(s,d,n,_z) { s.put(d, Value::decimal(s.text(n))?) }
+    Int(s,d,n,_z) {
+        let value = s.integer(n)?;
+        s.put(d, value)
+    }
     Nat(s,d,n,_z) { s.put(d, Value::natural(s.text(n).parse().map_err(|_| "invalid natural")?)) }
     Text(s,d,n,_z) { s.put(d, Value::text(s.text(n))) }
     Type(s,d,n,_z) {
@@ -212,7 +247,12 @@ services! {
         s.put(d, compiled(id, captures))
     }
     Recur(s,d,id,_z) { s.put(d, compiled(id, s.env.to_vec())) }
-    Primitive(s,d,key,_z) { s.put(d, Value::primitive(primitive(s.text(key)).ok_or("unknown primitive")?)) }
+    Primitive(s,d,key,_z) {
+        let value = s.data.constant(&mut s.vm.constants.primitives, key, |name| {
+            Ok(Value::primitive(primitive(name).ok_or("unknown primitive")?))
+        })?;
+        s.put(d, value)
+    }
     Import(s,d,key,_z) {
         s.put(d, Value::closure(|vm,env,args| {
             let request = vm.program.ok_or("no compiled program")?.request;
@@ -264,6 +304,9 @@ services! {
     }
     Tag(s,i,keys,_z) { Ok(s.data.keys[keys as usize].iter().any(|&k| s.get(i).tag() == Some(s.text(k)))) }
     IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
-    IsInt(s,i,n,_z) { Ok(s.get(i).integer()? == Value::decimal(s.text(n))?.integer()?) }
+    IsInt(s,i,n,_z) {
+        let pattern = s.integer(n)?;
+        Ok(s.get(i).integer()? == pattern.integer()?)
+    }
     Fail(s,msg,_y,_z) { Err(s.text(msg).into()) }
 }

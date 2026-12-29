@@ -250,6 +250,48 @@ fn transparent_decisions_keep_their_identity() {
 }
 
 #[test]
+fn recursive_subjects_keep_their_solved_levels_in_local_facts() {
+    // Duplicating the accumulator makes unfolding the neutral fold exponential.
+    let fold = "List.fold_left[Int, Int]((a, b) => a + b + a, 1, xs)";
+    let proof = "if n > 0 { Positive { value: n, valid: _ } } else { fallback }";
+    let positive = "type Positive { field value: Int; erased field valid: when (value > 0); }";
+    let program = |body: &str| {
+        format!("{positive} fn test(xs: List[Int], fallback: Positive) -> Positive {{ {body} }}")
+    };
+    for body in [
+        format!("let n = {fold}; {proof}"),
+        format!("let (let n, _) = ({fold}, 0); {proof}"),
+        format!("if let n = {fold} {{ {proof} }} else {{ fallback }}"),
+        format!("match {fold} {{ let n => {proof} }}"),
+        format!("match true {{ Bool.True {{}} when (let n = {fold}) => {proof}, _ => fallback }}"),
+    ] {
+        check(&program(&body));
+    }
+    reject(
+        &program(&format!(
+            "let n = {fold};
+             if n > 0 {{ let n = n - 1; Positive {{ value: n, valid: _ }} }} else {{ fallback }}"
+        )),
+        "missing_evidence",
+    );
+    assert_eq!(
+        run(&format!(
+            "{positive}
+             fn test(xs: List[Int], fallback: Positive, r: Ref[Int]) ~> Positive {{
+                 let (let n, _) = ({fold}, Ref.set(r, Ref.get(r) + 1));
+                 {proof}
+             }}
+             fn main() ~> Int {{
+                 let r = Ref.new(0);
+                 let answer = test([2], Positive {{ value: 1, valid: _ }}, r);
+                 answer.value * 10 + Ref.get(r)
+             }}"
+        )),
+        "41"
+    );
+}
+
+#[test]
 fn unused_evidence_tracks_chosen_bindings_and_explicit_reads() {
     let input = "fn ratio(d:Int, z:when(d != 0), a:when(d != 0)) -> Int { 1 / d }";
     let warnings = check(input).warnings;
