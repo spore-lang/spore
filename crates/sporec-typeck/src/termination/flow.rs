@@ -147,10 +147,7 @@ pub(super) fn references(term: &T, names: &mut BTreeSet<String>) {
         }
         _ => {}
     }
-    term.map(&mut |t| {
-        references(t, names);
-        t.clone()
-    });
+    term.for_each_child(|child| references(child, names));
 }
 
 pub(super) fn dependencies(
@@ -702,5 +699,27 @@ impl Routine<'_> {
                 _ => g.point(),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn references_follow_guards_and_specialized_bodies_but_skip_type_arguments() {
+        let head = ArmHead {
+            pattern: Pat::Any,
+            guards: vec![(Pat::Bool(true), T::global("guard"))],
+        };
+        let subject = Global("subject".into(), vec![T::global("level")]);
+        let result = Specialized("callee".into(), vec![T::global("type")], T::global("body"));
+        let term = Match(subject.into(), vec![(head, result.into())]);
+        let mut names = BTreeSet::new();
+        references(&term.into(), &mut names);
+        assert_eq!(
+            names,
+            BTreeSet::from(["subject", "guard", "callee", "body"].map(String::from))
+        );
     }
 }

@@ -398,10 +398,7 @@ impl Checker {
                 }
             }
             _ => {
-                t.map(&mut |x| {
-                    self.member_dependencies(view, x, refs);
-                    x.clone()
-                });
+                t.for_each_child(|child| self.member_dependencies(view, child, refs));
             }
         }
     }

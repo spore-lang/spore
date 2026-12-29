@@ -1,6 +1,20 @@
 use super::*;
 
 #[test]
+fn inferred_indices_check_live_arguments_in_both_branches() {
+    let source = r#"
+        type Tagged[n: Int];
+        fn index[n: Int](x: Tagged[n]) -> Int { n }
+        fn keep(erased hidden: Int, y: Int) -> Int { y }
+        fn inspect(flag: Bool, erased x: Int) -> Int {
+            index(Tagged[if flag { keep(x, 1) } else { keep(x, 0) }] {})
+        }
+    "#;
+    check(source);
+    reject(&source.replace("keep(x, 0)", "keep(0, x)"), "erased_read");
+}
+
+#[test]
 fn erased_fields_are_absent_across_defaults_projection_and_inheritance() {
     assert_eq!(
         run(

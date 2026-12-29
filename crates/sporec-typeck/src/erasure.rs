@@ -93,14 +93,7 @@ impl Checker {
             } => false,
             Record(_, fields) => fields.iter().any(|(_, x)| self.reads_erased(env, x)),
             Lambda(_, b) => self.reads_erased(env, b),
-            _ => {
-                let mut read = false;
-                t.map(&mut |v| {
-                    read |= self.reads_erased(env, v);
-                    v.clone()
-                });
-                read
-            }
+            _ => t.any_child(|child| self.reads_erased(env, child)),
         }
     }
 }
