@@ -597,7 +597,7 @@ impl Checker {
         seen: &mut BTreeSet<String>,
         flow: &mut Purity,
     ) -> Result<Vec<(Pat, T)>> {
-        let mut value = self.infer(scope, &test.subject, None)?;
+        let mut value = self.infer_subject(scope, &test.subject, None)?;
         let action = value.term.clone();
         if !value.flow.is_pure() {
             let slot = Slot::new(self.key("#guard"), value.ty.clone());
@@ -624,7 +624,7 @@ impl Checker {
     ) -> Result<Value> {
         let mut success = env.clone();
         let mut failure = env.clone();
-        let mut value = self.infer(env, &test.subject, None)?;
+        let mut value = self.infer_subject(env, &test.subject, None)?;
         let mut flow = value.flow.clone();
         // The complete subject dominates both continuations. Neither proof
         // may refer to an action which would repeat its effects.
