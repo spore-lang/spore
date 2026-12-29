@@ -13,10 +13,9 @@ evaluator, native backend, task executor, or host adapter.
 1. Reduce the failure to a small deterministic test program or driver trace
    (avoid relying on wall-clock timing or real filesystem state unless the bug
    is specifically in the OS host adapter).
-2. Differential-check native execution against the reference interpreter first
-   (`spore run` vs. `spore run --interpret`, or native vs. interpreter
-   conformance observers) to separate shared evaluation/VM bugs from native
-   lowering or managed runtime ABI bugs.
+2. When the failing layer is unclear, compare `spore run` and
+   `spore run --interpret` or their conformance observers to distinguish
+   shared evaluation bugs from native lowering or managed runtime ABI bugs.
 3. Check whether the failure occurs in pure reduction/evaluation, strict
    tuple/pattern matching, `Task` suspension/resumption, cancellation/cleanup
    unwinding, native codegen/runtime ABI, or platform host linkage.
@@ -51,11 +50,9 @@ Inspect the exact sequence of observable events across suspension points:
 
 ## Verify the fix
 
-1. Add a regression test asserting the full event trace and final return value
-   (not just exit code or final value alone), and verify the test fails before
-   the fix.
-2. Exercise both blocking and interleaved/callback driver modes whenever task
-   resumption or platform state is touched.
-3. Run the repository test and static checks from `mise.toml`; if a local
-   `spore-spec` checkout is available, re-run the Agda observation replay suite
-   for both interpreter and native observers on affected scenarios.
+Use a focused regression test that fails on the original bug. For ordering
+or cleanup bugs, assert the relevant events as well as the final result.
+Exercise blocking and callback drivers when resumption or host state changes.
+
+Use `spore-spec-sync` for affected formal observations and
+`spore-pre-push-checks` for workspace validation.
