@@ -86,8 +86,7 @@ impl Checker {
             self.case_bounds.insert(q.into(), views);
         }
         if !entries.is_empty() {
-            self.report
-                .image
+            self.image_mut()
                 .case_indices
                 .insert(q.into(), entries.into_iter().collect());
         }

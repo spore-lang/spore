@@ -1,3 +1,6 @@
+#[path = "support/cache.rs"]
+mod cache;
+
 use std::{
     fs,
     path::Path,
@@ -12,10 +15,7 @@ fn invoke(dir: &Path, args: &[&str]) -> Output {
         .unwrap()
 }
 
-#[test]
-fn checking_and_pure_tests_do_not_require_the_selected_host() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
+fn copy_platform(root: &Path) {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     for dir in ["src", "console/src"] {
         fs::create_dir_all(root.join(dir)).unwrap();
@@ -30,6 +30,67 @@ fn checking_and_pure_tests_do_not_require_the_selected_host() {
     ] {
         fs::copy(examples.join("platform").join(file), root.join(file)).unwrap();
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn cached_project_checks_still_validate_private_files_and_platform_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    copy_platform(root);
+    let check = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_spore"))
+            .current_dir(root)
+            .env("SPORE_HOME", root.join("home"))
+            .envs(cache::env(root, "report = true"))
+            .arg("check")
+            .args(args)
+            .arg("spore.toml")
+            .output()
+            .unwrap()
+    };
+    assert!(check(&[]).status.success());
+    let hit = check(&[]);
+    assert!(
+        hit.status.success() && String::from_utf8_lossy(&hit.stderr).contains("hit check"),
+        "{hit:?}"
+    );
+    let verbose = check(&["--verbose"]);
+    assert!(verbose.status.success(), "{verbose:?}");
+    assert!(
+        String::from_utf8_lossy(&verbose.stdout)
+            .contains("checked platform console (spore-console-v1)")
+    );
+    let hidden = root.join("src/hidden.sp");
+    fs::write(&hidden, "fn private() -> Bool { () }").unwrap();
+    let bad = check(&[]);
+    assert!(
+        !bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("type_mismatch"),
+        "{bad:?}"
+    );
+    fs::remove_file(hidden).unwrap();
+    let manifest = root.join("console/spore.toml");
+    let old = fs::read_to_string(&manifest).unwrap();
+    fs::write(
+        manifest,
+        old.replace(
+            "adapter-function = \"connect\"",
+            "adapter-function = \"missing\"",
+        ),
+    )
+    .unwrap();
+    let bad = check(&[]);
+    assert!(
+        !bad.status.success() && String::from_utf8_lossy(&bad.stderr).contains("platform_contract"),
+        "{bad:?}"
+    );
+}
+
+#[test]
+fn checking_and_pure_tests_do_not_require_the_selected_host() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    copy_platform(root);
     let run = invoke(root, &["run", "--", "--flag"]);
     assert_eq!(run.stdout, b"--flag", "{run:?}");
     let manifest = root.join("console/spore.toml");
@@ -232,8 +293,7 @@ fn main(args: List[Str]) ~> cli.Exit {
         Command::new(env!("CARGO_BIN_EXE_spore"))
             .current_dir(root)
             .env_clear()
-            .env("SPORE_NATIVE_CACHE", root.join("cache"))
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
+            .envs(cache::env(root, "report = true"))
             .args(["run", "--script", script])
             .output()
             .unwrap()

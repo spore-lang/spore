@@ -1,5 +1,8 @@
 #![cfg(unix)]
 
+#[path = "support/cache.rs"]
+mod cache;
+
 use std::{fs, path::Path, process::Command};
 
 const COMPILER: &str = env!("CARGO_BIN_EXE_sporec");
@@ -43,6 +46,86 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
         }
     "#;
     compare(root, source);
+}
+
+#[test]
+fn field_projection_keeps_inherited_refinements_and_skips_unrelated_methods() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Chain {
+            cases { More { field tail: Chain; } End; }
+            pub method next() -> Chain {
+                match self { Chain.More { tail: let rest } => rest, _ => self }
+            }
+        }
+        type Cell { pub field next: Chain; }
+        type Deferred <: Cell {
+            pub field current: Chain;
+            pub property next: Chain = match current {
+                Chain.More { tail: let item } => item,
+                _ => current,
+            };
+        }
+        type Base {
+            pub field next: Int;
+            pub method read() -> Int { next }
+        }
+        type Fixed <: Base {
+            pub field data: List[Int];
+            pub property next: Int = match data {
+                List.Item { value: let n, ... } => n,
+                _ => 0,
+            };
+        }
+        type Leaf <: Fixed;
+        fn main() -> (: Int, : Int) {
+            (Base { next: 42 }.read(), Leaf { data: [17] }.read())
+        }
+        "#,
+    );
+    assert_eq!(output, "(42, 17)\n");
+}
+
+#[test]
+fn constructing_an_unread_refinement_does_not_require_its_axiom() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        axiom static missing: Int;
+        type Base { pub field value: Int; }
+        type Deferred <: Base { pub property value: Int = missing; }
+        type Other { pub field value: Int; }
+        fn read(a: Base, b: Other) -> Int { a.value + b.value }
+        static main = (Deferred {}, read(Base { value: 2 }, Other { value: 3 }));
+        "#,
+    );
+    assert_eq!(output, "(Deferred {}, 5)\n");
+}
+
+#[test]
+fn indirect_projection_flows_through_a_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Source { pub field amount: Int; }
+        type Row <: Source {
+            pub field data: List[Int];
+            pub property amount: Int = match data {
+                List.Item { value: let n, ... } => n,
+                _ => 0,
+            };
+        }
+        type Envelope { pub field item: Source; }
+        fn twice(e: Envelope) -> Int { e.item.amount * 2 }
+        fn apply(f: Envelope -> Int, e: Envelope) -> Int { f(e) }
+        static main = apply(twice, Envelope { item: Row { data: [21] } });
+        "#,
+    );
+    assert_eq!(output, "42\n");
 }
 
 #[test]
@@ -337,10 +420,7 @@ fn concurrent_checkouts_share_one_link_but_not_the_executable_or_checks() {
         Command::new(COMPILER)
             .current_dir(work)
             .env("PATH", "")
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
-            .env("SPORE_NATIVE_CACHE", root.join("cache"))
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .envs(cache::env(root, "report = true"))
             .args(["build", "--managed", "main.sp", "-o", "app"])
             .stderr(Stdio::piped())
             .spawn()

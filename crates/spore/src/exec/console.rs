@@ -22,13 +22,7 @@ fn select(origin: &Origin, permissions: &Permissions) -> Result<Selected, String
             console::bindings().map(Selected::Console)
         }
         #[cfg(unix)]
-        ("spore-basic-cli-v1", "native")
-            if origin.package == "basic-cli"
-                && matches!(
-                    origin.version.as_str(),
-                    "0.0.1-alpha.3" | "0.0.1-alpha.2" | "0.0.1-alpha.1" | "0.2.0"
-                ) =>
-        {
+        _ if spore_batch::cli::supports(origin) => {
             spore_batch::cli::operations().map(Selected::Basic)
         }
         _ => Err(format!(

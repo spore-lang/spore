@@ -2,6 +2,9 @@
 
 mod support;
 
+#[path = "support/cache.rs"]
+mod cache;
+
 use std::{
     fs,
     io::Write,
@@ -74,10 +77,8 @@ fn scripts_compile_with_cache_offline_and_only_use_grants_before_the_path() {
         Command::new(cli)
             .current_dir(root)
             .env("PATH", "")
-            .env("SPORE_NATIVE_CACHE", root.join(cache))
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
-            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .envs(cache::env(root, "report = true"))
+            .env("SPORE_CACHE_DIR", root.join(cache))
             .args(["run", "--script"])
             .args(options)
             .args(["run.sp", "10", "/bin/echo", "--allow-argv-exec=1,:::"])
@@ -119,10 +120,7 @@ fn scripts_compile_with_cache_offline_and_only_use_grants_before_the_path() {
     let built = Command::new(cli)
         .current_dir(root)
         .env("PATH", "")
-        .env("SPORE_NATIVE_CACHE", root.join("cache"))
-        .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-        .env("SPORE_NATIVE_CACHE_REPORT", "1")
-        .env_remove("SPORE_NATIVE_CACHE_BYTES")
+        .envs(cache::env(root, "report = true"))
         .args(["build", "--script", "--allow-argv-exec", "1,:::", "run.sp"])
         .output()
         .unwrap();
@@ -185,10 +183,7 @@ fn file_output_is_an_opt_in_prefix_and_the_destination_is_per_invocation() {
     let run = |options: &[&str], args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_spore"))
             .current_dir(dir)
-            .env("SPORE_NATIVE_CACHE", dir.join("cache"))
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-            .env("SPORE_NATIVE_CACHE_REPORT", "1")
-            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .envs(cache::env(dir, "report = true"))
             .args(["run", "--script"])
             .args(options)
             .arg(&script)
@@ -210,7 +205,10 @@ fn file_output_is_an_opt_in_prefix_and_the_destination_is_per_invocation() {
     );
     assert_eq!(fs::read(dir.join("one")).unwrap(), b"2\n");
     let second = run(&allowed, &["--output-file", "two", "--"]);
-    assert!(String::from_utf8_lossy(&second.stderr).contains("hit project"));
+    assert!(
+        String::from_utf8_lossy(&second.stderr).contains("hit project"),
+        "{second:?}"
+    );
     assert_eq!(fs::read(dir.join("two")).unwrap(), b"0\n");
     let interpreted = run(
         &["--interpret", "--allow-output-file"],
@@ -245,13 +243,14 @@ fn file_output_is_an_opt_in_prefix_and_the_destination_is_per_invocation() {
 fn output_prefix_precedes_command_grants_and_only_success_publishes_bytes() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
+    let cache_dir = tempfile::tempdir().unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/sprout");
     fs::write(dir.join("input"), [0, 255, 10]).unwrap();
     for interpret in [true, false] {
         let run = |extra: &[&str]| {
             let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
             cmd.current_dir(dir)
-                .env_remove("SPORE_NATIVE_CACHE_REPORT")
+                .envs(cache::env(cache_dir.path(), "report = false"))
                 .arg("run");
             if interpret {
                 cmd.arg("--interpret");
@@ -349,9 +348,7 @@ fn native_run_and_build_share_code_without_sharing_grants_or_results() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
         cmd.current_dir(root)
             .env("PATH", "")
-            .env("SPORE_NATIVE_CACHE", root.join("cache"))
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-            .env_remove("SPORE_NATIVE_CACHE_BYTES")
+            .envs(cache::env(root, ""))
             .arg(verb)
             .arg(&source);
         if read {
@@ -389,18 +386,13 @@ fn cache_gc_and_repair_skip_live_launches_until_the_last_reader_exits() {
     use std::io::{BufRead, BufReader};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let cli = || {
+    let cli = |options: &str| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
-        cmd.current_dir(root)
-            .env("SPORE_NATIVE_CACHE", root.join("cache"))
-            .env("SPORE_NATIVE_CACHE_MODE", "read-write")
-            .env_remove("SPORE_NATIVE_CACHE_BYTES")
-            .env_remove("SPORE_NATIVE_CACHE_REPORT");
+        cmd.current_dir(root).envs(cache::env(root, options));
         cmd
     };
     let gc = || {
-        let out = cli()
-            .env("SPORE_NATIVE_CACHE_BYTES", "0")
+        let out = cli("native-bytes = 0")
             .args(["cache", "gc"])
             .output()
             .unwrap();
@@ -409,9 +401,8 @@ fn cache_gc_and_repair_skip_live_launches_until_the_last_reader_exits() {
     };
     fs::write(root.join("bad"), [255]).unwrap();
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/utf8check");
-    let start = |mode| {
-        let mut child = cli()
-            .env("SPORE_NATIVE_CACHE_MODE", mode)
+    let start = |options| {
+        let mut child = cli(options)
             .args(["run", "--allow-argv-read"])
             .arg(&project)
             .args(["--", "bad", "-"])
@@ -428,8 +419,8 @@ fn cache_gc_and_repair_skip_live_launches_until_the_last_reader_exits() {
         assert_eq!(line, "bad: invalid UTF-8 at byte 0\n");
         child
     };
-    let mut first = start("read-write");
-    let mut second = start("read-only");
+    let mut first = start("");
+    let mut second = start("read-only = true");
     assert_eq!(gc()["removed"], 0);
     assert_eq!(first.wait().unwrap().code(), Some(1));
     let digest = fs::read_dir(root.join("cache/spore-native-v1"))
@@ -438,7 +429,7 @@ fn cache_gc_and_repair_skip_live_launches_until_the_last_reader_exits() {
         .find(|p| p.extension().is_some_and(|s| s == "digest"))
         .unwrap();
     fs::write(&digest, b"corrupt").unwrap();
-    let build = cli()
+    let build = cli("")
         .args(["build", "--allow-argv-read"])
         .arg(&project)
         .args(["-o", "copy"])

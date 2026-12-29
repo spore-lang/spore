@@ -1,11 +1,11 @@
 //! Only a fully checked, warning-free build can populate the source cache.
 //! Neither diagnostics, runtime grants nor application results are restored.
-mod key;
 mod store;
 
 use super::{APP, Artifact, CheckedFiles, Entry, Host, Object, Program, Result};
 use crate::{
     CheckFailure,
+    cache::CACHE,
     check::ParsedFiles,
     cli,
     platform::{Bindings, Snapshot},
@@ -15,7 +15,7 @@ use sporec_codegen::aot::CacheKvStore;
 use std::{
     borrow::Cow,
     cell::Cell,
-    env, fs,
+    fs,
     io::{self, Write},
     ops::ControlFlow::{self, Break, Continue},
     path::Path,
@@ -30,14 +30,12 @@ enum Kind {
 }
 
 fn report(kind: Kind, status: &str, detail: impl std::fmt::Display) {
-    if env::var_os("SPORE_NATIVE_CACHE_REPORT").is_some_and(|s| s == "1") {
-        let kind = match kind {
-            Kind::Function => "function",
-            Kind::Managed => "managed",
-            Kind::Project => "project",
-        };
-        eprintln!("sporec cache: {status} {kind} {detail}");
-    }
+    let label = match kind {
+        Kind::Function => "function",
+        Kind::Managed => "managed",
+        Kind::Project => "project",
+    };
+    CACHE.report(label, status, detail);
 }
 
 struct Functions {
@@ -79,9 +77,9 @@ impl CacheKvStore for Functions {
 }
 
 pub(super) fn object(checked: &CheckedFiles) -> Result<Object> {
-    let setup = Store::open(true).map(|store| Functions {
+    let setup = Store::open().map(|store| Functions {
         store,
-        compiler: key::compiler(),
+        compiler: CACHE.compiler(),
         pending: Cell::new(None),
         wrote: false,
     });
@@ -132,7 +130,7 @@ fn lookup(
     fingerprint: impl FnOnce() -> Result<Hash>,
 ) -> ControlFlow<Prepared, Option<Pending>> {
     let probe = || -> Result<_> {
-        let store = Store::open(true)?;
+        let store = Store::open()?;
         let key = fingerprint()?;
         let entry = store.lookup(&key, kind)?;
         Ok((store, key, entry))
@@ -166,7 +164,7 @@ impl From<Program> for Prepared {
             Kind::Managed
         };
         match lookup(kind, || {
-            let mut hash = blake3::Hasher::new_keyed(key::compiler().as_bytes());
+            let mut hash = blake3::Hasher::new_keyed(CACHE.compiler().as_bytes());
             hash.update(b"spore-app-v1").update(&program.key()?);
             Ok(hash.finalize())
         }) {
@@ -183,7 +181,7 @@ impl Prepared {
         json: bool,
     ) -> std::result::Result<Self, CheckFailure> {
         let probe = lookup(Kind::Managed, || {
-            Ok(key::sources(
+            Ok(CACHE.sources(
                 &files.names,
                 &files.sources,
                 ("standalone", &files.entry, host),
@@ -203,7 +201,7 @@ impl Prepared {
         entry: Entry,
     ) -> std::result::Result<Self, CheckFailure> {
         let probe = lookup(Kind::Project, || {
-            Ok(key::sources(
+            Ok(CACHE.sources(
                 &snapshot.names,
                 &snapshot.sources,
                 (
@@ -279,6 +277,15 @@ impl Prepared {
 }
 
 pub(super) fn inspect(remove: bool) -> Result<()> {
-    println!("{}", Store::open(false)?.collect(remove)?);
+    // Preserve the native counters at the top level for existing consumers.
+    let mut stats = if remove || CACHE.enabled("native") {
+        Store::inspect(remove)?
+    } else {
+        serde_json::json!({})
+    };
+    if !remove {
+        CACHE.describe(&mut stats)?;
+    }
+    println!("{stats}");
     Ok(())
 }

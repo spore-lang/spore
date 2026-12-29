@@ -4,7 +4,7 @@ mod output;
 
 use super::{Grant, Host, Limits, bindings, worker::Job};
 use output::Output;
-use sporec_driver::platform::{Abi, Resources, Signature};
+use sporec_driver::platform::{Abi, Origin, Resources, Signature};
 pub use sporec_driver::platform::{Bindings, DataValue as Value, Handle};
 use std::{
     cell::RefCell,
@@ -14,6 +14,18 @@ use std::{
     task::Poll,
     time::Duration,
 };
+
+/// Supported package identities. The checker validates operation signatures
+/// against the bindings separately before any provider can run.
+pub fn supports(origin: &Origin) -> bool {
+    origin.target == "spore-basic-cli-v1"
+        && origin.module == "native"
+        && origin.package == "basic-cli"
+        && matches!(
+            origin.version.as_str(),
+            "0.0.1-alpha.3" | "0.0.1-alpha.2" | "0.0.1-alpha.1" | "0.2.0"
+        )
+}
 
 #[derive(Default)]
 pub(super) struct Io {

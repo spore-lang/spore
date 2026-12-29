@@ -2,6 +2,8 @@
 
 #[cfg(feature = "native")]
 pub mod build;
+#[cfg(feature = "native")]
+mod cache;
 pub mod check;
 pub mod cli;
 pub mod diagnostics;

@@ -22,21 +22,7 @@ pub(crate) fn exec_check(
         let Some(file) = single else {
             return fail_message("expected one script path", json);
         };
-        let checked = match checked(file, inline) {
-            Ok(CheckedScript::Application(app)) => app,
-            Ok(CheckedScript::Standalone(plain)) => {
-                return cli::report_files(&plain, verbose, json, deny);
-            }
-            Err(err) => return cli::report_failure(err, json),
-        };
-        if verbose && !json {
-            println!(
-                "checked platform {} ({})",
-                checked.origin().package,
-                checked.origin().target
-            );
-        }
-        return cli::report_check(&checked.sources, &checked.warnings, json, deny);
+        return cli::check_target(resolve(file, inline), verbose, json, deny);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
     let paths = match resolve_sp_targets(files, &cwd) {

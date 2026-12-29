@@ -279,6 +279,7 @@ pub struct Runtime {
     host: Option<Box<dyn std::any::Any>>,
     program: Option<aot::Program>,
     closed_functions: Vec<Option<Value>>,
+    constants: aot::Constants,
     heap: Vec<Value>,
     next_ticket: BigInt,
 }

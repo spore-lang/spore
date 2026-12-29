@@ -47,6 +47,7 @@ impl Checker {
             return Ok(vec![]);
         }
         let scope = world::join(&ctx.scope, &self.key("#block"));
+        self.invalidate_fact_heads();
         self.world
             .collect_scope(&scope, &declarations, ctx.file, false)?;
         let keys = self.world.children_of(&scope).cloned().collect::<Vec<_>>();

@@ -1,4 +1,4 @@
-//! Link the native application runtime once, while building the compiler.
+//! Prelink the native application runtimes while building the compiler.
 //! The batch crate deliberately consumes the driver without its native feature.
 use blake3::Hasher;
 use std::{
@@ -40,7 +40,7 @@ fn sources(hash: &mut Hasher, path: &Path) {
 
 // Bind the frontend as well as the embedded runtime. A checker-only change
 // can invalidate a proof even when it produces exactly the same machine code.
-fn compiler_id(runtime: &[u8]) -> blake3::Hash {
+fn compiler_id(runtimes: blake3::Hash) -> blake3::Hash {
     let mut hash = Hasher::new();
     for path in [
         "../../Cargo.toml",
@@ -85,7 +85,7 @@ fn compiler_id(runtime: &[u8]) -> blake3::Hash {
         .unwrap();
     assert!(rustc.status.success());
     field(&mut hash, &rustc.stdout);
-    hash.update(runtime).finalize()
+    hash.update(runtimes.as_bytes()).finalize()
 }
 
 fn main() {
@@ -94,6 +94,42 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let target = env::var("TARGET").unwrap();
+    let mut templates = String::from("&[\n");
+    let mut runtimes = Hasher::new();
+    const MIB: usize = 1024 * 1024;
+    for size in [256 * 1024, 4 * MIB, 16 * MIB, 32 * MIB] {
+        let runtime = prelink(&target, &out, size);
+        field(&mut runtimes, &runtime);
+        // Keep the exact linked layout, without embedding megabytes of
+        // padding in every compiler binary. No object-file rewriting.
+        let marker = b"Spore.Text.Slot1";
+        let mut slots = runtime
+            .windows(marker.len())
+            .enumerate()
+            .filter(|(_, w)| *w == marker);
+        let start = slots.next().expect("missing application text section").0;
+        assert!(slots.next().is_none(), "ambiguous application text section");
+        assert!(
+            runtime[start + marker.len()..start + size]
+                .iter()
+                .all(|&b| b == 0)
+        );
+        fs::write(out.join(format!("prefix-{size}")), &runtime[..start]).unwrap();
+        fs::write(out.join(format!("suffix-{size}")), &runtime[start + size..]).unwrap();
+        templates.push_str(&format!(
+            "Template {{ prefix: include_bytes!(\"prefix-{size}\"), capacity: {size}, suffix: include_bytes!(\"suffix-{size}\") }},\n"
+        ));
+    }
+    templates.push(']');
+    fs::write(out.join("templates.rs"), templates).unwrap();
+    fs::write(
+        out.join("compiler-id"),
+        compiler_id(runtimes.finalize()).as_bytes(),
+    )
+    .unwrap();
+}
+
+fn prelink(target: &str, out: &Path, size: usize) -> Vec<u8> {
     // Separate target directories avoid the outer Cargo build lock. Explicitly
     // select the target so that packaging also works with a host-side builder.
     let status = Command::new(env::var_os("CARGO").unwrap())
@@ -107,10 +143,11 @@ fn main() {
             "--bin",
             "spore-app",
             "--target",
-            &target,
+            target,
             "--target-dir",
         ])
-        .arg(&out)
+        .arg(out)
+        .env("SPORE_APP_TEXT_BYTES", size.to_string())
         .env_remove("OUT_DIR")
         .env_remove("CARGO_FEATURE_NATIVE")
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
@@ -127,15 +164,5 @@ fn main() {
     } else {
         "spore-app"
     };
-    let runtime = fs::read(out.join(target).join("release").join(exe)).unwrap();
-    fs::write(out.join("compiler-id"), compiler_id(&runtime).as_bytes()).unwrap();
-    let marker = b"Spore.Text.Slot1";
-    let mut slots = runtime
-        .windows(marker.len())
-        .enumerate()
-        .filter(|(_, w)| *w == marker);
-    let offset = slots.next().expect("missing application text section").0;
-    assert!(slots.next().is_none(), "ambiguous application text section");
-    fs::write(out.join("runtime"), runtime).unwrap();
-    fs::write(out.join("offset"), offset.to_string()).unwrap();
+    fs::read(out.join(target).join("release").join(exe)).unwrap()
 }

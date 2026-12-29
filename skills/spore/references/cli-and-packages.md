@@ -1,6 +1,6 @@
-# CLI, Packages, Scripts, Native Cache, and HoleReport v1
+# CLI, Packages, Scripts, Local Caches, and HoleReport v1
 
-Load this reference when working with `spore.toml` projects, lockfiles, `# /// script` headers, `spx` registry tools, signed publishing, native build caching, or the `HoleReport v1` / `check-fill` protocol.
+Load this reference when working with `spore.toml` projects, lockfiles, `# /// script` headers, `spx` registry tools, signed publishing, caching checks and builds, or the `HoleReport v1` / `check-fill` protocol.
 
 ## Multi-File Platform Projects (`spore.toml`)
 
@@ -62,16 +62,19 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 ## Shortcuts, Registry Tools (`spx`), and Signed Publishing
 
 - Installed CLI shortcuts: `sp` is `spore`; `spx` and `sporex` are `spore x`; `spc` is the compiler `sporec`.
+- Use `spore search [QUERY] --json` to check package and tool pins without downloading sources. This does not check compiler compatibility.
+- `spore install NAME` prepares a registry tool for offline `spx NAME`, without executing it or changing `PATH`. Repeat to upgrade the default; an exact install only prepares `spx NAME@VERSION`. `search`, `install` and automatic remote tag recovery require CLI 0.0.1-alpha.4 or later.
 - `spore x` (`spx`) runs an explicit local path (`spx ./path`) or an already-prepared registry tool (`spx name`).
 - **Never add `--fetch` implicitly**: `spx --fetch` authorizes fetching **and executing** a tool with its own lock. An unversioned fetch prefers a stable release, falling back to the newest active prerelease if no stable release exists. Put host grants before the target, never in application arguments.
 - For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` pushes a signed tag and submits a separate signed request. Only `published` confirms an active pin. On `accepted` or `unknown`, check `spore publish --status` at the same commit; never move the tag.
 
-## Native Builds and Shared Cache
+## Native Builds and Local Caches
 
-- `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (subject to a fixed managed text reservation; no automatic interpreter fallback on build failure).
+- `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and the smallest fitting prelinked managed runtime (256 KiB, 4 MiB, 16 MiB or 32 MiB of reserved text). A build failure never selects the interpreter automatically.
 - Report native build errors rather than silently switching modes to make a test pass. For differential checks, run the exact same inputs and explicit grants with `spore run --interpret` (or `spore run --interpret --script`).
-- When `SPORE_NATIVE_CACHE` is configured to a private trusted absolute path, warning-free exact hits reuse verified executables and skip elaboration (even edits to erased proofs invalidate a hit). Always use `spore check` to recheck proofs unconditionally.
-- Cache controls: `SPORE_NATIVE_CACHE_MODE` (`read-write` | `read-only` | `off`), `SPORE_NATIVE_CACHE_SALT`, `SPORE_NATIVE_CACHE_BYTES`, `spore cache stats`, and `spore cache gc --dry-run`.
+- Unix enables `check` (warning-free checks) and `native` (builds and runs) by default. In `~/.config/spore/config.toml`, list the caches you want under `[cache]`. For example, `enabled = ["check"]` selects only checks and `enabled = []` disables both. Use a trusted private directory outside the checkout (default `~/.cache/spore`).
+- `SPORE_CACHE` replaces the list for one command with comma-separated names (e.g. `check,native`), `all` or `off`. `SPORE_CACHE_DIR` overrides only `dir`. To recheck proofs unconditionally, use `SPORE_CACHE=off spore check PATH`. Native hits verify executables. Both caches invalidate on source edits, even to erased proofs.
+- `spore cache stats` shows effective settings and usage. In `[cache]`, use `report = true` for stderr traces, `read-only = true` to prevent writes, `salt` to isolate keys and `native-bytes` for the native budget. Preview native eviction with `spore cache gc --dry-run`.
 
 ## HoleReport v1
 
