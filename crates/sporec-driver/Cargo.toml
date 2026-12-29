@@ -49,4 +49,6 @@ rustix = { version = "1", features = ["process"], optional = true }
 
 [features]
 default = ["native"]
-native = ["dep:rustix", "dep:sporec-codegen"]
+# build.rs links spore-app offline. Resolve its verifier here as well so
+# a driver-only build fetches the same dependencies before linking.
+native = ["dep:rustix", "dep:sporec-codegen", "spore-rt/parallel-verification"]

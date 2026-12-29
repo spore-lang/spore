@@ -37,25 +37,32 @@ pub(super) fn raw_path(path: &Value) -> Result<Vec<u8>> {
 }
 
 pub(super) fn raw_bytes(value: &Value) -> Result<Vec<u8>> {
-    let mut list = value.clone();
-    let mut bytes = vec![];
-    loop {
-        if let Data::Bytes(buf, start) = &*list {
-            bytes.extend_from_slice(&buf[*start..]);
-            return Ok(bytes);
-        }
-        if list.tag() != Some("builtin.List.Item") {
-            break;
-        }
-        let n = integer(&list.field("value").ok_or("missing byte")?)?;
-        bytes.push(u8::try_from(n).map_err(|_| "not a byte")?);
-        list = list.field("rest").ok_or("missing tail")?;
-    }
-    if list.tag() != Some("builtin.List.Empty") {
-        return Err("invalid byte list".into());
-    }
-    Ok(bytes)
+    value
+        .collect_bytes(usize::MAX)?
+        .ok_or_else(|| "cannot allocate byte list".into())
 }
+
+impl ByteList for Value {
+    fn compact(&self) -> Option<&[u8]> {
+        match &**self {
+            Data::Bytes(bytes, start) => Some(&bytes[*start..]),
+            _ => None,
+        }
+    }
+
+    fn uncons(&self) -> Result<Option<(u8, Self)>> {
+        match self.tag() {
+            Some("builtin.List.Empty") => Ok(None),
+            Some("builtin.List.Item") => {
+                let n = integer(&self.field("value").ok_or("missing byte")?)?;
+                let byte = u8::try_from(n).map_err(|_| "not a byte")?;
+                Ok(Some((byte, self.field("rest").ok_or("missing tail")?)))
+            }
+            _ => Err("not a byte list".into()),
+        }
+    }
+}
+
 #[cfg(unix)]
 pub(super) fn path(bytes: &[u8]) -> Value {
     Value::record(
@@ -74,6 +81,25 @@ pub(super) fn byte_list(bytes: &[u8]) -> Value {
 }
 
 impl Value {
+    fn buffer(&self) -> Result<&ByteBuffer> {
+        match &**self {
+            Data::Buffer(b) => Ok(b),
+            _ => Err("not a byte buffer".into()),
+        }
+    }
+
+    fn buffer_result(value: Option<Self>, ty: T) -> Self {
+        let tag = if value.is_some() {
+            "builtin.Either.Right"
+        } else {
+            "builtin.Either.Left"
+        };
+        Self::record(
+            Nominal(tag.into(), vec![T::builtin("Unit"), ty]).into(),
+            vec![("value".into(), value.unwrap_or_else(Self::unit))],
+        )
+    }
+
     fn reference(&self) -> Result<usize> {
         match &**self {
             Data::Reference(i) => Ok(*i),
@@ -111,6 +137,27 @@ impl Machine<'_> {
             ("builtin.Ref.set", [r, v]) => {
                 self.heap[r.reference()?] = v.clone();
                 Value::unit()
+            }
+            ("builtin.ByteBuffer.new", [n]) => {
+                let value = ByteBuffer::new(&integer(n)?).map(|b| Data::Buffer(b).into());
+                Value::buffer_result(value, T::builtin("ByteBuffer"))
+            }
+            ("builtin.ByteBuffer.length", [b]) => atom(Integer(b.buffer()?.length().into())),
+            ("builtin.ByteBuffer.write", [b, offset, bytes]) => {
+                atom(Bool(b.buffer()?.write(&integer(offset)?, bytes)?))
+            }
+            ("builtin.ByteBuffer.write_u32_le", [b, offset, word]) => atom(Bool(
+                b.buffer()?.write_u32_le(&integer(offset)?, &integer(word)?),
+            )),
+            ("builtin.ByteBuffer.snapshot", [b, offset, n]) => {
+                let value = b
+                    .buffer()?
+                    .snapshot(&integer(offset)?, &integer(n)?)
+                    .map(|bytes| Data::Bytes(bytes, 0).into());
+                Value::buffer_result(
+                    value,
+                    Nominal("builtin.List".into(), vec![T::global("builtin.Byte")]).into(),
+                )
             }
             ("task.run", [driver, root]) => return self.run_task(driver.clone(), root.clone()),
             ("builtin.Int.negate", [v]) => atom(Integer(-integer(v)?)),

@@ -98,7 +98,7 @@ impl Checker {
                             ));
                         }
                         ctx.pending.insert(n.clone());
-                        if let Some(old) = ctx.locals.remove(n)
+                        if let Some(old) = Rc::make_mut(&mut ctx.locals).remove(n)
                             && let Local(k) = &*old.term
                         {
                             ctx.shadowed.insert(k.clone(), old);
@@ -131,11 +131,11 @@ impl Checker {
                         ty = Some(expected);
                     }
                     let mut inherited = false;
-                    let mut v = match self.infer(&scope, e, ty.as_ref()) {
+                    let mut v = match self.infer_subject(&scope, e, ty.as_ref()) {
                         Err(p)
                             if p.code == "erased_read" && matches!(&e.node, Term::Member(..)) =>
                         {
-                            let v = self.infer(&scope.logic(), e, ty.as_ref())?;
+                            let v = self.infer_subject(&scope.logic(), e, ty.as_ref())?;
                             v.flow.pure(e.span)?;
                             inherited = true;
                             v

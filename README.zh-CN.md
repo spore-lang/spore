@@ -102,6 +102,9 @@ spore doc -l zh-Hans -f html -o stdlib.html
 
 一次安装提供六个入口：`sp` 是 `spore` 的简写，`spx` 和 `sporex` 等同于 `spore x`，`spc` 是[编译器 `sporec`](examples/applications.md#export-a-scalar-function-to-c) 的简写。短命令启动同目录的程序，不依赖 shell 别名或 `PATH` 中的同名工具。请把它们放在一起。如果有命令重名，可以在安装时加 `--bin spore`，只安装 `spore`，仍可使用 `spore x`。
 
+用 `sporec build --wasm` 可以把纯标量函数导出成独立的 [WebAssembly 模块](examples/applications.md#export-a-scalar-function-to-webassembly)。
+使用 [`--wasm-batch`](examples/applications.md#process-columns-of-inputs-in-webassembly) 可以按列传入多组参数，逐行读取状态和结果。
+
 ```sh
 sp c examples/grow.sp           # 检查
 sp r examples/grow.sp           # 运行，输出 42
@@ -116,6 +119,8 @@ spc run examples/grow.sp        # 参考解释器
 **三个模块都处于实验阶段。** 公开名称和签名可能改变，不保证先经过弃用期。请把编译器和随附的标准库固定在同一提交。`spore doc -f json` 离线列出公开 API 和已有的弃用说明，添加 `-l zh-Hans` 可查阅简体中文手册。新工具链从 `0.0.1-alpha.1` 开始，Python 包版本写作 `0.0.1a1`。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 虽然版本号更高，却是旧实现。
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
+
+大型测试集可以用 `spore test --native [PATH]` 把相同的测试编译成一个原生程序。每个测试使用独立的运行时，没有平台绑定。总耗时包含编译，程序大小受原生模板容量限制。省略 `--native` 时使用解释器。
 
 ### 运行脚本
 

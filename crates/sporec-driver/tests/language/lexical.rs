@@ -31,6 +31,25 @@ fn branch_names_belong_to_their_immediate_owner() {
 }
 
 #[test]
+fn branch_bindings_do_not_leak_into_siblings_or_later_captures() {
+    assert_eq!(
+        run(r#"
+            fn choose(flag: Bool, x: Int) -> Int {
+                let offset = if x: flag { let _ = x; 1 } else { let _ = x; 2 };
+                fn read() -> Int { x }
+                read() + offset
+            }
+            static main = choose(true, 3) + choose(false, 4);
+            "#,),
+        "10"
+    );
+    reject(
+        "fn leak(flag: Bool, x: Int) -> Bool { if flag { let x = true; x } else { x } }",
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn local_declarations_share_header_formation_recursion_and_static_reduction() {
     let files = check(
         r#"

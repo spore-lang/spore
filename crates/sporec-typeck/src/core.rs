@@ -107,6 +107,41 @@ pub(super) fn dimension_slots(ps: &[Slot]) -> bool {
     !ps.is_empty() && ps.iter().all(|p| p.ty.is("#dimension"))
 }
 
+/// A read of a nominal field retains its declaring type through substitution.
+/// Runtime dispatch needs the declaration, but it does not change the identity
+/// of a projection in the logical term (including synthesized projections).
+#[derive(Clone, Debug)]
+pub struct Projection {
+    pub name: String,
+    pub owner: Option<Rc<str>>,
+}
+
+impl From<&str> for Projection {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            owner: None,
+        }
+    }
+}
+
+impl PartialEq for Projection {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+impl Eq for Projection {}
+impl PartialOrd for Projection {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Projection {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.name.cmp(&other.name)
+    }
+}
+
 /// Only a lexical binder introduces a local. Names are freshened before
 /// substitution so that reusing a source spelling cannot capture an index.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -156,7 +191,7 @@ pub enum Form {
     Instantiate(T, Vec<T>),
     Call(T, Vec<T>),
     Record(T, Vec<(String, T)>),
-    Select(T, String),
+    Select(T, Projection),
     Match(T, Alternatives),
     /// Structural map generated for a sum. Only children obtained by
     /// matching the supplied node may invoke the recursive variable.
@@ -393,6 +428,16 @@ impl T {
             .map(|j| self.select(&j.to_string()))
             .collect::<Vec<_>>();
         Some(field.ty.sub(&bind(fields, &values)))
+    }
+    pub(super) fn field(&self, owner: &str, name: &str) -> Self {
+        Select(
+            self.clone(),
+            Projection {
+                name: name.into(),
+                owner: Some(owner.into()),
+            },
+        )
+        .into()
     }
     pub fn select(&self, field: &str) -> Self {
         Select(self.clone(), field.into()).into()
@@ -987,7 +1032,7 @@ impl fmt::Display for T {
                 f.write_str("]")
             }
             Record(t, _) => write!(f, "{t} {{ … }}"),
-            Select(t, n) => write!(f, "{t}.{n}"),
+            Select(t, n) => write!(f, "{t}.{}", n.name),
             Witness(_) => f.write_str("()"),
             Impossible(_) => f.write_str("match … {}"),
             Predicate(cs) => {

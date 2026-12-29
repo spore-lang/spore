@@ -29,6 +29,7 @@ spore fetch path/to/spore.toml          # restore sources; resolve registry vers
 spore fetch --locked path/to/spore.toml # reproduce committed spore.lock offline against cached/git pins
 spore check path/to/spore.toml          # validate project without linking a host
 spore test path/to/spore.toml           # run pure `fn test_*() -> Bool` without calling entry or host ops
+spore test --native path/to/project     # optional native suite, one fresh runtime per test
 spore run path/to/spore.toml -- arg1    # compile natively and execute with application args
 spore build path/to/spore.toml -o target/app
 ```
@@ -70,7 +71,7 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 
 ## Native Builds and Local Caches
 
-- `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and a prelinked managed runtime (subject to a fixed managed text reservation; no automatic interpreter fallback on build failure).
+- `spore build` and `spore run` (including `--script`) compile to machine code via Cranelift and the smallest fitting prelinked managed runtime (256 KiB, 4 MiB, 16 MiB or 32 MiB of reserved text). A build failure never selects the interpreter automatically.
 - Report native build errors rather than silently switching modes to make a test pass. For differential checks, run the exact same inputs and explicit grants with `spore run --interpret` (or `spore run --interpret --script`).
 - Unix enables `check` (warning-free checks) and `native` (builds and runs) by default. In `~/.config/spore/config.toml`, list the caches you want under `[cache]`. For example, `enabled = ["check"]` selects only checks and `enabled = []` disables both. Use a trusted private directory outside the checkout (default `~/.cache/spore`).
 - `SPORE_CACHE` replaces the list for one command with comma-separated names (e.g. `check,native`), `all` or `off`. `SPORE_CACHE_DIR` overrides only `dir`. To recheck proofs unconditionally, use `SPORE_CACHE=off spore check PATH`. Native hits verify executables. Both caches invalidate on source edits, even to erased proofs.

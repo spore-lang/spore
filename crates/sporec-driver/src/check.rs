@@ -190,6 +190,11 @@ impl CheckedFiles {
     }
 
     #[cfg(feature = "native")]
+    pub fn wasm_module(&self, target: sporec_codegen::aot::Wasm) -> Result<Vec<u8>, String> {
+        sporec_codegen::aot::compile_wasm(&self.image, &self.entry(), target)
+    }
+
+    #[cfg(feature = "native")]
     pub fn native_object(&self) -> Result<sporec_codegen::aot::Object, String> {
         sporec_codegen::aot::compile(&self.image, &self.entry())
     }
@@ -223,9 +228,13 @@ impl CheckedFiles {
         entry
     }
 
-    pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
+    pub(crate) fn suite(&self) -> Suite<'_> {
         let module = self.entry_module.as_deref().unwrap_or("#root");
-        tests(&self.image, &format!("{module}."))
+        Suite::new(&self.image, &format!("{module}."))
+    }
+
+    pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
+        self.suite().interpret()
     }
 
     pub fn run_binding(&self, entry: &str) -> Result<String, String> {
@@ -235,18 +244,38 @@ impl CheckedFiles {
 
 pub(crate) const TEST_PREFIX: &str = "test_";
 
-pub(crate) fn tests(image: &Image, prefix: &str) -> Vec<(String, Result<bool, String>)> {
-    image
-        .functions
-        .iter()
-        .filter_map(|entry| {
-            let name = entry.strip_prefix(prefix)?;
-            let function = name.rsplit('.').next()?;
-            function
-                .starts_with(TEST_PREFIX)
-                .then(|| (name.to_string(), sporec_interp::run_test(image, entry)))
-        })
-        .collect()
+pub(crate) struct Suite<'a> {
+    image: &'a Image,
+    cases: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Suite<'a> {
+    pub(crate) fn new(image: &'a Image, prefix: &str) -> Self {
+        let cases = image
+            .functions
+            .iter()
+            .filter_map(|entry| {
+                let name = entry.strip_prefix(prefix)?;
+                let function = name.rsplit('.').next()?;
+                function
+                    .starts_with(TEST_PREFIX)
+                    .then_some((name, entry.as_str()))
+            })
+            .collect();
+        Self { image, cases }
+    }
+
+    pub(crate) fn interpret(self) -> Vec<(String, Result<bool, String>)> {
+        self.cases
+            .into_iter()
+            .map(|(name, entry)| (name.to_owned(), sporec_interp::run_test(self.image, entry)))
+            .collect()
+    }
+
+    #[cfg(feature = "native")]
+    pub(crate) fn native(self) -> Result<crate::build::TestPlan, String> {
+        sporec_codegen::aot::tests(self.image, &self.cases)
+    }
 }
 
 fn sibling(path: &Path) -> Result<Option<SourceFile>, CheckFailure> {

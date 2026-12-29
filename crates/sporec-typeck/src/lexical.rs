@@ -58,7 +58,7 @@ impl Checker {
             let d = &self.world.defs[q];
             let name = world::local_name(&d.item);
             self.world.check_local(ctx.check_scope(), &name, d.span())?;
-            ctx.locals.remove(&name);
+            Rc::make_mut(&mut ctx.locals).remove(&name);
             ctx.pending.remove(&name);
         }
         ctx.scope = scope.clone();
