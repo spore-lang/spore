@@ -378,7 +378,7 @@ impl Conversion<'_> {
             let partial = T::from(Record(to.clone(), fields.clone()));
             let target = c.member_type_at(self.env, &field, &view, &partial, to)?;
             let source = if c.world.defs[&q].item.kind == Kind::Field {
-                receiver.select(&name)
+                receiver.field(world::outer(&q), &name)
             } else {
                 c.bind_member(self.env, &q, &owner, receiver, from, self.span)?
             };

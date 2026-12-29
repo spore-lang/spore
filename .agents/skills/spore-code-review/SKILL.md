@@ -17,10 +17,10 @@ structural cost. Review is read-only unless fixes were explicitly requested.
    speculative helpers, or drive-by CI edits for separate delivery while
    keeping required tests and doc updates together with the behavior they
    support.
-3. Inspect the affected contracts rather than guessing:
-   [AGENTS.md](../../../AGENTS.md), [EVOLUTION.md](../../../EVOLUTION.md),
-   [`mise.toml`](../../../mise.toml), and—when language semantics or stdlib
-   interfaces are touched—the sibling `spore-spec` repository if available.
+3. Inspect the affected contracts from the repository root (`AGENTS.md`,
+   `EVOLUTION.md`, `mise.toml`, and—when language semantics or stdlib
+   interfaces are touched—a local `spore-spec` checkout if available) rather
+   than guessing.
 
 ## Trace invariants and ownership
 
@@ -32,12 +32,13 @@ execution path across crates:
   remain idempotent under round-trip parsing.
 - **Elaboration and type checking**: Check that definitional reduction agrees
   with runtime evaluation, neutral terms keep transparent heads/spines intact,
-  universe levels and implicit inference sources are not silently defaulted, and
-  erased parameters do not drop evaluation of effectful arguments.
+  cross-module unfolding respects `open` boundaries, universe levels and
+  implicit inference sources are not silently defaulted, and erased parameters
+  do not drop evaluation of effectful arguments.
 - **Runtime, tasks, and platforms**: Trace submission order, strict tuple
-  construction before matching, `Bracket`/`Race`/`All` cancellation and cleanup-before-continuation
-  guarantees, stale wakes or reused ticket identities, and per-instance host
-  state isolation.
+  construction before matching, `Bracket`/`Race`/`All` cancellation and
+  cleanup-before-continuation guarantees, stale wakes or reused ticket
+  identities, and per-instance host state isolation.
 - **Deletion test for new structure**: For every new helper, abstraction layer,
   cache, or shadow copy (such as duplicating stdlib sources or grammar tables),
   ask what concrete invariant or behavior breaks if it is removed. Trace

@@ -238,8 +238,14 @@ impl Checker {
             && !self.kan.expanding.contains(key)
         {
             if let Some(sites) = self.kan.instances.get(key).cloned() {
-                for site in sites {
-                    self.kan_dispatch(calls, key, &call, &site);
+                // Repeated forwarding edges can double the pending calls at
+                // every level. Share only within this expansion: recursive
+                // edges depend on the active binders, and reduction on scope.
+                let mut seen = BTreeSet::new();
+                for site in &sites {
+                    if seen.insert((&site.0.scope, &site.1)) {
+                        self.kan_dispatch(calls, key, &call, site);
+                    }
                 }
             }
             calls.entry(key.into()).or_default().push(Rc::new(call));
@@ -282,6 +288,17 @@ impl Checker {
     }
 
     pub(super) fn check_carriers(&mut self) -> Result<()> {
+        const MOTIVES: [&str; 4] = [
+            "builtin.Path.transport",
+            "builtin.Path.transport_refl",
+            "builtin.Path.induct",
+            "builtin.Path.induct_refl",
+        ];
+        // Dispatch only populates instances. Without a carrier or a loaded
+        // primitive motive there is no consumer, even via a forwarded call.
+        if self.kan.carriers.is_empty() && !MOTIVES.iter().any(|q| self.headers.contains_key(*q)) {
+            return Ok(());
+        }
         let mut calls = BTreeMap::new();
         for call in std::mem::take(&mut self.kan.callbacks) {
             self.kan_callback(&mut calls, call);
@@ -296,12 +313,7 @@ impl Checker {
         }
         // Primitive motives must be Kan at neutral arguments even if the two
         // endpoints coincide. Only traverse the finite primitive telescope.
-        for name in [
-            "builtin.Path.transport",
-            "builtin.Path.transport_refl",
-            "builtin.Path.induct",
-            "builtin.Path.induct_refl",
-        ] {
+        for name in MOTIVES {
             if let Some(p) = self.headers.get(name).and_then(|h| h.params.first())
                 && let Some(sites) = self.kan.instances.remove(&p.key)
             {
@@ -506,5 +518,38 @@ impl Checker {
             _ => return Err(invalid()),
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repeated_forwarding_keeps_one_pending_call_per_level() {
+        let mut checker = Checker::default();
+        let origin = |i| Origin {
+            scope: "builtin".into(),
+            file: 0,
+            span: Span::new(i, i + 1),
+        };
+        for i in 0..10 {
+            let site = Subst::from([(format!("f{i}"), T::local(&format!("f{}", i + 1)))]);
+            checker.kan.record(origin(2 * i), site.clone());
+            checker.kan.record(origin(2 * i + 1), site);
+        }
+        let mut calls = BTreeMap::new();
+        checker.kan_callback(
+            &mut calls,
+            Callback {
+                target: T::local("f0"),
+                implicit: false,
+                params: Rc::new([Slot::new("A", T::universe(0))]),
+                args: vec![T::builtin("Int")],
+                origin: origin(20),
+            },
+        );
+        assert_eq!(calls.len(), 11);
+        assert!(calls.values().all(|uses| uses.len() == 1));
     }
 }

@@ -5,6 +5,8 @@ run a release check, validate raw input or try the verified stack compiler.
 Use `spore fetch` with Git to obtain pinned packages. After that, `spore`
 alone can build and run the examples. The executables require neither tool.
 Use `spore run --interpret` for a reference result instead of native execution.
+To package a basic-cli project as WebAssembly, see the
+[Web Worker example](web/README.md).
 
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications

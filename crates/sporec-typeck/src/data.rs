@@ -126,7 +126,7 @@ impl Checker {
                     }
                 }
             }
-            self.report.image.parents.insert(q.into(), hierarchy);
+            self.image_mut().parents.insert(q.into(), hierarchy);
             self.bases.insert(q.into(), bases);
             self.rebuilding.remove(q);
             let target = self.generic_view(q, &h.generics);
@@ -325,7 +325,7 @@ impl Checker {
         if upper != view && ty.contains(&receiver_key) {
             let mut names = BTreeSet::new();
             fn projections(t: &T, receiver: &str, names: &mut BTreeSet<String>) {
-                if let Select(x, n) = &**t
+                if let Select(x, core::Projection { name: n, .. }) = &**t
                     && matches!(&**x,Local(k) if k==receiver)
                 {
                     names.insert(n.clone());
@@ -348,7 +348,7 @@ impl Checker {
                 }
             }
             fn specialize(t: &T, receiver: &str, slots: &Subst) -> T {
-                if let Select(x, n) = &**t
+                if let Select(x, core::Projection { name: n, .. }) = &**t
                     && matches!(&**x,Local(k) if k==receiver)
                     && let Some(term) = slots.get(n)
                 {
@@ -454,7 +454,7 @@ impl Checker {
         }
         let ty = self.member_signature(env, &key, &owner, &obj.term, &complete, &view)?;
         let term = if decl.item.kind == Kind::Field {
-            obj.term.select(n)
+            obj.term.field(outer(&key), n)
         } else {
             self.kan_member(env, &key, owner.args(), Some(&complete), span);
             self.bind_member(env, &key, &owner, &obj.term, &complete, span)?

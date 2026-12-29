@@ -62,6 +62,13 @@ pub(crate) enum Cmd {
         permissions: Permissions,
         args: Vec<OsString>,
     },
+    Search {
+        query: String,
+        json: bool,
+    },
+    Install {
+        target: String,
+    },
     Tool {
         fetch: bool,
         permissions: Permissions,
@@ -303,6 +310,7 @@ fn build_parser() -> OptionParser<Cmd> {
         construct!(Cmd::Publish { mode, json, file })
             .to_options()
             .descr("Sign, submit and wait for the registry to index the release at HEAD")
+            .footer("Register the source repository and signing key by registry PR first.\n  Exit 0: published or preview. Exit 3: not yet indexed. Exit 1: error or uncertain result.\n  After an interruption, run spore publish --status at the same commit before retrying.")
             .command("publish")
     };
     let test_cmd = {
@@ -369,6 +377,25 @@ fn build_parser() -> OptionParser<Cmd> {
         .footer("Script: spore run [OPTIONS] --script FILE.sp [ARG]...")
         .command("run")
         .short('r')
+    };
+    let search_cmd = {
+        let query = positional::<String>("QUERY")
+            .help("Name substring (default: list all)")
+            .fallback(String::new());
+        let json = json_flag();
+        construct!(Cmd::Search { json, query })
+            .to_options()
+            .descr("Find registry packages and tools without downloading their sources")
+            .footer("Shows one active release per name and kind, preferring stable versions. Use --json for source pins and dependencies.")
+            .command("search")
+    };
+    let install_cmd = {
+        let target = positional::<String>("NAME[@VERSION]").help("Tool name or exact version");
+        construct!(Cmd::Install { target })
+            .to_options()
+            .descr("Prepare a registry tool for offline use with spx, without running it")
+            .footer("Use spx NAME after installation. An exact version installs alongside the default; run it with spx NAME@VERSION.")
+            .command("install")
     };
     let tool_cmd = {
         let fetch = long("fetch")
@@ -442,9 +469,16 @@ fn build_parser() -> OptionParser<Cmd> {
         doc_cmd
     ])
     .group_help("Develop");
-    let packages = construct!([fetch_cmd, add_cmd, why_cmd, update_cmd, publish_cmd])
-        .group_help("Dependencies");
-    let tools = construct!([tool_cmd, cache_cmd]).group_help("Tools");
+    let packages = construct!([
+        search_cmd,
+        fetch_cmd,
+        add_cmd,
+        why_cmd,
+        update_cmd,
+        publish_cmd
+    ])
+    .group_help("Packages");
+    let tools = construct!([install_cmd, tool_cmd, cache_cmd]).group_help("Tools");
     construct!([projects, packages, tools])
     .to_options()
     .descr("Spore · projects, packages and native builds (spore or sp)")

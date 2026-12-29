@@ -4,6 +4,7 @@
 //! so a callback can flow through several functions before its first use.
 use super::*;
 use crate::library::CallablePrimitive;
+mod propagate;
 mod safety;
 
 type Point = usize;
@@ -38,7 +39,7 @@ struct Graph {
     active: BTreeMap<String, Point>,
     locals: BTreeMap<String, Point>,
     links: BTreeSet<(Point, Point)>,
-    values: Vec<BTreeSet<Point>>,
+    points: usize,
     objects: BTreeMap<Point, Object>,
     projections: Vec<(Point, String, Point)>,
     sites: Vec<Apply>,
@@ -170,8 +171,8 @@ pub(super) fn dependencies(
 
 impl Graph {
     fn point(&mut self) -> Point {
-        let p = self.values.len();
-        self.values.push(BTreeSet::new());
+        let p = self.points;
+        self.points += 1;
         p
     }
     fn global(&mut self, n: &str) -> Point {
@@ -202,7 +203,6 @@ impl Graph {
     }
     fn object(&mut self, p: Point, o: Object) {
         self.objects.insert(p, o);
-        self.values[p].insert(p);
     }
     fn function(&mut self, p: Point, name: Option<String>, params: &[Slot]) -> Point {
         let params = params
@@ -300,146 +300,6 @@ impl Graph {
             _ => {}
         }
     }
-
-    fn resolve(&self, active: Option<&BTreeSet<String>>) -> Resolution {
-        let mut values = self.values.clone();
-        let mut links = self.links.clone();
-        let mut edges = BTreeSet::new();
-        // Every iteration adds links or objects to finite sets. Newly
-        // discovered call targets can in turn return callable values.
-        loop {
-            for (obj, key, out) in &self.projections {
-                for tag in &values[*obj] {
-                    if let Object::Record(fields) = &self.objects[tag]
-                        && let Some(field) = fields.get(key)
-                    {
-                        links.insert((*field, *out));
-                    }
-                }
-            }
-            for site in &self.sites {
-                if active.is_some_and(|a| !a.contains(&self.calls.owners[&site.caller])) {
-                    continue;
-                }
-                for tag in &values[site.target] {
-                    if matches!(self.objects[tag], Object::Sign) {
-                        // Only the positive or negative branch is called.
-                        // The Nat input carries no function. Its result can.
-                        for &step in site.args.iter().skip(1).take(2) {
-                            for callee in &values[step] {
-                                if let Object::Function { name, result, .. } = &self.objects[callee]
-                                {
-                                    if let Some(to) = name {
-                                        edges.insert(Edge {
-                                            from: site.caller.clone(),
-                                            to: to.clone(),
-                                            pairs: BTreeMap::new(),
-                                        });
-                                    }
-                                    links.insert((*result, site.result));
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    let Object::Function {
-                        name,
-                        params,
-                        result,
-                    } = &self.objects[tag]
-                    else {
-                        continue;
-                    };
-                    if let Some(to) = name {
-                        edges.insert(Edge {
-                            from: site.caller.clone(),
-                            to: to.clone(),
-                            pairs: site
-                                .pairs
-                                .iter()
-                                .filter(|((source, _), _)| {
-                                    *source != Parameter::Fold || *to == site.caller
-                                })
-                                .map(|(k, v)| (*k, *v))
-                                .collect(),
-                        });
-                    }
-                    links.extend(site.args.iter().copied().zip(params.iter().copied()));
-                    links.insert((*result, site.result));
-                }
-            }
-            let mut changed = false;
-            for &(from, to) in &links {
-                if from == to {
-                    continue;
-                }
-                let Some([input, output]) = values.get_disjoint_mut([from, to]).ok() else {
-                    continue;
-                };
-                let size = output.len();
-                output.extend(input.iter().copied());
-                changed |= size != output.len();
-            }
-            if !changed {
-                return Resolution {
-                    edges,
-                    values,
-                    links,
-                };
-            }
-        }
-    }
-
-    fn solve(mut self, checker: &Checker) -> Calls {
-        let immediate = std::mem::take(&mut self.calls.edges);
-        let resolved = self.resolve(None);
-        self.calls.unsafe_owner = self.check_premises(checker, &resolved);
-        self.calls.edges = resolved.edges;
-        self.calls.edges.extend(immediate.iter().cloned());
-        // Check recursive groups at their definition site. Unrelated
-        // clients may call the same helper with different callbacks.
-        // Recompute using just the declarations visible through references
-        // from this group, retaining opaque parameters at their contracts.
-        for group in self
-            .calls
-            .groups(self.calls.owners.keys().cloned().collect())
-        {
-            if group.len() == 1
-                && !self
-                    .calls
-                    .edges
-                    .iter()
-                    .any(|e| e.from == e.to && group.contains(&e.from))
-            {
-                continue;
-            }
-            let active = dependencies(
-                &self.refs,
-                group.iter().map(|n| self.calls.owners[n].clone()),
-            );
-            if self
-                .sites
-                .iter()
-                .all(|s| active.contains(&self.calls.owners[&s.caller]))
-            {
-                continue;
-            }
-            let viable = self.resolve(Some(&active)).edges;
-            self.calls.edges.retain(|e| {
-                !group.contains(&e.from)
-                    || !group.contains(&e.to)
-                    || immediate.contains(e)
-                    || viable.contains(e)
-            });
-        }
-        self.calls
-    }
-}
-
-struct Resolution {
-    edges: BTreeSet<Edge>,
-    values: Vec<BTreeSet<Point>>,
-    links: BTreeSet<(Point, Point)>,
 }
 
 struct Routine<'a> {
@@ -780,7 +640,7 @@ impl Routine<'_> {
                     g.object(p, Object::Record(fs));
                     p
                 }
-                Select(obj, name) => {
+                Select(obj, core::Projection { name, .. }) => {
                     let p = self.walk(g, obj, env);
                     g.project(p, name)
                 }

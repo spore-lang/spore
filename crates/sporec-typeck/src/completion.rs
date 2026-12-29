@@ -4,7 +4,7 @@
 use super::*;
 
 pub(super) fn project_fields(t: &T, object: &T) -> T {
-    if let Select(base, k) = &**t
+    if let Select(base, core::Projection { name: k, .. }) = &**t
         && base == object
         && let Record(_, fields) = &**object
         && let Some((_, v)) = fields.iter().find(|(n, _)| n == k)

@@ -1,22 +1,26 @@
 ---
 name: spore-runtime-debug
-description: Diagnose and fix bugs in Spore evaluation, resumable Task VM execution, cancellation and cleanup ordering, or multi-instance Platform host drivers. Use for observed runtime failures, hangs, wrong evaluation order, or host isolation defects; not for pure static type-checking or CI changes.
+description: Diagnose and fix Rust runtime and codegen bugs in Spore evaluation, native-vs-interpreter parity, resumable Task VM execution, cancellation and cleanup ordering, or multi-instance Platform host drivers. Use for observed runtime failures, hangs, native/interpreter divergences, wrong evaluation order, or host isolation defects in the `spore` repo; not for authoring user Spore programs (use `spore`), pure static type-checking, or CI changes.
 ---
 
 # Spore Runtime Debug
 
 Isolate runtime defects along exact execution traces before patching the
-evaluator, task executor, or host adapter.
+evaluator, native backend, task executor, or host adapter.
 
 ## Reproduce deterministically first
 
 1. Reduce the failure to a small deterministic test program or driver trace
    (avoid relying on wall-clock timing or real filesystem state unless the bug
    is specifically in the OS host adapter).
-2. Check whether the failure occurs in pure reduction/evaluation, strict
+2. Differential-check native execution against the reference interpreter first
+   (`spore run` vs. `spore run --interpret`, or native vs. interpreter
+   conformance observers) to separate shared evaluation/VM bugs from native
+   lowering or managed runtime ABI bugs.
+3. Check whether the failure occurs in pure reduction/evaluation, strict
    tuple/pattern matching, `Task` suspension/resumption, cancellation/cleanup
-   unwinding, or platform host linkage.
-3. Distinguish static elaboration bugs from runtime execution bugs by inspecting
+   unwinding, native codegen/runtime ABI, or platform host linkage.
+4. Distinguish static elaboration bugs from runtime execution bugs by inspecting
    the elaborated core term when evaluation produces an unexpected value.
 
 ## Trace the runtime contracts
@@ -52,5 +56,6 @@ Inspect the exact sequence of observable events across suspension points:
    the fix.
 2. Exercise both blocking and interleaved/callback driver modes whenever task
    resumption or platform state is touched.
-3. Run `mise run test` and `mise run check`; if `../spore-spec` is present,
-   re-run the Agda replay suite for affected task/platform scenarios.
+3. Run the repository test and static checks from `mise.toml`; if a local
+   `spore-spec` checkout is available, re-run the Agda observation replay suite
+   for both interpreter and native observers on affected scenarios.

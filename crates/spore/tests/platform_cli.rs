@@ -6,6 +6,8 @@ fn invoke(verb: &str, args: &[&str]) -> Output {
             env!("CARGO_MANIFEST_DIR"),
             "/../../examples/platform"
         ))
+        // The assertion on stderr must not inherit the user's cache tracing.
+        .env("SPORE_CACHE", "off")
         .args([verb, "spore.toml"])
         .args(args)
         .output()

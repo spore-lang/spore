@@ -7,16 +7,19 @@ observation replay harness against a local checkout of
 [Conformance CI](../../.github/workflows/ci-conformance.yml) runs the complete
 catalog with `observe` on pull requests, merge groups and pushes to `main`.
 Each push to `main` also runs `observe_native` (built with `--release`) against
-the same pin (`d93f565cd4665dde4289b578859be8b14e5ea179`), and either or both
-observers can be triggered on demand via `workflow_dispatch`. An empty catalog,
-a failed claim or an uncovered claim fails the job. Download the
-`conformance-<observer>` artifact for the individual observations. These jobs
+the same specification. Use `workflow_dispatch` to run either or both observers
+on demand.
+
+An empty catalog or any failed or uncovered claim fails the job. Download
+the `conformance-<observer>` artifact for individual observations. These jobs
 are separate from workspace tests and the selected Agda replays below.
 
-To adopt new cases, update the `spore-lang/spore-spec` checkout's `ref` to the
-reviewed full commit SHA. For a paired change, link the matching specification
-revision in the compiler PR and re-pin if the final merge changes that SHA.
-Use the same revision for the local commands below, including its Python package.
+During `v0`, pin the `spore-lang/spore-spec` checkout's `ref` to a fixed tag
+such as `refs/tags/v0.1`. Upgrade it explicitly, not via the moving `v0` tag.
+Starting with `v1`, track the selected major tag (for example, `refs/tags/v1`)
+to pick up compatible correctness fixes automatically. Switching majors
+requires an explicit change. To reproduce a run, use the commit in the
+checkout log for both the catalog and its Python package.
 
 ## Build observer binaries
 

@@ -159,4 +159,19 @@ hooks = [
     language = "system",
     files = "^examples/[^/]+\\.sp$",
   },
+  {
+    id = "shellcheck",
+    name = "Shell script lint",
+    entry = "shellcheck",
+    language = "system",
+    types = ["shell"],
+  },
+  {
+    id = "skills-check",
+    name = "User and maintainer skill checks",
+    entry = "python3 -B scripts/check_skills.py",
+    language = "system",
+    files = '^(skills/|\.agents/skills/|scripts/check_skills\.py$)',
+    pass_filenames = false,
+  },
 ]

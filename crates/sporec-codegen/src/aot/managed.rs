@@ -2,6 +2,7 @@
 //! runtime's value ABI. No compiler IR is needed by a linked application.
 mod emit;
 mod labels;
+mod web;
 use super::Result;
 use serde::Serialize;
 use spore_rt::aot::{self, Api, Data, Entry};
@@ -415,7 +416,7 @@ impl<'a> Lower<'a> {
             }
             Select(x, key) => {
                 let receiver = self.value(x, scope, out)?;
-                self.select(d, receiver, key, out);
+                self.select(d, receiver, &key.name, out);
             }
             Match(x, arms) => return self.branches(x, arms, scope, out, dest),
             Meta(n) => return Err(format!("unsolved runtime variable '{n}'")),
@@ -432,13 +433,14 @@ impl<'a> Lower<'a> {
         out.test(Api::Field, [d, receiver, self.string(key)], first);
         out.body.push(Inst::Jump(done));
         out.body.push(Inst::Label(first));
-        for tag in self.image.types.keys() {
-            if let Some(method) = self.image.method(tag, key) {
+        // Lower only the field refinements retained by demand analysis.
+        if let Some(targets) = self.layout.projections.get(key).cloned() {
+            for (tag, method) in targets {
                 let next = out.label();
-                let tag = self.string(tag);
+                let tag = self.string(&tag);
                 out.test(Api::Tag, [receiver, self.keys(vec![tag]), 0], next);
                 let f = out.slot();
-                out.call(Api::Global, f, self.global(method), 0);
+                out.call(Api::Global, f, self.global(&method), 0);
                 out.inputs(&[receiver]);
                 out.call(Api::Call, d, f, 0);
                 out.body.push(Inst::Jump(done));
