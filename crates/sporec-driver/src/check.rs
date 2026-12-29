@@ -190,8 +190,8 @@ impl CheckedFiles {
     }
 
     #[cfg(feature = "native")]
-    pub fn wasm_module(&self) -> Result<Vec<u8>, String> {
-        sporec_codegen::aot::compile_wasm(&self.image, &self.entry())
+    pub fn wasm_module(&self, target: sporec_codegen::aot::Wasm) -> Result<Vec<u8>, String> {
+        sporec_codegen::aot::compile_wasm(&self.image, &self.entry(), target)
     }
 
     #[cfg(feature = "native")]

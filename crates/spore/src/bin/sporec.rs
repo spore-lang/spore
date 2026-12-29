@@ -78,8 +78,11 @@ fn parser() -> OptionParser<Cmd> {
             .req_flag(build::Target::Managed);
         let wasm = long("wasm")
             .help("Emit a standalone WebAssembly module for checked signed 64-bit scalars")
-            .req_flag(build::Target::Wasm);
-        let target = construct!([object, managed, wasm]).fallback(build::Target::Executable);
+            .req_flag(build::Target::Wasm(build::Wasm::Scalar));
+        let batch = long("wasm-batch")
+            .help("Also export linear memory and a checked batch entry with SIMD where supported")
+            .req_flag(build::Target::Wasm(build::Wasm::Batch));
+        let target = construct!([object, managed, wasm, batch]).fallback(build::Target::Executable);
         construct!(Cmd::Build {
             output(),
             target,

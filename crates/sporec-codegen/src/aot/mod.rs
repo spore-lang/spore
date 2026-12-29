@@ -42,9 +42,15 @@ pub fn compile_with_cache(
     })
 }
 
-/// A self-contained WebAssembly module. The single export spore_main takes
-/// signed i64 inputs and returns (i32 status, i64 value), without linear memory.
-pub fn compile_wasm(image: &Image, entry: &str) -> Result<Vec<u8>> {
+#[derive(Clone, Copy, Debug)]
+pub enum Wasm {
+    Scalar,
+    Batch,
+}
+
+/// spore_main accepts signed i64 inputs and returns (i32 status, i64 value).
+/// Only batch modules also expose linear memory and spore_batch.
+pub fn compile_wasm(image: &Image, entry: &str, target: Wasm) -> Result<Vec<u8>> {
     let functions = ir::lower(image, sporec_exec::entry_name(image, entry))?;
-    Ok(wasm::module(&functions))
+    Ok(wasm::module(&functions, target))
 }
