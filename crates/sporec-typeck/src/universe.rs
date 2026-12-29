@@ -500,7 +500,7 @@ impl Checker {
                 let (owner, rest) = args.split_first()?;
                 self.neutral_signature(env, n, Some(owner), rest)
             }
-            Select(v, k) => {
+            Select(v, core::Projection { name: k, .. }) => {
                 let owner = self.reduce(env, &self.neutral_type(env, v)?);
                 if let Sigma(fields) = &*owner {
                     return v.tuple_field_type(fields, k.parse().ok()?);

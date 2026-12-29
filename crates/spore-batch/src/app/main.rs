@@ -3,11 +3,18 @@
 //! executable mapping is needed at startup.
 mod linked;
 mod provider;
-use spore_rt::{
-    Result, Runtime,
-    aot::{Entry, text::CAPACITY as TEXT_SIZE},
-};
+use spore_rt::{Result, Runtime, aot::Entry};
 use std::{env, io::Write, process::ExitCode};
+
+// The driver's build script sets this only while prelinking its templates.
+// A standalone workspace build still produces the original application shell.
+const TEXT_SIZE: usize = match option_env!("SPORE_APP_TEXT_BYTES") {
+    Some(n) => match usize::from_str_radix(n, 10) {
+        Ok(size) => size,
+        Err(_) => panic!("invalid application text size"),
+    },
+    None => spore_rt::aot::text::CAPACITY,
+};
 
 core::arch::global_asm!(
     ".text",
