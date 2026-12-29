@@ -186,3 +186,35 @@ fn scalar_tails_share_text_at_character_boundaries() {
     assert_eq!(empty.tag(), Some("builtin.List.Empty"));
     assert!(empty.field("value").is_none() && empty.field("rest").is_none());
 }
+
+#[test]
+fn a_constructed_prefix_can_be_folded_and_rendered_with_a_scalar_tail() -> Result<()> {
+    let tail = Value::text("跳A🤖").scalars()?.required("rest")?;
+    assert_eq!(tail.tag(), Some("builtin.List.Item"));
+    assert!(tail.field("length").is_none());
+    let list = Value::record(
+        "builtin.List.Item",
+        "List[Int].Item",
+        vec![("value", Value::int(7)), ("rest", tail)],
+    );
+    let ordinary = Value::list(
+        "List[Int].Empty",
+        "List[Int].Item",
+        [7, 65, 0x1f916].into_iter().map(Value::int),
+    );
+    assert_eq!(list.render()?, ordinary.render()?);
+
+    let append = Value::closure(
+        |_, _, args| {
+            Ok(super::Next::Done(Value::text(format!(
+                "{}:{}",
+                args[0].as_str()?,
+                args[1].integer()?
+            ))))
+        },
+        vec![],
+    );
+    let result = Runtime::default().fold_left(&append, Value::text(""), list)?;
+    assert_eq!(result.as_str()?, ":7:65:129302");
+    Ok(())
+}
