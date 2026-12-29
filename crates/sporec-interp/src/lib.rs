@@ -84,6 +84,7 @@ struct Guard {
 struct Machine<'a> {
     image: &'a Image,
     layout: &'a Layout,
+    instances: BTreeMap<&'a str, (Vec<T>, T)>,
     stack: Vec<Frame>,
     heap: Vec<Value>,
     next_ticket: num_bigint::BigInt,
@@ -145,6 +146,7 @@ impl<'a> Machine<'a> {
         Self {
             image,
             layout,
+            instances: BTreeMap::new(),
             stack: vec![],
             heap: vec![],
             next_ticket: 0.into(),
@@ -178,8 +180,8 @@ impl<'a> Machine<'a> {
             Global(n, levels) => {
                 if accelerated(n) {
                     Return(Data::Native(n.clone(), vec![]).into())
-                } else if let Some(def) = self.image.definitions.get(n) {
-                    Eval(def.at_levels(levels), Context::default())
+                } else if let Some(body) = self.global_body(n, levels) {
+                    Eval(body, Context::default())
                 } else if self.image.assumptions.contains(n) {
                     return Err(format!("attempted to evaluate axiom '{n}'"));
                 } else {
@@ -279,6 +281,24 @@ impl<'a> Machine<'a> {
             Meta(n) => return Err(format!("unsolved runtime variable '{n}'")),
             _ => Return(Data::Atom(env.resolve(&t)).into()),
         })
+    }
+
+    // Retain only the last level substitution per declaration. Its checked
+    // body can be shared, but each reference still evaluates it afresh.
+    fn global_body(&mut self, name: &str, levels: &[T]) -> Option<T> {
+        let (key, def) = self.image.definitions.get_key_value(name)?;
+        if levels.is_empty() {
+            return Some(def.body.clone());
+        }
+        let (previous, body) = self
+            .instances
+            .entry(key)
+            .or_insert_with(|| (vec![], def.body.clone()));
+        if previous != levels {
+            levels.clone_into(previous);
+            *body = def.at_levels(levels);
+        }
+        Some(body.clone())
     }
 
     fn next(&mut self, frame: Frame, value: Value) -> Result<Control> {
