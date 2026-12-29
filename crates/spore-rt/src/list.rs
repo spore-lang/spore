@@ -51,11 +51,23 @@ impl Value {
         )
     }
     pub fn scalars(&self) -> Result<Self> {
-        Ok(Self::list(
-            "List[Int].Empty",
-            "List[Int].Item",
-            self.as_str()?.chars().map(|c| Self::int(u32::from(c))),
-        ))
+        self.as_str()?;
+        Ok(Self(Rc::new(Node::Scalars(self.clone(), 0))))
+    }
+    pub(super) fn scalar(c: char) -> Self {
+        // Common delimiters and keywords can share immutable integers.
+        thread_local! {
+            static ASCII: [OnceCell<Value>; 128] = const { [const { OnceCell::new() }; 128] };
+        }
+        if c.is_ascii() {
+            ASCII.with(|values| {
+                values[c as usize]
+                    .get_or_init(|| Self::int(u32::from(c)))
+                    .clone()
+            })
+        } else {
+            Self::int(u32::from(c))
+        }
     }
     pub fn bytes(bytes: Vec<u8>) -> Self {
         Self(Rc::new(Node::Bytes(bytes.into(), 0)))
@@ -107,6 +119,12 @@ impl Runtime {
         loop {
             // A constructed prefix can end in a compact host buffer. Unlike
             // induction, the step cannot observe the individual list tails.
+            if let Node::Scalars(source, start) = &*list.0 {
+                for c in source.as_str()?[*start..].chars() {
+                    acc = self.call(step.clone(), vec![acc, Value::scalar(c)])?;
+                }
+                return Ok(acc);
+            }
             if let Node::Bytes(bytes, start) = &*list.0 {
                 for &byte in &bytes[*start..] {
                     acc = self.call(step.clone(), vec![acc, Value::byte(byte)])?;
@@ -141,4 +159,30 @@ impl Runtime {
         }
         Ok(acc)
     }
+}
+
+#[test]
+fn scalar_tails_share_text_at_character_boundaries() {
+    assert!(Value::unit().scalars().is_err());
+    let input = Value::text(format!("字{}", "a".repeat(4 * 1024 * 1024)));
+    let list = input.scalars().unwrap();
+    let tail = list.required("rest").unwrap();
+    drop(list);
+    let Node::Scalars(text, start) = &*tail.0 else {
+        panic!("the suffix must not materialize the remaining list");
+    };
+    assert!(Rc::ptr_eq(&input.0, &text.0));
+    assert_eq!(*start, '字'.len_utf8());
+    drop(input);
+    assert_eq!(
+        tail.required("value").unwrap().integer().unwrap(),
+        &97.into()
+    );
+    let empty = Value::text("🤖")
+        .scalars()
+        .unwrap()
+        .required("rest")
+        .unwrap();
+    assert_eq!(empty.tag(), Some("builtin.List.Empty"));
+    assert!(empty.field("value").is_none() && empty.field("rest").is_none());
 }

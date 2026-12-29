@@ -49,6 +49,35 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
 }
 
 #[test]
+fn string_scalar_tails_are_persistent_unicode_integer_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn drop_first(xs: List[Int]) -> List[Int] {
+            match xs {
+                List.Item { rest: let tail, ... } => tail,
+                _ => [],
+            }
+        }
+        fn main() -> (: List[Int], : List[Int], : Int, : Int, : Int) {
+            let xs = Str.scalars("é中🤖");
+            let tail = drop_first(xs);
+            let last = drop_first(tail);
+            let prefixed = List[Int].Item { value: 7, rest: tail };
+            let sum = List.fold_left[Int, Int]((acc, c) => acc + c, 0, prefixed);
+            let suffixes = List.induct[Int](_ => Int, 0, (_, suffix, n) => n + List.length[Int](suffix), xs);
+            (last, Str.scalars(""), sum, suffixes, List.length[Int](tail))
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(List[Int].Item { value: 129302, rest: List[Int].Empty {} }, List[Int].Empty {}, 149322, 3, 2)\n"
+    );
+}
+
+#[test]
 fn left_fold_preserves_captures_empty_input_and_record_state() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
