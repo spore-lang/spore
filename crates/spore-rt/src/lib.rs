@@ -39,6 +39,9 @@ enum Node {
     Int(BigInt),
     Natural(BigInt),
     Text(String),
+    // Always points to the original Text node and a UTF-8 character
+    // boundary. Advancing a cursor never retains earlier list cells.
+    Scalars(Value, usize),
     Type(Label),
     Level(levels::Level),
     Bytes(Rc<[u8]>, usize),
@@ -80,6 +83,14 @@ impl Drop for Node {
                 node.detach(&mut pending);
             }
         }
+    }
+}
+
+fn list_tag(empty: bool) -> &'static str {
+    if empty {
+        "builtin.List.Empty"
+    } else {
+        "builtin.List.Item"
     }
 }
 
@@ -155,11 +166,8 @@ impl Value {
             } else {
                 "builtin.Nat.Succ"
             }),
-            Node::Bytes(bytes, i) => Some(if *i == bytes.len() {
-                "builtin.List.Empty"
-            } else {
-                "builtin.List.Item"
-            }),
+            Node::Bytes(bytes, i) => Some(list_tag(*i == bytes.len())),
+            Node::Scalars(source, i) => Some(list_tag(*i == source.as_str().ok()?.len())),
             _ => None,
         }
     }
@@ -171,6 +179,17 @@ impl Value {
             Node::Bytes(bytes, i) if key == "value" => bytes.get(*i).copied().map(Self::byte),
             Node::Bytes(bytes, i) if key == "rest" && *i < bytes.len() => {
                 Some(Self(Rc::new(Node::Bytes(bytes.clone(), i + 1))))
+            }
+            Node::Scalars(source, i) => {
+                let head = source.as_str().ok()?[*i..].chars().next()?;
+                match key {
+                    "value" => Some(Self::scalar(head)),
+                    "rest" => Some(Self(Rc::new(Node::Scalars(
+                        source.clone(),
+                        i + head.len_utf8(),
+                    )))),
+                    _ => None,
+                }
             }
             Node::Record { fields, .. } => fields
                 .iter()
@@ -210,6 +229,14 @@ impl Value {
                 Node::Type(label) => text.push_str(&label.render()),
                 Node::Level(_) => return Err("unexpected standalone level".into()),
                 Node::Text(s) => text.push_str(&format!("{s:?}")),
+                Node::Scalars(source, i) => text.push_str(
+                    &Self::list(
+                        "List[Int].Empty",
+                        "List[Int].Item",
+                        source.as_str()?[*i..].chars().map(Self::scalar),
+                    )
+                    .render_with(hint, labels)?,
+                ),
                 Node::Bytes(bytes, i) => text.push_str(
                     &Self::list(
                         "List[os.Byte].Empty",
