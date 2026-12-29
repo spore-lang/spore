@@ -90,7 +90,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 安装与使用
 
-上面的例子都不需要全局安装。如果想在命令行直接使用 `spore`，可以在仓库根目录执行：
+下文的包管理命令使用 `0.0.1-alpha.4` 版 CLI。[发行后](docs/release.md#consuming-published-releases)可安装对应的原生版本，或用 `uv tool install 'spore-lang==0.0.1a4'` 指定版本。用 `spore --version` 确认。也可以直接在仓库根目录从源码安装：
 
 ```sh
 cargo install --path crates/spore --locked
@@ -122,7 +122,7 @@ spc run examples/grow.sp        # 参考解释器
 
 ### 运行脚本
 
-`spore run --script examples/grow.sp` 默认以原生编译（配置 `SPORE_NATIVE_CACHE` 时复用编译缓存）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
+`spore run --script examples/grow.sp` 默认以原生编译（Unix 上默认复用[原生缓存](#配置本机缓存)）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：
 
 ```spore
 #!/usr/bin/env -S spore run --script
@@ -167,25 +167,28 @@ spore build hello-app
 ./target/hello-app
 ```
 
+用 `spore search` 浏览索引，或用 `spore search cli --json` 查看名称匹配的版本、来源和摘要，不下载包源码。`package` 可以作为依赖，`tool` 单独运行。
+
 把 `spore.lock` 和应用一起提交。用 `spore add 包名[@版本要求]` 添加索引中的包，`spore fetch --locked` 恢复已审核的依赖图，`spore update` 重新选择兼容版本。也可以继续使用[本地路径和固定 Git 提交](examples/platform/README.md#package-sources)。
 
-升级前，用 `sp why basic-cli hello-app` 查看谁依赖了这个包，用 `sp update --dry-run hello-app` 预览选版变化。两者都支持 `--json`，结果写到标准输出。预览会查询索引，但不下载包源码，也不改项目文件。
+用 `sp why basic-cli hello-app` 查看哪些依赖约束选中了这个平台。模板指定了精确版本，`spore update` 不会自动改动它。升级旧项目时，先[迁移源码并修改 `spore.toml` 里的版本要求](examples/platform/README.md#package-sources)，保留旧锁，用 `spore update --dry-run hello-app` 预览，再用 `spore update hello-app` 应用。预览会查询索引，但不下载包源码，也不改项目文件。
 
 索引启用[签名发布](examples/platform/README.md#signed-publication)后，已登记的包和工具可以用 `spore publish --dry-run` 预览当前提交。`spore publish` 推送签名标签，另行提交签名请求并等待验收。只有索引收录才算发布。没收到回执时，用 `spore publish --status` 查询。
 
 ### 不添加依赖，直接运行工具
 
-`spx ./name` 运行本地项目。`spx name` 只运行已准备好的索引工具，不会因为当前目录或 `PATH` 中有同名程序而改用它，也不会自动下载。[索引工具](examples/platform/README.md#registry-tools)的 `0.0.1-alpha.1` 版仍锁定旧语法的源码。使用本仓库的编译器时，在 Unix 下按路径运行已迁移的示例：
+使用 Spore `0.0.1-alpha.4` 时，先确认索引中的 [SemVer](examples/platform/README.md#registry-tools) 至少是 `0.0.1-alpha.2`。最初的 `0.0.1-alpha.1` 使用旧语法。
 
 ```sh
-spore fetch --locked examples/semver
-spx ./examples/semver compare 1.0.0 2.0.0  # 输出 less
-spx ./examples/semver validate 1.0.0       # 输出 valid
-spore fetch --locked examples/utf8check
-spx --allow-argv-read ./examples/utf8check README.md
+spore search semver --json
+spore install semver                      # 只构建，不执行
+spx semver compare 1.0.0 2.0.0            # 离线输出 less
+spx semver validate 1.0.0                 # 离线输出 valid
 ```
 
-索引中有兼容版本时，`spx --fetch semver compare 1.0.0 2.0.0` 会获取**并运行**工具，请先确认名称和来源。不指定版本时优先选稳定版；没有可用的稳定版时，选最新的预发布版。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
+再次运行 `spore install semver` 即可升级离线默认版本。优先选最新的有效稳定版，没有稳定版时才选预发布版。指定精确版本（如 `semver@0.0.1-alpha.2`）不会改变默认版本。两种安装方式都不改项目文件或 `PATH`。
+
+`spx name` 不自动下载，也不查找本地同名程序。要运行仓库里的示例，用 `spore fetch --locked examples/semver` 和 `spx ./examples/semver compare 1.0.0 2.0.0`。`spx --fetch name` 会获取**并运行**索引工具，请先确认名称和来源。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
 ### 为当前机器构建程序
 
@@ -198,30 +201,46 @@ target/echo hello
 
 `spore build` 检查入口、证明和宿主接口，然后生成机器码，不执行应用。安装好的 `spore` 自带编译器和运行时。构建应用不需要另外安装 Rust 或链接器。未指定 `-o` 时，输出到 `target/<名称>`。再次构建可以替换能识别的 Spore 产物，不会覆盖无关文件。
 
-`spore run` 默认编译并运行原生代码。未配置缓存时使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
+`spore run` 默认编译并运行原生代码。禁用原生缓存或缓存不可用时，使用临时可执行文件。要对照参考解释器的结果，显式运行 `spore run --interpret examples/exprc.sp`。原生编译失败时不会切换执行方式。容量限制和独立的标量 C 接口见[原生构建说明](examples/applications.md#build-machine-code)。
 
 未选择平台的单文件编译后不具备宿主能力。平台脚本和项目每次启动时，按构建时[选定的规则](examples/platform/README.md#run-a-unix-basic-cli-application)和本次实参授权。不要给不可信的参数授予执行权限。macOS 上用 `/usr/bin/codesign` 做临时签名和验证，发行签名与公证仍需另行处理。
 
-### 在工作树之间共享原生构建缓存
+### 配置本机缓存
 
-Unix 上默认不启用缓存。可在工作树之外指定可信的本机绝对路径：
+在 Unix 上，Spore 默认在 `~/.cache/spore` 复用无警告的检查结果（`check`）和原生构建（`native`）。无需创建配置文件。要只缓存检查结果，在 `~/.config/spore/config.toml` 中写入以下配置。
 
-```sh
-export SPORE_NATIVE_CACHE="$HOME/.cache/spore"
-export SPORE_NATIVE_CACHE_REPORT=1
-spore build examples/exprc.sp
-spore run examples/exprc.sp
-spore cache stats
-spore cache gc --dry-run
+```toml
+[cache]
+enabled = ["check"]
 ```
 
-原生 `run`、`build` 和 `x` 每次先读取源码图、校验锁定依赖，再按本次权限选择宿主。工具链、模块名和源码内容、清单、锁定来源、宿主接口及授权规则都相同，且无警告构建的可执行文件通过校验时，才跳过类型检查、证明检查和降级。即使只改了会被擦除的证明，也会使这次命中失效。未命中或产物损坏时走完整编译流程。
+`enabled` 列出要启用的缓存。`["native"]` 只复用原生构建，`["check", "native"]` 指定这两种，`[]` 全部关闭。省略 `enabled` 会启用所有可用缓存。可用 `dir` 指定工作树之外的可信绝对路径。
 
-`check`、`test` 和 `run --interpret` 始终检查源码。有警告的程序会重新检查，确保诊断指向当前路径。`run` 直接启动校验通过的文件，`build` 输出独立文件。缓存不提供运行时权限或执行结果，与 `SPORE_HOME` 下的包缓存相互独立。
+单次命令可用 `SPORE_CACHE` 覆盖整个列表，名称用逗号分隔。单独用 `all` 全开，`off` 全关。`SPORE_CACHE_DIR` 只覆盖目录。旧的分项环境变量不再生效。
 
-- `spore-native-v1/` 必须归当前用户所有且仅本人可访问。校验和能检测意外损坏，不能防范恶意写入。查找失败时照常编译。
-- `SPORE_NATIVE_CACHE_MODE` 默认为 `read-write`。`read-only` 不写入也不刷新访问时间，`off` 绕过缓存。可用 `SPORE_NATIVE_CACHE_SALT` 隔离不同构建。
-- `SPORE_NATIVE_CACHE_BYTES` 默认允许存储 512 MiB 的条目。写入和 `spore cache gc` 优先回收旧条目，跳过正在运行的程序，因此缓存可能暂时超出预算，留待下次回收。`stats` 与 `gc` 以 JSON 报告条目数、大小、预算、可回收及已回收字节数。
+```sh
+SPORE_CACHE=check,native spore cache stats
+SPORE_CACHE=off spore check examples/exprc.sp
+SPORE_CACHE=check SPORE_CACHE_DIR="$HOME/.cache/spore-ci" spore check examples/exprc.sp
+```
+
+`spore` 和 `sporec` 每个进程读取一次用户配置。项目文件和包存储目录 `SPORE_HOME` 都不提供缓存设置。在 `[cache]` 下，`report = true` 把命中情况写到标准错误，`read-only = true` 禁止写入和刷新访问时间，`salt = "ci"` 可隔离不同构建的指纹。这些选项对两种缓存都生效。`spore cache stats` 以 JSON 显示生效的列表、目录和用量。
+
+两个缓存子目录都必须由当前用户所有且仅本人可访问。校验和能检测意外损坏，所有可写入缓存的程序仍须可信。缓存不可用时照常编译。
+
+### 在工作树之间共享原生构建缓存
+
+原生 `run`、`build` 和 `x` 每次先读取源码图、校验锁定依赖，再按本次权限选择宿主。工具链、模块名和源码内容、清单、锁定来源、宿主接口及授权规则都相同，且无警告构建的可执行文件通过校验时，才跳过类型检查、证明检查和降级。即使只改了会被擦除的证明，也会使这次命中失效。
+
+`run` 直接启动校验通过的文件，`build` 输出独立文件。缓存不提供运行时权限或执行结果。`test` 和 `run --interpret` 始终检查源码。
+
+`spore-native-v1/` 的默认预算为 512 MiB，可用 `[cache]` 下的 `native-bytes` 调整。写入和 `spore cache gc` 优先回收旧条目，跳过正在运行的程序，因此缓存可能暂时超出预算。用 `spore cache gc --dry-run` 预览回收量。统计结果的顶层用量字段对应原生缓存。
+
+### 复用成功的检查
+
+`spore check`、`spore watch` 和 `sporec check` 每次都重新确定输入。工具链、有序模块名、源码字节、入口、清单和锁定依赖全部匹配时，可以复用上次无警告的成功结果。命中后按当前格式输出。错误和警告都不会写入缓存。使用 `--verbose` 或 `SPORE_CACHE=off` 可强制完整检查。
+
+`spore-check-v1/` 按首字节分组，每组最多保存 128 个指纹，组满时替换最早写入的记录。指纹总计最多 1 MiB，独立于原生缓存的回收机制。用量见 `spore cache stats` 的 `check` 字段。
 
 ## 验证边界与开放问题
 

@@ -90,7 +90,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## Install and explore
 
-The commands above need no global installation. To install the CLI from the same checkout:
+For the registry commands, use the `0.0.1-alpha.4` CLI. Once [published](docs/release.md#consuming-published-releases), install the matching native release or pin `uv tool install 'spore-lang==0.0.1a4'`. Check `spore --version`. To install from this checkout instead:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -122,7 +122,7 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 ### Run a script
 
-`spore run --script examples/grow.sp` runs a standalone `.sp` file natively (sharing `SPORE_NATIVE_CACHE` when configured); pass `--interpret` to select the reference interpreter explicitly. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
+`spore run --script examples/grow.sp` runs a standalone `.sp` file natively (using the [native cache](#configuring-local-caches) by default on Unix). Pass `--interpret` to select the reference interpreter explicitly. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):
 
 ```spore
 #!/usr/bin/env -S spore run --script
@@ -167,25 +167,28 @@ spore build hello-app
 ./target/hello-app
 ```
 
+Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. A `package` can be a dependency; a `tool` runs separately.
+
 Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
 
-Before changing versions, run `sp why basic-cli hello-app` to see who requires it and `sp update --dry-run hello-app` to preview the new selection. Both accept `--json` on stdout. The preview reads the index but does not download package sources or edit the project.
+Run `sp why basic-cli hello-app` to see which requirements select the platform. The template pins an exact version, so `spore update` will not change it automatically. To upgrade an older project, [migrate the source and change the requirement](examples/platform/README.md#package-sources) in `spore.toml`. Keep the old lock, run `spore update --dry-run hello-app` to preview, then `spore update hello-app` to apply. The preview reads the index without downloading sources or editing the project.
 
 With [signed publication](examples/platform/README.md#signed-publication) enabled, preview a registered package or tool with `spore publish --dry-run`. `spore publish` pushes a signed tag, submits a separately signed request and waits for the release to appear in the Git index. If the reply is lost, check `spore publish --status`.
 
 ### Run a tool without adding a dependency
 
-`spx ./name` runs a local project. `spx name` runs a previously prepared registry tool, even if a directory or executable has the same name. There is no automatic download. The [registry tools](examples/platform/README.md#registry-tools) at `0.0.1-alpha.1` pin source files that use the old branch syntax. With this checkout's compiler, run the migrated examples by path on Unix:
+With Spore `0.0.1-alpha.4`, check that [SemVer](examples/platform/README.md#registry-tools) is at least `0.0.1-alpha.2` in the registry. The original `0.0.1-alpha.1` uses the old branch syntax.
 
 ```sh
-spore fetch --locked examples/semver
-spx ./examples/semver compare 1.0.0 2.0.0  # less
-spx ./examples/semver validate 1.0.0       # valid
-spore fetch --locked examples/utf8check
-spx --allow-argv-read ./examples/utf8check README.md
+spore search semver --json
+spore install semver                      # build without running
+spx semver compare 1.0.0 2.0.0            # less, offline
+spx semver validate 1.0.0                 # valid
 ```
 
-With a compatible tool release, `spx --fetch semver compare 1.0.0 2.0.0` fetches **and runs** the tool. Check the name and source first. An unversioned fetch prefers a stable release but selects the newest prerelease if no stable release is active. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+Repeat `spore install semver` to upgrade the offline default. It prefers the latest active stable release, falling back to prereleases. An exact install (`semver@0.0.1-alpha.2`) leaves the default alone. Neither form edits your project or `PATH`.
+
+`spx name` never downloads or searches for a local program. For a checkout use `spore fetch --locked examples/semver` and `spx ./examples/semver compare 1.0.0 2.0.0`. `spx --fetch name` fetches **and runs** a registry tool. Check the name and source first. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 
@@ -198,30 +201,46 @@ target/echo hello
 
 `spore build` checks the entry point, proofs and host interface, then compiles to machine code without running the application. The installed `spore` includes the compiler and runtime. You don't need Rust or a separate linker to build applications. Without `-o`, the output is `target/<name>`. A rebuild can replace a recognized Spore executable, not an unrelated file.
 
-By default, `spore run` compiles and runs native code. Without a configured cache, it uses a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
+By default, `spore run` compiles and runs native code. If the native cache is disabled or unavailable, it uses a temporary executable. Use `spore run --interpret examples/exprc.sp` to compare the reference interpreter explicitly. A failed native build never switches modes. See [how native builds work](examples/applications.md#build-machine-code) for size limits and the separate scalar C interface.
 
 Built plain files have no host capabilities. Platform scripts and projects apply the [selected permissions](examples/platform/README.md#run-a-unix-basic-cli-application) to each launch's arguments. Never grant execution for untrusted arguments. On macOS, Spore uses `/usr/bin/codesign` for ad hoc signing and verification, not release signing or notarization.
 
-### Sharing native builds across checkouts
+### Configuring local caches
 
-On Unix, opt in with an absolute path to trusted local storage outside the checkout:
+On Unix, Spore caches warning-free checks (`check`) and native builds (`native`) in `~/.cache/spore` by default. No configuration file is required. To cache only checks, add this to `~/.config/spore/config.toml`.
 
-```sh
-export SPORE_NATIVE_CACHE="$HOME/.cache/spore"
-export SPORE_NATIVE_CACHE_REPORT=1
-spore build examples/exprc.sp
-spore run examples/exprc.sp
-spore cache stats
-spore cache gc --dry-run
+```toml
+[cache]
+enabled = ["check"]
 ```
 
-For native `run`, `build` and `x`, Spore first reads the source graph, verifies locked dependencies and selects the provider using this invocation’s permissions. If the toolchain, module names and contents, manifests, pins, provider interface and grant rules match a warning-free build, Spore verifies its executable and skips type checking, proof checking and lowering. Even an edit to an erased proof invalidates that hit. A miss or damaged entry goes through the full compiler.
+List the caches you want in `enabled`. Use `["native"]` for native builds only, `["check", "native"]` for exactly these two, or `[]` to disable caching. Omit `enabled` to use all available caches. To move the cache, set `dir` to a trusted absolute path outside the checkout.
 
-`check`, `test` and `run --interpret` always check the sources. Programs with warnings are rechecked so diagnostics use the current paths. `run` launches the verified file directly; `build` publishes an independent file. The cache never supplies runtime permissions or results. It is separate from `SPORE_HOME`.
+For one command, `SPORE_CACHE` replaces the entire list with comma-separated names. Use `all` or `off` alone to enable or disable every cache. `SPORE_CACHE_DIR` overrides only the directory. The CLI ignores older per-cache environment variables.
 
-- `spore-native-v1/` must be private and owned by you. Checksums detect accidental corruption, not hostile writers. A failed lookup does not prevent compilation.
-- `SPORE_NATIVE_CACHE_MODE` defaults to `read-write`. `read-only` neither stores misses nor refreshes hits. `off` bypasses the cache. Change `SPORE_NATIVE_CACHE_SALT` to isolate builds.
-- `SPORE_NATIVE_CACHE_BYTES` defaults to 512 MiB of entries. Writes and `spore cache gc` trim older entries first, skipping executables in use. The cache can exceed its budget until a later collection. `stats` and `gc` report counts, bytes, budget and reclaimable and removed bytes as JSON.
+```sh
+SPORE_CACHE=check,native spore cache stats
+SPORE_CACHE=off spore check examples/exprc.sp
+SPORE_CACHE=check SPORE_CACHE_DIR="$HOME/.cache/spore-ci" spore check examples/exprc.sp
+```
+
+`spore` and `sporec` read the user file once per process. Neither project files nor `SPORE_HOME` (package storage) supply cache settings. In `[cache]`, set `report = true` to trace hits and misses on stderr, `read-only = true` to prevent writes and age updates, or `salt = "ci"` to isolate keys. These options apply to both caches. Use `spore cache stats` to see the effective list, directory and usage as JSON.
+
+Keep both cache subdirectories private to your account. The compiler checks ownership and permissions. Checksums can detect accidental damage, but anyone who can write to the cache must be trusted. If the cache is unavailable, compilation proceeds normally.
+
+### Sharing native builds across checkouts
+
+For native `run`, `build` and `x`, Spore verifies the source graph, locked dependencies and provider permissions on each invocation. Reusing a verified executable requires a warning-free build with the same toolchain, module names and contents, manifests, pins, provider interface and grant rules. Even an edit to an erased proof invalidates that hit.
+
+`run` launches the verified file directly. `build` publishes an independent copy. Runtime permissions and results are never cached. `test` and `run --interpret` always check the sources.
+
+The `spore-native-v1/` budget defaults to 512 MiB. Set `native-bytes` in `[cache]` to change it. Writes and `spore cache gc` trim older entries first, skipping executables in use. This can temporarily leave the store over budget. Use `spore cache gc --dry-run` to preview removals. Top-level usage counters refer to native builds.
+
+### Reusing successful checks
+
+`spore check`, `spore watch` and `sporec check` resolve the current inputs before looking up a warning-free success. The key includes the toolchain, ordered module names, exact sources, entry, manifests and locked dependencies. Hits use the current output format. Errors and warnings are always regenerated. Use `--verbose` or `SPORE_CACHE=off` to force a full check.
+
+`spore-check-v1/` stores up to 128 fingerprints per first byte, replacing the oldest on insertion. Its payload is capped at 1 MiB independently of native GC. See `check` in `spore cache stats` for its usage.
 
 ## Verification and open questions
 
