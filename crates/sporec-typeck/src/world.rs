@@ -88,6 +88,14 @@ pub(super) struct World {
     assembly: Option<Rc<platform::Assembly>>,
 }
 impl World {
+    fn standard() -> Result<Self> {
+        let mut table = Self::default();
+        for lib in sporec_stdlib::MODULES {
+            let module = ast::parse(lib.source).expect("invalid embedded standard module");
+            table.collect_scope(lib.logical_name, &module.items, 0, true)?;
+        }
+        Ok(table)
+    }
     pub fn collect(modules: &[ast::Module]) -> Result<Self> {
         Self::package(modules, &[])
     }
@@ -99,14 +107,13 @@ impl World {
         names: &[String],
         assembly: Option<platform::Assembly>,
     ) -> Result<Self> {
-        let mut table = Self {
-            assembly: assembly.map(Rc::new),
-            ..Self::default()
-        };
-        for lib in sporec_stdlib::MODULES {
-            let module = ast::parse(lib.source).expect("invalid embedded standard module");
-            table.collect_scope(lib.logical_name, &module.items, 0, true)?;
+        // Embedded modules are immutable for the lifetime of this binary.
+        // The cached declarations never see a package or its platform host.
+        thread_local! {
+            static STANDARD: Result<World> = World::standard();
         }
+        let mut table = STANDARD.with(Clone::clone)?;
+        table.assembly = assembly.map(Rc::new);
         for (i, m) in modules.iter().enumerate() {
             if let Some(op) = &m.conflict {
                 return Err(error(

@@ -46,7 +46,7 @@ use std::{
 };
 use world::{Decl, World};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Problem {
     pub file: Option<usize>,
     pub span: Span,
@@ -55,7 +55,7 @@ pub struct Problem {
     pub hole: Option<Box<HoleContext>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HoleContext {
     pub expected: Option<Type>,
     pub equality_candidate: Option<String>,
