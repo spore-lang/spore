@@ -117,6 +117,8 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
+For large suites, `spore test --native [PATH]` compiles the same tests into one native executable. Each test gets a fresh runtime without platform bindings. Compilation counts toward total time and the usual native program size limit applies. Omit `--native` to use the interpreter.
+
 ### Run a script
 
 `spore run --script examples/grow.sp` runs a standalone `.sp` file natively (using the [native cache](#configuring-local-caches) by default on Unix). Pass `--interpret` to select the reference interpreter explicitly. Plain files need no metadata. For arguments and I/O, put a commented TOML block before the first declaration or import, as in [argc.sp](examples/scripts/argc.sp):

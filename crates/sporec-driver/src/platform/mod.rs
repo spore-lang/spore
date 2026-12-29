@@ -198,8 +198,12 @@ impl Checked {
         sporec_codegen::aot::project(&self.checked, entry)
     }
 
+    fn suite(&self) -> crate::check::Suite<'_> {
+        crate::check::Suite::new(self.checked.image(), &format!("{}::", self.name))
+    }
+
     pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
-        crate::check::tests(self.checked.image(), &format!("{}::", self.name))
+        self.suite().interpret()
     }
 
     pub fn name(&self) -> &str {
