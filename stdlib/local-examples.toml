@@ -76,3 +76,13 @@ fn configured(fs: os.FileRead, result: os.Result[Str]) ~> os.Result[os.Directory
 }
 '''
 bindings = {}
+
+[list-sort-by]
+file = "stdlib/local-examples.toml"
+stop = "dynamic/ok"
+rules = []
+source = '''
+# Group by the tens digit. The units digit records the order within each group.
+static order = List.sort_by[Int]([21, 11, 22, 12, 23], (a, b) => a / 10 < b / 10);
+'''
+bindings.order = { type = "List[Int]", value = "List[Int].Item { value: 11, rest: List[Int].Item { value: 12, rest: List[Int].Item { value: 21, rest: List[Int].Item { value: 22, rest: List[Int].Item { value: 23, rest: List[Int].Empty {} } } } } }" }

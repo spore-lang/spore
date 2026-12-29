@@ -97,3 +97,23 @@ fn length_counts_elements_and_every_stops_at_the_first_failure() {
         "(true, true, false, 2)"
     );
 }
+
+#[test]
+fn sort_by_reduces_statically_and_requires_a_pure_comparator() {
+    check(
+        r#"
+        static empty: List.sort_by[Int]([], Int.lt) ~= [] = refl([]);
+        static one: List.sort_by[Int]([7], Int.lt) ~= [7] = refl([7]);
+        static descending: List.sort_by[Int]([1, 3, 2], Int.gt) ~= [3, 2, 1] = refl([3, 2, 1]);
+        static types: List.sort_by[Type@<0>]([Int, Bool], (_, _) => false) ~= [Int, Bool] =
+            refl([Int, Bool]);
+        "#,
+    );
+    reject(
+        r#"
+        fn before(a: Int, b: Int) ~> Bool { a < b }
+        static bad = List.sort_by[Int]([3, 2], before);
+        "#,
+        "type_mismatch",
+    );
+}

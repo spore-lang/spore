@@ -586,6 +586,60 @@ pub type@<u> List[A: Type@<u>] {
                 if test(x) { List.every[X](tail, test) } else { false }
         }
     }
+
+    # The stack holds one sorted run for each set bit of the input count,
+    # newest first. Only adjacent runs of equal size are combined on insertion.
+    type@<i> Run[X: Type@<i>] {
+        field size: Int;
+        field items: List[X];
+    }
+
+    open fn@<i> reverse_onto[X: Type@<i>](rev: List[X], tail: List[X]) -> List[X] {
+        List.fold_left[X, List[X]]((rest, x) => List[X].Item { value: x, rest: rest }, tail, rev)
+    }
+
+    # The left run came first. Take from the right only when it strictly precedes the left.
+    open fn@<i> merge[X: Type@<i>](
+        left: List[X], right: List[X], rev: List[X], less: (X, X) -> Bool
+    ) -> List[X] {
+        match (left, right) {
+            (List.Empty {}, _) => List.reverse_onto[X](rev, right),
+            (_, List.Empty {}) => List.reverse_onto[X](rev, left),
+            (List.Item { value: let x, rest: let xs }, List.Item { value: let y, rest: let ys }) =>
+                if less(y, x) {
+                    List.merge[X](left, ys, List[X].Item { value: y, rest: rev }, less)
+                } else { List.merge[X](xs, right, List[X].Item { value: x, rest: rev }, less) },
+        }
+    }
+
+    open fn@<i> push_run[X: Type@<i>](
+        stack: List[List.Run[X]], run: List.Run[X], less: (X, X) -> Bool
+    ) -> List[List.Run[X]] {
+        match stack {
+            List.Item { value: let older, rest: let tail } when older.size == run.size =>
+                List.push_run[X](tail, List.Run[X] {
+                    size: run.size * 2, items: List.merge[X](older.items, run.items, [], less)
+                }, less),
+            _ => List[List.Run[X]].Item { value: run, rest: stack },
+        }
+    }
+
+    @doc("""
+    Stably sorts `xs` using a strict weak order. Pass `less(a, b)` that returns
+    `true` when `a` belongs before `b`. Elements that compare neither way keep
+    their input order. Sorting takes O(n log n) comparisons in the worst case.
+    """)
+    @doc.example("list-sort-by#order")
+    pub open fn@<i> sort_by[X: Type@<i>](xs: List[X], less: (X, X) -> Bool) -> List[X] {
+        let runs = List.fold_left[X, List[List.Run[X]]](
+            (stack, x) => List.push_run[X](stack, List.Run[X] { size: 1, items: [x] }, less),
+            [],
+            xs
+        );
+        List.fold_left[List.Run[X], List[X]](
+            (newer, older) => List.merge[X](older.items, newer, [], less), [], runs
+        )
+    }
 }
 
 ## An immutable sequence with zero-based indexing. Use `Array.from_list` to build one from a list literal.
