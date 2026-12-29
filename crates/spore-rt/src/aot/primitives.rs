@@ -1,4 +1,4 @@
-use crate::{Code, Next, Value as V, divide};
+use crate::{Code, Next, Value as V};
 
 pub fn primitive(name: &str) -> Option<Code> {
     macro_rules! op {
@@ -13,6 +13,24 @@ pub fn primitive(name: &str) -> Option<Code> {
             *vm.cell(&a[0])? = a[1].clone();
             V::unit()
         }),
+        "builtin.ByteBuffer.new" => op!(_vm, a, V::new_buffer(a[0].integer()?)),
+        "builtin.ByteBuffer.length" => op!(_vm, a, V::int(a[0].buffer()?.length())),
+        "builtin.ByteBuffer.write" => op!(
+            _vm,
+            a,
+            V::boolean(a[0].buffer()?.write(a[1].integer()?, &a[2])?)
+        ),
+        "builtin.ByteBuffer.write_u32_le" => op!(
+            _vm,
+            a,
+            V::boolean(
+                a[0].buffer()?
+                    .write_u32_le(a[1].integer()?, a[2].integer()?)
+            )
+        ),
+        "builtin.ByteBuffer.snapshot" => {
+            op!(_vm, a, a[0].snapshot(a[1].integer()?, a[2].integer()?)?)
+        }
         "task.run" => op!(vm, a, vm.run_task(a[0].clone(), a[1].clone())?),
         "builtin.Str.same" => op!(_vm, a, V::boolean(a[0].as_str()? == a[1].as_str()?)),
         "builtin.Str.scalars" => op!(_vm, a, a[0].scalars()?),
@@ -43,18 +61,8 @@ pub fn primitive(name: &str) -> Option<Code> {
         "builtin.Int.of_nat" => op!(_vm, a, V::int(a[0].nat()?.clone())),
         "builtin.Int.neg_succ" => op!(_vm, a, V::int(-a[0].nat()? - 1)),
         "builtin.Int.induct" => op!(vm, a, vm.split_int(&a[1], &a[2], a[3].integer()?)?),
-        "builtin.Int.add" => op!(_vm, a, V::int(a[0].integer()? + a[1].integer()?)),
-        "builtin.Int.subtract" => op!(_vm, a, V::int(a[0].integer()? - a[1].integer()?)),
-        "builtin.Int.multiply" => op!(_vm, a, V::int(a[0].integer()? * a[1].integer()?)),
         "builtin.Int.negate" => op!(_vm, a, V::int(-a[0].integer()?)),
-        "builtin.Int.divide" => op!(_vm, a, V::int(divide(a[0].integer()?, a[1].integer()?)?.0)),
-        "builtin.Int.remainder" => op!(_vm, a, V::int(divide(a[0].integer()?, a[1].integer()?)?.1)),
         "builtin.Int.is_nonzero" => op!(_vm, a, V::boolean(a[0].integer()?.bits() != 0)),
-        "builtin.Int.same" => op!(_vm, a, V::boolean(a[0].integer()? == a[1].integer()?)),
-        "builtin.Int.le" => op!(_vm, a, V::boolean(a[0].integer()? <= a[1].integer()?)),
-        "builtin.Int.ge" => op!(_vm, a, V::boolean(a[0].integer()? >= a[1].integer()?)),
-        "builtin.Int.lt" => op!(_vm, a, V::boolean(a[0].integer()? < a[1].integer()?)),
-        "builtin.Int.gt" => op!(_vm, a, V::boolean(a[0].integer()? > a[1].integer()?)),
-        _ => return None,
+        _ => return super::binary_int(name).map(|(_, code)| code),
     })
 }

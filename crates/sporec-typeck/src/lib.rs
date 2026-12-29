@@ -140,8 +140,9 @@ struct Choice {
 struct Env {
     scope: String,
     owner: Option<String>,
-    locals: BTreeMap<String, Value>,
-    local_order: Vec<String>,
+    // Most argument, branch and header environments only read bindings.
+    locals: Rc<BTreeMap<String, Value>>,
+    local_order: Rc<Vec<String>>,
     shadowed: BTreeMap<String, Value>,
     pending: BTreeSet<String>,
     local_levels: BTreeMap<String, Vec<String>>,
@@ -242,10 +243,11 @@ impl Env {
             self.facts.push((p.term(), Unit.into()));
         }
         if !n.contains('#') {
-            self.local_order.retain(|name| name != n);
-            self.local_order.push(n.to_owned());
+            let order = Rc::make_mut(&mut self.local_order);
+            order.retain(|name| name != n);
+            order.push(n.to_owned());
         }
-        if let Some(old) = self.locals.insert(n.into(), Value::new(p.term(), ty))
+        if let Some(old) = Rc::make_mut(&mut self.locals).insert(n.into(), Value::new(p.term(), ty))
             && let Local(k) = &*old.term
         {
             self.shadowed.insert(k.clone(), old);

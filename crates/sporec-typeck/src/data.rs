@@ -325,7 +325,7 @@ impl Checker {
         if upper != view && ty.contains(&receiver_key) {
             let mut names = BTreeSet::new();
             ty.for_each(|node| {
-                if let Select(x, n) = node
+                if let Select(x, core::Projection { name: n, .. }) = node
                     && matches!(&**x,Local(k) if k == &receiver_key)
                 {
                     names.insert(n.clone());
@@ -343,7 +343,7 @@ impl Checker {
                 }
             }
             fn specialize(t: &T, receiver: &str, slots: &Subst) -> T {
-                if let Select(x, n) = &**t
+                if let Select(x, core::Projection { name: n, .. }) = &**t
                     && matches!(&**x,Local(k) if k==receiver)
                     && let Some(term) = slots.get(n)
                 {
@@ -449,7 +449,7 @@ impl Checker {
         }
         let ty = self.member_signature(env, &key, &owner, &obj.term, &complete, &view)?;
         let term = if decl.item.kind == Kind::Field {
-            obj.term.select(n)
+            obj.term.field(outer(&key), n)
         } else {
             self.kan_member(env, &key, owner.args(), Some(&complete), span);
             self.bind_member(env, &key, &owner, &obj.term, &complete, span)?

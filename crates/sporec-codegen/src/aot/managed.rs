@@ -2,6 +2,7 @@
 //! runtime's value ABI. No compiler IR is needed by a linked application.
 mod emit;
 mod labels;
+mod web;
 use super::Result;
 use serde::Serialize;
 use spore_rt::aot::{self, Api, Data, Entry};
@@ -82,7 +83,7 @@ struct Lower<'a> {
     host: Option<&'a str>,
     globals: Scope,
     strings: Scope,
-    records: BTreeSet<T>,
+    records: BTreeMap<T, labels::Origin>,
     pending: Vec<String>,
     program: Program,
 }
@@ -95,6 +96,34 @@ pub fn standalone(image: &Image, entry: &str, host: Host) -> Result<Program> {
     Ok(lower.program)
 }
 
+pub enum TestPlan {
+    Run(Box<Program>),
+    Rejected(Vec<(String, String)>),
+}
+
+pub fn tests(image: &Image, cases: &[(&str, &str)]) -> Result<TestPlan> {
+    if cases.is_empty() {
+        return Err("no test_ functions found".into());
+    }
+    let entries = cases
+        .iter()
+        .map(|&(name, entry)| (name, sporec_exec::test_entry(image, entry).map(|()| entry)))
+        .collect::<Vec<_>>();
+    let mut lower = Lower::empty(image, Entry::Tests(vec![]), None);
+    let mut suite = Vec::with_capacity(entries.len());
+    lower.test_group(&entries, &mut suite)?;
+    if lower.program.functions.is_empty() {
+        return Ok(TestPlan::Rejected(
+            suite
+                .into_iter()
+                .filter_map(|(name, result)| result.err().map(|error| (name, error)))
+                .collect(),
+        ));
+    }
+    lower.program.data.entry = Entry::Tests(suite);
+    Ok(TestPlan::Run(Box::new(lower.program)))
+}
+
 pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
     if !matches!(entry, Entry::Console | Entry::Basic { .. })
         || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
@@ -105,14 +134,14 @@ pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
 }
 
 impl<'a> Lower<'a> {
-    fn new(image: &'a Image, entry: &str, mode: Entry, host: Option<&'a str>) -> Result<Self> {
-        let mut lower = Self {
+    fn empty(image: &'a Image, mode: Entry, host: Option<&'a str>) -> Self {
+        Self {
             image,
-            layout: sporec_exec::executable_layout(image, entry, accelerated)?,
+            layout: Layout::default(),
             host,
             globals: Scope::new(),
             strings: Scope::new(),
-            records: BTreeSet::new(),
+            records: BTreeMap::new(),
             pending: vec![],
             program: Program {
                 data: Data {
@@ -124,10 +153,53 @@ impl<'a> Lower<'a> {
                 },
                 functions: vec![],
             },
-        };
+        }
+    }
+
+    fn new(image: &'a Image, entry: &str, mode: Entry, host: Option<&'a str>) -> Result<Self> {
+        let mut lower = Self::empty(image, mode, host);
+        lower.layout = sporec_exec::executable_layout(image, entry, accelerated)?;
         lower.global(entry);
-        while let Some(name) = lower.pending.pop() {
-            let def = &image.definitions[&name];
+        lower.compile()?;
+        Ok(lower)
+    }
+
+    /// A field demanded by one test can make an erased axiom in a different
+    /// test live. In that case split the group, keeping the generated globals
+    /// of different layouts separate even though they share a single binary.
+    fn test_group(
+        &mut self,
+        cases: &[(&str, Result<&str>)],
+        suite: &mut Vec<(String, Result<u32>)>,
+    ) -> Result<()> {
+        let entries = cases
+            .iter()
+            .filter_map(|(_, result)| result.as_ref().ok().copied())
+            .collect::<Vec<_>>();
+        if !entries.is_empty() {
+            match sporec_exec::executable_layout_for(self.image, &entries, accelerated) {
+                Ok(layout) => self.layout = layout,
+                Err(message) if cases.len() == 1 => {
+                    suite.push((cases[0].0.to_owned(), Err(message)));
+                    return Ok(());
+                }
+                Err(_) => {
+                    let (left, right) = cases.split_at(cases.len() / 2);
+                    self.test_group(left, suite)?;
+                    return self.test_group(right, suite);
+                }
+            }
+        }
+        self.globals.clear();
+        for (name, entry) in cases {
+            suite.push(((*name).to_owned(), entry.clone().map(|id| self.global(id))));
+        }
+        self.compile()
+    }
+
+    fn compile(&mut self) -> Result<()> {
+        while let Some(name) = self.pending.pop() {
+            let def = &self.image.definitions[&name];
             let mut out = Function::default();
             let mut scope = Scope::new();
             let mut keys = BTreeSet::new();
@@ -139,15 +211,14 @@ impl<'a> Lower<'a> {
                     .iter()
                     .position(|k| k == &key)
                     .map_or(u32::MAX, |i| i as u32);
-                out.call(Api::Parameter, slot, lower.string(&key), index);
+                out.call(Api::Parameter, slot, self.string(&key), index);
                 scope.insert(key, slot);
             }
-            lower
-                .term(&def.body, &mut scope, &mut out, None)
+            self.term(&def.body, &mut scope, &mut out, None)
                 .map_err(|e| format!("in '{}': {e}", sporec_typeck::core::show(&name)))?;
-            lower.program.functions[lower.globals[&name] as usize] = out;
+            self.program.functions[self.globals[&name] as usize] = out;
         }
-        Ok(lower)
+        Ok(())
     }
 
     fn string(&mut self, text: &str) -> u32 {
@@ -225,6 +296,26 @@ impl<'a> Lower<'a> {
         Ok(result)
     }
 
+    fn import<'n>(&self, name: &'n str) -> Option<&'n str> {
+        name.strip_prefix(self.host?)?.strip_prefix('.')
+    }
+
+    fn primitive(&self, name: &str) -> bool {
+        // Let the source definitions determine demands on closures
+        // and elements before replacing the list traversals.
+        accelerated(name)
+            || matches!(name, "builtin.List.fold_left" | "builtin.Array.index")
+            || !self.image.definitions.contains_key(name)
+    }
+
+    fn binary_int(&self, f: &T) -> Option<Api> {
+        let Global(name, levels) = &**f else {
+            return None;
+        };
+        let (op, _) = aot::binary_int(name)?;
+        (levels.is_empty() && self.import(name).is_none() && self.primitive(name)).then_some(op)
+    }
+
     fn value(&mut self, t: &T, scope: &mut Scope, out: &mut Function) -> Result<u32> {
         if let Local(k) = &**t {
             return scope
@@ -235,6 +326,23 @@ impl<'a> Lower<'a> {
         let reg = out.slot();
         self.term(t, scope, out, Some(reg))?;
         Ok(reg)
+    }
+
+    // Inspect the two checked type arguments before erasure. The source
+    // definition still determines demand and remains callable as a fallback.
+    fn maps_bytes(&self, f: &T) -> bool {
+        let Instantiate(target, types) = &**f else {
+            return false;
+        };
+        if !matches!(&**target, Global(name, _) if name == "builtin.List.parallel_map") {
+            return false;
+        }
+        let byte = self.image.whnf(&T::global("builtin.Byte"));
+        types.len() == 2
+            && types.iter().all(|t| {
+                matches!(&*self.image.whnf(t), Nominal(n, args)
+                if n == "builtin.List" && args.len() == 1 && self.image.whnf(&args[0]) == byte)
+            })
     }
 
     // No destination means the expression is in tail position. Every branch
@@ -276,27 +384,16 @@ impl<'a> Lower<'a> {
                 out.call(Api::Copy, d, i, 0);
             }
             Global(name, levels) => {
-                // Let the source definitions determine demands on closures
-                // and elements before replacing the list traversals.
-                if let Some(op) = self
-                    .host
-                    .and_then(|host| name.strip_prefix(host))
-                    .and_then(|s| s.strip_prefix('.'))
-                {
+                if let Some(op) = self.import(name) {
                     out.call(Api::Import, d, self.string(op), 0);
-                } else if accelerated(name)
-                    || matches!(
-                        name.as_str(),
-                        "builtin.List.fold_left" | "builtin.Array.index"
-                    )
-                    || !self.image.definitions.contains_key(name)
-                {
+                } else if self.primitive(name) {
                     if aot::primitive(name).is_none() {
                         return Err(format!(
                             "unsupported native primitive '{}'",
                             sporec_typeck::core::show(name)
                         ));
                     }
+                    self.primitive_records(name);
                     out.call(Api::Primitive, d, self.string(name), 0);
                 } else {
                     let mut args = vec![];
@@ -365,6 +462,16 @@ impl<'a> Lower<'a> {
                     dest,
                 );
             }
+            Call(f, args)
+                if let [left, right] = args.as_slice()
+                    && let Some(op) = self.binary_int(f) =>
+            {
+                // Only the primitive handle is elided. Evaluate each strict
+                // operand once in source order before borrowing either slot.
+                let x = self.value(left, scope, out)?;
+                let y = self.value(right, scope, out)?;
+                out.call(op, d, x, y);
+            }
             Call(f, args) | Instantiate(f, args) => {
                 let callee = self.value(f, scope, out)?;
                 let slots = self.image.direct_parameters(f, accelerated);
@@ -384,17 +491,20 @@ impl<'a> Lower<'a> {
                     });
                 }
                 out.inputs(&inputs);
-                if dest.is_none() && !mode.implicit {
+                if !mode.implicit && self.maps_bytes(f) {
+                    out.call(Api::MapBytes, d, callee, 0);
+                } else if dest.is_none() && !mode.implicit {
                     out.call(Api::Tail, callee, 0, 0);
                     return Ok(());
+                } else {
+                    out.call(Api::Call, d, callee, u32::from(mode.implicit));
                 }
-                out.call(Api::Call, d, callee, u32::from(mode.implicit));
             }
             Record(tag, fields) => {
                 let name = tag.head().ok_or("expected a concrete record type")?;
                 let (ty, levels) = self.specialize(tag, scope, out);
                 let label = constructor(self.image, &ty, None).0;
-                self.records.insert(ty);
+                self.records.entry(ty).or_insert(labels::Origin::Source);
                 let mut keys = vec![self.string(name), self.string(&label)];
                 let mut values = vec![];
                 for (key, x) in fields.iter().chain(&self.image.case_arguments(tag)) {
@@ -414,7 +524,7 @@ impl<'a> Lower<'a> {
             }
             Select(x, key) => {
                 let receiver = self.value(x, scope, out)?;
-                self.select(d, receiver, key, out);
+                self.select(d, receiver, &key.name, out);
             }
             Match(x, arms) => return self.branches(x, arms, scope, out, dest),
             Meta(n) => return Err(format!("unsolved runtime variable '{n}'")),
@@ -431,13 +541,14 @@ impl<'a> Lower<'a> {
         out.test(Api::Field, [d, receiver, self.string(key)], first);
         out.body.push(Inst::Jump(done));
         out.body.push(Inst::Label(first));
-        for tag in self.image.types.keys() {
-            if let Some(method) = self.image.method(tag, key) {
+        // Lower only the field refinements retained by demand analysis.
+        if let Some(targets) = self.layout.projections.get(key).cloned() {
+            for (tag, method) in targets {
                 let next = out.label();
-                let tag = self.string(tag);
+                let tag = self.string(&tag);
                 out.test(Api::Tag, [receiver, self.keys(vec![tag]), 0], next);
                 let f = out.slot();
-                out.call(Api::Global, f, self.global(method), 0);
+                out.call(Api::Global, f, self.global(&method), 0);
                 out.inputs(&[receiver]);
                 out.call(Api::Call, d, f, 0);
                 out.body.push(Inst::Jump(done));
@@ -519,4 +630,27 @@ fn level_keys(t: &T, keys: &mut BTreeSet<String>) {
 
 fn strict(t: &T) -> bool {
     matches!(&**t, Argument { execute: true, .. })
+}
+
+#[test]
+fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
+    use sporec_typeck::core::Definition;
+    let mut image = Image::default();
+    let op = Global("builtin.Int.subtract".into(), vec![]).into();
+    let args = vec![Integer(7.into()).into(), Integer(3.into()).into()];
+    image.definitions.insert(
+        "main".into(),
+        Definition {
+            body: Call(op, args).into(),
+            ty: Nominal("builtin.Int".into(), vec![]).into(),
+            levels: vec![],
+        },
+    );
+    let program = Lower::new(&image, "main", Entry::Script(aot::Script::Value), None)
+        .unwrap()
+        .program;
+    assert!(!program.functions[0].body.iter().any(|ins| matches!(
+        ins,
+        Inst::Call(Api::Primitive | Api::Push | Api::Call | Api::Tail, ..)
+    )));
 }

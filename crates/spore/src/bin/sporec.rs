@@ -12,8 +12,7 @@ enum Cmd {
     Build {
         file: String,
         output: std::path::PathBuf,
-        object: bool,
-        managed: bool,
+        target: build::Target,
     },
     Check {
         files: Vec<String>,
@@ -73,18 +72,24 @@ fn parser() -> OptionParser<Cmd> {
         };
         let object = long("object")
             .help("Emit a relocatable object instead of linking an executable")
-            .switch();
+            .req_flag(build::Target::Object);
         let managed = long("managed")
             .help("Use the same arbitrary-precision native backend as spore build")
-            .switch();
+            .req_flag(build::Target::Managed);
+        let wasm = long("wasm")
+            .help("Emit a standalone WebAssembly module for checked signed 64-bit scalars")
+            .req_flag(build::Target::Wasm(build::Wasm::Scalar));
+        let batch = long("wasm-batch")
+            .help("Also export linear memory and a checked batch entry with SIMD where supported")
+            .req_flag(build::Target::Wasm(build::Wasm::Batch));
+        let target = construct!([object, managed, wasm, batch]).fallback(build::Target::Executable);
         construct!(Cmd::Build {
             output(),
-            object,
-            managed,
+            target,
             file
         })
         .to_options()
-        .descr("Compile to host machine code (default: checked signed 64-bit scalars)")
+        .descr("Compile a scalar or managed program (default: checked signed 64-bit executable)")
         .command("build")
     };
     let cache_cmd = cli::cache_command().map(|remove| Cmd::Cache { remove });
@@ -101,9 +106,8 @@ fn main() -> ExitCode {
         Cmd::Build {
             file,
             output,
-            object,
-            managed,
-        } => build::build(&file, &output, object, managed),
+            target,
+        } => build::build(&file, &output, target),
         Cmd::Check {
             files,
             verbose,

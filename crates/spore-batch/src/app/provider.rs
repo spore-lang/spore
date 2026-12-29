@@ -98,25 +98,26 @@ pub(super) fn launch(program: Program, vm: &mut Runtime) -> Result<u8> {
         #[cfg(unix)]
         Entry::Basic {
             read,
+            output_file,
             terminal,
             exec,
         } => Provider::Basic(
             cli::operations()?,
-            Box::new(cli::instance(
+            Box::new(cli::launch(
                 args,
                 *read,
                 *terminal,
                 exec.as_ref().map(|(n, sep)| (*n, sep.as_str())),
-            )),
+                *output_file,
+            )?),
         ),
         _ => return Err("unavailable CLI provider".into()),
     });
     let result = program.start(vm)?;
+    let code = u8::try_from(result.integer()?).map_err(|_| "platform exit code outside 0..255")?;
     #[cfg(unix)]
-    if let Provider::Basic(_, host) = vm.host::<Provider>()?
-        && host.outstanding() != 0
-    {
-        return Err("unfinished platform work".into());
+    if let Provider::Basic(_, host) = vm.host::<Provider>()? {
+        cli::finish(host, code == 0)?;
     }
-    u8::try_from(result.integer()?).map_err(|_| "platform exit code outside 0..255".into())
+    Ok(code)
 }

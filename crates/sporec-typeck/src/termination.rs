@@ -87,7 +87,7 @@ fn origin(checker: &Checker, scope: &str, x: &T, locals: &Locals) -> Option<Orig
                 .filter_map(|(k, v)| trace(v).map(|from| (k.clone(), from)))
                 .collect(),
         ))),
-        Select(t, k) => match trace(t)? {
+        Select(t, core::Projection { name: k, .. }) => match trace(t)? {
             Origin::Fields(fields) => fields.get(k).cloned(),
             // Stored fields of an induction hypothesis are part of that result.
             // Stop at any intervening call: its output need not come from the tail.
@@ -392,7 +392,7 @@ impl Checker {
                 refs.push(q.clone());
                 self.member_dependencies(view, body, refs);
             }
-            Select(x, n) if matches!(&**x,Local(k) if k.ends_with("#self")) => {
+            Select(x, core::Projection { name: n, .. }) if matches!(&**x,Local(k) if k.ends_with("#self")) => {
                 if let Some((q, _)) = self.lookup_member(view, n) {
                     refs.push(q);
                 }

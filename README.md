@@ -86,6 +86,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 - **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
 - **Choose what proofs can unfold.** Within its module, `grow` unfolds in proofs. With `pub fn grow`, callers can use an exported law such as `grows_by_one`. With `pub open fn grow`, they can also unfold the definition. Each helper needs its own `open`; its name stays private without `pub`.
 - **Purity is visible in signatures.** `->` marks pure, total functions that can compute inside types. `~>` permits mutation, host calls and general recursion. A [higher-order function](examples/tick.sp) can inherit a callback's purity with `-[p]->`.
+- **Take immutable snapshots of mutable bytes.** A [binary header](examples/byte_buffer.sp) can be updated in place through a `ByteBuffer` alias. A snapshot exposes ordinary `List[Byte]` data that stays unchanged across later writes.
 - **Tasks describe work before it runs.** `task { ... }` and `await` build a pure task tree. At runtime, `task.run` coordinates requests, cancellation and cleanup with a [driver](examples/platform/README.md#implement-a-driver). A [Platform](examples/platform/README.md) supplies the application's I/O operations.
 
 ## Install and explore
@@ -102,6 +103,9 @@ spore doc -f html -o stdlib.html
 
 One install provides six commands. `sp` is `spore`, `spx` and `sporex` are `spore x`, and `spc` is [the compiler `sporec`](examples/applications.md#export-a-scalar-function-to-c). The shortcuts launch their installed companions, not shell aliases or programs found on `PATH`. Keep them together. To install **only** `spore`, add `--bin spore` to the install command. `spore x` works either way.
 
+The [WebAssembly target](examples/applications.md#export-a-scalar-function-to-webassembly) exports pure scalar functions from `sporec build --wasm`.
+Use [`--wasm-batch`](examples/applications.md#process-columns-of-inputs-in-webassembly) to supply columns of inputs and read a status and result for each row.
+
 ```sh
 sp c examples/grow.sp         # check
 sp r examples/grow.sp         # run → 42
@@ -116,6 +120,8 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 **All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. The new toolchain starts at `0.0.1-alpha.1` (`0.0.1a1` in Python packages). [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) is an older implementation despite the higher version number.
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
+
+For large suites, `spore test --native [PATH]` compiles the same tests into one native executable. Each test gets a fresh runtime without platform bindings. Compilation counts toward total time and the usual native program size limit applies. Omit `--native` to use the interpreter.
 
 ### Run a script
 

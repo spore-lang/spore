@@ -1,5 +1,6 @@
 //! Private, same-build calling convention. Generated functions own control
 //! flow; only the runtime knows the representation or lifetime of a Value.
+mod parallel;
 mod primitives;
 use super::{Hint, Label, Next, Node, Result, Runtime, Value};
 pub use primitives::primitive;
@@ -7,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 pub mod text;
+pub mod web;
 
 #[derive(Serialize, Deserialize)]
 pub enum Script {
@@ -22,9 +24,11 @@ pub enum Entry {
     Console,
     Basic {
         read: bool,
+        output_file: bool,
         terminal: bool,
         exec: Option<(usize, String)>,
     },
+    Tests(Vec<(String, Result<u32>)>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,9 +50,35 @@ pub fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
     postcard::to_allocvec(value).map_err(|e| e.to_string())
 }
 
+// String indices are local to a program. Share immutable values, never the
+// results of calling a primitive (which can allocate or mutate a reference).
+#[derive(Default)]
+pub(super) struct Constants {
+    integers: Vec<Option<Value>>,
+    primitives: Vec<Option<Value>>,
+}
+
 impl Data {
     fn text(&self, i: u32) -> &str {
         &self.strings[i as usize]
+    }
+
+    fn constant(
+        &self,
+        slots: &mut Vec<Option<Value>>,
+        i: u32,
+        build: impl FnOnce(&str) -> Result<Value>,
+    ) -> Result<Value> {
+        if slots.is_empty() {
+            slots.resize(self.strings.len(), None);
+        }
+        let slot = &mut slots[i as usize];
+        if let Some(value) = slot {
+            return Ok(value.clone());
+        }
+        let value = build(self.text(i))?;
+        *slot = Some(value.clone());
+        Ok(value)
     }
 }
 
@@ -60,9 +90,23 @@ pub struct Program {
 }
 
 impl Program {
+    /// Each test starts with fresh cells and no platform bindings.
+    pub fn test(self, id: u32) -> Result<bool> {
+        let mut vm = Runtime {
+            program: Some(self),
+            ..Runtime::default()
+        };
+        let function = vm.call(compiled(id, vec![]), vec![])?;
+        vm.call(function, vec![])?.as_bool()
+    }
+
     pub fn start(self, vm: &mut Runtime) -> Result<Value> {
+        if matches!(self.data.entry, Entry::Tests(_)) {
+            return Err("test suites have no main entry".into());
+        }
         vm.program = Some(self);
         vm.closed_functions.clear();
+        vm.constants = Constants::default();
         let root = vm.call(compiled(0, vec![]), vec![])?;
         match self.data.entry {
             Entry::Script(Script::Value) => Ok(root),
@@ -70,6 +114,7 @@ impl Program {
             #[cfg(unix)]
             Entry::Script(Script::FileRead) => vm.call(root, vec![super::file::capability()]),
             Entry::Console | Entry::Basic { .. } => vm.call(root.required("run")?, vec![]),
+            Entry::Tests(_) => unreachable!(),
         }
     }
 
@@ -108,8 +153,23 @@ pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -
         inputs: vec![],
         result: None,
     };
-    (program.invoke)(f.offset, &mut frame);
-    frame.result.ok_or("missing native result")?
+    loop {
+        (program.invoke)(f.offset, &mut frame);
+        match frame.result.take().ok_or("missing native result")?? {
+            // A function id alone does not identify a closure. Only a closed
+            // self call can start over without replacing the environment.
+            Next::Tail(target, inputs) if env.is_empty() && is_closed_call(&target, id) => {
+                frame.inputs = std::mem::replace(&mut frame.args, inputs);
+                frame.inputs.clear();
+                frame.slots.fill(None);
+            }
+            next => return Ok(next),
+        }
+    }
+}
+
+fn is_closed_call(target: &Value, id: u32) -> bool {
+    matches!(&*target.0, Node::Compiled(next, captures) if *next == id && captures.is_empty())
 }
 
 impl Frame<'_> {
@@ -124,6 +184,10 @@ impl Frame<'_> {
     }
     fn text(&self, i: u32) -> &'static str {
         self.data.text(i)
+    }
+    fn integer(&mut self, i: u32) -> Result<Value> {
+        self.data
+            .constant(&mut self.vm.constants.integers, i, Value::decimal)
     }
     fn take(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.inputs)
@@ -143,8 +207,32 @@ pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
 // Keep the ABI index and function pointer in one declaration. No instruction
 // stream or opcode dispatcher is linked into the application.
 macro_rules! services {
+    // Both calling conventions use the same arithmetic, including unwrapping
+    // refined operands. Keep the existing service indices by appending these.
+    (integers { $($api:ident($op:ident, $a:ident, $b:ident) => $value:expr;)* } $($rest:tt)*) => {
+        $(
+            fn $op(left: &Value, right: &Value) -> Result<Value> {
+                let $a = left.integer()?;
+                let $b = right.integer()?;
+                Ok($value)
+            }
+        )*
+        pub fn binary_int(name: &str) -> Option<(Api, super::Code)> {
+            Some(match name {
+                $(concat!("builtin.Int.", stringify!($op)) => (
+                    Api::$api,
+                    |_, _, args| Ok(Next::Done($op(&args[0], &args[1])?)),
+                ),)*
+                _ => return None,
+            })
+        }
+        services! {
+            $($rest)*
+            $($api(s,d,x,y) { s.put(d, $op(s.get(x), s.get(y))?) })*
+        }
+    };
     ($($name:ident($s:ident, $x:ident, $y:ident, $z:ident) $body:block)*) => {
-        #[derive(Clone, Copy, Serialize)]
+        #[derive(Clone, Copy, Serialize, Deserialize)]
         #[repr(u32)]
         pub enum Api { $($name),* }
         pub static SERVICES: &[Service] = &[$({
@@ -164,9 +252,24 @@ macro_rules! services {
 }
 
 services! {
+    integers {
+        IntAdd(add, x, y) => Value::int(x + y);
+        IntSubtract(subtract, x, y) => Value::int(x - y);
+        IntMultiply(multiply, x, y) => Value::int(x * y);
+        IntDivide(divide, x, y) => Value::int(super::divide(x, y)?.0);
+        IntRemainder(remainder, x, y) => Value::int(super::divide(x, y)?.1);
+        IntSame(same, x, y) => Value::boolean(x == y);
+        IntLe(le, x, y) => Value::boolean(x <= y);
+        IntGe(ge, x, y) => Value::boolean(x >= y);
+        IntLt(lt, x, y) => Value::boolean(x < y);
+        IntGt(gt, x, y) => Value::boolean(x > y);
+    }
     Unit(s,d,_y,_z) { s.put(d, Value::unit()) }
     Bool(s,d,b,_z) { s.put(d, Value::boolean(b != 0)) }
-    Int(s,d,n,_z) { s.put(d, Value::decimal(s.text(n))?) }
+    Int(s,d,n,_z) {
+        let value = s.integer(n)?;
+        s.put(d, value)
+    }
     Nat(s,d,n,_z) { s.put(d, Value::natural(s.text(n).parse().map_err(|_| "invalid natural")?)) }
     Text(s,d,n,_z) { s.put(d, Value::text(s.text(n))) }
     Type(s,d,n,_z) {
@@ -197,7 +300,12 @@ services! {
         s.put(d, compiled(id, captures))
     }
     Recur(s,d,id,_z) { s.put(d, compiled(id, s.env.to_vec())) }
-    Primitive(s,d,key,_z) { s.put(d, Value::primitive(primitive(s.text(key)).ok_or("unknown primitive")?)) }
+    Primitive(s,d,key,_z) {
+        let value = s.data.constant(&mut s.vm.constants.primitives, key, |name| {
+            Ok(Value::primitive(primitive(name).ok_or("unknown primitive")?))
+        })?;
+        s.put(d, value)
+    }
     Import(s,d,key,_z) {
         s.put(d, Value::closure(|vm,env,args| {
             let request = vm.program.ok_or("no compiled program")?.request;
@@ -249,6 +357,74 @@ services! {
     }
     Tag(s,i,keys,_z) { Ok(s.data.keys[keys as usize].iter().any(|&k| s.get(i).tag() == Some(s.text(k)))) }
     IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
-    IsInt(s,i,n,_z) { Ok(s.get(i).integer()? == Value::decimal(s.text(n))?.integer()?) }
+    IsInt(s,i,n,_z) {
+        let pattern = s.integer(n)?;
+        Ok(s.get(i).integer()? == pattern.integer()?)
+    }
     Fail(s,msg,_y,_z) { Err(s.text(msg).into()) }
+    MapBytes(s,d,i,_z) {
+        let f = s.get(i).clone();
+        let args = s.take();
+        let result = parallel::map(s.vm, f, args)?;
+        s.put(d, result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::LazyLock;
+
+    #[test]
+    fn self_tail_calls_reuse_storage_but_never_a_different_environment() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec![],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 1,
+            }],
+        });
+
+        fn invoke(_: usize, f: &mut Frame<'_>) {
+            assert!(f.slots[0].is_none() && f.inputs.is_empty());
+            if !f.env.is_empty() {
+                f.result = Some(Ok(Next::Tail(compiled(0, vec![]), vec![])));
+            } else if f.args[0].is_bool(false) {
+                f.slots[0] = Some(f.args[1].clone());
+                f.result = Some(Ok(Next::Tail(
+                    compiled(0, vec![]),
+                    vec![Value::boolean(true)],
+                )));
+            } else {
+                assert!(f.args[0].is_bool(true));
+                assert_eq!(f.args.len(), 1);
+                assert!(f.inputs.capacity() >= 2);
+                f.result = Some(Ok(Next::Tail(compiled(0, vec![Value::int(17)]), vec![])));
+            }
+        }
+
+        let mut vm = Runtime {
+            program: Some(Program {
+                data: &DATA,
+                invoke,
+                request: |_, _, _| unreachable!(),
+            }),
+            ..Runtime::default()
+        };
+        let old = Value::handle(());
+        let args = vec![Value::boolean(false), old.clone()];
+        let Next::Tail(target, args) = call(&mut vm, 0, &[], args).unwrap() else {
+            panic!("expected a transfer to a different closure")
+        };
+        assert!(args.is_empty());
+        assert_eq!(Rc::strong_count(&old.0), 1);
+        let Node::Compiled(0, env) = &*target.0 else {
+            panic!("expected a compiled closure")
+        };
+        assert_eq!(env[0].render().unwrap(), "17");
+        assert!(matches!(call(&mut vm, 0, env, args), Ok(Next::Tail(..))));
+    }
 }

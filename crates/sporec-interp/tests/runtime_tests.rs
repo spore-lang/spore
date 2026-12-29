@@ -8,12 +8,48 @@ fn run_entry(source: &str, name: &str) -> String {
 }
 
 #[test]
+fn array_getters_specialize_their_elements_at_each_level() {
+    let src = r#"
+        fn main() -> (: Type@<1>, : Type@<3>, : Type@<1>) {
+            let@<v> get = Array.from_list[Type@<v+1>]([Type@<v>]).get_or;
+            (get@<0>(0, Type@<0> -> Type@<0>), get@<2>(0, Type@<2> -> Type@<2>),
+             get@<0>(0, Type@<0> -> Type@<0>))
+        }
+    "#;
+    assert_eq!(
+        run_entry(src, "#root.main"),
+        "(Type@<0>, Type@<2>, Type@<0>)"
+    );
+}
+
+#[test]
 fn evaluates_pure_arithmetic_and_builtin_stdlib() {
     let src = r#"
         pub static answer: Int = (19 + 23) - 1;
         pub fn main() -> Int { answer }
     "#;
     assert_eq!(run_entry(src, "#root.main"), "41");
+}
+
+#[test]
+fn repeated_level_instances_keep_closures_and_cells_independent() {
+    let src = r#"
+        fn@<i> fresh() ~> (() ~> (: Int, : Type@<i+1>)) {
+            let r = Ref.new(0);
+            () => { Ref.set(r, Ref.get(r) + 1); (Ref.get(r), Type@<i>) }
+        }
+        static Small = (: Int, : Type@<1>);
+        fn main() ~> (: Small, : Small, : Small, : (: Int, : Type@<3>), : Small) {
+            let a = fresh@<0>();
+            let b = fresh@<0>();
+            let c = fresh@<2>();
+            (a(), a(), b(), c(), fresh@<0>()())
+        }
+    "#;
+    assert_eq!(
+        run_entry(src, "#root.main"),
+        "((1, Type@<0>), (2, Type@<0>), (1, Type@<0>), (1, Type@<2>), (1, Type@<0>))"
+    );
 }
 
 #[test]
