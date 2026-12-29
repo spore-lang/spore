@@ -29,6 +29,7 @@ spore fetch path/to/spore.toml          # restore sources; resolve registry vers
 spore fetch --locked path/to/spore.toml # reproduce committed spore.lock offline against cached/git pins
 spore check path/to/spore.toml          # validate project without linking a host
 spore test path/to/spore.toml           # run pure `fn test_*() -> Bool` without calling entry or host ops
+spore test --native path/to/project     # optional native suite, one fresh runtime per test
 spore run path/to/spore.toml -- arg1    # compile natively and execute with application args
 spore build path/to/spore.toml -o target/app
 ```

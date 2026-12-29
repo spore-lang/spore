@@ -101,14 +101,7 @@ pub fn run_with(image: &Image, entry: &str, host: Host) -> Result<String> {
 }
 
 pub fn run_test(image: &Image, entry: &str) -> Result<bool> {
-    let definition = image
-        .definitions
-        .get(entry)
-        .ok_or_else(|| format!("missing test '{entry}'"))?;
-    if !matches!(&*definition.ty, Pi(params, purity, ty) if params.is_empty() && purity.is_pure() && ty.is("builtin.Bool"))
-    {
-        return Err("a test must have type () -> Bool".into());
-    }
+    sporec_exec::test_entry(image, entry)?;
     let (value, _) = evaluate(image, entry, Host::Pure)?;
     if let Data::Atom(t) = &*value
         && let Bool(result) = &**t

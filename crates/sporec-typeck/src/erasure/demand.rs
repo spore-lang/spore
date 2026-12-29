@@ -56,9 +56,18 @@ impl Image {
     }
 
     pub fn layout(&self, entry: &str, native: fn(&str) -> bool) -> Layout {
+        self.layout_for(&[entry], native)
+    }
+
+    /// Multiple entry points in one executable must agree on the calling
+    /// convention and record layout of every shared definition.
+    pub fn layout_for(&self, entries: &[&str], native: fn(&str) -> bool) -> Layout {
         let mut graph = Graph::new(self, native);
-        let root = graph.global(entry);
-        graph.solve([root])
+        let roots = entries
+            .iter()
+            .map(|name| graph.global(name))
+            .collect::<Vec<_>>();
+        graph.solve(roots)
     }
 }
 

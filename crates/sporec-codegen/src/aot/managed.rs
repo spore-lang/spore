@@ -95,6 +95,34 @@ pub fn standalone(image: &Image, entry: &str, host: Host) -> Result<Program> {
     Ok(lower.program)
 }
 
+pub enum TestPlan {
+    Run(Box<Program>),
+    Rejected(Vec<(String, String)>),
+}
+
+pub fn tests(image: &Image, cases: &[(&str, &str)]) -> Result<TestPlan> {
+    if cases.is_empty() {
+        return Err("no test_ functions found".into());
+    }
+    let entries = cases
+        .iter()
+        .map(|&(name, entry)| (name, sporec_exec::test_entry(image, entry).map(|()| entry)))
+        .collect::<Vec<_>>();
+    let mut lower = Lower::empty(image, Entry::Tests(vec![]), None);
+    let mut suite = Vec::with_capacity(entries.len());
+    lower.test_group(&entries, &mut suite)?;
+    if lower.program.functions.is_empty() {
+        return Ok(TestPlan::Rejected(
+            suite
+                .into_iter()
+                .filter_map(|(name, result)| result.err().map(|error| (name, error)))
+                .collect(),
+        ));
+    }
+    lower.program.data.entry = Entry::Tests(suite);
+    Ok(TestPlan::Run(Box::new(lower.program)))
+}
+
 pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
     if !matches!(entry, Entry::Console | Entry::Basic { .. })
         || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
@@ -105,10 +133,10 @@ pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
 }
 
 impl<'a> Lower<'a> {
-    fn new(image: &'a Image, entry: &str, mode: Entry, host: Option<&'a str>) -> Result<Self> {
-        let mut lower = Self {
+    fn empty(image: &'a Image, mode: Entry, host: Option<&'a str>) -> Self {
+        Self {
             image,
-            layout: sporec_exec::executable_layout(image, entry, accelerated)?,
+            layout: Layout::default(),
             host,
             globals: Scope::new(),
             strings: Scope::new(),
@@ -124,10 +152,53 @@ impl<'a> Lower<'a> {
                 },
                 functions: vec![],
             },
-        };
+        }
+    }
+
+    fn new(image: &'a Image, entry: &str, mode: Entry, host: Option<&'a str>) -> Result<Self> {
+        let mut lower = Self::empty(image, mode, host);
+        lower.layout = sporec_exec::executable_layout(image, entry, accelerated)?;
         lower.global(entry);
-        while let Some(name) = lower.pending.pop() {
-            let def = &image.definitions[&name];
+        lower.compile()?;
+        Ok(lower)
+    }
+
+    /// A field demanded by one test can make an erased axiom in a different
+    /// test live. In that case split the group, keeping the generated globals
+    /// of different layouts separate even though they share a single binary.
+    fn test_group(
+        &mut self,
+        cases: &[(&str, Result<&str>)],
+        suite: &mut Vec<(String, Result<u32>)>,
+    ) -> Result<()> {
+        let entries = cases
+            .iter()
+            .filter_map(|(_, result)| result.as_ref().ok().copied())
+            .collect::<Vec<_>>();
+        if !entries.is_empty() {
+            match sporec_exec::executable_layout_for(self.image, &entries, accelerated) {
+                Ok(layout) => self.layout = layout,
+                Err(message) if cases.len() == 1 => {
+                    suite.push((cases[0].0.to_owned(), Err(message)));
+                    return Ok(());
+                }
+                Err(_) => {
+                    let (left, right) = cases.split_at(cases.len() / 2);
+                    self.test_group(left, suite)?;
+                    return self.test_group(right, suite);
+                }
+            }
+        }
+        self.globals.clear();
+        for (name, entry) in cases {
+            suite.push(((*name).to_owned(), entry.clone().map(|id| self.global(id))));
+        }
+        self.compile()
+    }
+
+    fn compile(&mut self) -> Result<()> {
+        while let Some(name) = self.pending.pop() {
+            let def = &self.image.definitions[&name];
             let mut out = Function::default();
             let mut scope = Scope::new();
             let mut keys = BTreeSet::new();
@@ -139,15 +210,14 @@ impl<'a> Lower<'a> {
                     .iter()
                     .position(|k| k == &key)
                     .map_or(u32::MAX, |i| i as u32);
-                out.call(Api::Parameter, slot, lower.string(&key), index);
+                out.call(Api::Parameter, slot, self.string(&key), index);
                 scope.insert(key, slot);
             }
-            lower
-                .term(&def.body, &mut scope, &mut out, None)
+            self.term(&def.body, &mut scope, &mut out, None)
                 .map_err(|e| format!("in '{}': {e}", sporec_typeck::core::show(&name)))?;
-            lower.program.functions[lower.globals[&name] as usize] = out;
+            self.program.functions[self.globals[&name] as usize] = out;
         }
-        Ok(lower)
+        Ok(())
     }
 
     fn string(&mut self, text: &str) -> u32 {

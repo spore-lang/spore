@@ -200,7 +200,11 @@ fn main() -> ExitCode {
                 _ => ExitCode::FAILURE,
             }
         }
-        Cmd::Test { file, script } => exec::check::exec_test(&file, script),
+        Cmd::Test {
+            file,
+            script,
+            native,
+        } => exec::check::exec_test(&file, script, native),
         Cmd::New { name } => exec::scaffold::exec_new(&name),
         Cmd::Watch {
             files,
