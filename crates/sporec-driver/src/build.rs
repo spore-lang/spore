@@ -5,7 +5,7 @@ mod cache;
 use crate::{CheckedFiles, Host, cli};
 pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
-use spore_rt::aot::text::{self, CAPACITY};
+use spore_rt::aot::text;
 use sporec_codegen::aot::{Object, Scalar};
 pub use sporec_codegen::aot::{Program, Wasm};
 use std::{
@@ -16,8 +16,44 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-static RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime"));
-const OFFSET: usize = include!(concat!(env!("OUT_DIR"), "/offset"));
+
+struct Template {
+    prefix: &'static [u8],
+    capacity: usize,
+    suffix: &'static [u8],
+}
+
+// Smallest first. Every template owns its linked offsets and relocations.
+static TEMPLATES: &[Template] = include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+
+impl Template {
+    fn slot(&self) -> std::ops::Range<usize> {
+        let start = self.prefix.len();
+        start..start + self.capacity
+    }
+}
+
+fn slots(length: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    TEMPLATES
+        .iter()
+        .rev()
+        .map(Template::slot)
+        .filter(move |slot| slot.end <= length)
+}
+
+fn assemble(code: &[u8], data: &[u8]) -> Result<Vec<u8>> {
+    let limit = TEMPLATES.last().expect("prelinked runtime").capacity;
+    let need = text::required(code, data, limit)?;
+    let template = TEMPLATES.iter().find(|t| t.capacity >= need).unwrap();
+    let slot = template.slot();
+    let mut binary = Vec::with_capacity(slot.end + template.suffix.len());
+    binary.extend_from_slice(template.prefix);
+    binary.resize(slot.end, 0);
+    text::install(&mut binary[slot], code, data)?;
+    binary.extend_from_slice(template.suffix);
+    Ok(binary)
+}
+
 const APP: &str = if cfg!(windows) { "app.exe" } else { "app" };
 
 #[derive(Clone, Copy, Debug)]
@@ -143,19 +179,25 @@ fn publish(
 
 fn previous(path: &Path) -> Result<bool> {
     let mut file = fs::File::open(path)?;
-    if file.metadata()?.len() < (OFFSET + CAPACITY) as u64 {
-        return Ok(false);
+    let mut header = [0; text::HEADER];
+    for range in slots(file.metadata()?.len().try_into()?) {
+        file.seek(SeekFrom::Start(range.start as u64))?;
+        file.read_exact(&mut header)?;
+        if text::capacity(&header) == Some(range.len()) {
+            let mut slot = vec![0; range.len()];
+            slot[..text::HEADER].copy_from_slice(&header);
+            file.read_exact(&mut slot[text::HEADER..])?;
+            if text::metadata(&slot).is_ok() {
+                return Ok(true);
+            }
+        }
     }
-    file.seek(SeekFrom::Start(OFFSET as u64))?;
-    let mut slot = vec![0; CAPACITY];
-    file.read_exact(&mut slot)?;
-    Ok(text::metadata(&slot).is_ok())
+    Ok(false)
 }
 
 fn link(dir: &Path, program: Program) -> Result<()> {
     let (code, data) = program.compile()?;
-    let mut binary = RUNTIME.to_vec();
-    text::install(&mut binary[OFFSET..OFFSET + CAPACITY], &code, &data)?;
+    let binary = assemble(&code, &data)?;
     cache::write_app(dir, &binary)?;
     #[cfg(target_os = "macos")]
     for args in [
