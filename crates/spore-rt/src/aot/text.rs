@@ -9,10 +9,23 @@ pub const HEADER: usize = 64;
 const MAGIC: &[u8; 16] = b"Spore.Program.v1";
 
 fn checksum(text: &[u8]) -> blake3::Hash {
-    blake3::Hasher::new()
-        .update(&text[..32])
-        .update(&text[HEADER..])
-        .finalize()
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&text[..32]);
+    let payload = &text[HEADER..];
+
+    // Keep startup independent of the global pool, including its thread
+    // count and lifetime. Restricted hosts can still verify sequentially.
+    #[cfg(feature = "parallel-verification")]
+    if payload.len() >= 2 * 1024 * 1024
+        && let Ok(cpus) = std::thread::available_parallelism()
+        && cpus.get() > 1
+        && let Ok(pool) = rayon_core::ThreadPoolBuilder::new()
+            .num_threads(cpus.get().min(4))
+            .build()
+    {
+        return pool.install(|| hasher.update_rayon(payload).finalize());
+    }
+    hasher.update(payload).finalize()
 }
 
 /// Bound the slot before allocating or reading it. This is only a hint
@@ -81,6 +94,23 @@ pub fn load(text: &[u8]) -> Result<Data> {
         return Err("invalid native function table".into());
     }
     Ok(data)
+}
+
+#[test]
+fn large_native_payloads_keep_the_original_checksum_and_validate_the_last_byte() {
+    let code = vec![0x73; 2 * 1024 * 1024];
+    let data = b"pool";
+    let mut slot = vec![0; CAPACITY];
+    install(&mut slot, &code, data).unwrap();
+    let expected = blake3::Hasher::new()
+        .update(&slot[..32])
+        .update(&code)
+        .update(data)
+        .finalize();
+    assert_eq!(&slot[32..HEADER], expected.as_bytes());
+    assert_eq!(metadata(&slot).unwrap(), data);
+    slot[HEADER + code.len() + data.len() - 1] ^= 1;
+    assert!(metadata(&slot).is_err());
 }
 
 #[test]
