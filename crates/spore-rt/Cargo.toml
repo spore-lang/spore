@@ -7,6 +7,12 @@ description = "Runtime values and calls for ahead-of-time compiled Spore program
 repository.workspace = true
 license.workspace = true
 
+[[example]]
+crate-type = ["cdylib"]
+name = "web"
+path = "examples/web/main.rs"
+test = true
+
 [dependencies]
 blake3 = "1.8"
 num-bigint.workspace = true
