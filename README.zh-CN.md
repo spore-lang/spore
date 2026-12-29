@@ -119,6 +119,8 @@ spc run examples/grow.sp        # 参考解释器
 
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
 
+大型测试集可以用 `spore test --native [PATH]` 把相同的测试编译成一个原生程序。每个测试使用独立的运行时，没有平台绑定。总耗时包含编译，程序大小受原生模板容量限制。省略 `--native` 时使用解释器。
+
 ### 运行脚本
 
 `spore run --script examples/grow.sp` 默认以原生编译（Unix 上默认复用[原生缓存](#配置本机缓存)）运行独立 `.sp` 文件；需要参考解释器时显式加 `--interpret`。普通单文件不需要额外配置。需要接收参数或使用 I/O 时，像 [argc.sp](examples/scripts/argc.sp) 一样，在第一条声明或导入前写一段 TOML 注释：

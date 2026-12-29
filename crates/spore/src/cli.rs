@@ -103,6 +103,7 @@ pub(crate) enum Cmd {
     },
     Test {
         script: bool,
+        native: bool,
         file: String,
     },
     Build {
@@ -316,11 +317,18 @@ fn build_parser() -> OptionParser<Cmd> {
     let test_cmd = {
         let script = script();
         let file = input();
-        construct!(Cmd::Test { script, file })
-            .to_options()
-            .descr("Run pure test_ functions in a project or file")
-            .command("test")
-            .short('t')
+        let native = long("native")
+            .help("Compile the test functions into one host-native executable")
+            .switch();
+        construct!(Cmd::Test {
+            script,
+            native,
+            file
+        })
+        .to_options()
+        .descr("Run pure test_ functions in a project or file")
+        .command("test")
+        .short('t')
     };
     let build_cmd = {
         let script = script();

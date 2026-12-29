@@ -5,7 +5,7 @@ mod ir;
 mod managed;
 mod wasm;
 pub use cranelift_codegen::incremental_cache::CacheKvStore;
-pub use managed::{Program, project, standalone};
+pub use managed::{Program, TestPlan, project, standalone, tests};
 
 use spore_rt::Result;
 use sporec_typeck::core::Image;

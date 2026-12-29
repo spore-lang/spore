@@ -6,8 +6,8 @@ use crate::{CheckedFiles, Host, cli};
 pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
 use spore_rt::aot::text;
-pub use sporec_codegen::aot::Program;
 use sporec_codegen::aot::{Object, Scalar};
+pub use sporec_codegen::aot::{Program, TestPlan};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
