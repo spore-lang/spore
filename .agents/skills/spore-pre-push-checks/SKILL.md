@@ -11,9 +11,11 @@ description: Prepare a Spore branch or PR stack for push or review. Choose local
   committed work with `git diff <base>...HEAD` against the immediate base.
   Exclude scratch files and unrelated changes. Keep links to internal
   `.agents/notes/` out of formal docs.
-- Keep Git hooks enabled. Run the smallest check that exercises the change,
-  such as the affected regression test or the applicable documentation hooks.
-  Use `mise.toml` and `.github/workflows/` to identify remaining coverage.
+- Keep Git hooks enabled and count the checks they actually run. Where
+  supported, `git hook list pre-commit` shows hooks registered in Git config
+  as well as hook files. Avoid running the same hooks manually before commit.
+- Use `mise.toml` and `.github/workflows/` to identify gaps. Choose the
+  smallest useful local check, such as the affected regression test.
 - Leave routine workspace checks, MSRV and tests to CI when the PR runs
   them. Run the relevant local tasks if CI is unavailable, a failure needs
   reproduction, the changed behavior needs extra coverage, or the user
