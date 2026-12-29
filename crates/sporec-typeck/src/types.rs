@@ -39,7 +39,7 @@ impl Checker {
                 if later.name.node != "_"
                     && !p.generics.iter().any(|g| g.name.node == later.name.node)
                 {
-                    where_env.locals.remove(&later.name.node);
+                    Rc::make_mut(&mut where_env.locals).remove(&later.name.node);
                     where_env.pending.insert(later.name.node.clone());
                 }
             }

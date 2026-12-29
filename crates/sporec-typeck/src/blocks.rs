@@ -98,7 +98,7 @@ impl Checker {
                             ));
                         }
                         ctx.pending.insert(n.clone());
-                        if let Some(old) = ctx.locals.remove(n)
+                        if let Some(old) = Rc::make_mut(&mut ctx.locals).remove(n)
                             && let Local(k) = &*old.term
                         {
                             ctx.shadowed.insert(k.clone(), old);
