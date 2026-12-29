@@ -129,35 +129,6 @@ fn indirect_projection_flows_through_a_container() {
 }
 
 #[test]
-fn integer_operations_preserve_order_refinements_and_function_values() {
-    let dir = tempfile::tempdir().unwrap();
-    let output = compare(
-        dir.path(),
-        r#"
-        fn mark(r: Ref[Int], n: Int) ~> Int {
-            Ref.set(r, Ref.get(r) * 10 + n);
-            n
-        }
-        fn apply(f: (Int, Int) -> Int, a: Int, b: Int) -> Int { f(a, b) }
-        fn id[T: Type](x: T) -> T { x }
-        fn quotient(x: Int, d: Int.NonZero) -> Int { x / d }
-        fn main() ~> (: Int, : Int, : Int, : Int, : Int, : Int, : Bool, : Bool, : Bool, : Bool, : Bool, : Int) {
-            let r = Ref.new(0);
-            let x = mark(r, 1) - (mark(r, 2) * mark(r, 3));
-            let y = id[Int](mark(r, 4)) + mark(r, 5);
-            let n = 18446744073709551617;
-            (x, y, apply(Int.subtract, 3, 7), n * n, quotient(-11, -3), -11 % -3,
-             x < y, y <= y, x > y, x >= x, n == y, Ref.get(r))
-        }
-        "#,
-    );
-    assert_eq!(
-        output,
-        "(-5, 9, -4, 340282366920938463500268095579187314689, 4, 1, true, true, false, true, false, 12345)\n"
-    );
-}
-
-#[test]
 fn left_fold_preserves_captures_empty_input_and_record_state() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
@@ -216,6 +187,35 @@ fn global_functions_keep_calls_and_level_specializations_independent() {
         "#,
     );
     assert_eq!(output, "(1, 2, 1, Type@<0>, Type@<2>)\n");
+}
+
+#[test]
+fn integer_operations_preserve_order_refinements_and_function_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn mark(r: Ref[Int], n: Int) ~> Int {
+            Ref.set(r, Ref.get(r) * 10 + n);
+            n
+        }
+        fn apply(f: (Int, Int) -> Int, a: Int, b: Int) -> Int { f(a, b) }
+        fn id[T: Type](x: T) -> T { x }
+        fn quotient(x: Int, d: Int.NonZero) -> Int { x / d }
+        fn main() ~> (: Int, : Int, : Int, : Int, : Int, : Int, : Bool, : Bool, : Bool, : Bool, : Bool, : Int) {
+            let r = Ref.new(0);
+            let x = mark(r, 1) - (mark(r, 2) * mark(r, 3));
+            let y = id[Int](mark(r, 4)) + mark(r, 5);
+            let n = 18446744073709551617;
+            (x, y, apply(Int.subtract, 3, 7), n * n, quotient(-11, -3), -11 % -3,
+             x < y, y <= y, x > y, x >= x, n == y, Ref.get(r))
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(-5, 9, -4, 340282366920938463500268095579187314689, 4, 1, true, true, false, true, false, 12345)\n"
+    );
 }
 
 #[test]
