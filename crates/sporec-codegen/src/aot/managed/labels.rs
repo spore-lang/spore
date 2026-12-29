@@ -6,7 +6,37 @@ use sporec_typeck::core::{
     Height,
 };
 
+pub(super) enum Origin {
+    Source,
+    Runtime,
+}
+
 impl Lower<'_> {
+    // Records constructed inside the runtime have no source Record node.
+    // Include their tags so inferred display types can supply aliases, too.
+    pub(super) fn primitive_records(&mut self, name: &str) {
+        let right = match name {
+            "builtin.ByteBuffer.new" => T::builtin("ByteBuffer"),
+            "builtin.ByteBuffer.snapshot" => {
+                let byte = T::global("builtin.Byte");
+                for tag in ["builtin.List.Empty", "builtin.List.Item"] {
+                    self.records.insert(
+                        Nominal(tag.into(), vec![byte.clone()]).into(),
+                        Origin::Runtime,
+                    );
+                }
+                Nominal("builtin.List".into(), vec![byte]).into()
+            }
+            _ => return,
+        };
+        for tag in ["builtin.Either.Left", "builtin.Either.Right"] {
+            self.records.insert(
+                Nominal(tag.into(), vec![T::builtin("Unit"), right.clone()]).into(),
+                Origin::Runtime,
+            );
+        }
+    }
+
     pub(super) fn level(&mut self, h: &Height, scope: &Scope, out: &mut Function) -> u32 {
         let mut offsets = vec![];
         for (key, n) in &h.1 {
@@ -106,7 +136,7 @@ pub(super) fn compile(lower: &Lower<'_>, result: &T) -> View {
     while let Some(hint) = rules.pending.pop() {
         let id = rules.ids[&hint];
         let mut emitted = BTreeSet::new();
-        for tag in &lower.records {
+        for (tag, origin) in &lower.records {
             let Some(q) = tag.head() else { continue };
             if !hint.is(q) && !image.case_families.get(q).is_some_and(|p| hint.is(p)) {
                 continue;
@@ -121,7 +151,9 @@ pub(super) fn compile(lower: &Lower<'_>, result: &T) -> View {
                 .get(q)
                 .into_iter()
                 .flatten()
-                .filter(|(key, _)| lower.layout.keeps(tag, key))
+                .filter(|(key, _)| {
+                    matches!(origin, Origin::Runtime) || lower.layout.keeps(tag, key)
+                })
                 .map(|(key, ty)| (key.clone(), rules.hint(image, &ty.sub(&sub))))
                 .collect();
             view.rules.entry(id).or_default().push(Rule {

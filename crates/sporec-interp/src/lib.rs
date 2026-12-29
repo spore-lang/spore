@@ -12,6 +12,7 @@ use Control::{Apply, Eval, Return};
 use spore_rt::{
     Result,
     aot::Script,
+    buffer::{ByteBuffer, ByteList},
     task::{After, Executor, TaskValue},
 };
 use sporec_exec::{

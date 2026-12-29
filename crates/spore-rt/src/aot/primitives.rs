@@ -13,6 +13,24 @@ pub fn primitive(name: &str) -> Option<Code> {
             *vm.cell(&a[0])? = a[1].clone();
             V::unit()
         }),
+        "builtin.ByteBuffer.new" => op!(_vm, a, V::new_buffer(a[0].integer()?)),
+        "builtin.ByteBuffer.length" => op!(_vm, a, V::int(a[0].buffer()?.length())),
+        "builtin.ByteBuffer.write" => op!(
+            _vm,
+            a,
+            V::boolean(a[0].buffer()?.write(a[1].integer()?, &a[2])?)
+        ),
+        "builtin.ByteBuffer.write_u32_le" => op!(
+            _vm,
+            a,
+            V::boolean(
+                a[0].buffer()?
+                    .write_u32_le(a[1].integer()?, a[2].integer()?)
+            )
+        ),
+        "builtin.ByteBuffer.snapshot" => {
+            op!(_vm, a, a[0].snapshot(a[1].integer()?, a[2].integer()?)?)
+        }
         "task.run" => op!(vm, a, vm.run_task(a[0].clone(), a[1].clone())?),
         "builtin.Str.same" => op!(_vm, a, V::boolean(a[0].as_str()? == a[1].as_str()?)),
         "builtin.Str.scalars" => op!(_vm, a, a[0].scalars()?),

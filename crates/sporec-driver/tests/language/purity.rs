@@ -215,3 +215,39 @@ fn inferred_recursion_requires_runtime_unless_every_cycle_descends() {
         "purity_mismatch",
     );
 }
+
+#[test]
+fn byte_buffers_are_opaque_and_may_only_be_accessed_at_runtime() {
+    check(
+        r#"
+        fn identity(b: ByteBuffer) -> (b ~= b) { refl(b) }
+        fn delayed(b: ByteBuffer) -> (() ~> Bool) { () => ByteBuffer.write(b, 0, [255]) }
+        "#,
+    );
+    for (source, code) in [
+        ("static bad = ByteBuffer.new(4);", "purity_mismatch"),
+        ("static bad = ByteBuffer {};", "invalid_constructor"),
+        (
+            "fn bad(b: ByteBuffer) -> Int { ByteBuffer.length(b) }",
+            "purity_mismatch",
+        ),
+        (
+            "fn bad(b: ByteBuffer) -> Type { ByteBuffer.length(b) ~= 0 }",
+            "effectful_index",
+        ),
+        (
+            "fn bad(b: ByteBuffer) ~> Bool { ByteBuffer.write(b, 0, [256]) }",
+            "missing_evidence",
+        ),
+        (
+            "fn bad(b: ByteBuffer) -> (b ~~ b) { Path.refl(b) }",
+            "non_kan_carrier",
+        ),
+        (
+            "fn bad(xs: List[ByteBuffer]) -> (xs ~~ xs) { Path.refl(xs) }",
+            "non_kan_carrier",
+        ),
+    ] {
+        reject(source, code);
+    }
+}
