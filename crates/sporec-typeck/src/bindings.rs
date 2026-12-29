@@ -252,7 +252,7 @@ impl Checker {
                     let level = self.height(&env, &owner);
                     env.bounds.insert(key.clone(), owner);
                     let ty = T::local(&key);
-                    env.locals
+                    Rc::make_mut(&mut env.locals)
                         .insert("Self".into(), Value::new(ty.clone(), Universe(level)));
                     ty
                 } else {
@@ -260,7 +260,7 @@ impl Checker {
                 };
                 let receiver = Value::new(T::local(&format!("{}#self", d.scope)), ty);
                 if item.kind != Kind::Field {
-                    env.locals.insert("self".into(), receiver.clone());
+                    Rc::make_mut(&mut env.locals).insert("self".into(), receiver.clone());
                 }
                 env.receiver = Some(receiver);
             }
