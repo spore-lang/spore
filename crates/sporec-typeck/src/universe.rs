@@ -709,16 +709,14 @@ impl Checker {
 }
 
 fn flexible_names(t: &T, names: &mut Vec<String>) {
-    if let Universe(h) = &**t {
-        for n in h.1.keys() {
-            if n.starts_with('?') && !names.contains(n) {
-                names.push(n.clone());
+    t.for_each(|node| {
+        if let Universe(h) = node {
+            for n in h.1.keys() {
+                if n.starts_with('?') && !names.contains(n) {
+                    names.push(n.clone());
+                }
             }
         }
-    }
-    t.map(&mut |x| {
-        flexible_names(x, names);
-        x.clone()
     });
 }
 

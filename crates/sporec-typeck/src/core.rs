@@ -657,10 +657,16 @@ impl T {
         });
     }
     fn search(&self, pred: &mut impl FnMut(&Form) -> bool) -> bool {
-        if pred(self) {
-            return true;
-        }
-        let mut visit = |t: &T| t.search(pred);
+        pred(self) || self.any_child(|t| t.search(pred))
+    }
+    /// Visit only the immediate children, in the same order as `map`.
+    pub(super) fn for_each_child(&self, mut f: impl FnMut(&T)) {
+        self.any_child(|child| {
+            f(child);
+            false
+        });
+    }
+    pub(super) fn any_child(&self, mut visit: impl FnMut(&T) -> bool) -> bool {
         let mut slots = |ps: &[Slot]| ps.iter().any(|p| visit(&p.ty));
         match &**self {
             Nominal(_, ts) | Global(_, ts) | Witness(ts) | Impossible(ts) => ts.iter().any(visit),
