@@ -119,11 +119,7 @@ fn main() -> ExitCode {
             output,
             permissions,
         } => native::build(&file, script, output, permissions),
-        Cmd::Fetch {
-            script,
-            file,
-            locked,
-        } => packages(&file, script, Packages::Fetch { locked }),
+        Cmd::Restore { script, file, mode } => packages(&file, script, mode),
         Cmd::Search { query, json } => {
             let results = match platform::search(&query) {
                 Ok(results) => results,

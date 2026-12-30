@@ -91,7 +91,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## Install and explore
 
-For the registry commands, use the `0.0.1-alpha.4` CLI. Once [published](docs/release.md#consuming-published-releases), install the matching native release or pin `uv tool install 'spore-lang==0.0.1a4'`. Check `spore --version`. To install from this checkout instead:
+Install the [native release](docs/release.md#consuming-published-releases) or pin `uv tool install 'spore-lang==0.0.1a4'`. The published `0.0.1-alpha.4` CLI supports `fetch` and `update` but not `sync`. For `spore sync`, build from this checkout:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -150,9 +150,9 @@ spx examples/scripts/argc.sp --help                       # 1
 spore build examples/scripts/argc.sp -o target/argc
 ```
 
-Files with a leading `# /// script` block are recognized automatically by `check`, `test`, `run`, `build`, `fetch`, `update`, `why` and `spx`; pass `--script` explicitly in shebangs, to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret` and `--allow-*`), or to isolate a plain `.sp` file.
+Files with a leading `# /// script` block are recognized automatically by `check`, `test`, `run`, `build`, `fetch`, `sync`, `update`, `why` and `spx`; pass `--script` explicitly in shebangs, to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret` and `--allow-*`), or to isolate a plain `.sp` file.
 
-`requires-spore` checks the installed version in both `spore.toml` (`[package]`) and `# /// script`; it never installs another compiler. Inline script headers also support optional `entry` (default `main`) and `platform-packages`, matching `spore.toml` ([manifest schema](schemas/spore-manifest.schema.json), [script schema](schemas/spore-script.schema.json), [lockfile schema](schemas/spore-lock.schema.json)). A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. For a new registry dependency, run `spore fetch --script FILE.sp` and commit `FILE.sp.lock`. Edit the header and use `spore update --script FILE.sp --dry-run` before updating the lock without `--dry-run`. Checking, testing, running and building stay offline.
+`requires-spore` checks the installed version in both `spore.toml` (`[package]`) and `# /// script`; it never installs another compiler. Inline script headers also support optional `entry` (default `main`) and `platform-packages`, matching `spore.toml` ([manifest schema](schemas/spore-manifest.schema.json), [script schema](schemas/spore-script.schema.json), [lockfile schema](schemas/spore-lock.schema.json)). A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. After adding or changing a registry dependency in the header, run `spore sync --script FILE.sp` and commit `FILE.sp.lock` alongside the script. Checking, testing, running and building stay offline.
 
 Put host grants **before** the script path. Metadata cannot grant permissions. Only execute a trusted shebang directly: the OS lets it choose the command and options.
 
@@ -172,7 +172,7 @@ spore build hello-app
 
 Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. A `package` can be a dependency; a `tool` runs separately.
 
-Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
+Use `spore add NAME[@REQUIREMENT]` to add a registry dependency. After editing `spore.toml`, run `spore sync` to restore sources and bring `spore.lock` up to date, preferring versions already locked. Commit both files. In CI, `spore sync --locked` (like `spore fetch --locked`) restores the reviewed graph without changing the lock or consulting the index. Use `spore update` to look for newer compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
 
 Run `sp why basic-cli hello-app` to see which requirements select the platform. The template pins an exact version, so `spore update` will not change it automatically. To upgrade an older project, [migrate the source and change the requirement](examples/platform/README.md#package-sources) in `spore.toml`. Keep the old lock, run `spore update --dry-run hello-app` to preview, then `spore update hello-app` to apply. The preview reads the index without downloading sources or editing the project.
 

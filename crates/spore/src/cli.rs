@@ -1,4 +1,5 @@
 use bpaf::*;
+use sporec_driver::platform::Packages;
 use std::ffi::OsString;
 
 use crate::exec::doc;
@@ -80,10 +81,10 @@ pub(crate) enum Cmd {
         target: String,
         args: Vec<OsString>,
     },
-    Fetch {
+    Restore {
         script: bool,
         file: String,
-        locked: bool,
+        mode: Packages<'static>,
     },
     Update {
         script: bool,
@@ -243,21 +244,20 @@ fn build_parser() -> OptionParser<Cmd> {
         .descr("Verify one hole replacement and print the JSON edit (read-only unless --apply)")
         .command("check-fill")
     };
-    let fetch_cmd = {
+    let restore = |unlocked| {
         let script = script();
         let file = input();
-        let locked = long("locked")
-            .help("Require an existing registry lock")
-            .switch();
-        construct!(Cmd::Fetch {
-            script,
-            locked,
-            file
-        })
-        .to_options()
-        .descr("Fetch pinned sources, resolving registry dependencies on first use")
-        .command("fetch")
+        let mode = long("locked")
+            .help("Require a matching lock for registry dependencies; never change it")
+            .flag(Packages::Fetch { locked: true }, unlocked);
+        construct!(Cmd::Restore { script, mode, file }).to_options()
     };
+    let fetch_cmd = restore(Packages::Fetch { locked: false })
+        .descr("Fetch pinned sources, resolving registry dependencies on first use")
+        .command("fetch");
+    let sync_cmd = restore(Packages::Sync)
+        .descr("Sync sources with the manifest, preferring locked versions")
+        .command("sync");
     let update_cmd = {
         let script = script();
         let file = input();
@@ -485,6 +485,7 @@ fn build_parser() -> OptionParser<Cmd> {
     let packages = construct!([
         search_cmd,
         fetch_cmd,
+        sync_cmd,
         add_cmd,
         why_cmd,
         update_cmd,

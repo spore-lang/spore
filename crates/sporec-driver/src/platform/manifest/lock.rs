@@ -198,11 +198,17 @@ pub(super) fn plan(
     if needs.is_empty() && prior.is_none() {
         return Ok((registry::Releases::new(), None));
     }
+    // A broken pin in an unchanged graph is an error, not permission to re-resolve.
+    let inputs_match = prior
+        .as_ref()
+        .is_some_and(|lock| lock.root == graph[app].manifest.dependencies && lock.inputs == inputs);
     let locked = match command {
         None => true,
         Some(Packages::Fetch { locked }) => locked || prior.is_some(),
+        Some(Packages::Sync) => inputs_match,
         Some(Packages::Update | Packages::Add(_)) => false,
     };
+    let repair = if inputs_match { "update" } else { "sync" };
     let fixed = graph.keys().map(String::as_str).collect();
     let pins = prior.as_ref().map(|lock| &lock.packages);
     let packages = if needs.is_empty() {
@@ -210,9 +216,10 @@ pub(super) fn plan(
     } else if locked {
         let pins = pins.ok_or_else(|| format!("missing {lock_name}; run `spore fetch{suffix}`"))?;
         registry::locked(&needs, &fixed, pins, &lock_name)
-            .map_err(|e| format!("{e}; run `spore update{suffix}`"))?
+            .map_err(|e| format!("{e}; run `spore {repair}{suffix}`"))?
     } else {
-        registry::resolve(&needs, &fixed, pins, add.is_some())?
+        let prefer_locked = matches!(command, Some(Packages::Sync | Packages::Add(_)));
+        registry::resolve(&needs, &fixed, pins, prefer_locked)?
     };
     let manifest = if let Some((name, req)) = add {
         let req = req.map_or_else(|| packages[name].version.to_string(), str::to_owned);
@@ -247,7 +254,7 @@ pub(super) fn plan(
     };
     if locked && prior.as_ref() != Some(&lock) {
         return Err(format!(
-            "{lock_name} does not match dependencies; run `spore update{suffix}`"
+            "{lock_name} does not match dependencies; run `spore {repair}{suffix}`"
         ));
     }
     if manifest.is_none() && prior.as_ref() == Some(&lock) {

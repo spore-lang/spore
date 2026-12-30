@@ -87,8 +87,10 @@ pub struct DependencyEdge {
     pub requirement: String,
 }
 
+#[derive(Debug, Clone)]
 pub enum Packages<'a> {
     Fetch { locked: bool },
+    Sync,
     Update,
     Add(&'a str),
 }
