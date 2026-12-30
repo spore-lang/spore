@@ -329,7 +329,7 @@ fn expose(body: &T, path: &[usize]) -> Option<(T, String)> {
     let (head, b) = arms.get(i)?;
     let (new, inner) = expose(b, rest)?;
     let mut rows = vec![];
-    if head.pattern == Pat::Any {
+    if crate::patterns::wildcard(&head.pattern) {
         rows.extend(
             arms[..i]
                 .iter()

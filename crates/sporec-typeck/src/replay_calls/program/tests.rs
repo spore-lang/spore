@@ -58,19 +58,27 @@ fn a_nested_case_refines_only_the_scrutinized_local() {
 #[test]
 fn residual_integer_facts_are_local_to_the_failed_test() {
     let src = "fn choose(n: Int) -> Int {
-        match n { 0 => 42, 7 => 15, _ => n }
+        match n { 0 => 42, 2 => 15, _ => n }
     }
     fn proof(x: Int, y: Int) -> (choose(x) ~= choose(x)) {
-        match x { 0 => refl(42), 7 => refl(15), _ => refl(x) }
+        match x { 0 => refl(42), 2 => refl(15), _ => refl(x) }
     }";
     let check = |s: &str| checked_module(&parse(s).unwrap());
-    assert!(project(src, Convert, 0).unwrap().contains("Cases.verify"));
+    let named = src.replace("_ => refl(x)", "let rest => refl(rest)");
+    for text in [src, &named] {
+        assert!(project(text, Convert, 0).unwrap().contains("Cases.verify"));
+        let guarded = text.replace("0 => refl(42)", "0 when false => refl(42)");
+        let trace = project(&guarded, Mismatch, 0).unwrap();
+        // The failed guard leaves 0 available to the last row. The
+        // unguarded 2 stays excluded, even in the focused check.
+        assert!(trace.contains("verdict0 = Test0.reject"));
+        assert!(trace.contains("verdict2 = Test2.accept"));
+    }
     for bad in [
-        src.replace("7 => refl(15), ", ""),
-        src.replace("0 => refl(42)", "0 when false => refl(42)"),
+        src.replace("2 => refl(15), ", ""),
         src.replace(
-            "match x { 0 => refl(42), 7 => refl(15), _ => refl(x)",
-            "match y { 0 => refl(choose(x)), 7 => refl(choose(x)), _ => refl(x)",
+            "match x { 0 => refl(42), 2 => refl(15), _ => refl(x)",
+            "match y { 0 => refl(choose(x)), 2 => refl(choose(x)), _ => refl(x)",
         ),
         src.replace("_ => refl(x)", "_ => refl(42)"),
     ] {
