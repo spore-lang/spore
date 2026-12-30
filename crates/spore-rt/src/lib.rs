@@ -37,7 +37,7 @@ pub struct Value(Rc<Node>);
 enum Node {
     Unit,
     Bool(bool),
-    Int(BigInt),
+    Int(integer::Int),
     Natural(BigInt),
     Text(String),
     // Always points to the original Text node and a UTF-8 character
@@ -226,7 +226,7 @@ impl Value {
                 Item(v, ty) => (v, ty),
             };
             match &*value.0 {
-                Node::Int(n) => text.push_str(&n.to_string()),
+                Node::Int(n) => text.push_str(&n.big().to_string()),
                 Node::Natural(n) => render_nat(&mut text, n)?,
                 Node::Type(label) => text.push_str(&label.render()),
                 Node::Level(_) => return Err("unexpected standalone level".into()),
