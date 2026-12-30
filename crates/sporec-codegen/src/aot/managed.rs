@@ -263,7 +263,8 @@ impl<'a> Lower<'a> {
         body: &T,
         outer: &Scope,
         caller: &mut Function,
-    ) -> Result<u32> {
+        result: u32,
+    ) -> Result<()> {
         let id = self.reserve();
         let mut scope = Scope::new();
         let mut captures = vec![];
@@ -293,10 +294,9 @@ impl<'a> Lower<'a> {
         }
         self.term(body, &mut scope, &mut out, None)?;
         self.program.functions[id as usize] = out;
-        let result = caller.slot();
         caller.inputs(&captures);
         caller.call(Api::Closure, result, id, 0);
-        Ok(result)
+        Ok(())
     }
 
     fn import<'n>(&self, name: &'n str) -> Option<&'n str> {
@@ -357,6 +357,11 @@ impl<'a> Lower<'a> {
         out: &mut Function,
         dest: Option<u32>,
     ) -> Result<()> {
+        if dest.is_none() && matches!(&**t, Local(_)) {
+            let i = self.value(t, scope, out)?;
+            out.call(Api::Return, i, 0, 0);
+            return Ok(());
+        }
         let d = dest.unwrap_or_else(|| out.slot());
         match &**t {
             Unit
@@ -436,8 +441,7 @@ impl<'a> Lower<'a> {
             Lambda(..) if self.layout.uncalled(t) => out.call(Api::Unit, d, 0, 0),
             Lambda(slots, body) => {
                 let keys = slots.iter().map(|p| (!p.erased).then_some(p.key.as_str()));
-                let f = self.lambda(keys, None, body, scope, out)?;
-                out.call(Api::Copy, d, f, 0);
+                self.lambda(keys, None, body, scope, out, d)?;
             }
             Rebuild {
                 recur,
@@ -446,7 +450,9 @@ impl<'a> Lower<'a> {
                 value,
             } => {
                 let arg = self.value(value, scope, out)?;
-                let mapper = self.lambda([Some(input.as_str())], Some(recur), body, scope, out)?;
+                let mapper = out.slot();
+                let slots = [Some(input.as_str())];
+                self.lambda(slots, Some(recur), body, scope, out, mapper)?;
                 out.inputs(&[arg]);
                 out.call(Api::Call, d, mapper, 0);
             }
@@ -634,6 +640,20 @@ fn level_keys(t: &T, keys: &mut BTreeSet<String>) {
 
 fn strict(t: &T) -> bool {
     matches!(&**t, Argument { execute: true, .. })
+}
+
+#[test]
+fn identity_closure_needs_only_its_result_and_parameter_slots() {
+    use sporec_typeck::core::Slot;
+    let image = Image::default();
+    let mut lower = Lower::empty(&image, Entry::Script(aot::Script::Value), None);
+    let identity = T::local("x").lambda(&[Slot::new("x", T::builtin("Int"))]);
+    let mut outer = Function::default();
+    lower
+        .term(&identity, &mut Scope::new(), &mut outer, None)
+        .unwrap();
+    assert_eq!(outer.slots, 1);
+    assert_eq!(lower.program.functions[0].slots, 1);
 }
 
 #[test]

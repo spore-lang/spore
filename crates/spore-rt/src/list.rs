@@ -31,15 +31,68 @@ impl Value {
     }
     pub(super) fn array_index(&self) -> Result<Self> {
         let mut items = Vec::new();
-        let mut xs = self.clone();
-        while xs.tag() == Some("builtin.List.Item") {
-            items.push(xs.required("value")?);
-            xs = xs.required("rest")?;
+        let (_, tail) = self.clone().fold_prefix((), |(), value| {
+            items.push(value);
+            Ok(())
+        })?;
+        let Some(tail) = tail else {
+            return Ok(Self::index(items));
+        };
+        // A second storage owner can be a writable buffer. Don't extend its
+        // copy-on-write lifetime, or pin a large allocation for a short suffix.
+        items.push(match &*tail.0 {
+            Node::Bytes(bytes, start)
+                if Rc::strong_count(bytes) > 1 || *start > bytes.len() / 2 =>
+            {
+                Self::bytes(bytes[*start..].to_vec())
+            }
+            _ => tail,
+        });
+        // Only this getter has a trailing capture. Ordinary arrays can
+        // themselves contain byte lists, even as their last element.
+        Ok(Self::closure(
+            |_, env, args| {
+                let (tail, items) = env.split_last().unwrap();
+                let value = usize::try_from(args[0].integer()?).ok().and_then(|i| {
+                    items.get(i).cloned().or_else(|| {
+                        tail.compact()?
+                            .get(i - items.len())
+                            .copied()
+                            .map(Self::byte)
+                    })
+                });
+                Ok(super::Next::Done(value.unwrap_or_else(|| args[1].clone())))
+            },
+            items,
+        ))
+    }
+
+    // Neither indexing nor a left fold exposes intermediate tails. Leave
+    // compact bytes to the consumer, which may never need to expand them.
+    fn fold_prefix<A>(
+        mut self,
+        mut acc: A,
+        mut step: impl FnMut(A, Self) -> Result<A>,
+    ) -> Result<(A, Option<Self>)> {
+        while let Node::Record {
+            tag: "builtin.List.Item",
+            ..
+        } = &*self.0
+        {
+            acc = step(acc, self.required("value")?)?;
+            self = self.required("rest")?;
         }
-        if xs.tag() != Some("builtin.List.Empty") {
-            return Err("not a list".into());
+        match &*self.0 {
+            Node::Bytes(bytes, start) if *start < bytes.len() => return Ok((acc, Some(self))),
+            Node::Scalars(text, start) => {
+                for c in text.as_str()?[*start..].chars() {
+                    acc = step(acc, Self::scalar(c))?;
+                }
+            }
+            _ if self.tag() == Some("builtin.List.Empty") => {}
+            _ => return Err("not a list".into()),
         }
-        Ok(Self::index(items))
+        Ok((acc, None))
     }
     fn index(items: Vec<Self>) -> Self {
         Self::closure(
@@ -115,36 +168,15 @@ impl ByteList for Value {
 }
 
 impl Runtime {
-    pub(super) fn fold_left(
-        &mut self,
-        step: &Value,
-        mut acc: Value,
-        mut list: Value,
-    ) -> Result<Value> {
-        loop {
-            // A constructed prefix can end in a compact host buffer. Unlike
-            // induction, the step cannot observe the individual list tails.
-            if let Node::Scalars(source, start) = &*list.0 {
-                for c in source.as_str()?[*start..].chars() {
-                    acc = self.call(step.clone(), vec![acc, Value::scalar(c)])?;
-                }
-                return Ok(acc);
-            }
-            if let Node::Bytes(bytes, start) = &*list.0 {
-                for &byte in &bytes[*start..] {
-                    acc = self.call(step.clone(), vec![acc, Value::byte(byte)])?;
-                }
-                return Ok(acc);
-            }
-            match list.tag() {
-                Some("builtin.List.Empty") => return Ok(acc),
-                Some("builtin.List.Item") => {
-                    acc = self.call(step.clone(), vec![acc, list.required("value")?])?;
-                    list = list.required("rest")?;
-                }
-                _ => return Err("not a list".into()),
+    pub(super) fn fold_left(&mut self, step: &Value, acc: Value, list: Value) -> Result<Value> {
+        let mut apply = |acc, item| self.call(step.clone(), vec![acc, item]);
+        let (mut acc, tail) = list.fold_prefix(acc, &mut apply)?;
+        if let Some(bytes) = tail.as_ref().and_then(Value::compact) {
+            for &byte in bytes {
+                acc = apply(acc, Value::byte(byte))?;
             }
         }
+        Ok(acc)
     }
 
     pub fn fold(&mut self, mut acc: Value, step: Value, mut list: Value) -> Result<Value> {
@@ -164,6 +196,64 @@ impl Runtime {
         }
         Ok(acc)
     }
+}
+
+#[test]
+fn array_index_keeps_compact_storage_but_not_the_list_spine() -> Result<()> {
+    let bytes = Rc::new(vec![1, 2, 3, 4]);
+    let snapshot = Rc::downgrade(&bytes);
+    let list = Value::record(
+        "builtin.List.Item",
+        "",
+        vec![
+            ("rest", Value(Rc::new(Node::Bytes(bytes, 1)))),
+            ("value", Value::byte(9)),
+        ],
+    );
+    let spine = Rc::downgrade(&list.0);
+    let get = list.array_index()?;
+    drop(list);
+    assert!(spine.upgrade().is_none());
+    assert!(snapshot.upgrade().is_some());
+    let mut vm = Runtime::default();
+    for (i, expected) in [(-1, 7), (0, 9), (1, 2), (3, 4), (4, 7)] {
+        let value = vm.call(get.clone(), vec![Value::int(i), Value::byte(7)])?;
+        assert_eq!(value.integer()?, &expected.into());
+    }
+    drop(get);
+    assert!(snapshot.upgrade().is_none());
+    Ok(())
+}
+
+#[test]
+fn retaining_an_index_does_not_force_a_later_buffer_write_to_detach() -> Result<()> {
+    let buffer = crate::buffer::ByteBuffer::new(&8.into()).unwrap();
+    let bytes = buffer.snapshot(&0.into(), &8.into()).unwrap();
+    let storage = Rc::as_ptr(&bytes);
+    let get = Value(Rc::new(Node::Bytes(bytes, 0))).array_index()?;
+    assert!(buffer.write_u32_le(&0.into(), &1.into()));
+    assert_eq!(
+        Rc::as_ptr(&buffer.snapshot(&0.into(), &8.into()).unwrap()),
+        storage
+    );
+    let old = Runtime::default().call(get, vec![Value::int(0), Value::byte(7)])?;
+    assert_eq!(old.integer()?, &0.into());
+    Ok(())
+}
+
+#[test]
+fn short_byte_indices_release_the_backing_store_and_nested_lists_stay_elements() -> Result<()> {
+    let bytes = Rc::new(vec![1, 2, 3, 4]);
+    let backing = Rc::downgrade(&bytes);
+    let tail = Value(Rc::new(Node::Bytes(bytes, 3)));
+    let get = tail.array_index()?;
+    let nested = Value::list("", "", [tail].into_iter()).array_index()?;
+    let mut vm = Runtime::default();
+    let first = vec![Value::int(0), Value::unit()];
+    assert_eq!(vm.call(nested, first.clone())?.raw_bytes()?, [4]);
+    assert!(backing.upgrade().is_none());
+    assert_eq!(vm.call(get, first)?.integer()?, &4.into());
+    Ok(())
 }
 
 #[test]
