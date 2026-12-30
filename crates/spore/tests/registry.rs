@@ -211,9 +211,15 @@ impl Project {
         command
     }
 
-    fn ok(&self, args: &[&str]) {
+    fn ok(&self, args: &[&str]) -> Vec<u8> {
         let out = self.command().args(args).output().unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    }
+
+    fn preview(&self, args: &[&str]) -> serde_json::Value {
+        let args = [args, &["--dry-run", "--json"]].concat();
+        serde_json::from_slice(&self.ok(&args)).unwrap()
     }
 
     fn reject(&self, args: &[&str], reason: &str) {
@@ -862,16 +868,16 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
     p.reject(&["run", "--script", script, "hello"], "echo.sp.lock");
     p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
     assert!(!lock.exists());
-    let preview = || {
-        let out = p
-            .command()
-            .args(["update", "--script", script, "--dry-run", "--json"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
-    };
-    assert_eq!(preview()["changes"][0]["to"], version);
+    assert_eq!(
+        p.ok(&["sync", "--dry-run", script]),
+        format!("Would update {script}.lock:\n  console: - -> {version}\n").as_bytes()
+    );
+    for cmd in ["sync", "update"] {
+        assert_eq!(
+            p.preview(&[cmd, "--script", script])["changes"][0]["to"],
+            version
+        );
+    }
     assert!(!lock.exists());
     assert!(!p.home.join("registry").exists());
     p.ok(&["fetch", "--script", script]);
@@ -968,10 +974,18 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
     p.reject(&["run", "--script", script, "hello"], "spore sync --script");
     p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
     p.reject(&["sync", "--locked", "--script", script], "echo.sp.lock");
-    assert_eq!(preview()["lock_changed"], true);
+    assert_eq!(
+        p.ok(&["sync", "--dry-run", script]),
+        format!("Would update {script}.lock without changing registry versions\n").as_bytes()
+    );
     assert_eq!(fs::read(&lock).unwrap(), pins);
     for args in [&["sync", script][..], &["update", "--script", script]] {
         fs::write(&lock, &pins).unwrap();
+        assert_eq!(
+            p.preview(args),
+            serde_json::json!({"lock_changed":true,"changes":[]})
+        );
+        assert_eq!(fs::read(&lock).unwrap(), pins);
         p.ok(args);
         assert_eq!(
             read(&lock)["root"]["console"].as_str().unwrap(),
@@ -1276,14 +1290,8 @@ fn add_locks_transitive_sources_and_only_update_moves_them() {
     commit(&p.registry);
     let store = p.home.join("registry");
     fs::rename(&store, p.home.join("old-store")).unwrap();
-    let preview = p
-        .command()
-        .args(["update", "--dry-run", "--json"])
-        .output()
-        .unwrap();
-    assert!(preview.status.success(), "{preview:?}");
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&preview.stdout).unwrap(),
+        p.preview(&["update"]),
         serde_json::json!({"lock_changed": true,"changes":[{"name":"number", "from":"0.1.0", "to":"0.1.10"}]})
     );
     assert_eq!(fs::read(&file).unwrap(), lock);
@@ -1345,6 +1353,19 @@ fn sync_reconciles_project_and_path_requirements_without_upgrading_other_pins() 
     assert!(!lock.exists());
     fs::write(&manifest, format!("{original}\nanswer='1'\n")).unwrap();
     p.reject(&["sync", "--locked"], "missing spore.lock");
+    p.reject(&["sync", "--locked", "--dry-run"], "missing spore.lock");
+    for cmd in ["sync", "update"] {
+        let invalid = p.command().args([cmd, "--json"]).output().unwrap();
+        assert!(!invalid.status.success());
+        let error: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+        assert_eq!(error["status"], "error");
+        assert_eq!(
+            error["message"],
+            format!("--json requires --dry-run for {cmd}")
+        );
+    }
+    assert!(!lock.exists());
+    assert!(!p.home.join("registry").exists());
     p.ok(&["sync", "spore.toml"]);
     let first = read(&lock);
     assert!(first["packages"].get("extra").is_some());
@@ -1356,6 +1377,23 @@ fn sync_reconciles_project_and_path_requirements_without_upgrading_other_pins() 
     fs::write(&manifest, &edited).unwrap();
     p.reject(&["fetch"], "spore.lock");
     p.reject(&["sync", "--locked"], "spore.lock");
+    let before = fs::read(&lock).unwrap();
+    let store = p.home.join("registry");
+    fs::rename(&store, p.home.join("old-store")).unwrap();
+    assert_eq!(
+        p.ok(&["sync", "--dry-run"]),
+        b"Would update spore.lock:\n  answer: 1.0.0 -> 2.0.0\n  extra: 1.0.0 -> -\n"
+    );
+    assert_eq!(
+        p.preview(&["sync", "spore.toml"]),
+        serde_json::json!({"lock_changed":true,"changes":[
+            {"name":"answer", "from":"1.0.0", "to":"2.0.0"},
+            {"name":"extra", "from":"1.0.0", "to":null}
+        ]})
+    );
+    assert_eq!(fs::read(&lock).unwrap(), before);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), edited);
+    assert!(!store.exists());
     p.ok(&["sync"]);
     let second = read(&lock);
     assert_eq!(fs::read_to_string(&manifest).unwrap(), edited);
@@ -1365,6 +1403,10 @@ fn sync_reconciles_project_and_path_requirements_without_upgrading_other_pins() 
     );
     assert_eq!(second["packages"]["number"], first["packages"]["number"]);
     assert!(second["packages"].get("extra").is_none());
+    assert_eq!(
+        p.ok(&["why", "number"]),
+        b"number@1.0.0\n  answer -> number (1)\n  echo -> answer (2)\n"
+    );
 
     let local = p.app.join("console/spore.toml");
     let console = fs::read_to_string(&local).unwrap();
@@ -1397,28 +1439,31 @@ fn sync_reconciles_project_and_path_requirements_without_upgrading_other_pins() 
 
 #[test]
 fn sync_restores_a_matching_lock_without_reading_the_index_or_rewriting_it() {
-    let p = Project::new();
+    let mut p = Project::new();
     p.publish("number", "1.0.0", "", "");
     commit(&p.registry);
     p.ok(&["add", "number@1"]);
     let file = p.app.join("spore.lock");
     let lock = format!("# reviewed\n{}", fs::read_to_string(&file).unwrap());
     fs::write(&file, &lock).unwrap();
+    p.registry = "must-not-read-index".into();
+    assert_eq!(p.ok(&["sync", "--dry-run"]), b"No dependency changes\n");
+    let store = p.home.join("registry");
     for args in [&["sync"][..], &["sync", "--locked"]] {
-        fs::remove_dir_all(p.home.join("registry")).unwrap();
-        let out = p
-            .command()
-            .env("SPORE_REGISTRY", "unused")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
+        fs::remove_dir_all(&store).unwrap();
+        assert_eq!(
+            p.preview(args),
+            serde_json::json!({"lock_changed":false,"changes":[]})
+        );
+        assert!(!store.exists());
+        p.ok(args);
         assert_eq!(fs::read_to_string(&file).unwrap(), lock);
         p.ok(&["check"]);
     }
     let mut broken = read(&file);
     broken["packages"] = toml::Table::new().into();
     fs::write(&file, toml::to_string(&broken).unwrap()).unwrap();
+    p.reject(&["sync", "--dry-run"], "invalid spore.lock");
     p.reject(&["sync"], "invalid spore.lock");
 }
 

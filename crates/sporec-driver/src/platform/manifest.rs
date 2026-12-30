@@ -396,16 +396,23 @@ fn resolve_graph(
 }
 
 pub fn preview(root: &Path) -> Result<UpdatePlan, String> {
-    let (graph, name) = local(root, false)?;
-    preview_graph(graph, &name, None)
+    Resolution::Update.preview(root)
+}
+
+impl Resolution {
+    pub fn preview(self, root: &Path) -> Result<UpdatePlan, String> {
+        let (graph, name) = local(root, false)?;
+        preview_graph(graph, &name, self, None)
+    }
 }
 
 fn preview_graph(
     mut graph: Graph,
     name: &str,
+    mode: Resolution,
     script: Option<&Path>,
 ) -> Result<UpdatePlan, String> {
-    let (after, edit) = lock::plan(&mut graph, name, Some(Packages::Update), script)?;
+    let (after, edit) = lock::plan(&mut graph, name, Some(mode.command()), script)?;
     let Some(edit) = edit else {
         return Ok(UpdatePlan::default());
     };

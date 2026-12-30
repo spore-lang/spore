@@ -271,12 +271,18 @@ pub fn why_script(path: &Path, name: &str) -> Result<Explanation, String> {
 }
 
 pub fn preview_script(path: &Path) -> Result<UpdatePlan, String> {
-    let script = Script::read(path)?;
-    if script.meta.platform.is_none() {
-        return Ok(UpdatePlan::default());
+    Resolution::Update.preview_script(path)
+}
+
+impl Resolution {
+    pub fn preview_script(self, path: &Path) -> Result<UpdatePlan, String> {
+        let script = Script::read(path)?;
+        if script.meta.platform.is_none() {
+            return Ok(UpdatePlan::default());
+        }
+        let (graph, path) = script.graph(false)?;
+        preview_graph(graph, APP, self, Some(&path))
     }
-    let (graph, path) = script.graph(false)?;
-    preview_graph(graph, APP, Some(&path))
 }
 
 pub fn script_packages(path: &Path, command: Packages<'_>) -> Result<(), String> {

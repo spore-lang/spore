@@ -1,5 +1,5 @@
 use bpaf::*;
-use sporec_driver::platform::Packages;
+use sporec_driver::platform::Resolution;
 use std::ffi::OsString;
 
 use crate::exec::doc;
@@ -81,14 +81,15 @@ pub(crate) enum Cmd {
         target: String,
         args: Vec<OsString>,
     },
-    Restore {
+    Fetch {
         script: bool,
         file: String,
-        mode: Packages<'static>,
+        locked: bool,
     },
-    Update {
+    Resolve {
         script: bool,
         file: String,
+        mode: Resolution,
         dry_run: bool,
         json: bool,
     },
@@ -248,39 +249,47 @@ fn build_parser() -> OptionParser<Cmd> {
         .descr("Verify one hole replacement and print the JSON edit (read-only unless --apply)")
         .command("check-fill")
     };
-    let restore = |unlocked| {
+    let locked = || {
+        long("locked").help("Require a matching lock for registry dependencies; never change it")
+    };
+    let fetch_cmd = {
         let script = script();
         let file = input();
-        let mode = long("locked")
-            .help("Require a matching lock for registry dependencies; never change it")
-            .flag(Packages::Fetch { locked: true }, unlocked);
-        construct!(Cmd::Restore { script, mode, file }).to_options()
-    };
-    let fetch_cmd = restore(Packages::Fetch { locked: false })
+        let locked = locked().switch();
+        construct!(Cmd::Fetch {
+            script,
+            locked,
+            file
+        })
+        .to_options()
         .descr("Fetch pinned sources, resolving registry dependencies on first use")
-        .command("fetch");
-    let sync_cmd = restore(Packages::Sync)
-        .descr("Sync sources with the manifest, preferring locked versions")
-        .command("sync");
-    let update_cmd = {
+        .command("fetch")
+    };
+    let resolve = |mode: Box<dyn Parser<Resolution>>| {
         let script = script();
         let file = input();
         let dry_run = long("dry-run")
-            .help("Preview version changes without downloading sources or writing the project")
+            .help("Preview lock changes without downloading sources or writing the project")
             .switch();
         let json = long("json")
             .help("Print the preview as JSON (requires --dry-run)")
             .switch();
-        construct!(Cmd::Update {
+        construct!(Cmd::Resolve {
             script,
+            mode,
             dry_run,
             json,
             file
         })
         .to_options()
-        .descr("Resolve registry versions again and write the lock file")
-        .command("update")
     };
+    let sync_mode = locked().switch().map(|locked| Resolution::Sync { locked });
+    let sync_cmd = resolve(sync_mode.boxed())
+        .descr("Sync sources with the manifest, preferring locked versions")
+        .command("sync");
+    let update_cmd = resolve(pure(Resolution::Update).boxed())
+        .descr("Resolve registry versions again and write the lock file")
+        .command("update");
     let why_cmd = {
         let script = script();
         let json = json_flag();

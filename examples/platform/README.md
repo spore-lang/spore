@@ -91,11 +91,15 @@ Run these commands inside an application or pass its directory or manifest last:
   version and each reverse dependency edge once, including the requirement,
   Git pin or path. Local and Git inputs must be available; registry source
   snapshots are not needed. Use `--json` for `name`, `version` and `edges`.
-- `spore update --dry-run` previews resolution without installing sources or
-  writing a lock. It can fetch the Git index; fixed Git inputs must already
-  be available. `--json` prints `lock_changed` and `changes` to stdout. Each
-  change has `name`, `from` and `to` (null for an addition or removal).
-  A preview is not a source-integrity or build check.
+- `spore sync --dry-run` previews the lock changes `sync` would make. A
+  matching lock needs no index. Add `--locked` to reject a missing required
+  lock or a stale one. Use `spore update --dry-run` to preview upgrades instead.
+  Both previews can read the Git index when resolving, but neither writes
+  project files nor downloads package sources. Fixed Git inputs must already
+  be available. A preview does not verify source integrity or build the project.
+  `--json` prints `lock_changed` and `changes` to stdout. Each change has
+  `name`, `from` and `to` (null for an addition or removal). If only the
+  requirements change, `lock_changed` can be true with no version changes.
 - `spore update` looks for newer compatible releases even if the lock
   matches. It skips yanked versions. `sync`, `add` and `remove` may keep a
   yanked version already pinned, but never select one for the first time.

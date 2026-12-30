@@ -176,6 +176,8 @@ Use `spore add NAME[@REQUIREMENT]` to add a registry dependency and `spore remov
 
 After editing `spore.toml` by hand, run `spore sync` to restore sources and bring `spore.lock` up to date, preferring versions already locked. Commit both files. In CI, `spore sync --locked` (like `spore fetch --locked`) restores the reviewed graph without changing the lock or consulting the index. Use `spore update` to look for newer compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
 
+Use `spore sync --dry-run --json` to preview lock changes without writing the project or downloading package sources. A change to a requirement alone can give `lock_changed: true` with an empty `changes` list.
+
 Run `sp why basic-cli hello-app` to see which requirements select the platform. The template pins an exact version, so `spore update` will not change it automatically. To upgrade an older project, [migrate the source and change the requirement](examples/platform/README.md#package-sources) in `spore.toml`. Keep the old lock, run `spore update --dry-run hello-app` to preview, then `spore update hello-app` to apply. The preview reads the index without downloading sources or editing the project.
 
 With [signed publication](examples/platform/README.md#signed-publication) enabled, preview a registered package or tool with `spore publish --dry-run`. `spore publish` pushes a signed tag, submits a separately signed request and waits for the release to appear in the Git index. If the reply is lost, check `spore publish --status`.

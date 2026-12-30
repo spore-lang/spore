@@ -39,7 +39,7 @@ spore build path/to/spore.toml -o target/app
 - `spore remove NAME` removes a direct dependency from `spore.toml` unless it is the selected platform. It keeps transitive dependencies that are still needed. For scripts, edit the header directly.
 - Review and commit the application's `spore.lock`. Restoring missing sources can require network access even with `--locked`.
 - Use `spore add NAME[@REQUIREMENT]` for a new direct registry dependency, and `spore update` only to re-resolve versions deliberately.
-- Inspect pins with `spore why NAME --json` and preview updates with `spore update --dry-run --json` (reads the index without installing sources or modifying files).
+- Inspect pins with `spore why NAME --json`. Use `spore sync --dry-run --json` to preview reconciliation or `spore update --dry-run --json` to preview upgrades. Neither installs sources or edits the project. Check `lock_changed` even if `changes` is empty.
 - Keep `SPORE_HOME` (default `$HOME/.spore`) consistent between `sync` or `fetch` and later `check`/`test`/`run`/`build` calls.
 
 ## Inline Scripts (`# /// script`)
