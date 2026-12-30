@@ -1,5 +1,5 @@
 use crate::{
-    exec::check::exec_check,
+    exec::check::check_input,
     target::resolve_sp_targets,
     util::{fail_message, timestamp},
 };
@@ -16,7 +16,17 @@ pub(crate) fn exec_watch(files: &[String], json: bool, deny_warnings: bool) -> E
         Ok(targets) => targets,
         Err(message) => return fail_message(&message, json),
     };
-    let _ = exec_check(files, false, false, json, deny_warnings);
+    let mut session = sporec_driver::CheckSession::default();
+    let mut check = || {
+        sporec_driver::cli::check_target_with(
+            check_input(files, false),
+            false,
+            json,
+            deny_warnings,
+            Some(&mut session),
+        )
+    };
+    let _ = check();
     let (tx, rx) = channel();
     let mut debouncer = match new_debouncer(Duration::from_millis(150), tx) {
         Ok(d) => d,
@@ -46,7 +56,7 @@ pub(crate) fn exec_watch(files: &[String], json: bool, deny_warnings: bool) -> E
             .iter()
             .any(|event| event.path.extension().is_some_and(|ext| ext == "sp"))
         {
-            let _ = exec_check(files, false, false, json, deny_warnings);
+            let _ = check();
         }
     }
     ExitCode::SUCCESS

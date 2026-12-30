@@ -2,15 +2,16 @@
 //! parameters and columns are callee parameters. Missing pairs mean unknown.
 use super::*;
 mod flow;
+pub use flow::CheckSession;
 mod groups;
 mod measures;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 enum Change {
     Same,
     Smaller,
 }
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
 enum Parameter {
     Receiver,
     Fold,
@@ -34,7 +35,7 @@ struct Locals {
     origins: BTreeMap<String, Option<Origin>>,
     facts: measures::Facts,
 }
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 struct Edge {
     from: String,
     to: String,
@@ -183,7 +184,7 @@ fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals:
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize)]
 struct Calls {
     edges: BTreeSet<Edge>,
     owners: BTreeMap<String, String>,
@@ -244,10 +245,10 @@ impl Calls {
 }
 
 impl Checker {
-    pub(super) fn analyze(&mut self) -> Result<()> {
+    pub(super) fn analyze(&mut self, session: Option<&mut CheckSession>) -> Result<()> {
         self.check_measures()?;
         self.check_member_cycles()?;
-        let calls = flow::analyze(self);
+        let calls = flow::analyze(self, session);
         if let Some(q) = &calls.unsafe_owner {
             return Err(self.world.defs[q].error(
                 "unproved_precondition",

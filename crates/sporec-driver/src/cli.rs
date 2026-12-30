@@ -72,6 +72,17 @@ pub fn check_target(
     json: bool,
     deny_warnings: bool,
 ) -> ExitCode {
+    check_target_with(input, verbose, json, deny_warnings, None)
+}
+
+/// A watch process can retain termination work across whole-target misses.
+pub fn check_target_with(
+    input: Result<ResolvedScript, CheckFailure>,
+    verbose: bool,
+    json: bool,
+    deny_warnings: bool,
+    session: Option<&mut crate::CheckSession>,
+) -> ExitCode {
     let target = match input {
         Ok(target) => target,
         Err(err) => return report_failure(err, json),
@@ -86,7 +97,9 @@ pub fn check_target(
             ControlFlow::Continue(pending) => pending,
         }
     };
-    let (sources, warnings) = match target.check() {
+    #[cfg(feature = "native")]
+    let session = session.filter(|_| !verbose && crate::cache::CACHE.enabled("check"));
+    let (sources, warnings) = match target.check_with(session) {
         Ok(CheckedScript::Standalone(files)) => {
             if verbose {
                 return report_files(&files, verbose, json, deny_warnings);
