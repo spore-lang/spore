@@ -7,8 +7,27 @@ use std::{
     fmt::Write,
     fs,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
+
+const ECHO: &str = include_str!("../../../examples/platform/src/main.sp");
+
+#[track_caller]
+fn run(cmd: &mut Command, code: i32) -> Output {
+    let out = cmd.output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(code),
+        "{:?}: {out:?}",
+        cmd.get_args()
+    );
+    out
+}
+
+#[track_caller]
+fn json(cmd: &mut Command, code: i32) -> serde_json::Value {
+    serde_json::from_slice(&run(cmd, code).stdout).unwrap()
+}
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -46,6 +65,16 @@ fn sha256(bytes: &[u8]) -> String {
 
 fn read(path: &Path) -> toml::Table {
     fs::read_to_string(path).unwrap().parse().unwrap()
+}
+
+fn write_table(path: &Path, table: &toml::Table) {
+    fs::write(path, toml::to_string(table).unwrap()).unwrap();
+}
+
+fn yank(path: &Path) {
+    let mut pin = read(path);
+    pin.insert("yanked".into(), true.into());
+    write_table(path, &pin);
 }
 
 struct Project {
@@ -99,10 +128,9 @@ impl Project {
         git(repo, &["init", "--template=", "-q"]);
         let root = repo.join(directory.unwrap_or_default());
         fs::create_dir_all(root.join("src")).unwrap();
-        let mut bytes = if directory.is_some() {
-            b"spore-tool-v1\0".to_vec()
-        } else {
-            b"spore-package-v1\0".to_vec()
+        let (kind, mut bytes) = match directory {
+            Some(_) => ("tools", b"spore-tool-v1\0".to_vec()),
+            None => ("packages", b"spore-package-v1\0".to_vec()),
         };
         for &(path, text) in files {
             fs::write(root.join(path), text).unwrap();
@@ -121,11 +149,6 @@ impl Project {
             &cache,
             &["clone", "--bare", "--local", repo.to_str().unwrap(), &rev],
         );
-        let kind = if directory.is_some() {
-            "tools"
-        } else {
-            "packages"
-        };
         let dir = self.registry.join(kind).join(name);
         fs::create_dir_all(&dir).unwrap();
         let record = dir.join(format!("{version}.toml"));
@@ -141,7 +164,7 @@ impl Project {
         if let Some(directory) = directory {
             metadata.insert("directory".into(), directory.into());
         }
-        fs::write(&record, toml::to_string(&metadata).unwrap()).unwrap();
+        write_table(&record, &metadata);
         record
     }
 
@@ -211,23 +234,35 @@ impl Project {
         command
     }
 
+    fn offline(&self) -> Command {
+        let mut cmd = self.command();
+        cmd.env("PATH", "").env("SPORE_REGISTRY", "unused");
+        cmd
+    }
+
+    fn snapshot(&self, sha256: &str) -> PathBuf {
+        self.home
+            .join("registry/sha256")
+            .join(sha256)
+            .join("sources")
+    }
+
+    #[track_caller]
     fn ok(&self, args: &[&str]) -> Vec<u8> {
-        let out = self.command().args(args).output().unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        out.stdout
+        run(self.command().args(args), 0).stdout
     }
 
     fn preview(&self, args: &[&str]) -> serde_json::Value {
-        let args = [args, &["--dry-run", "--json"]].concat();
-        serde_json::from_slice(&self.ok(&args)).unwrap()
+        json(self.command().args(args).args(["--dry-run", "--json"]), 0)
     }
 
     fn reject(&self, args: &[&str], reason: &str) {
         let files = || ["spore.toml", "spore.lock"].map(|f| fs::read(self.app.join(f)).ok());
         let before = files();
         let out = self.command().args(args).output().unwrap();
+        assert!(!out.status.success(), "{args:?}: {out:?}");
         assert!(
-            !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(reason),
+            String::from_utf8_lossy(&out.stderr).contains(reason),
             "{args:?}: {out:?}"
         );
         assert_eq!(files(), before);
@@ -253,13 +288,10 @@ fn publication_preserves_the_compiler_requirement_in_the_signed_source() {
     };
     let preview = ["publish", "--dry-run", "math"];
     let status = || {
-        let out = p
-            .command()
-            .args(["publish", "--status", "--json", "math"])
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(3), "{out:?}");
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+        json(
+            p.command().args(["publish", "--status", "--json", "math"]),
+            3,
+        )
     };
     // Same committed bytes as the registry verifier's compatibility fixture.
     set_requirement(">=0.0.1-alpha.3");
@@ -297,7 +329,7 @@ fn locked_sources_still_check_the_installed_compiler() {
     let lockfile = p.app.join("spore.lock");
     let mut lock = read(&lockfile);
     lock["packages"]["math"] = read(&pin).into();
-    fs::write(&lockfile, toml::to_string(&lock).unwrap()).unwrap();
+    write_table(&lockfile, &lock);
     p.reject(&["fetch", "--locked"], "requires Spore");
 }
 
@@ -312,13 +344,11 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
     p.reject(&["publish", "console"], "not enabled");
     commit(&p.registry);
     let inspect = |flag: &str, code| {
-        let out = p
-            .command()
-            .args(["publish", flag, "--json", "console/spore.toml"])
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(code), "{out:?}");
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+        json(
+            p.command()
+                .args(["publish", flag, "--json", "console/spore.toml"]),
+            code,
+        )
     };
     let preview = inspect("--dry-run", 0);
     assert_eq!(preview["status"], "preview");
@@ -340,7 +370,7 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
     let mut record = read(&path);
     assert_eq!(preview["sha256"], record["sha256"].as_str().unwrap());
     record.insert("rev".into(), rev.into());
-    fs::write(&path, toml::to_string(&record).unwrap()).unwrap();
+    write_table(&path, &record);
     assert_eq!(inspect("--status", 3)["status"], "unpublished");
     commit(&p.registry);
     assert_eq!(inspect("--status", 0)["status"], "published");
@@ -371,10 +401,8 @@ fn signer() -> (SigningHome, String) {
         fs::set_permissions(keys.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
     let keys = SigningHome(keys);
-    let key = keys.run(
-        Command::new("gpg"),
-        keys.0.path(),
-        &[
+    let key = run(
+        keys.command(Command::new("gpg"), keys.0.path()).args([
             "--batch",
             "--status-fd=1",
             "--passphrase",
@@ -384,9 +412,9 @@ fn signer() -> (SigningHome, String) {
             "ed25519",
             "sign",
             "1d",
-        ],
+        ]),
+        0,
     );
-    assert!(key.status.success(), "{key:?}");
     let status = String::from_utf8(key.stdout).unwrap();
     let fingerprint = status
         .lines()
@@ -396,17 +424,15 @@ fn signer() -> (SigningHome, String) {
 }
 
 impl SigningHome {
-    fn run(&self, mut cmd: Command, cwd: &Path, args: &[&str]) -> std::process::Output {
+    fn command(&self, mut cmd: Command, cwd: &Path) -> Command {
         cmd.current_dir(cwd)
             .env("HOME", self.0.path())
             .env("GNUPGHOME", self.0.path())
             .env("GIT_CONFIG_GLOBAL", self.0.path().join("gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_COMMITTER_NAME", "Example")
-            .env("GIT_COMMITTER_EMAIL", "example@example.org")
-            .args(args)
-            .output()
-            .unwrap()
+            .env("GIT_COMMITTER_EMAIL", "example@example.org");
+        cmd
     }
 }
 
@@ -417,19 +443,20 @@ fn signed_publication_reuses_only_the_request_for_the_current_registration() {
     git(&console, &["init", "--template=", "-q"]);
     let rev = commit(&console);
     let (keys, fingerprint) = signer();
-    let run = |cmd, args: &[&str]| keys.run(cmd, &console, args);
+    let publish = || keys.command(p.command(), &console);
     p.register("packages/console", "type='platform'", &fingerprint);
     let policy = commit(&p.registry);
     let rule = fs::read(p.registry.join("publishers/packages/console.toml")).unwrap();
 
-    let submit = run(p.command(), &["publish", "--json"]);
-    assert_eq!(submit.status.code(), Some(3), "{submit:?}");
-    let request: serde_json::Value = serde_json::from_slice(&submit.stdout).unwrap();
+    let request = json(publish().args(["publish", "--json"]), 3);
     assert_eq!(request["status"], "pending");
     let tag = request["tag"].as_str().unwrap();
     let oid = git(&console, &["rev-parse", tag]);
-    let verified = run(Command::new("git"), &["verify-tag", &oid]);
-    assert!(verified.status.success(), "{verified:?}");
+    run(
+        keys.command(Command::new("git"), &console)
+            .args(["verify-tag", &oid]),
+        0,
+    );
     assert_eq!(
         git(&console, &["rev-parse", &format!("{tag}^{{commit}}")]),
         rev
@@ -450,26 +477,23 @@ fn signed_publication_reuses_only_the_request_for_the_current_registration() {
         &console,
         &["config", "user.signingkey", "absent@example.org"],
     );
-    let retry = run(p.command(), &["publish"]);
-    assert_eq!(retry.status.code(), Some(3), "{retry:?}");
+    run(publish().arg("publish"), 3);
     assert_eq!(git(&console, &["rev-parse", tag]), oid);
     assert_eq!(git(&p.registry, &["rev-parse", "HEAD"]), policy);
 
     p.register("packages/console", "type='platform'", &"B".repeat(40));
     commit(&p.registry);
-    let stale = run(p.command(), &["publish"]);
-    assert_eq!(stale.status.code(), Some(1), "{stale:?}");
+    let stale = run(publish().arg("publish"), 1);
     assert!(String::from_utf8_lossy(&stale.stderr).contains("conflicting publication tag"));
     assert_eq!(git(&console, &["rev-parse", tag]), oid);
 
     let path = console.join("spore.toml");
     let mut manifest = read(&path);
     manifest["package"]["version"] = "1.0.0".into();
-    fs::write(path, toml::to_string(&manifest).unwrap()).unwrap();
+    write_table(&path, &manifest);
     commit(&console);
     git(&console, &["config", "user.signingkey", &fingerprint]);
-    let revoked = run(p.command(), &["publish"]);
-    assert_eq!(revoked.status.code(), Some(1), "{revoked:?}");
+    let revoked = run(publish().arg("publish"), 1);
     assert!(String::from_utf8_lossy(&revoked.stderr).contains("not signed by a registered"));
 }
 
@@ -522,12 +546,8 @@ fn activation_switches_updates_and_tool_installs_together_without_fallback() {
     p.publish("number", "1.0.0", "", "pub fn get() -> Int { 1 }");
     let seed = commit(&p.registry);
     let command = public_registry(&p, bin.path());
-    let run = |args: &[&str]| {
-        let out = command().args(args).output().unwrap();
-        assert!(out.status.success(), "{args:?}: {out:?}");
-        out.stdout
-    };
-    run(&["add", "number@1"]);
+    let ok = |args: &[&str]| run(command().args(args), 0).stdout;
+    ok(&["add", "number@1"]);
     let lock = p.app.join("spore.lock");
     let before = fs::read(&lock).unwrap();
     fs::write(p.registry.join("publish.toml"), PUBLIC_SCOPE).unwrap();
@@ -539,27 +559,21 @@ fn activation_switches_updates_and_tool_installs_together_without_fallback() {
     git(&p.registry, &["switch", "-c", "index", &seed]);
     let next = read(&p.publish("number", "1.1.0", "", "pub fn get() -> Int { 2 }"));
     let console = read(&p.console());
-    let echo = include_str!("../../../examples/platform/src/main.sp");
-    p.tool("1.0.0", &console, echo);
+    p.tool("1.0.0", &console, ECHO);
     commit(&p.registry);
     git(&p.registry, &["switch", "main"]);
-    let results = run(&["search", "talk", "--json"]);
+    let results = ok(&["search", "talk", "--json"]);
     let results: Vec<serde_json::Value> = serde_json::from_slice(&results).unwrap();
     assert_eq!(results[0]["name"], "talk");
-    run(&["install", "talk"]);
+    ok(&["install", "talk"]);
     assert_eq!(fs::read(&lock).unwrap(), before);
-    run(&["update"]);
+    ok(&["update"]);
     let after = read(&lock);
     let pin = &after["packages"]["number"];
     for field in ["version", "git", "rev", "sha256"] {
         assert_eq!(pin[field], next[field]);
     }
-    let offline = command()
-        .env("PATH", "")
-        .args(["x", "talk", "ok"])
-        .output()
-        .unwrap();
-    assert!(offline.status.success(), "{offline:?}");
+    let offline = run(command().env("PATH", "").args(["x", "talk", "ok"]), 0);
     assert_eq!(offline.stdout, b"ok");
 }
 
@@ -629,15 +643,11 @@ esac
 printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$code""#,
     );
     let publish = |checkout: &Path, args: &[&str], reply, code| {
-        let mut cmd = command();
-        cmd.env("REPLY", reply).args(["publish", "--json"]);
-        let output = keys.run(cmd, checkout, args);
-        assert_eq!(
-            output.status.code(),
-            Some(code),
-            "{args:?} {reply}: {output:?}"
-        );
-        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()
+        let mut cmd = keys.command(command(), checkout);
+        cmd.env("REPLY", reply)
+            .args(["publish", "--json"])
+            .args(args);
+        json(&mut cmd, code)
     };
     let run = |args: &[&str], reply, code| publish(&source, args, reply, code);
     let preview = run(&["--dry-run"], "", 0);
@@ -757,7 +767,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     let record = p.console();
     let mut pin = read(&record);
     pin.insert("rev".into(), rev.clone().into());
-    fs::write(&record, toml::to_string(&pin).unwrap()).unwrap();
+    write_table(&record, &pin);
     commit(&p.registry);
     assert_eq!(run(&[], "success", 0)["status"], "published");
     assert_eq!(run(&[], "", 0)["status"], "published");
@@ -765,7 +775,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     let mut registration = read(&rule);
     registration["repository"] = "transferred/console".into();
     registration["owner-id"] = 56.into();
-    fs::write(&rule, toml::to_string(&registration).unwrap()).unwrap();
+    write_table(&rule, &registration);
     commit(&p.registry);
     let published = run(&status, "", 0);
     assert_eq!(published["status"], "published");
@@ -789,7 +799,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     git(&source, &["switch", "--detach", &rev]);
     git(&p.registry, &["switch", "index"]);
     pin.insert("yanked".into(), true.into());
-    fs::write(record, toml::to_string(&pin).unwrap()).unwrap();
+    write_table(&record, &pin);
     commit(&p.registry);
     assert!(
         run(&status, "", 1)["message"]
@@ -825,9 +835,7 @@ fn tool_publication_checks_the_registered_directory_entry_and_active_pins() {
     commit(&p.app);
     p.ok(&preview);
     assert!(git(&p.app, &["tag", "--list"]).is_empty());
-    let mut pin = read(&platform);
-    pin.insert("yanked".into(), true.into());
-    fs::write(&platform, toml::to_string(&pin).unwrap()).unwrap();
+    yank(&platform);
     commit(&p.registry);
     p.reject(&preview, "not an active registry release");
     fs::write(
@@ -858,10 +866,7 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         "#!/usr/bin/env -S spore run --script\n# /// script\n# requires-spore = '>={}'\n# platform = 'console'\n# [dependencies]\n# console = '={version}'\n# ///\n",
         env!("CARGO_PKG_VERSION")
     );
-    let source = format!(
-        "{header}{}",
-        include_str!("../../../examples/platform/src/main.sp")
-    );
+    let source = format!("{header}{ECHO}");
     fs::write(p.app.join(script), source.replace('\n', "\r\n")).unwrap();
     fs::write(p.app.join("spore.lock"), "unrelated").unwrap();
     let lock = dir.join("echo.sp.lock");
@@ -887,14 +892,11 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         Some(version.as_str())
     );
     let offline = |args: &[&str]| {
-        p.command()
-            .env("PATH", "")
-            .env("SPORE_REGISTRY", "unused")
-            .envs(cache::env(&p.home, ""))
-            .args(args)
-            .output()
-            .unwrap()
+        let mut cmd = p.offline();
+        cmd.envs(cache::env(&p.home, "")).args(args);
+        cmd
     };
+    let ok = |args: &[&str]| run(&mut offline(args), 0).stdout;
     for arg in [
         "你好 world",
         "--help",
@@ -907,65 +909,52 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         "--",
         "",
     ] {
-        let out = offline(&["run", "--script", script, arg]);
-        assert!(out.status.success(), "{out:?}");
-        assert_eq!(out.stdout, arg.as_bytes());
+        assert_eq!(ok(&["run", "--script", script, arg]), arg.as_bytes());
     }
     assert_eq!(
-        offline(&["run", "--interpret", "--script", script, "--interpret"]).stdout,
+        ok(&["run", "--interpret", "--script", script, "--interpret"]),
         b"--interpret"
     );
-    assert_eq!(offline(&["run", script, "--", "auto"]).stdout, b"auto");
-    assert!(offline(&["check", script]).status.success());
-    let why = offline(&["why", "--script", "console", script, "--json"]);
-    assert!(why.status.success(), "{why:?}");
-    let why_json: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+    assert_eq!(ok(&["run", script, "--", "auto"]), b"auto");
+    ok(&["check", script]);
+    let why_json = json(
+        &mut offline(&["why", "--script", "console", script, "--json"]),
+        0,
+    );
     assert_eq!(why_json["name"], "console");
     assert_eq!(why_json["version"], version);
     for cmd in ["add", "remove"] {
-        let err = offline(&[cmd, "console", script]);
-        assert!(!err.status.success());
+        let err = run(&mut offline(&[cmd, "console", script]), 1);
         assert!(
             String::from_utf8_lossy(&err.stderr).contains("[dependencies]"),
             "{err:?}"
         );
     }
-    assert_eq!(
-        offline(&["r", "--script", script, "--help"]).stdout,
-        b"--help"
-    );
-    assert_eq!(offline(&["run", "--script", script]).status.code(), Some(2));
-    assert!(
-        !offline(&["run", script, "--script", "--", "hello"])
-            .status
-            .success()
-    );
-    let built = offline(&["build", script]);
-    assert!(built.status.success(), "{built:?}");
-    let out = Command::new(
-        p.app
-            .join(format!("target/echo{}", std::env::consts::EXE_SUFFIX)),
-    )
-    .arg("native")
-    .output()
-    .unwrap();
-    assert_eq!(out.stdout, b"native");
+    assert_eq!(ok(&["r", "--script", script, "--help"]), b"--help");
+    run(&mut offline(&["run", "--script", script]), 2);
+    let invalid = offline(&["run", script, "--script", "--", "hello"])
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success(), "{invalid:?}");
+    ok(&["build", script]);
+    let binary = p
+        .app
+        .join(format!("target/echo{}", std::env::consts::EXE_SUFFIX));
+    assert_eq!(run(Command::new(binary).arg("native"), 0).stdout, b"native");
     fs::write(&lock, "format = 999").unwrap();
-    let broken = offline(&["run", "--script", script, "hello"]);
-    assert!(!broken.status.success() && broken.stdout.is_empty());
+    let broken = run(&mut offline(&["run", "--script", script, "hello"]), 1);
+    assert!(broken.stdout.is_empty());
     assert!(String::from_utf8_lossy(&broken.stderr).contains("echo.sp.lock"));
     fs::write(&lock, &pins).unwrap();
     fs::remove_dir_all(p.home.join("registry")).unwrap();
-    let out = offline(&["run", "--script", script, "hello"]);
-    assert!(!out.status.success());
+    run(&mut offline(&["run", "--script", script, "hello"]), 1);
     assert!(!p.home.join("registry").exists());
-    let out = p
-        .command()
-        .env("SPORE_REGISTRY", "unused")
-        .args(["fetch", "--locked", "--script", script])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
+    run(
+        p.command()
+            .env("SPORE_REGISTRY", "unused")
+            .args(["fetch", "--locked", "--script", script]),
+        0,
+    );
     fs::write(
         p.app.join(script),
         source.replace("console = '=", "console = '>="),
@@ -992,10 +981,7 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
             format!(">={version}")
         );
     }
-    assert_eq!(
-        offline(&["run", "--script", script, "hello"]).stdout,
-        b"hello"
-    );
+    assert_eq!(ok(&["run", "--script", script, "hello"]), b"hello");
     #[cfg(unix)]
     {
         fs::remove_file(&lock).unwrap();
@@ -1009,12 +995,11 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
 fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     let p = Project::new();
     let platform = read(&p.console());
-    let echo = include_str!("../../../examples/platform/src/main.sp");
-    let active = p.tool("0.1.10", &platform, echo);
+    let active = p.tool("0.1.10", &platform, ECHO);
     p.tool(
         "0.1.2",
         &platform,
-        &echo.replace("=> echo(text)", "=> echo(\"older\")"),
+        &ECHO.replace("=> echo(text)", "=> echo(\"older\")"),
     );
     p.tool("0.2.0-rc.1", &platform, "invalid");
     commit(&p.registry);
@@ -1027,62 +1012,35 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
     fs::write(&unrelated, "not the tool's lock").unwrap();
     fs::create_dir(p.app.join("talk")).unwrap();
     fs::write(p.app.join("talk/spore.toml"), "not the tool").unwrap();
-    let out = p
-        .command()
-        .args(["x", "--fetch", "talk@latest", "--allow-argv-read"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(out.stdout, b"--allow-argv-read");
-    let older = p
-        .command()
-        .args(["x", "--fetch", "talk@0.1.2", "hello"])
-        .output()
-        .unwrap();
-    assert!(older.status.success(), "{older:?}");
-    assert_eq!(older.stdout, b"older");
-    let offline = |name: &str| {
-        p.command()
-            .env("PATH", "")
-            .env("SPORE_REGISTRY", "unused")
-            .envs(cache::env(&p.home, "report = true"))
-            .args(["x", name, "--help"])
-            .output()
-            .unwrap()
+    assert_eq!(
+        p.ok(&["x", "--fetch", "talk@latest", "--allow-argv-read"]),
+        b"--allow-argv-read"
+    );
+    assert_eq!(p.ok(&["x", "--fetch", "talk@0.1.2", "hello"]), b"older");
+    let offline = |name: &str, code| {
+        let mut cmd = p.offline();
+        cmd.envs(cache::env(&p.home, "report = true"));
+        run(cmd.args(["x", name, "--help"]), code)
     };
-    assert_eq!(offline("talk").stdout, b"--help");
-    let pinned = offline("talk@0.1.10");
+    assert_eq!(offline("talk", 0).stdout, b"--help");
+    let pinned = offline("talk@0.1.10", 0);
     assert_eq!(pinned.stdout, b"--help", "{pinned:?}");
     #[cfg(unix)]
     assert!(String::from_utf8_lossy(&pinned.stderr).contains("hit project"));
-    assert_eq!(offline("talk@0.1.2").stdout, b"older");
-    assert_eq!(
-        p.command()
-            .args(["x", "talk"])
-            .output()
-            .unwrap()
-            .status
-            .code(),
-        Some(2)
-    );
-    let mut record = read(&active);
-    let snapshot = p
-        .home
-        .join("registry/sha256")
-        .join(record["sha256"].as_str().unwrap())
-        .join("sources");
+    assert_eq!(offline("talk@0.1.2", 0).stdout, b"older");
+    run(p.command().args(["x", "talk"]), 2);
+    let snapshot = p.snapshot(read(&active)["sha256"].as_str().unwrap());
     let original = fs::read(&snapshot).unwrap();
     let mut data: serde_json::Value = serde_json::from_slice(&original).unwrap();
     data["lock"] = "".into();
     fs::write(&snapshot, serde_json::to_vec(&data).unwrap()).unwrap();
-    let damaged = offline("talk");
-    assert!(!damaged.status.success() && damaged.stdout.is_empty());
+    let damaged = offline("talk", 1);
+    assert!(damaged.stdout.is_empty());
     assert!(String::from_utf8_lossy(&damaged.stderr).contains("spore install talk@0.1.10"));
     p.reject(&["x", "talk", "--fetch"], "spore install talk@0.1.10");
     p.ok(&["install", "talk@0.1.10"]);
     assert_eq!(fs::read(&snapshot).unwrap(), original);
-    record.insert("yanked".into(), true.into());
-    fs::write(active, toml::to_string(&record).unwrap()).unwrap();
+    yank(&active);
     commit(&p.registry);
     p.reject(&["x", "--fetch", "talk@0.1.10"], "no active");
     p.reject(
@@ -1096,9 +1054,9 @@ fn tools_keep_their_own_lock_and_forward_flags_without_granting_them() {
         ],
         "no compatible provider",
     );
-    assert_eq!(offline("talk").stdout, b"--help");
+    assert_eq!(offline("talk", 0).stdout, b"--help");
     p.ok(&["x", "--fetch", "talk", "updated"]);
-    assert_eq!(offline("talk").stdout, b"older");
+    assert_eq!(offline("talk", 0).stdout, b"older");
     assert_eq!(
         fs::read_to_string(unrelated).unwrap(),
         "not the tool's lock"
@@ -1112,9 +1070,7 @@ fn search_uses_only_active_pins_from_the_committed_catalog() {
     let package = p.publish("talk", "1.0.0", "console='=0.0.1-alpha.1'", "");
     p.publish("talk", "2.0.0-beta.1", "", "");
     let withdrawn = p.publish("talker", "1.0.0", "", "");
-    let mut entry = read(&withdrawn);
-    entry.insert("yanked".into(), true.into());
-    fs::write(withdrawn, toml::to_string(&entry).unwrap()).unwrap();
+    yank(&withdrawn);
     p.tool("0.1.0-alpha.2", &platform, "invalid");
     let tool = p.tool("0.1.0-alpha.10", &platform, "invalid");
     commit(&p.registry);
@@ -1128,21 +1084,19 @@ fn search_uses_only_active_pins_from_the_committed_catalog() {
     fs::write(package, "uncommitted").unwrap();
     let empty = tempfile::tempdir().unwrap();
     let search = |query: &str| {
-        let output = p
-            .command()
-            .current_dir(empty.path())
-            .env("SPORE_HOME", empty.path())
-            .args(["search", query, "--json"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        serde_json::from_slice::<Vec<serde_json::Value>>(&output.stdout).unwrap()
+        let out = run(
+            p.command()
+                .current_dir(empty.path())
+                .env("SPORE_HOME", empty.path())
+                .args(["search", query, "--json"]),
+            0,
+        );
+        serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout).unwrap()
     };
     assert_eq!(search("ALk"), expected);
     assert!(search("none").is_empty());
-    let all = p.command().args(["search", "--json"]).output().unwrap();
-    assert!(all.status.success(), "{all:?}");
-    let all = serde_json::from_slice::<Vec<serde_json::Value>>(&all.stdout).unwrap();
+    let all =
+        serde_json::from_slice::<Vec<serde_json::Value>>(&p.ok(&["search", "--json"])).unwrap();
     assert_eq!(all[0]["name"], "console");
     assert_eq!(&all[1..], expected);
     assert_eq!(fs::read_dir(empty.path()).unwrap().count(), 0);
@@ -1152,17 +1106,14 @@ fn search_uses_only_active_pins_from_the_committed_catalog() {
 fn install_builds_without_running_and_only_promotes_a_successful_default() {
     let p = Project::new();
     let platform = read(&p.console());
-    let echo = include_str!("../../../examples/platform/src/main.sp");
-    let loud = echo.replace("cli.Exit.Usage {}", "echo(\"EXECUTED\")");
+    let loud = ECHO.replace("cli.Exit.Usage {}", "echo(\"EXECUTED\")");
     p.tool("1.0.0", &platform, &loud);
-    p.tool("0.9.0", &platform, echo);
+    p.tool("0.9.0", &platform, ECHO);
     p.tool("2.0.0-rc.1", &platform, "invalid");
     commit(&p.registry);
     let lock = p.app.join("spore.lock");
     fs::write(&lock, "unrelated").unwrap();
-    let installed = p.command().args(["install", "talk"]).output().unwrap();
-    assert!(installed.status.success(), "{installed:?}");
-    let stdout = String::from_utf8(installed.stdout).unwrap();
+    let stdout = String::from_utf8(p.ok(&["install", "talk"])).unwrap();
     assert!(
         stdout.contains("talk@1.0.0") && !stdout.contains("EXECUTED"),
         "{stdout}"
@@ -1177,17 +1128,7 @@ fn install_builds_without_running_and_only_promotes_a_successful_default() {
         &["install", "talk", "--allow-argv-read"],
         "--allow-argv-read",
     );
-    let offline = |args: &[&str]| {
-        let output = p
-            .command()
-            .env("PATH", "")
-            .env("SPORE_REGISTRY", "unused")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        output.stdout
-    };
+    let offline = |args: &[&str]| run(p.offline().args(args), 0).stdout;
     assert_eq!(offline(&["x", "talk"]), b"EXECUTED");
     assert_eq!(offline(&["x", "talk@0.9.0", "offline"]), b"offline");
     assert_eq!(fs::read(lock).unwrap(), b"unrelated");
@@ -1309,25 +1250,18 @@ fn uninstall_validates_receipts_before_removing_any_files() {
 fn tools_without_an_active_stable_release_remember_the_newest_prerelease() {
     let p = Project::new();
     let platform = read(&p.console());
-    let echo = include_str!("../../../examples/platform/src/main.sp");
-    let stable = p.tool("1.0.0", &platform, echo);
-    let mut withdrawn = read(&stable);
-    withdrawn.insert("yanked".into(), true.into());
-    fs::write(stable, toml::to_string(&withdrawn).unwrap()).unwrap();
-    p.tool("0.0.1-alpha.2", &platform, echo);
-    p.tool("0.0.1-alpha.10", &platform, echo);
+    yank(&p.tool("1.0.0", &platform, ECHO));
+    p.tool("0.0.1-alpha.2", &platform, ECHO);
+    p.tool("0.0.1-alpha.10", &platform, ECHO);
     commit(&p.registry);
 
     for target in ["talk", "talk@latest"] {
         p.ok(&["x", "--fetch", target, "hello"]);
         p.ok(&["x", "--fetch", "talk@0.0.1-alpha.2", "hello"]);
-        let out = p
-            .command()
-            .env("PATH", "")
-            .args(["x", "talk", "offline"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
+        let out = run(
+            p.command().env("PATH", "").args(["x", "talk", "offline"]),
+            0,
+        );
         assert_eq!(out.stdout, b"offline");
         assert!(String::from_utf8_lossy(&out.stderr).contains("talk@0.0.1-alpha.10 "));
     }
@@ -1337,8 +1271,7 @@ fn tools_without_an_active_stable_release_remember_the_newest_prerelease() {
 fn tool_fetch_rejects_unreviewed_pins_and_failed_checks_before_selecting_a_default() {
     let p = Project::new();
     let platform = read(&p.console());
-    let echo = include_str!("../../../examples/platform/src/main.sp");
-    p.tool("1.0.0", &platform, echo);
+    p.tool("1.0.0", &platform, ECHO);
     commit(&p.registry);
     p.ok(&["x", "--fetch", "talk", "ok"]);
     p.tool("1.0.1", &platform, "fn main() -> Int { false }");
@@ -1347,7 +1280,7 @@ fn tool_fetch_rejects_unreviewed_pins_and_failed_checks_before_selecting_a_defau
     p.reject(&["x", "talk@1.0.1"], "no prepared");
     let mut wrong = platform.clone();
     wrong["rev"] = "0".repeat(40).into();
-    let record = p.tool("1.0.2", &wrong, echo);
+    let record = p.tool("1.0.2", &wrong, ECHO);
     commit(&p.registry);
     p.reject(
         &["x", "--fetch", "talk", "bad"],
@@ -1355,7 +1288,7 @@ fn tool_fetch_rejects_unreviewed_pins_and_failed_checks_before_selecting_a_defau
     );
     let mut invalid = read(&record);
     invalid["directory"] = "../local".into();
-    fs::write(record, toml::to_string(&invalid).unwrap()).unwrap();
+    write_table(&record, &invalid);
     commit(&p.registry);
     p.reject(&["x", "--fetch", "talk", "bad"], "invalid tool directory");
     p.ok(&["x", "talk", "still works"]);
@@ -1391,9 +1324,8 @@ fn add_locks_transitive_sources_and_only_update_moves_them() {
         "import answer; fn test_value() -> Bool { answer.get() == 42 }",
     )
     .unwrap();
-    let mut record = read(&first);
-    record.insert("yanked".into(), true.into());
-    fs::write(&first, toml::to_string(&record).unwrap()).unwrap();
+    let snapshot = p.snapshot(read(&first)["sha256"].as_str().unwrap());
+    yank(&first);
     commit(&p.registry);
     p.reject(&["update"], "number");
     p.publish("number", "0.1.2", "", "pub fn get() -> Int { 43 }");
@@ -1408,32 +1340,20 @@ fn add_locks_transitive_sources_and_only_update_moves_them() {
     );
     assert_eq!(fs::read(&file).unwrap(), lock);
     assert!(!store.exists());
-    let mut locked = p.command();
-    let out = locked
-        .env("SPORE_REGISTRY", "must-not-read-index")
-        .args(["fetch", "--locked"])
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{out:?}");
+    run(
+        p.command()
+            .env("SPORE_REGISTRY", "must-not-read-index")
+            .args(["fetch", "--locked"]),
+        0,
+    );
     assert_eq!(fs::read(&file).unwrap(), lock);
-    for verb in ["check", "test", "build", "run"] {
-        let mut cmd = p.command();
-        cmd.env("PATH", "")
-            .env("SPORE_REGISTRY", "unused")
-            .arg(verb);
-        if verb == "run" {
-            cmd.args(["--", "offline"]);
-        }
-        let out = cmd.output().unwrap();
-        assert!(out.status.success(), "{verb}: {out:?}");
-        if verb == "run" {
-            assert_eq!(out.stdout, b"offline");
-        }
+    for verb in ["check", "test", "build"] {
+        run(p.offline().arg(verb), 0);
     }
-    let snapshot = store
-        .join("sha256")
-        .join(record["sha256"].as_str().unwrap())
-        .join("sources");
+    assert_eq!(
+        run(p.offline().args(["run", "--", "offline"]), 0).stdout,
+        b"offline"
+    );
     let mut data: serde_json::Value =
         serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
     data["sources"][0][1] = "pub fn get() -> Int { 0 }".into();
@@ -1467,9 +1387,7 @@ fn sync_reconciles_project_and_path_requirements_without_upgrading_other_pins() 
     p.reject(&["sync", "--locked"], "missing spore.lock");
     p.reject(&["sync", "--locked", "--dry-run"], "missing spore.lock");
     for cmd in ["sync", "update"] {
-        let invalid = p.command().args([cmd, "--json"]).output().unwrap();
-        assert!(!invalid.status.success());
-        let error: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+        let error = json(p.command().args([cmd, "--json"]), 1);
         assert_eq!(error["status"], "error");
         assert_eq!(
             error["message"],
@@ -1574,7 +1492,7 @@ fn sync_restores_a_matching_lock_without_reading_the_index_or_rewriting_it() {
     }
     let mut broken = read(&file);
     broken["packages"] = toml::Table::new().into();
-    fs::write(&file, toml::to_string(&broken).unwrap()).unwrap();
+    write_table(&file, &broken);
     p.reject(&["sync", "--dry-run"], "invalid spore.lock");
     p.reject(&["sync"], "invalid spore.lock");
 }
@@ -1599,15 +1517,13 @@ fn resolve_diamonds_and_reject_cycles_and_source_conflicts() {
     let lock = read(&p.app.join("spore.lock"));
     assert_eq!(lock["packages"]["atom"]["version"].as_str(), Some("1.0.0"));
     assert_eq!(lock["packages"].as_table().unwrap().len(), 3);
-    let why = p
-        .command()
-        .env("PATH", "")
-        .env("SPORE_HOME", p.app.join("empty"))
-        .args(["why", "atom", "--json"])
-        .output()
-        .unwrap();
-    assert!(why.status.success(), "{why:?}");
-    let report: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
+    let report = json(
+        p.command()
+            .env("PATH", "")
+            .env("SPORE_HOME", p.app.join("empty"))
+            .args(["why", "atom", "--json"]),
+        0,
+    );
     assert_eq!(report["version"], "1.0.0");
     let edges = report["edges"].as_array().unwrap();
     assert_eq!(edges.len(), 4);
@@ -1638,7 +1554,7 @@ fn remove_keeps_shared_pins_until_the_last_reference_is_gone() {
     p.ok(&["sync"]);
     let first = read(&lock);
     let number = first["packages"]["number"]["sha256"].as_str().unwrap();
-    let cached = p.home.join("registry/sha256").join(number).join("sources");
+    let cached = p.snapshot(number);
     let sources = fs::read(&cached).unwrap();
     p.publish("number", "1.1.0", "", "");
     commit(&p.registry);
@@ -1703,7 +1619,7 @@ fn git_and_path_inputs_share_the_registry_graph_but_never_change_source_kind() {
         .as_table_mut()
         .unwrap()
         .insert("wrapper".into(), git.into());
-    fs::write(&manifest, toml::to_string(&project).unwrap()).unwrap();
+    write_table(&manifest, &project);
     fs::write(
         p.app.join("src/test.sp"),
         "import wrapper; fn test_get() -> Bool { wrapper.get() == 7 }",
@@ -1713,8 +1629,7 @@ fn git_and_path_inputs_share_the_registry_graph_but_never_change_source_kind() {
     let lock = read(&p.app.join("spore.lock"));
     assert_eq!(lock["inputs"]["wrapper"]["item"].as_str(), Some("1"));
     assert_eq!(lock["root"]["console"]["path"].as_str(), Some("console"));
-    let out = p.command().env("PATH", "").arg("test").output().unwrap();
-    assert!(out.status.success(), "{out:?}");
+    run(p.command().env("PATH", "").arg("test"), 0);
     p.reject(&["add", "item@1.0.0-01"], "invalid requirement");
     let local = p.app.join("item");
     fs::create_dir_all(local.join("src")).unwrap();
@@ -1727,7 +1642,7 @@ fn git_and_path_inputs_share_the_registry_graph_but_never_change_source_kind() {
         .as_table_mut()
         .unwrap()
         .insert("item".into(), toml::toml! {path = "item"}.into());
-    fs::write(manifest, toml::to_string(&project).unwrap()).unwrap();
+    write_table(&manifest, &project);
     p.reject(&["update"], "conflicting sources");
     p.ok(&["remove", "wrapper"]);
     let lock = read(&p.app.join("spore.lock"));
@@ -1759,7 +1674,7 @@ fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
     let correct = read(&path);
     let mut bad = correct.clone();
     bad["sha256"] = "a".repeat(64).into();
-    fs::write(&path, toml::to_string(&bad).unwrap()).unwrap();
+    write_table(&path, &bad);
     commit(&p.registry);
     p.reject(&["add", "math"], "SHA-256 mismatch");
     let mut wrong = correct.clone();
@@ -1768,10 +1683,10 @@ fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
         .unwrap()
         .insert("extra".into(), "1".into());
     p.publish("extra", "1.0.0", "", "");
-    fs::write(&path, toml::to_string(&wrong).unwrap()).unwrap();
+    write_table(&path, &wrong);
     commit(&p.registry);
     p.reject(&["add", "math"], "metadata does not match");
-    fs::write(&path, toml::to_string(&correct).unwrap()).unwrap();
+    write_table(&path, &correct);
     commit(&p.registry);
     let manifest = p.app.join("spore.toml");
     let original = fs::read_to_string(&manifest).unwrap();
@@ -1779,7 +1694,7 @@ fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
     p.reject(&["check"], "missing spore.lock");
     p.reject(&["fetch", "--locked"], "missing spore.lock");
     p.ok(&["fetch"]);
-    fs::write(&path, toml::to_string(&bad).unwrap()).unwrap();
+    write_table(&path, &bad);
     commit(&p.registry);
     p.reject(&["update"], "immutable");
     fs::write(&manifest, format!("{original}\nmath='2'\n")).unwrap();
