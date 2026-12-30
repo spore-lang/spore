@@ -27,6 +27,8 @@ mod patterns;
 pub mod platform;
 mod positivity;
 mod projections;
+#[cfg(test)]
+mod replay_calls;
 mod solve;
 mod task;
 mod termination;

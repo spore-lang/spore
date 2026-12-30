@@ -100,66 +100,79 @@ and stream fixtures. Pass `--batch-report FILE` for
 the optional Unix report example, or `--all-scalars` to compare all 1,112,064
 Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
-## Replay dependent calls
+## Replay dependent expression trees
 
-Use a trusted local `spore-spec` checkout that includes
-`Cartesian.CallReplay`, `Cartesian.CallContext` and the `dependent-implicit-*` cases.
-This opt-in check is independent of the pinned conformance catalog.
+Use a trusted local `spore-spec` checkout with `Cartesian.ExpressionAudit`
+and the `dependent-implicit-*` cases. This opt-in task is independent of
+the pinned conformance catalog. It compiles the generated `ObservedCalls`
+module with Agda in safe mode, then removes its temporary directory.
 
 ```bash
 SPORE_SPEC="$(cd ../spore-spec && pwd)" mise run replay:calls
 ```
 
-The [replay example](../../crates/sporec-typeck/examples/replay_calls/main.rs)
-parses each selected file once. It produces two independent inputs to Agda.
+The [test harness](../../crates/sporec-typeck/src/replay_calls/mod.rs)
+parses each file once and produces two inputs. It runs in the unit test
+build so it can keep the `Checker` returned by `World::package` followed by
+`elaborate`, the same path used by `check_package`. The public compiler API
+is unchanged.
 
-- [Source projection](../../crates/sporec-typeck/examples/replay_calls/source.rs)
-  reads the declared binders, return expression, caller context, placeholders,
-  operands, expected type and face from the unelaborated AST. Agda derives an
-  open kernel interpretation for each distinct signature and body by
-  walking the binders in order. `Cartesian.CallDefinitions` checks types,
-  values of earlier types and witnesses of `Id[A, x, y]` for two earlier
-  values of the same type. Either endpoint can be implicit or explicit.
-  A body can return an empty list, a bound value or a bound witness.
-  Adding such a declaration needs no per-function Agda instance.
-- [Core readback](../../crates/sporec-typeck/examples/replay_calls/readback.rs)
-  runs on the image returned by `check_package`. It uses fresh local keys and
-  reads the selected global, `Instantiate`, `Call` and each `Cube` wall. It
-  substitutes the actual arguments into the checked signature in binder order
-  and asks `Image::whnf` to reduce the call. For a rejection the diagnostic
-  must be an inference or type error inside the selected expression.
+- [Source projection](../../crates/sporec-typeck/src/replay_calls/source.rs)
+  visits the selected queries and their reachable definitions before
+  elaboration. It preserves caller annotations, parameter order, application
+  trees, placeholders and source guards. Agda checks the caller prefix and
+  open bodies, solves the implicit arguments at each application, and uses
+  the earlier arguments in later domains and the result.
+- [Core readback](../../crates/sporec-typeck/src/replay_calls/readback.rs)
+  uses fresh binder keys in the checked image. It records unreduced terms
+  including inserted arguments, specialized types, live cube walls and
+  results obtained with `Checker::reduce`. It also reads each open definition
+  at its original module position. Distinct definitions may implement the
+  same projection. Agda checks their bodies and the identity of the callee
+  at every occurrence, including calls inside other definitions.
+- For an accepted query Agda compares the complete observation by
+  reflexivity. For a rejection it refutes the projected typing derivation.
+  Rust requires a type or inference error within the selected expression.
+  Unsupported syntax or core fails the run. Diagnostic text, source
+  spelling and pretty-printed terms do not enter the proof.
 
-Agda checks each caller annotation against the preceding binders, even for
-a rejected query. It recomputes the implicit values and the domains of
-later arguments from the source projection. A successful comparison also
-checks the caller context, result, reduced constructor or local, and the
-ordered list of walls. Assignments within a conjunction use binder order.
-The generated module extracts a typing derivation for each successful
-observation and a refutation for each rejected query, within this fragment.
-For each successful query, the derivation is also used to construct an open
-kernel term and a proof of its reduction. `Trace.aligned` equates the full
-sequence of calls derived from the source with the sequence in the image.
-`Cartesian.CallContext.Elaborated.exact` proves that each kernel reduction
-agrees with its entry in this sequence, including each live wall. For
-example, `unpack(r, q)` recovers `[Int, Bool, x, y]` from two witnesses in
-reverse order. The type of `w` alone determines both placeholders in
-`choose[_, _, w]()`. In `across(x, y, q, r)` the result is `q`, whose type mentions
-`x` across the intervening binder `y`. Even when `v` and `w` have exactly
-the same type, `forward(y, w)` must return `w`.
+For example, given `q : Id[Int, x, y]`, `finish(hold(keep(x), keep(y), q))`
+gets the hidden endpoints `keep(x)` and `keep(y)` from the type of `hold`.
+Inserting `x` and `y` directly would preserve the normal form but change the
+observed tree. The same check applies to arguments discarded by a projection,
+to parameter and result types, and to each live clause of a wall. With
+`refl(z)` against `x ~= y` all three expressions matter.
 
-With `q : Id[Int, x, y]`, the result of `finish(q)` reduces to `y`. A
-`refl(x)` check against `finish(q) ~= x` still fails. Supplying `q` to
-`carry[_, _, _, q]()` recovers `[Int, x, y, q]` and returns `q`.
-For `relay(q, r)`, the end of the first witness and the start of the
-second must infer the same middle argument. Only fixed constructors and
-numeric indices encode the source and image.
+### Conversion in the caller scope
 
-The replay covers the listed pure calls at the small universe, a path with
-one source guard, and `refl(z)` against `f(args) ~= z`. It assumes a uniquely
-resolved head and independently synthesizable operands. Unsupported selected
-syntax or core stops the run. The comparison checks these observations.
-The parser, the two projections, general conversion and the full checker
-remain outside the proof.
+Readback visits complete subexpressions in postorder, preserving distinct
+occurrences even if the compiler shares a term. In each scope it compares
+every pair of types in both directions with `Checker::equal` and does the
+same for the terms when the types agree. A negative comparison between
+siblings is possible in a well-typed program. In particular two local
+proofs of the same `Id` need not be convertible.
+
+`ExpressionAudit` checks one table of positions, classifiers and normal
+forms. Its `Between` theorem gives the typed conversion criterion for any
+two ordinary positions. `Inference.Conversion` uses the declaration's
+instruction and argument stack, independently of the reported result.
+`Inference.Comparison` also computes a sufficient depth for each tree.
+The harness checks that the catalog examples fit the current depth.
+
+A separate probe compares two lists of length 48 that differ only in the
+last item, `keep(x)` versus `x`. The checker runs out of comparison depth
+there. The probe also compares the second list with a call returning the
+first. For each cutoff, Agda checks the negative answer at depth 48 and
+recovers a conversion at depth 49. This characterizes an implementation
+limit without adding a language rule or changing the checker.
+
+The fragment covers uniquely resolved pure first-order calls, small type
+parameters, `List` values, `Id` indices and witnesses, and one source guard
+with potentially many clauses on a path projection. Open definitions may
+use other such definitions acyclically and must reduce to a projection or
+an empty list. The parser, the two projections, general recursive
+definitions, the separate head reduction step limit and the full Rust
+conversion algorithm remain outside the proof.
 
 ## Standard library examples
 
