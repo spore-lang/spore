@@ -90,10 +90,8 @@ impl<'a> Scope<'a> {
         (i == j).then_some(i)
     }
 
-    // Visit binders and tests exactly as written. The encoding stores
-    // the fields in declaration order as a right-associated product.
-    // Each slot may precede or follow the remaining subtree. Reject
-    // an interleaving we cannot represent instead of sorting its tests.
+    // A selection skips whole columns, without touching their suspended
+    // values. After each test the other fields keep declaration order.
     fn components<'b>(
         &mut self,
         kind: &str,
@@ -103,35 +101,31 @@ impl<'a> Scope<'a> {
         rest: bool,
     ) -> Option<String> {
         (source.len() == image.len()).then_some(())?;
-        let mut tests = std::collections::VecDeque::new();
+        let mut available: Vec<_> = labels.into_iter().collect();
+        let mut tests = vec![];
         for ((n, p), (k, checked)) in source.iter().zip(image) {
             (&n.node == k).then_some(())?;
-            tests.push_back((k, self.pattern(p, checked)?));
+            let index = available.iter().position(|label| *label == k)?;
+            available.remove(index);
+            tests.push((index, self.pattern(p, checked)?));
         }
-        let mut plan = vec![];
-        for label in labels {
-            let step = if tests.front().is_some_and(|(k, _)| *k == label) {
-                (false, tests.pop_front()?.1)
-            } else if tests.back().is_some_and(|(k, _)| *k == label) {
-                (true, tests.pop_back()?.1)
-            } else if rest {
-                // An omitted field does not even force the head.
-                (false, "omitted".into())
-            } else {
-                return None;
-            };
-            plan.push(step);
+        if !rest && !available.is_empty() {
+            return None;
         }
-        tests.is_empty().then_some(())?;
-        let Some((_, mut tail)) = plan.pop() else {
+        // An omitted field, unlike an explicit wildcard, is never forced.
+        tests.extend(available.iter().map(|_| (0, "omitted".to_owned())));
+        let Some((_, mut tail)) = tests.pop() else {
             return Some("wild".into());
         };
-        for (reverse, p) in plan.into_iter().rev() {
-            tail = if reverse {
-                format!("(swapped {kind} {tail} {p})")
-            } else {
-                format!("(fields {kind} {p} {tail})")
+        for (width, (index, p)) in tests.into_iter().rev().enumerate() {
+            // For two columns the field is simply on the left or right.
+            // Otherwise pass the counts on each side to the proof.
+            let op = match (index, width) {
+                (0, _) => "fields".into(),
+                (1, 0) => "swapped".into(),
+                _ => format!("ordered (column {index} {})", width + 1 - index),
             };
+            tail = format!("({op} {kind} {p} {tail})");
         }
         Some(tail)
     }
@@ -186,7 +180,7 @@ impl<'a> Scope<'a> {
                         fields,
                         *rest,
                     )?;
-                    return Some(ct.wrap(pattern, true));
+                    return Some(ct.pattern(pattern));
                 }
                 (name == &format!("builtin.List.{case}")).then_some(())?;
                 let annotation = self.types.written(base)?;

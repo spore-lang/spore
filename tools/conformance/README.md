@@ -227,9 +227,11 @@ projection accepts ordinary pure functions with one nonempty group of
 explicit parameters. Direct calls keep their argument lists in source
 order. Agda relates the whole call to successive unary applications.
 An ordinary two-case tree can have one field of type `I -> Tree`.
-The reader retains the written order of tests and bindings. In a
-right-associated product a field can precede or follow the remaining
-subtree. The reader rejects interleavings outside this representation.
+The reader consumes fields in written order. It checks each name against
+the elaborated pattern, removes the selected column and leaves the others
+in declaration order. In `match-interleaved-callback`, the third field
+comes first. A failed list test on the last input skips `test(false)`.
+Both reducers select rows `1, 0, 1, 0, 1`.
 For a tuple literal with an inserted view, the reader requires both
 projections of that same literal in order. Swapping a projection,
 reusing one or applying another coercion fails the readback.
@@ -272,6 +274,14 @@ and blocks. Substituting any integer for `x` gives the same result in
 both programs. The replay derives `Test.Pointwise` and refutes
 `Test.Claim` for the latter program. It cannot turn pointwise agreement
 into a kernel witness for the rejected source.
+
+Ordinary case types can also be inputs to a branch proof. Closed probes
+use the checked field headers and reconstruct each case in declaration
+order. In `recursive-record-motive`, forwarding a callback zero times or
+once returns the same field. Agda infers a search depth of three from
+the outer case and two list constructors. An arbitrary list tail remains
+symbolic. The wrong-field variant has the same endpoints but returns a
+different integer as its witness.
 
 For a caller matching on its inputs to prove an `Id`, the reader keeps
 each pattern and guard and removes just the outer `refl` at each leaf.

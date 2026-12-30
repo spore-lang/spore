@@ -201,60 +201,6 @@ fn rejected(module: &Module, ends: &[Expr; 3]) -> Option<Endpoints> {
     })
 }
 
-impl Endpoints {
-    fn observation(&self, env: &Env, t: &T) -> Option<String> {
-        let selected = RefCell::new(vec![]);
-        let value = self.value(env, t, &selected)?;
-        let indices = seq(selected
-            .into_inner()
-            .into_iter()
-            .map(|i| Some(i.to_string())))?;
-        Some(format!("({indices} , {value})"))
-    }
-
-    fn value(&self, env: &Env, t: &T, rows: &RefCell<Vec<usize>>) -> Option<String> {
-        let head = self.checker.observe_head(env, t, rows)?;
-        match &*head {
-            Form::Local(k) => Some(format!(
-                "(neutral {})",
-                self.slots.iter().position(|s| s.key == *k)?
-            )),
-            Form::Integer(i) => Some(format!("(lit {})", integer(i))),
-            Form::Bool(b) => Some(format!("(flag {b})")),
-            Form::Record(tag, fields) if tag.is("#tuple") => {
-                let [(a, x), (b, y)] = fields.as_slice() else {
-                    return None;
-                };
-                (a == "0" && b == "1").then_some(())?;
-                Some(format!(
-                    "(pack tuple {} {})",
-                    self.value(env, x, rows)?,
-                    self.value(env, y, rows)?
-                ))
-            }
-            _ if empty_type(&head).is_some() => Some("none".to_owned()),
-            _ => {
-                let (_, x, xs) = list_item(&head)?;
-                Some(format!(
-                    "(pack item {} {})",
-                    self.value(env, x, rows)?,
-                    self.value(env, xs, rows)?
-                ))
-            }
-        }
-    }
-
-    fn compare(&self, env: &Env, a: &T, b: &T) -> Option<bool> {
-        let forward = self.checker.compare(env, a, b);
-        (self.checker.compare(env, b, a) == forward).then_some(())?;
-        match forward {
-            Comparison::Equal => Some(true),
-            Comparison::Mismatch => Some(false),
-            Comparison::Exhausted => None,
-        }
-    }
-}
-
 fn matrix(rows: &[Vec<Option<bool>>]) -> String {
     fn row(parts: impl DoubleEndedIterator<Item = String>) -> String {
         parts
@@ -464,6 +410,11 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
     } = program(declarations, c, index)?;
     graph.rejected.is_empty().then_some(())?;
     let env = scope(c, &name, obs.slots.iter())?;
+    let run = Probe {
+        ends: &obs,
+        env: &env,
+        schema: &schema,
+    };
     let (locals, domains) = project::Scope::caller(&schema, caller, &obs.slots)?;
     let types = seq(domains.into_iter().map(Some))?;
     let ty = schema.carrier(&obs.ty)?;
@@ -475,10 +426,7 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
         let rows = RefCell::default();
         let [x, _, z] = &obs.terms;
         let head = c.observe_head(&env, x, &rows)?;
-        if !matches!(&*head, Form::Match(..))
-            || !rows.borrow().is_empty()
-            || obs.compare(&env, x, z)?
-        {
+        if !matches!(&*head, Form::Match(..)) || !rows.borrow().is_empty() || run.compare(x, z)? {
             return None;
         }
         writeln!(
@@ -493,13 +441,13 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
         } else {
             Obligation::Counterexample(path)
         };
-        obs.dependent(&mut out, &env, obligation)?;
+        run.dependent(&mut out, obligation)?;
     } else if raw.dependent {
         let obligation = failure.map_or(Obligation::Accepted, Obligation::Counterexample);
-        obs.dependent(&mut out, &env, obligation)?;
+        run.dependent(&mut out, obligation)?;
     } else {
         writeln!(out, "  module Test = Review group edges problem").ok()?;
-        let fact = obs.trial(&mut out, &env, &obs.terms, 0, "Test")?;
+        let fact = run.trial(&mut out, &obs.terms, 0, "Test")?;
         if fact != accept {
             return None;
         }
@@ -528,24 +476,90 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
     Some(out)
 }
 
-impl Endpoints {
-    fn trial(
-        &self,
-        out: &mut String,
-        env: &Env,
-        terms: &[T; 3],
-        i: usize,
-        scope: &str,
-    ) -> Option<bool> {
+struct Probe<'a> {
+    ends: &'a Endpoints,
+    env: &'a Env,
+    schema: &'a types::Types,
+}
+
+impl Probe<'_> {
+    fn observation(&self, t: &T) -> Option<String> {
+        let selected = RefCell::new(vec![]);
+        let value = self.value(t, &selected)?;
+        let indices = seq(selected
+            .into_inner()
+            .into_iter()
+            .map(|i| Some(i.to_string())))?;
+        Some(format!("({indices} , {value})"))
+    }
+
+    fn value(&self, t: &T, rows: &RefCell<Vec<usize>>) -> Option<String> {
+        let head = self.ends.checker.observe_head(self.env, t, rows)?;
+        match &*head {
+            Form::Local(k) => Some(format!(
+                "(neutral {})",
+                self.ends.slots.iter().position(|s| s.key == *k)?
+            )),
+            Form::Integer(i) => Some(format!("(lit {})", integer(i))),
+            Form::Bool(b) => Some(format!("(flag {b})")),
+            Form::Record(tag, fields) if tag.is("#tuple") => {
+                let [(a, x), (b, y)] = fields.as_slice() else {
+                    return None;
+                };
+                (a == "0" && b == "1").then_some(())?;
+                Some(format!(
+                    "(pack tuple {} {})",
+                    self.value(x, rows)?,
+                    self.value(y, rows)?
+                ))
+            }
+            _ if empty_type(&head).is_some() => Some("none".to_owned()),
+            _ => {
+                if let Some((_, x, xs)) = list_item(&head) {
+                    return Some(format!(
+                        "(pack item {} {})",
+                        self.value(x, rows)?,
+                        self.value(xs, rows)?
+                    ));
+                }
+                let Form::Record(tag, fields) = &*head else {
+                    return None;
+                };
+                let ct = self.schema.record(tag)?;
+                (fields.len() == ct.fields.len()).then_some(())?;
+                let parts = fields
+                    .iter()
+                    .zip(ct.fields)
+                    .map(|((k, x), label)| {
+                        (k == label).then_some(())?;
+                        self.value(x, rows)
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(ct.data(&parts))
+            }
+        }
+    }
+
+    fn compare(&self, a: &T, b: &T) -> Option<bool> {
+        let forward = self.ends.checker.compare(self.env, a, b);
+        (self.ends.checker.compare(self.env, b, a) == forward).then_some(())?;
+        match forward {
+            Comparison::Equal => Some(true),
+            Comparison::Mismatch => Some(false),
+            Comparison::Exhausted => None,
+        }
+    }
+
+    fn trial(&self, out: &mut String, terms: &[T; 3], i: usize, scope: &str) -> Option<bool> {
         let [x, y, z] = terms;
-        let xy = self.compare(env, x, y)?;
-        let xz = self.compare(env, x, z)?;
-        let yz = self.compare(env, y, z)?;
+        let xy = self.compare(x, y)?;
+        let xz = self.compare(x, z)?;
+        let yz = self.compare(y, z)?;
         let proof = if xz && yz { "accept" } else { "reject" };
         let (l, r, w) = (
-            self.observation(env, x)?,
-            self.observation(env, y)?,
-            self.observation(env, z)?,
+            self.observation(x)?,
+            self.observation(y)?,
+            self.observation(z)?,
         );
         writeln!(
             out,
@@ -560,9 +574,9 @@ impl Endpoints {
 
     // These closed probes exercise the real reducer. They cannot
     // establish a universal result: that requires Cases.verify.
-    fn dependent(&self, out: &mut String, env: &Env, obligation: Obligation<'_>) -> Option<()> {
+    fn dependent(&self, out: &mut String, obligation: Obligation<'_>) -> Option<()> {
         writeln!(out, "  module Cases = Arms group edges problem").ok()?;
-        let mut observed = self.terms.clone();
+        let mut observed = self.ends.terms.clone();
         let selected = match obligation {
             Obligation::Counterexample(path) => path,
             Obligation::Accepted | Obligation::Pointwise => &[],
@@ -572,9 +586,9 @@ impl Endpoints {
         writeln!(out, "  module Motive = Cases.Branch {path}").ok()?;
         for i in 0..4 {
             let mut sub = Subst::new();
-            let args = seq(self.slots.iter().enumerate().map(|(j, s)| {
-                let x = example(&s.ty, i, j)?;
-                let literal = self.value(env, &x, &RefCell::default())?;
+            let args = seq(self.ends.slots.iter().enumerate().map(|(j, s)| {
+                let x = self.example(&s.ty, i, j)?;
+                let literal = self.value(&x, &RefCell::default())?;
                 sub.insert(s.key.clone(), x);
                 Some(literal)
             }))?;
@@ -585,7 +599,7 @@ impl Endpoints {
             )
             .ok()?;
             let terms = observed.each_ref().map(|t| t.sub(&sub));
-            if !self.trial(out, env, &terms, i, &scope)?
+            if !self.trial(out, &terms, i, &scope)?
                 && !matches!(obligation, Obligation::Counterexample(_))
             {
                 return None;
@@ -596,7 +610,7 @@ impl Endpoints {
             // construct a well-typed input that refutes this exact arm.
             writeln!(
                 out,
-                "  counter = Motive.find 2 4096 tt
+                "  counter = Motive.find Cases.bound 4096 tt
   rejectedInput = Motive.Counterexample.input-values counter
   refused : ∀ d → ¬ Cases.Proof d
   refused d = Motive.refute (Motive.Counterexample.invalid counter)"
@@ -605,7 +619,7 @@ impl Endpoints {
         } else {
             writeln!(
                 out,
-                "  symbolic = Cases.verify 2 4096 tt
+                "  symbolic = Cases.verify Cases.bound 4096 tt
   module General = Cases.Sound symbolic using (all-inputs; related; branch-body; head-result; pointwise)"
             )
             .ok()?;
@@ -632,51 +646,59 @@ impl Endpoints {
         }
         Some(())
     }
-}
-
-fn example(ty: &T, i: usize, offset: usize) -> Option<T> {
-    if ty == &T::builtin("Int") {
-        return Some(
-            Form::Integer(if i.is_multiple_of(2) {
-                BigInt::from(offset + i)
-            } else {
-                -BigInt::from(offset + i)
-            })
-            .into(),
-        );
-    }
-    if ty == &T::builtin("Bool") {
-        return Some(Form::Bool(i.is_multiple_of(2)).into());
-    }
-    if let Form::Sigma(slots) = &**ty {
-        let [x, y] = slots.as_slice() else {
-            return None;
+    fn example(&self, ty: &T, i: usize, offset: usize) -> Option<T> {
+        if ty == &T::builtin("Int") {
+            return Some(
+                Form::Integer(if i.is_multiple_of(2) {
+                    BigInt::from(offset + i)
+                } else {
+                    -BigInt::from(offset + i)
+                })
+                .into(),
+            );
+        }
+        if ty == &T::builtin("Bool") {
+            return Some(Form::Bool(i.is_multiple_of(2)).into());
+        }
+        if let Form::Sigma(slots) = &**ty {
+            let [x, y] = slots.as_slice() else {
+                return None;
+            };
+            let fields = vec![
+                ("0".into(), self.example(&x.ty, i, offset)?),
+                ("1".into(), self.example(&y.ty, i, offset + 1)?),
+            ];
+            return Some(Form::Record(T::named("#tuple"), fields).into());
+        }
+        if !ty.is("builtin.List") {
+            return self.schema.probe(&self.ends.checker, ty, i, |t, j| {
+                self.example(t, i, offset + j)
+            });
+        }
+        let [element] = ty.args() else { return None };
+        let tag = |name: &str| {
+            T::from(Form::Nominal(
+                format!("builtin.List.{name}"),
+                ty.args().to_vec(),
+            ))
         };
-        let fields = vec![
-            ("0".into(), example(&x.ty, i, offset)?),
-            ("1".into(), example(&y.ty, i, offset + 1)?),
-        ];
-        return Some(Form::Record(T::named("#tuple"), fields).into());
+        let mut tail = T::from(Form::Record(tag("Empty"), vec![]));
+        for x in (0..i).rev() {
+            // Preserve the independent integer probes [0, ..., i-1].
+            // Nested samples decrease their index at each list field.
+            let head = if element == &T::builtin("Int") {
+                T::from(Form::Integer(x.into()))
+            } else {
+                self.example(element, x, offset)?
+            };
+            tail = Form::Record(
+                tag("Item"),
+                vec![("value".into(), head), ("rest".into(), tail)],
+            )
+            .into()
+        }
+        Some(tail)
     }
-    if !ty.is("builtin.List") || ty.args() != [T::builtin("Int")] {
-        return None;
-    }
-    let tag = |name: &str| {
-        T::from(Form::Nominal(
-            format!("builtin.List.{name}"),
-            ty.args().to_vec(),
-        ))
-    };
-    let mut tail = T::from(Form::Record(tag("Empty"), vec![]));
-    for x in (0..i).rev() {
-        let head = T::from(Form::Integer(x.into()));
-        tail = Form::Record(
-            tag("Item"),
-            vec![("value".into(), head), ("rest".into(), tail)],
-        )
-        .into()
-    }
-    Some(tail)
 }
 
 const PAIRED: &str = "
@@ -735,6 +757,9 @@ const CASES: &[(&str, Expect)] = &[
     ("accept/match-reversed-field-bindings", Convert),
     ("accept/recursive-reversed-field-forwarding", Forward),
     ("accept/match-reversed-list-motive", Convert),
+    ("accept/match-interleaved-callback", Convert),
+    ("accept/recursive-record-motive", Convert),
+    ("reject/recursive-record-motive-wrong-field", Mismatch),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {

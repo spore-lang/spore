@@ -191,15 +191,73 @@ fn written_bindings_reconstruct_fields_in_declaration_order() {
         }
     }
     fn proof(i: Int, j: Int) -> (pick(Message.Three { a: i, b: j, c: j }) ~= i) { refl(i) }";
-    let trace = project(src, Convert, 0).unwrap();
-    assert!(trace.contains("(swapped tuple (swapped tuple bind bind) bind)"));
-    assert!(trace.contains("done (var 2)"));
+    for (written, first, then, x) in [
+        ("a: let x, b: let y, c: let z", "fields", "fields", 0),
+        ("a: let x, c: let z, b: let y", "fields", "swapped", 0),
+        (
+            "b: let y, a: let x, c: let z",
+            "ordered (column 1 1)",
+            "fields",
+            1,
+        ),
+        (
+            "b: let y, c: let z, a: let x",
+            "ordered (column 1 1)",
+            "swapped",
+            2,
+        ),
+        (
+            "c: let z, a: let x, b: let y",
+            "ordered (column 2 0)",
+            "fields",
+            1,
+        ),
+        (
+            "c: let z, b: let y, a: let x",
+            "ordered (column 2 0)",
+            "swapped",
+            2,
+        ),
+    ] {
+        let source = src.replace("c: let z, b: let y, a: let x", written);
+        let trace = project(&source, Convert, 0).unwrap();
+        assert!(trace.contains(&format!("({first} tuple bind ({then} tuple bind bind))")));
+        assert!(trace.contains(&format!("done (var {x})")));
+    }
     assert!(project(&src.replace("=> x,", "=> z,"), Mismatch, 0).is_some());
-    let crossed = src.replace("b: let y, a: let x", "a: let x, b: let y");
-    assert!(checked_module(&parse(&crossed).unwrap()).is_ok());
-    // The reader cannot currently express c, a, b in a right-nested
-    // product. Sorting the fields would change the telescope.
-    assert!(project(&crossed, Convert, 0).is_none());
+}
+
+#[test]
+fn nominal_inputs_keep_their_tag_and_independent_field_values() {
+    let src = "type Index { cases {
+        Missing;
+        Solo { pub field value: Int; }
+        Batch { pub field a: Int; pub field flags: List[Bool]; pub field b: Int; }
+    } }
+    fn pick(t: Index) -> Int {
+        match t {
+            Index.Missing {} => 0,
+            Index.Solo { value: let n } => n,
+            Index.Batch { a: let x, ... } => x,
+        }
+    }
+    fn proof(t: Index) -> (pick(t) ~= pick(t)) {
+        match t {
+            Index.Missing {} => refl(0),
+            Index.Solo { value: let n } => refl(n),
+            Index.Batch { b: let y, a: let x, ... } => refl(x),
+        }
+    }";
+    let trace = project(src, Convert, 0).unwrap();
+    assert!(trace.contains("Motive.Sample ((wrap left one)"));
+    assert!(trace.contains("Motive.Sample ((wrap right (wrap left (lit (neg 0)))"));
+    assert!(trace.contains("Motive.Sample ((wrap right (wrap right (pack tuple (lit (pos 2))"));
+    assert!(trace.contains("(pack item (flag true) (pack item (flag false) none)) (lit (pos 4))"));
+    let bad = src.replace("refl(x)", "refl(y)");
+    let trace = project(&bad, Mismatch, 0).unwrap();
+    assert!(trace.contains("verdict1 = Test1.accept"));
+    assert!(trace.contains("verdict2 = Test2.reject"));
+    assert!(trace.contains("counter = Motive.find Cases.bound"));
 }
 
 #[test]

@@ -61,31 +61,43 @@ pub(super) struct Constructor<'a> {
     pub fields: &'a [String],
 }
 
+enum Encoding {
+    Expression,
+    Pattern,
+    Data,
+}
+
 impl Constructor<'_> {
     pub fn construct(&self, parts: &[String]) -> String {
-        self.wrap(binary("put tuple", parts, "sole"), false)
+        self.wrap(binary("put tuple", parts, "sole"), Encoding::Expression)
     }
 
-    pub fn wrap(&self, payload: String, pattern: bool) -> String {
+    pub fn pattern(&self, payload: String) -> String {
+        self.wrap(payload, Encoding::Pattern)
+    }
+
+    pub fn data(&self, parts: &[String]) -> String {
+        self.wrap(binary("pack tuple", parts, "one"), Encoding::Data)
+    }
+
+    fn wrap(&self, payload: String, mode: Encoding) -> String {
         if let Some(i) = self.family.branch {
             let s = if self.index == i { "right" } else { "left" };
-            return if pattern {
-                format!("(tag {s} {payload})")
-            } else {
-                format!(
+            return match mode {
+                Encoding::Pattern => format!("(tag {s} {payload})"),
+                Encoding::Data => format!("(wrap {s} {payload})"),
+                Encoding::Expression => format!(
                     "(grow {} {} {s} {payload})",
                     self.family.fields[1 - i],
                     self.family.fields[i]
-                )
+                ),
             };
         }
         let alternatives = &self.family.fields;
-        let wrap = |side: &str, other: &[String], x: String| {
-            if pattern {
-                format!("(tag {side} {x})")
-            } else {
-                format!("(inject {side} {} {x})", binary("sum", other, "unit"))
-            }
+        let wrap = |side: &str, other: &[String], x: String| match mode {
+            Encoding::Pattern => format!("(tag {side} {x})"),
+            Encoding::Data => format!("(wrap {side} {x})"),
+            Encoding::Expression => format!("(inject {side} {} {x})", binary("sum", other, "unit")),
         };
         let rest = &alternatives[self.index + 1..];
         let mut value = if rest.is_empty() {
@@ -168,6 +180,44 @@ impl Types {
             index,
             fields,
         })
+    }
+
+    // Choose an ordinary constructor for a closed probe. Its fields
+    // use exactly the headers checked when reading the declaration.
+    pub fn probe(
+        &self,
+        checker: &Checker,
+        ty: &T,
+        sample: usize,
+        mut generate: impl FnMut(&T, usize) -> Option<T>,
+    ) -> Option<T> {
+        let Form::Nominal(root, args) = &**ty else {
+            return None;
+        };
+        let name = root.strip_prefix("#root.")?;
+        let family = self.0.iter().find(|f| f.name == name)?;
+        (args.is_empty() && family.branch.is_none()).then_some(())?;
+        let (case, labels) = &family.cases[sample.min(family.cases.len() - 1)];
+        let tag = format!("{root}.{case}");
+        let mut cells = vec![];
+        for (j, label) in labels.iter().enumerate() {
+            let field = checker
+                .headers
+                .get(&format!("{tag}.{label}"))?
+                .result
+                .as_ref()?;
+            cells.push((label.clone(), generate(field, j)?));
+        }
+        Some(Form::Record(T::named(&tag), cells).into())
+    }
+
+    pub fn record(&self, tag: &T) -> Option<Constructor<'_>> {
+        let Form::Nominal(q, args) = &**tag else {
+            return None;
+        };
+        args.is_empty().then_some(())?;
+        let (name, case) = q.strip_prefix("#root.")?.split_once('.')?;
+        self.constructor(name, case, q)
     }
 
     pub fn parameter(&self, a: &Param, x: &Slot) -> Option<String> {
