@@ -1218,7 +1218,9 @@ mod tests {
                     List[Int].Item { value: x, rest: copy(tail) },
             }
         }";
-        let prefix = "x, ".repeat(EXPANSIONS + 16);
+        // A long literal also exercises substitution and termination
+        // analysis on the full argument, before and after conversion.
+        let prefix = "x, ".repeat(2047);
         let proof = |last| {
             let source = format!(
                 "{copy}\n{}

@@ -77,26 +77,41 @@ impl Edge {
     }
 }
 
-fn origin(checker: &Checker, scope: &str, x: &T, locals: &Locals) -> Option<Origin> {
-    let trace = |t: &T| origin(checker, scope, t, locals);
+// Only bindings, patterns and projections can observe packed fields.
+// As a whole argument a newly built record cannot contribute a size
+// relation. Materializing its field map would copy an entire spine.
+#[derive(Clone, Copy)]
+enum Access {
+    Whole,
+    Fields,
+}
+
+fn origin(
+    checker: &Checker,
+    scope: &str,
+    x: &T,
+    locals: &Locals,
+    access: Access,
+) -> Option<Origin> {
+    let trace = |t: &T, need| descend(|| origin(checker, scope, t, locals, need));
     match &**x {
         Local(n) => locals.origins.get(n)?.clone(),
         // Packing a value and projecting it again is not a decrease.
-        Record(_, fields) => Some(Origin::Fields(Rc::new(
+        Record(_, fields) if matches!(access, Access::Fields) => Some(Origin::Fields(Rc::new(
             fields
                 .iter()
-                .filter_map(|(k, v)| trace(v).map(|from| (k.clone(), from)))
+                .filter_map(|(k, v)| trace(v, Access::Fields).map(|from| (k.clone(), from)))
                 .collect(),
         ))),
-        Select(t, core::Projection { name: k, .. }) => match trace(t)? {
+        Select(t, core::Projection { name: k, .. }) => match trace(t, Access::Fields)? {
             Origin::Fields(fields) => fields.get(k).cloned(),
             // Stored fields of an induction hypothesis are part of that result.
             // Stop at any intervening call: its output need not come from the tail.
             Origin::Hypothesis => Some(Origin::Hypothesis),
             _ => None,
         },
-        Argument { value, .. } | AtLevels(value, _) | Block(value) => trace(value),
-        Call(f, _) if let Some(Origin::Children(i)) = trace(f) => {
+        Argument { value, .. } | AtLevels(value, _) | Block(value) => trace(value, access),
+        Call(f, _) if let Some(Origin::Children(i)) = trace(f, Access::Whole) => {
             Some(Origin::Value(i, Change::Smaller))
         }
         // Selecting a method binds its receiver. Carry that relation
@@ -109,12 +124,13 @@ fn origin(checker: &Checker, scope: &str, x: &T, locals: &Locals) -> Option<Orig
                     .defs
                     .get(q)
                     .is_some_and(|d| d.item.kind == Kind::Method)
-                && let Some(Origin::Value(i, c)) = trace(receiver) =>
+                && let Some(Origin::Value(i, c)) = trace(receiver, Access::Whole) =>
         {
             Some(Origin::BoundMethod(i, c))
         }
         Instantiate(f, _)
-            if let Some(bound @ (Origin::BoundMethod(..) | Origin::Inductor(_))) = trace(f) =>
+            if let Some(bound @ (Origin::BoundMethod(..) | Origin::Inductor(_))) =
+                trace(f, Access::Whole) =>
         {
             Some(bound)
         }

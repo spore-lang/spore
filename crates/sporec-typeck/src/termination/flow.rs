@@ -180,19 +180,16 @@ fn definition(graph: &mut Graph, checker: &Checker, name: &str, body: &T) {
 }
 
 pub(super) fn references(term: &T, names: &mut BTreeSet<String>) {
-    match &**term {
+    descend(|| match &**term {
         Global(q, _) => {
             names.insert(q.clone());
-            return;
         }
         Specialized(q, _, body) => {
             names.insert(q.clone());
             references(body, names);
-            return;
         }
-        _ => {}
-    }
-    term.for_each_child(|child| references(child, names));
+        _ => term.for_each_child(|child| references(child, names)),
+    });
 }
 
 pub(super) fn dependencies(
@@ -595,9 +592,10 @@ impl Routine<'_> {
                         g.link(value, local);
                     }
                     let mut scope = env.clone();
-                    scope
-                        .origins
-                        .insert(k.clone(), origin(self.checker, self.scope(), x, env));
+                    scope.origins.insert(
+                        k.clone(),
+                        origin(self.checker, self.scope(), x, env, Access::Fields),
+                    );
                     if self.checker.measures.contains_key(&self.name) {
                         scope.facts.bind(k, x);
                     }
@@ -607,7 +605,7 @@ impl Routine<'_> {
                 }
                 Call(f, args) | Instantiate(f, args) => {
                     let mut target = self.walk(g, f, env);
-                    let callee = origin(self.checker, self.scope(), f, env);
+                    let callee = origin(self.checker, self.scope(), f, env, Access::Whole);
                     let induction = match (&**term, &callee) {
                         (Call(..), Some(Origin::Inductor(n))) => Some(n),
                         _ => None,
@@ -645,9 +643,11 @@ impl Routine<'_> {
                     let mut pairs: Changes = args
                         .iter()
                         .enumerate()
-                        .filter_map(|(j, x)| match origin(self.checker, self.scope(), x, env) {
-                            Some(Origin::Value(i, c)) => Some(((i, Parameter::Input(j)), c)),
-                            _ => None,
+                        .filter_map(|(j, x)| {
+                            match origin(self.checker, self.scope(), x, env, Access::Whole) {
+                                Some(Origin::Value(i, c)) => Some(((i, Parameter::Input(j)), c)),
+                                _ => None,
+                            }
                         })
                         .collect();
                     if let Some(Origin::BoundMethod(i, c)) = callee {
@@ -773,7 +773,8 @@ impl Routine<'_> {
                             .chain(arm.guards.iter().map(|(pat, t)| (pat, t, None)))
                         {
                             let source = input.unwrap_or_else(|| self.walk(g, tested, &scope));
-                            let from = origin(self.checker, self.scope(), tested, &scope);
+                            let from =
+                                origin(self.checker, self.scope(), tested, &scope, Access::Fields);
                             pattern_origins(self.checker, self.scope(), pat, from, &mut scope);
                             if self.checker.measures.contains_key(&self.name) {
                                 scope.facts.refine(self.checker, tested, pat);
@@ -798,6 +799,26 @@ impl Routine<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_packed_argument_preserves_the_original_change_only_on_projection() {
+        let checker = Checker::default();
+        let mut locals = Locals::default();
+        let packed = T::from(Record(
+            T::named("Box"),
+            vec![("item".into(), T::local("x"))],
+        ));
+        let arg = T::from(Block(packed.argument(true, false)));
+        for change in [Change::Same, Change::Smaller] {
+            let input = Origin::Value(Parameter::Input(0), change);
+            locals.origins.insert("x".into(), Some(input));
+            let trace = |x| origin(&checker, "#root", x, &locals, Access::Whole);
+            assert!(trace(&arg).is_none());
+            let selected = arg.select("item");
+            assert!(matches!(trace(&selected),
+                Some(Origin::Value(Parameter::Input(0), c)) if c == change));
+        }
+    }
 
     #[test]
     fn references_follow_guards_and_specialized_bodies_but_skip_type_arguments() {

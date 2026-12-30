@@ -144,8 +144,32 @@ impl Ord for Projection {
 
 /// Only a lexical binder introduces a local. Names are freshened before
 /// substitution so that reusing a source spelling cannot capture an index.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Eq)]
 pub struct T(pub Rc<Form>);
+
+// A constructor spine can be much deeper than the syntax that produced
+// it. Keep the structural semantics of Form and grow the stack on descent.
+// In particular, removing a cloned key from a set needs no traversal.
+impl PartialEq for T {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || super::descend(|| **self == **other)
+    }
+}
+impl PartialOrd for T {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for T {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if Rc::ptr_eq(&self.0, &other.0) {
+            std::cmp::Ordering::Equal
+        } else {
+            super::descend(|| self.0.cmp(&other.0))
+        }
+    }
+}
+
 impl Deref for T {
     type Target = Form;
     fn deref(&self) -> &Form {
@@ -489,11 +513,19 @@ impl T {
         }
     }
 
+    // Both walks can follow the entire spine of a literal. Check for a
+    // fresh stack segment in small batches within descend's 512 KiB
+    // reserve, without a stack probe on every field of a shallow term.
+    const STACK_CHECK_INTERVAL: u8 = 16;
+
     // Substitution inserts an argument at every occurrence of a binder.
     // Keep that DAG shared through subsequent substitutions. The original
     // term owns every key for the lifetime of this one traversal.
     pub fn sub(&self, subst: &Subst) -> Self {
-        fn visit(t: &T, sub: &Subst, seen: &mut BTreeMap<*const Form, T>) -> T {
+        fn visit(t: &T, sub: &Subst, seen: &mut BTreeMap<*const Form, T>, left: u8) -> T {
+            if left == 0 {
+                return super::descend(|| visit(t, sub, seen, T::STACK_CHECK_INTERVAL));
+            }
             let shared = Rc::strong_count(&t.0) > 1;
             let key = Rc::as_ptr(&t.0);
             if shared && let Some(result) = seen.get(&key) {
@@ -503,9 +535,9 @@ impl T {
                 // Under binders substitution can only lose entries. A
                 // shadowed name starts a separate substitution environment.
                 if inner.len() == sub.len() {
-                    visit(child, inner, seen)
+                    visit(child, inner, seen, left - 1)
                 } else {
-                    child.sub(inner)
+                    super::descend(|| child.sub(inner))
                 }
             });
             if shared {
@@ -516,7 +548,12 @@ impl T {
         if subst.is_empty() {
             return self.clone();
         }
-        visit(self, subst, &mut BTreeMap::new())
+        visit(
+            self,
+            subst,
+            &mut BTreeMap::new(),
+            Self::STACK_CHECK_INTERVAL,
+        )
     }
 
     fn sub_step(&self, subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Self {
@@ -693,16 +730,19 @@ impl T {
     }
     /// Search in the same order as `map` without rebuilding the visited terms.
     pub fn any(&self, pred: &impl Fn(&Form) -> bool) -> bool {
-        self.search(&mut |node| pred(node))
+        self.search(Self::STACK_CHECK_INTERVAL, &mut |node| pred(node))
     }
     pub(super) fn for_each(&self, mut f: impl FnMut(&Form)) {
-        self.search(&mut |node| {
+        self.search(Self::STACK_CHECK_INTERVAL, &mut |node| {
             f(node);
             false
         });
     }
-    fn search(&self, pred: &mut impl FnMut(&Form) -> bool) -> bool {
-        pred(self) || self.any_child(|t| t.search(pred))
+    fn search(&self, left: u8, pred: &mut impl FnMut(&Form) -> bool) -> bool {
+        if left == 0 {
+            return super::descend(|| self.search(Self::STACK_CHECK_INTERVAL, pred));
+        }
+        pred(self) || self.any_child(|t| t.search(left - 1, pred))
     }
     /// Visit only the immediate children, in the same order as `map`.
     pub(super) fn for_each_child(&self, mut f: impl FnMut(&T)) {
@@ -1172,7 +1212,13 @@ mod tests {
     #[test]
     fn shared_substitution_respects_rebound_names() {
         let item: T = Nominal("Box".into(), vec![T::local("x"), T::local("y")]).into();
-        let pair: T = Nominal("Pair".into(), vec![item.clone(), item]).into();
+        // One path crosses a stack check, the other goes straight to
+        // the same node. Only shadowing a key should split the memo.
+        let mut nested = item.clone();
+        for _ in 0..T::STACK_CHECK_INTERVAL {
+            nested = Block(nested).into();
+        }
+        let pair: T = Nominal("Pair".into(), vec![item, nested]).into();
         let term: T = Let("x".into(), pair.clone(), pair).into();
         let sub = Subst::from([
             ("x".into(), T::builtin("Int")),
@@ -1183,7 +1229,7 @@ mod tests {
             panic!()
         };
         for side in [outer, inner] {
-            assert!(Rc::ptr_eq(&side.args()[0].0, &side.args()[1].0));
+            assert!(Rc::ptr_eq(&side.args()[0].0, &side.args()[1].unblock().0));
         }
         assert_eq!(
             outer.args()[0].args(),
