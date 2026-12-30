@@ -297,7 +297,25 @@ fn program(declarations: &[Item], c: &Checker, index: usize) -> Option<Group> {
             writeln!(out, "  calls {} {} = {matrices}", fin(i), fin(j)).ok()?;
         }
     }
-    writeln!(out, "  edges = table-for group calls").ok()?;
+    writeln!(
+        out,
+        "  edges = table-for group calls
+  module Captures = Inspect group edges tt
+  stored : Fin {} → List (Choice ℕ)",
+        names.len()
+    )
+    .ok()?;
+    for (i, sites) in graph.captures.iter().enumerate() {
+        let cells = seq(sites
+            .iter()
+            .map(|slot| Some(slot.map_or_else(|| "miss".to_owned(), |j| format!("(hit {j})")))))?;
+        writeln!(out, "  stored {} = {cells}", fin(i)).ok()?;
+    }
+    writeln!(out, "  captured : ∀ f → Captures.report f ≡ stored f").ok()?;
+    for i in 0..names.len() {
+        writeln!(out, "  captured {} = refl", fin(i)).ok()?;
+    }
+    writeln!(out, "  strictCalls = Captures.certify stored captured").ok()?;
     Some(Group {
         out,
         names,
@@ -847,6 +865,9 @@ const CASES: &[(&str, Expect)] = &[
     ("accept/match-guard-continuation", Convert),
     ("reject/match-guard-continuation-open", BlockedArm),
     ("reject/match-guard-continuation-changed", Mismatch),
+    ("accept/recursive-callback-composition", Convert),
+    ("reject/recursive-callback-contracted", Mismatch),
+    ("accept/recursive-callback-exchange", Convert),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {

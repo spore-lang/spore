@@ -69,6 +69,24 @@ fn identical_types_still_require_the_source_binder_order() {
 }
 
 #[test]
+fn only_direct_reads_of_captured_inputs_get_a_closure_descent() {
+    let src = "fn nested(f: Bool -> Bool, g: Bool -> Bool) -> Bool -> Bool -> Bool {
+        x => {
+            let saved = g;
+            y => match f(x) {
+                Bool.True {} => { let f = g; f(saved(y)) },
+                _ => g(y),
+            }
+        }
+    }";
+    let module = parse(src).unwrap();
+    let image = checked_module(&module).unwrap();
+    let group = program(&module.items, &image, 0).unwrap();
+    // The inner f shadows a parameter. saved was captured but is an alias.
+    assert_eq!(group.graph.captures, [vec![Some(1), None, None, Some(0)]]);
+}
+
+#[test]
 fn a_destructuring_let_preserves_outer_positions_and_the_error_path() {
     let src = "fn keep(x: Int) -> Int { x }
     fn proof(x: Int, y: Int) -> (keep(x) ~= x) {

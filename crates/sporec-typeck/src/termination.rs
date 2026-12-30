@@ -17,6 +17,8 @@ enum Change {
 enum Parameter {
     Receiver,
     Fold,
+    // The called closure itself. Never compose this with an input slot.
+    Closure,
     Input(usize),
     Measure(usize),
 }

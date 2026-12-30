@@ -7,6 +7,10 @@ use crate::library::CallablePrimitive;
 mod cache;
 pub use cache::CheckSession;
 mod propagate;
+#[cfg(test)]
+mod replay;
+#[cfg(test)]
+pub(crate) use replay::{InputGraph, structural_inputs};
 mod safety;
 
 type Point = usize;
@@ -60,6 +64,9 @@ struct Graph {
     objects: BTreeMap<Point, Object>,
     projections: Vec<(Point, String, Point)>,
     sites: Vec<Apply>,
+    #[cfg(test)]
+    #[serde(skip)]
+    local_calls: Option<Vec<(Site, usize)>>,
     #[serde(skip)]
     eager: BTreeSet<String>,
     refs: BTreeMap<String, BTreeSet<String>>,
@@ -78,74 +85,6 @@ pub(super) fn analyze(checker: &Checker, session: Option<&mut CheckSession>) -> 
     }
     graph.expand(checker);
     graph.solve(checker)
-}
-
-// Keep all explicit slots of each direct call in the replayed group.
-// Missing entries, including padding at smaller arities, are unknown.
-#[cfg(test)]
-type InputMatrix = Vec<Vec<Option<bool>>>;
-
-#[cfg(test)]
-pub(crate) struct InputGraph {
-    pub(crate) width: usize,
-    pub(crate) calls: BTreeSet<(usize, usize, InputMatrix)>,
-    pub(crate) rejected: BTreeSet<(usize, InputMatrix)>,
-}
-
-// A higher-order instance has a synthetic entry routine. Only the
-// function linked into its entry by expand_instance stands for the
-// declaration. Nested closures also have owners but different inputs.
-#[cfg(test)]
-pub(crate) fn structural_inputs(
-    checker: &Checker,
-    names: &[String],
-    arities: &[usize],
-) -> Option<InputGraph> {
-    let width = *arities.iter().max()?;
-    let mut graph = prepare(checker);
-    graph.expand(checker);
-    let entries: BTreeSet<_> = graph.instances.values().copied().collect();
-    let mut positions: BTreeMap<_, _> = names.iter().cloned().zip(0..).collect();
-    for &(point, entry) in &graph.links {
-        if entries.contains(&entry)
-            && let Some(Object::Function {
-                name: Some(name), ..
-            }) = graph.objects.get(&point)
-            && let Some(&i) = positions.get(&graph.calls.owners[name])
-        {
-            positions.insert(name.clone(), i);
-        }
-    }
-    let matrix = |from: usize, to: usize, edge: &Edge| {
-        let mut rows = vec![vec![None; width]; width];
-        for (&(i, j), &c) in &edge.pairs {
-            let (Parameter::Input(i), Parameter::Input(j)) = (i, j) else {
-                return None;
-            };
-            if i >= *arities.get(from)? || j >= *arities.get(to)? {
-                return None;
-            }
-            rows[i][j] = Some(c == Change::Smaller);
-        }
-        Some(rows)
-    };
-    let mut calls = BTreeSet::new();
-    for edge in graph.solve(checker).edges {
-        if let (Some(&from), Some(&to)) = (positions.get(&edge.from), positions.get(&edge.to)) {
-            calls.insert((from, to, matrix(from, to, &edge)?));
-        }
-    }
-    let mut rejected = BTreeSet::new();
-    for edge in checker.rejected_loops.0.borrow().iter() {
-        if let Some(&i) = positions.get(&edge.from) {
-            rejected.insert((i, matrix(i, i, edge)?));
-        }
-    }
-    Some(InputGraph {
-        width,
-        calls,
-        rejected,
-    })
 }
 
 fn prepare(checker: &Checker) -> Graph {
@@ -207,6 +146,7 @@ fn definition(graph: &mut Graph, checker: &Checker, name: &str, body: &T) {
         checker,
         name: name.to_owned(),
         owner: name,
+        captures: None,
     };
     let mut term = body;
     let mut output = global;
@@ -413,6 +353,7 @@ struct Routine<'a> {
     checker: &'a Checker,
     name: String,
     owner: &'a str,
+    captures: Option<&'a BTreeMap<String, Point>>,
 }
 impl Routine<'_> {
     fn scope(&self) -> &str {
@@ -497,6 +438,7 @@ impl Routine<'_> {
             checker: self.checker,
             name: n.to_owned(),
             owner: n,
+            captures: None,
         };
         let result = routine.walk(g, term, &origins);
         g.locals = outer;
@@ -551,6 +493,7 @@ impl Routine<'_> {
             checker: self.checker,
             name: n.to_owned(),
             owner: n,
+            captures: None,
         };
         let p = routine.walk(g, body, &Locals::default());
         g.locals = outer;
@@ -558,45 +501,23 @@ impl Routine<'_> {
         g.active.remove(n);
     }
 
-    // Only the exact forwarding of a captured pure input has the
-    // input's flow point. Keeping a separate point for x => f(x)
-    // can give it a spurious self-edge when passed around a loop.
-    // Do not rewrite the lambda, change purity, or drop the application
-    // at the eventual caller: it must still reach every target of f.
-    fn forwarded(&self, g: &Graph, params: &[Slot], body: &T) -> Option<Point> {
-        let [x] = params else { return None };
-        let Call(f, args) = &**body.unblock() else {
-            return None;
+    // A lambda calling an already stored callback descends through
+    // its environment. The argument may change, and the same callback
+    // may be invoked more than once. Require the original parameter
+    // and its lexical point to exclude fresh binders and aliases.
+    fn calls_capture(&self, f: &T, target: Point) -> bool {
+        let (Some(outer), Local(k)) = (self.captures, &**f) else {
+            return false;
         };
-        let (Local(k), [arg]) = (&**f, args.as_slice()) else {
-            return None;
-        };
-        if x.erased
-            || x.upper
-            || x.key == "_"
-            || k == &x.key
-            || !matches!(&**arg, Local(a) if *a == x.key)
-        {
-            return None;
-        }
-        // An instance may enter the declaration through a synthetic
-        // lambda. The owner still has the original parameter keys.
-        let slot = self
-            .checker
-            .headers
-            .get(self.owner)?
-            .params
-            .iter()
-            .find(|p| &p.key == k)?;
-        let Pi(inputs, purity, _) = &*slot.ty else {
-            return None;
-        };
-        let [input] = inputs.as_slice() else {
-            return None;
-        };
-        (!slot.erased && !slot.upper && !input.erased && !input.upper && purity.is_pure())
-            .then_some(())?;
-        g.locals.get(k).copied()
+        outer.get(k) == Some(&target)
+            && self.checker.headers.get(self.owner).is_some_and(|h| {
+                h.params.iter().any(|p| {
+                    &p.key == k
+                        && !p.erased
+                        && !p.upper
+                        && matches!(&*p.ty, Pi(_, purity, _) if purity.is_pure())
+                })
+            })
     }
 
     fn walk(&mut self, g: &mut Graph, term: &T, env: &Locals) -> Point {
@@ -625,14 +546,10 @@ impl Routine<'_> {
                     g.global(n)
                 }
                 Lambda(params, body) => {
-                    let partial = self.checker.partial_lambdas.contains(term);
-                    if !partial && let Some(target) = self.forwarded(g, params, body) {
-                        return target;
-                    }
                     let p = g.point();
                     let name = format!("#lambda:{p}");
                     g.calls.owners.insert(name.clone(), self.owner.to_owned());
-                    if partial {
+                    if self.checker.partial_lambdas.contains(term) {
                         g.calls.partial.insert(name.clone());
                     }
                     // Specialization can embed the same method body at several
@@ -643,6 +560,7 @@ impl Routine<'_> {
                         name,
                         owner: self.owner,
                         checker: self.checker,
+                        captures: Some(&outer),
                     };
                     // Captured functions keep their identities, but a parent
                     // routine's input positions are not this lambda's inputs.
@@ -767,6 +685,9 @@ impl Routine<'_> {
                         pairs.insert((i, Parameter::Receiver), c);
                     }
                     if matches!(&**term, Call(..)) {
+                        if self.calls_capture(f, target) {
+                            pairs.insert((Parameter::Closure, Parameter::Closure), Change::Smaller);
+                        }
                         self.checker
                             .compare_measures(&self.name, f, args, &env.facts, &mut pairs);
                     }
@@ -796,6 +717,13 @@ impl Routine<'_> {
                             }
                         })
                         .collect();
+                    #[cfg(test)]
+                    if let Some(calls) = &mut g.local_calls
+                        && matches!(&**term, Call(..))
+                        && matches!(&**f, Local(_))
+                    {
+                        calls.push((Rc::as_ptr(&term.0), g.sites.len()));
+                    }
                     g.sites.push(Apply {
                         caller: self.name.clone(),
                         target,

@@ -387,15 +387,31 @@ projections for Kan checking. This lets `g(a)` constrain the carrier
 supplied alongside that callback. The driver tests cover these constraints
 and saved runtime values separately from the pure replay.
 
-In `recursive-callback-forwarding`, the checker follows the original
-targets of `f` through the exact wrapper `x => f(x)` for a captured pure
-unary input. The source lambda remains intact. Agda checks a map between the two
-definitions. `mappedBody` uses the target's own recursion evidence and
-`mappedQuery` retypes each endpoint and the witness. `allArguments` relates
-the two functions at arbitrary related inputs. For each later kernel
-substitution, `Mapped.commutes` recovers the same three encoded values.
-This adds no function equality rule. Wrappers that change or duplicate the
-argument and real cycles through callbacks still undergo flow analysis.
+In `recursive-callback-composition`, passing `x => use(use(x))` around a
+recursive loop can give the same lexical lambda two self-edges. The inner
+call preserves `x`. Both calls enter a function already saved in the
+closure. The flow solver keeps both calls and marks a strict decrease on
+the separate `Closure` diagonal. This requires a direct read of a pure
+function parameter from the declaring function and the same lexical
+binding at capture and call. An alias, a shadowing binder or a runtime
+callback cannot supply that evidence.
+
+The [test projection](../../crates/sporec-typeck/src/termination/flow/replay.rs)
+records that diagonal at every local call, including its absence. Instances
+of the same site must agree. Agda recovers each declaration slot from the
+typing derivation, including the `let` in `recursive-callback-exchange`.
+`strictCalls` links the site to the smaller callee after any substitution.
+For a terminating group, `Verified.Total` gives related executions and
+preserves conversion of observable results at that site.
+
+Only the exact forwarding example, `recursive-callback-forwarding`,
+compares the wrapper with the original function. Agda checks the map
+between both definitions. `mappedBody` uses the target's own recursion
+evidence and `mappedQuery` retypes each endpoint and the witness.
+`allArguments` relates the two functions at arbitrary related inputs.
+For each later kernel substitution, `Mapped.commutes` recovers the same
+three encoded values. Replacing two calls to Boolean negation by one
+would change the result, as `recursive-callback-contracted` demonstrates.
 
 The projection omits general dependent fields, other result motives,
 explicit termination measures and runtime arrows. The replay checks selected
