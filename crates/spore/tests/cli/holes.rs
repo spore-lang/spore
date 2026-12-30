@@ -1,12 +1,8 @@
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 fn invoke(root: &Path, args: &[&str], success: bool) -> Value {
-    let out = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap();
+    let out = super::invoke(root, args);
     assert_eq!(out.status.success(), success, "{args:?}: {out:?}");
     serde_json::from_slice(&out.stdout).unwrap()
 }
@@ -168,11 +164,7 @@ fn apply_does_not_follow_symlinks_or_reinterpret_a_filename_as_a_directory() {
 fn script_fills_recheck_the_inline_platform_and_its_exact_lock() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let console = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/platform/console");
-    fs::create_dir_all(root.join("console/src")).unwrap();
-    for file in ["spore.toml", "src/bridge.sp", "src/cli.sp", "src/native.sp"] {
-        fs::copy(console.join(file), root.join("console").join(file)).unwrap();
-    }
+    super::copy_console(&root.join("console"));
     let source = "# /// script\n# platform = 'console'\n# [dependencies]\n\
                   # console = { path = 'console' }\n# ///\n\
                   import cli; fn main(args: List[Str]) ~> cli.Exit { @{} }";

@@ -1,13 +1,5 @@
-use std::path::PathBuf;
+use super::repo_root;
 use std::process::Command;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .expect("workspace root")
-        .to_path_buf()
-}
 
 #[test]
 fn installed_commands_work_without_a_shell_or_path_lookup() {
@@ -97,11 +89,7 @@ fn scaffold_check_and_run_round_trip() {
         .unwrap();
     assert!(new_out.status.success(), "{new_out:?}");
 
-    let invoke = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
-        cmd.current_dir(&app);
-        cmd
-    };
+    let invoke = || super::spore(&app);
     let empty = dir.path().join("empty");
     let cold = invoke()
         .env("SPORE_HOME", &empty)
@@ -213,36 +201,32 @@ fn format_check_diff_write_and_invalid_syntax() {
     let unformatted = "fn   add(a:Int,b:Int)->Int{a+b}\n";
     std::fs::write(&file, unformatted).unwrap();
 
-    let check_fail = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .args(["format", "--check", file.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let format = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_spore"))
+            .arg("format")
+            .args(args)
+            .arg(&file)
+            .output()
+            .unwrap()
+    };
+    let check_fail = format(&["--check"]);
     assert!(!check_fail.status.success());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), unformatted);
 
-    let diff_out = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .args(["format", "--diff", file.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let diff_out = format(&["--diff"]);
     assert!(!diff_out.status.success());
     let diff_stdout = String::from_utf8_lossy(&diff_out.stdout);
     assert!(diff_stdout.contains("+fn add(a: Int, b: Int) -> Int { a + b }"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), unformatted);
 
-    let write_ok = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .args(["format", file.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let write_ok = format(&[]);
     assert!(write_ok.status.success(), "{write_ok:?}");
     assert_eq!(
         std::fs::read_to_string(&file).unwrap(),
         "fn add(a: Int, b: Int) -> Int { a + b }\n"
     );
 
-    let check_ok = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .args(["format", "--check", file.to_str().unwrap()])
-        .output()
-        .unwrap();
+    let check_ok = format(&["--check"]);
     assert!(check_ok.status.success(), "{check_ok:?}");
 
     let broken = dir.path().join("broken.sp");

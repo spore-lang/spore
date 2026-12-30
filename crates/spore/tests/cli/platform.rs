@@ -1,17 +1,14 @@
 use std::process::{Command, Output};
 
+fn console(verb: &str) -> Command {
+    let mut cmd = super::spore(&super::repo_root().join("examples/platform"));
+    // The assertion on stderr must not inherit the user's cache tracing.
+    cmd.env("SPORE_CACHE", "off").args([verb, "spore.toml"]);
+    cmd
+}
+
 fn invoke(verb: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_spore"))
-        .current_dir(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/platform"
-        ))
-        // The assertion on stderr must not inherit the user's cache tracing.
-        .env("SPORE_CACHE", "off")
-        .args([verb, "spore.toml"])
-        .args(args)
-        .output()
-        .unwrap()
+    console(verb).args(args).output().unwrap()
 }
 
 #[test]
@@ -40,12 +37,8 @@ fn the_console_owns_argv_output_and_exit_status() {
 #[test]
 fn invalid_utf8_is_not_silently_replaced() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-    let out = Command::new(env!("CARGO_BIN_EXE_spore"))
-        .current_dir(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../examples/platform"
-        ))
-        .args(["run", "spore.toml", "--"])
+    let out = console("run")
+        .arg("--")
         .arg(OsString::from_vec(vec![0xff]))
         .output()
         .unwrap();
