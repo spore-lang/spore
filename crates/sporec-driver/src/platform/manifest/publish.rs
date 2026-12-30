@@ -33,7 +33,8 @@ struct Registration {
     repository_id: u64,
     owner_id: u64,
     #[serde(rename = "type")]
-    kind: Kind,
+    kind: Option<Kind>,
+    targets: Option<Vec<String>>,
     directory: Option<String>,
     publish: Signers,
 }
@@ -44,7 +45,7 @@ struct Signers {
     keys: Vec<String>,
 }
 
-fn run(root: &Path, args: &[&str]) -> Result<String, String> {
+pub(super) fn run(root: &Path, args: &[&str]) -> Result<String, String> {
     let result = git::command(root)
         .args(args)
         .output()
@@ -239,7 +240,7 @@ fn committed(root: &Path, mode: Publish) -> Result<(git::Package, String, String
 }
 
 // Check the committed spelling before VersionReq normalizes wildcards and drops build metadata.
-fn registry_requirement(name: &str, req: &str) -> Result<(), String> {
+pub(super) fn registry_requirement(name: &str, req: &str) -> Result<(), String> {
     if req != "*"
         && (req.contains('+')
             || req.split(',').any(|part| {
@@ -325,26 +326,37 @@ fn indexed(
 
 pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let (mut source, rev, dir) = committed(root, mode)?;
-    let manifest = manifest(&source)?;
-    let package = &manifest.package;
-    let name = &package.name;
-    if mode != Publish::Status {
-        check_requires_spore(
-            package.requires_spore.as_ref(),
-            &format!("package '{name}'"),
-        )?;
-    }
-    let tool = package.kind == Kind::Application;
+    let targets = targets::Source::parse(&source.manifest)?;
+    let legacy = targets.is_none().then(|| manifest(&source)).transpose()?;
+    let (name, version, kind) = if let Some(doc) = &targets {
+        (&doc.package.name, doc.package.version.clone(), None)
+    } else {
+        let package = &legacy.as_ref().ok_or("missing package")?.package;
+        if mode != Publish::Status {
+            check_requires_spore(
+                package.requires_spore.as_ref(),
+                &format!("package '{}'", package.name),
+            )?;
+        }
+        (
+            &package.name,
+            Version::parse(&package.version).map_err(|e| e.to_string())?,
+            Some(package.kind),
+        )
+    };
+    let tool = kind == Some(Kind::Application);
     if !tool {
         if !dir.is_empty() {
             return Err("only tools can be published from a subdirectory".into());
         }
-        source.lock = None;
+        if targets.is_none() {
+            source.lock = None;
+        }
     }
     let namespace = if tool { "tools" } else { "packages" };
     let subject = format!("{namespace}/{name}");
-    let version = Version::parse(&package.version).map_err(|e| e.to_string())?;
-    let tools = if tool {
+
+    let tools = if tool || targets.is_some() {
         registry::Tools::Named(name)
     } else {
         registry::Tools::Skip
@@ -352,7 +364,21 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let catalog = || registry::catalog(tools, Some(&subject));
     let (index, policy) = catalog()?;
     let policy = policy.ok_or("missing publication policy")?;
-    let old = release(&index, name, tool, &version);
+    let lookup = |idx: &registry::Catalog| -> Option<registry::Release> {
+        let aggregate = idx.aggregates.get(&(name.clone(), version.clone()));
+        if targets.is_some() {
+            aggregate
+                .or_else(|| release(idx, name, false, &version))
+                .or_else(|| release(idx, name, true, &version))
+                .cloned()
+        } else {
+            aggregate
+                .or_else(|| release(idx, name, tool, &version))
+                .cloned()
+        }
+    };
+    let old = lookup(&index);
+    let old = old.as_ref();
     let directory = tool.then_some(dir);
     // A transfer changes who may publish next, not the origin of an existing pin.
     let (git, authorization) = if let (Publish::Status, Some(pin)) = (mode, old) {
@@ -366,7 +392,12 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
             toml::from_str(document).map_err(|e| format!("invalid publisher: {e}"))?;
         if rule.repository_id == 0
             || rule.owner_id == 0
-            || rule.kind != package.kind
+            || rule.kind != kind
+            || match (&targets, &rule.targets) {
+                (Some(doc), Some(roles)) => doc.roles.keys().any(|k| !roles.contains(k)),
+                (None, None) => false,
+                _ => true,
+            }
             || rule.directory != directory
             || rule.publish.keys.is_empty()
             || rule.publish.keys.iter().any(|key| {
@@ -384,7 +415,7 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         )
     };
     let mut dependencies = BTreeMap::new();
-    for (dep, spec) in &manifest.dependencies {
+    for (dep, spec) in legacy.iter().flat_map(|m| &m.dependencies) {
         let Dependency::Registry(req) = spec else {
             return Err("publication requires registry-only dependencies".into());
         };
@@ -395,10 +426,14 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         dependencies.insert(dep.clone(), req.clone());
     }
     let pin = registry::Release {
-        version,
+        archive: None,
+        version: version.clone(),
         git,
-        rev,
-        sha256: registry::digest(&source),
+        rev: rev.clone(),
+        sha256: match &targets {
+            Some(doc) => doc.committed_digest(root, &source, &rev, mode != Publish::Status)?,
+            None => registry::digest(&source),
+        },
         directory,
         dependencies,
         yanked: false,
@@ -407,7 +442,7 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
     let published = indexed(old, name, &pin)?;
     if !published && tool && mode != Publish::Status {
         lock::check_tool_lock(
-            &manifest,
+            legacy.as_ref().ok_or("expected v1 tool")?,
             source
                 .lock
                 .as_deref()
@@ -473,7 +508,7 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         Receipt::Unknown(reason) => result.unconfirmed(&reason),
         // A service receipt cannot replace an exact active pin in a fresh Git snapshot.
         Receipt::Indexed => match catalog() {
-            Ok((fresh, _)) if indexed(release(&fresh, name, tool, &pin.version), name, &pin)? => {
+            Ok((fresh, _)) if indexed(lookup(&fresh).as_ref(), name, &pin)? => {
                 result.status = "published";
                 result.oid = None;
             }

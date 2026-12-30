@@ -349,9 +349,7 @@ impl Machine<'_> {
                 }
             }
             Data::Closure(ps, body, closed) => {
-                let mut env = Context {
-                    locals: closed.clone(),
-                };
+                let mut locals = closed.clone();
                 let mut args = args.into_iter();
                 for p in ps {
                     if !mode.sends(self.layout, p) {
@@ -359,13 +357,13 @@ impl Machine<'_> {
                     }
                     let value = args.next().ok_or("missing runtime argument")?;
                     if p.key != "_" {
-                        env.locals.insert(p.key.clone(), value);
+                        locals.insert(p.key.clone(), value);
                     }
                 }
                 if args.next().is_some() {
                     return Err("unexpected runtime argument".into());
                 }
-                Ok(Eval(body.clone(), env))
+                Ok(Eval(body.clone(), Context::new(locals)))
             }
             Data::Mapper {
                 recur,
@@ -379,7 +377,7 @@ impl Machine<'_> {
                 let mut locals = closed.clone();
                 locals.insert(input.clone(), arg.clone());
                 locals.insert(recur.clone(), f.clone());
-                Ok(Eval(body.clone(), Context { locals }))
+                Ok(Eval(body.clone(), Context::new(locals)))
             }
             Data::Line(a, b) => {
                 let [coord] = args.as_slice() else {

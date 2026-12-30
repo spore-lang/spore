@@ -149,6 +149,7 @@ pub fn primitive(name: &str) -> Option<Code> {
         "builtin.Str.scalars" => op!(_vm, a, a[0].scalars()?),
         "builtin.Str.from_scalars" => op!(_vm, a, a[0].from_scalars()?),
         "builtin.Array.index" => op!(_vm, a, a[0].array_index()?),
+        "builtin.List.length" => op!(_vm, a, V::int(a[0].list_length()?)),
         "builtin.List.fold_left" => op!(vm, a, vm.fold_left(&a[0], a[1].clone(), a[2].clone())?),
         "builtin.List.induct" => op!(vm, a, vm.fold(a[1].clone(), a[2].clone(), a[3].clone())?),
         "builtin.Id.refl" => op!(_vm, _a, V::unit()),

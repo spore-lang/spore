@@ -339,9 +339,9 @@ impl<'s> Parser<'s> {
                 };
                 entry.origin = match item.source {
                     Source::Ordinary => None,
+                    Source::Extern => Some("extern"),
                     Source::Axiom => Some("axiom"),
                     Source::Primitive => Some("primitive"),
-                    Source::Extern => Some("extern"),
                 };
                 entry.definition = item.body.is_some() || item.kind == Kind::Overload;
                 let full = item.kind == Kind::Field

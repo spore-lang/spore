@@ -197,6 +197,10 @@ fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
                     let original = ByteBuffer.snapshot(b, 0, 4);
                     let word = ByteBuffer.write_u32_le(b, 0, 67305985u32);
                     let snapshot = ByteBuffer.snapshot(b, 0, 4);
+                    let get = match snapshot {
+                        Option.Some { value: let bytes } => Array.from_list[Byte](bytes).get_or,
+                        _ => Array.from_list[Byte]([]).get_or,
+                    };
                     let shifted = match snapshot {
                         Option.Some { value: List.Item { rest: let tail, ... } } =>
                             ByteBuffer.write(b, 0, tail),
@@ -208,7 +212,9 @@ fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
                             ByteBuffer.write(b, 0, List[Byte].Item { value: 9u8, rest: tail }),
                         _ => false,
                     };
-                    let ok = if word, shifted, first == 2, replaced { true } else { false };
+                    let ok = if word, shifted, first == 2, replaced,
+                        numeric.U8.to_int(get(0, 0u8)) == 1,
+                        numeric.U8.to_int(get(huge, 7u8)) == 7 { true } else { false };
                     (capacity(-1), capacity(huge), capacity(0), decode(original), ok,
                      decode(snapshot), decode(ByteBuffer.snapshot(b, 0, 4)),
                      decode(ByteBuffer.snapshot(b, 1, 2)), decode(ByteBuffer.snapshot(b, 4, 0)),
@@ -312,7 +318,7 @@ fn left_fold_preserves_captures_empty_input_and_record_state() {
 }
 
 #[test]
-fn string_scalar_tails_are_persistent_unicode_integer_lists() {
+fn string_scalar_tails_survive_mapping_to_integers_and_arrays() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
         dir.path(),
@@ -323,20 +329,21 @@ fn string_scalar_tails_are_persistent_unicode_integer_lists() {
                 _ => [],
             }
         }
-        fn main() -> (: List[Scalar], : List[Scalar], : List[Int], : Int, : Int, : Int) {
+        fn main() -> (: List[Scalar], : List[Scalar], : List[Int], : Int, : Int, : Int, : Int) {
             let xs = Str.scalars("é中🤖");
             let tail = drop_first(xs);
             let last = drop_first(tail);
             let prefixed = List[Int].Item { value: 7, rest: List.map[Scalar, Int](Scalar.to_int, tail) };
             let sum = List.fold_left[Int, Int]((acc, c) => acc + c, 0, prefixed);
             let suffixes = List.induct[Scalar](_ => Int, 0, (_, suffix, n) => n + List.length[Scalar](suffix), xs);
-            (last, Str.scalars(""), prefixed, sum, suffixes, List.length[Scalar](tail))
+            let get = Array.from_list[Int](prefixed).get_or;
+            (last, Str.scalars(""), prefixed, sum, suffixes, List.length[Scalar](tail), get(2, -1))
         }
         "#,
     );
     assert_eq!(
         output,
-        "(List[Scalar].Item { value: Scalar(129302), rest: List[Scalar].Empty {} }, List[Scalar].Empty {}, List[Int].Item { value: 7, rest: List[Int].Item { value: 20013, rest: List[Int].Item { value: 129302, rest: List[Int].Empty {} } } }, 149322, 3, 2)\n"
+        "(List[Scalar].Item { value: Scalar(129302), rest: List[Scalar].Empty {} }, List[Scalar].Empty {}, List[Int].Item { value: 7, rest: List[Int].Item { value: 20013, rest: List[Int].Item { value: 129302, rest: List[Int].Empty {} } } }, 149322, 3, 2, 129302)\n"
     );
 }
 
@@ -387,6 +394,30 @@ fn array_getters_preserve_aliases_and_user_defined_indexing() {
 }
 
 #[test]
+fn repeated_literal_globals_keep_fresh_references_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Key { pub field index: Int; pub field label: Str; }
+        type Row { pub field key: Key; pub field enabled: Bool; }
+        static initial = Row {
+            key: Key { index: 18446744073709551616, label: "雪" },
+            enabled: Bool.True {},
+        };
+        fn fresh() ~> Ref[Row] { Ref.new(initial) }
+        fn main() ~> (: Int, : Str, : Bool, : Bool) {
+            let a = fresh();
+            let b = fresh();
+            Ref.set(a, Row { key: initial.key, enabled: false });
+            (Ref.get(b).key.index, initial.key.label, Ref.get(a).enabled, Ref.get(b).enabled)
+        }
+        "#,
+    );
+    assert_eq!(output, "(18446744073709551616, \"雪\", false, true)\n");
+}
+
+#[test]
 fn global_functions_keep_calls_and_level_specializations_independent() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
@@ -405,6 +436,29 @@ fn global_functions_keep_calls_and_level_specializations_independent() {
         "#,
     );
     assert_eq!(output, "(1, 2, 1, Type@<0>, Type@<2>)\n");
+}
+
+#[test]
+fn forwarded_levels_keep_shifts_joins_and_constant_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type@<u> Mark;
+        fn@<u> mark() -> Mark@<u> { Mark@<u> {} }
+        fn@<i, j> levels() -> (: Mark@<i>, : Mark@<i + 1>, : Mark@<i \/ j>, : Mark@<i \/ 3>) {
+            (mark@<i>(), mark@<i + 1>(), mark@<i \/ j>(), mark@<i \/ 3>())
+        }
+        static main = (levels@<1, 4>(), levels@<5, 0>());
+        "#,
+    );
+    assert_eq!(
+        output,
+        concat!(
+            "((Mark@<1> {}, Mark@<2> {}, Mark@<4> {}, Mark@<3> {}), ",
+            "(Mark@<5> {}, Mark@<6> {}, Mark@<5> {}, Mark@<5> {}))\n"
+        )
+    );
 }
 
 #[test]
@@ -645,6 +699,34 @@ fn native_driver_releases_before_continuing_and_builds_the_whole_product_once() 
         output,
         "(12345, 6, List[Int].Item { value: 6, rest: List[Int].Item { value: 5, rest: List[Int].Empty {} } }, 123)\n"
     );
+}
+
+#[test]
+fn list_length_preserves_strict_inputs_and_counts_compact_tails() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn mark(log: Ref[Int]) ~> Byte {
+            Ref.set(log, Ref.get(log) + 1);
+            9u8
+        }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let log = Ref.new(0);
+            let size = List.length[Byte];
+            let input = match ByteBuffer.new(7) {
+                Option.None {} => List[Byte].Empty {},
+                Option.Some { value: let buffer } => match ByteBuffer.snapshot(buffer, 2, 5) {
+                    Option.None {} => List[Byte].Empty {},
+                    Option.Some { value: let xs } => xs,
+                }
+            };
+            let n = size(List[Byte].Item { value: mark(log), rest: input });
+            (n, Ref.get(log), List.length[Scalar](Str.scalars("a葉🤖")), size([]))
+        }
+        "#,
+    );
+    assert_eq!(output, "(6, 1, 3, 0)\n");
 }
 
 fn compare(root: &Path, source: &str) -> String {

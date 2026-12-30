@@ -2,6 +2,7 @@
 mod lock;
 mod publish;
 mod script;
+pub(super) mod targets;
 pub(super) use lock::tool;
 pub use publish::{Publication, Publish, publish};
 pub use script::{
@@ -21,6 +22,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Manifest {
     package: Package,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    exports: Option<Vec<String>>,
     project: Option<Project>,
     platform: Option<Platform>,
     #[serde(default)]
@@ -90,30 +93,33 @@ struct PackageFiles {
 
 type Graph = BTreeMap<String, PackageFiles>;
 
-fn identifier(s: &str) -> bool {
+pub(super) fn identifier(s: &str) -> bool {
     s.as_bytes()
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn canonical(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn canonical(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize()
         .map_err(|e| format!("cannot resolve '{}': {e}", path.display()))
 }
 
-fn read(path: &Path) -> Result<String, String> {
+pub(super) fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))
 }
 
-fn module_name(name: &str) -> bool {
+pub(super) fn module_name(name: &str) -> bool {
     identifier(name) && !matches!(name, "builtin" | "os" | "task")
 }
 
 fn sources(root: &Path) -> Result<BTreeMap<String, SourceFile>, String> {
-    let dir = root.join("src");
+    sources_in(&root.join("src"))
+}
+
+fn sources_in(dir: &Path) -> Result<BTreeMap<String, SourceFile>, String> {
     let mut modules = BTreeMap::new();
-    for file in fs::read_dir(&dir).map_err(|e| format!("cannot read '{}': {e}", dir.display()))? {
+    for file in fs::read_dir(dir).map_err(|e| format!("cannot read '{}': {e}", dir.display()))? {
         let path = file.map_err(|e| e.to_string())?.path();
         if path.extension().is_none_or(|e| e != "sp") {
             continue;
@@ -332,7 +338,14 @@ fn imports(
             }
         } else {
             for name in dependency.modules.keys() {
-                add(dep, name)?;
+                if dependency
+                    .manifest
+                    .exports
+                    .as_ref()
+                    .is_none_or(|e| e.contains(name))
+                {
+                    add(dep, name)?;
+                }
             }
         }
     }
@@ -367,6 +380,13 @@ fn project(root: &Path, fetch: bool, remove: Option<&str>) -> Result<(Graph, Str
 }
 
 pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
+    let path = root.join("spore.toml");
+    if path.is_file() {
+        let text = read(&path)?;
+        if let Some(doc) = targets::Source::parse(&text)? {
+            return doc.local(&canonical(root)?, text, command);
+        }
+    }
     let (graph, name) = match command {
         Some(Packages::Remove(dep)) => project(root, true, Some(dep))?,
         _ => local(root, command.is_some())?,
@@ -571,6 +591,14 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
     let _ = pins;
     let mut snapshot = Snapshot {
         name,
+        provider: None,
+        #[cfg(unix)]
+        worker: None,
+        #[cfg(unix)]
+        platform_archive: pins
+            .get(dep)
+            .and_then(|r| r.archive.as_ref())
+            .map(|a| a.sha256.clone()),
         #[cfg(feature = "native")]
         manifest_key,
         origin: Origin {

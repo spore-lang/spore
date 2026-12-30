@@ -171,6 +171,11 @@ fn forwarding_preserves_arrows_and_ordinary_signatures_must_be_implemented() {
 
 #[test]
 fn eta_conversion_requires_a_provably_pure_arrow() {
+    check("fn eta(f: (Int, Int) -> Int) -> (((x: Int, y: Int) => f(x, y)) ~= f) { refl(f) }");
+    reject(
+        "fn swap(f: (Int, Int) -> Int) -> (((x: Int, y: Int) => f(y, x)) ~= f) { refl(f) }",
+        "type_mismatch",
+    );
     check("fn e(f:Int -> Int) -> (f ~= ((x:Int) => f(x))) {refl(f)}");
     reject(
         "fn e(f:Int ~> Int) -> (f ~= ((x:Int) => f(x))) {refl(f)}",

@@ -164,6 +164,14 @@ fn successors_and_substitution_never_saturate_at_the_machine_limit() {
 
 #[test]
 fn nested_level_equations_share_a_single_solution_across_the_telescope() {
+    let select = "fn@<u> select(A: Type@<u>, x: A, B: Type@<u>) -> A { x }";
+    check(&format!(
+        "{select} static good: (T: Type@<0>, y: T, U: Type@<0>) -> T = select;"
+    ));
+    reject(
+        &format!("{select} static bad: (T: Type@<0>, y: T, U: Type@<1>) -> T = select;"),
+        "universe_mismatch",
+    );
     for source in [
         "fn@<u> id(a: Type@<u>) -> Type@<u> {a} static bad: Type@<0> -> Type@<1> = id;",
         "fn retain(a: Type) -> Type {a} static bad: Type@<1> -> Type@<0> = retain;",

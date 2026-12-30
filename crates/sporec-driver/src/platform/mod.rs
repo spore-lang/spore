@@ -1,9 +1,13 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
-//! check the complete graph, then link it to an explicit Rust provider.
+//! check the complete graph, then link it to an explicit provider.
+pub mod audit;
 pub mod console;
 mod git;
 mod manifest;
+mod provider;
 mod registry;
+#[cfg(unix)]
+pub mod worker;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
@@ -29,9 +33,14 @@ pub struct Origin {
 /// can construct one, so an import map cannot be detached from its sources.
 #[derive(Clone)]
 pub struct Snapshot {
+    #[cfg(unix)]
+    platform_archive: Option<String>,
     name: String,
     manifests: Vec<String>,
     origin: Origin,
+    provider: Option<Box<provider::Provider>>,
+    #[cfg(unix)]
+    worker: Option<std::rc::Rc<worker::Bundle>>,
     pub(crate) names: Vec<String>,
     pub(crate) sources: Vec<SourceFile>,
     #[cfg(feature = "native")]
@@ -42,6 +51,9 @@ pub struct Snapshot {
 pub struct Checked {
     name: String,
     origin: Origin,
+    provider: Option<Box<provider::Provider>>,
+    #[cfg(unix)]
+    worker: Option<std::rc::Rc<worker::Bundle>>,
     pub sources: Vec<SourceFile>,
     checked: CheckedImage,
     pub warnings: Vec<Diagnostic>,
@@ -158,6 +170,9 @@ impl Snapshot {
             name,
             manifests,
             origin,
+            provider,
+            #[cfg(unix)]
+            worker,
             names,
             sources,
             assembly,
@@ -185,6 +200,13 @@ impl Snapshot {
             Ok(result) => result,
             Err(problem) => return Err(crate::holes::type_failure(sources, &manifests, problem)),
         };
+        #[cfg(unix)]
+        if let Some(bundle) = &worker {
+            bundle
+                .bindings()
+                .and_then(|b| b.validate(&checked))
+                .map_err(CheckFailure::Message)?;
+        }
         let warnings = warnings
             .into_iter()
             .map(|p| problem_diagnostic(&sources, p, Severity::Warning))
@@ -192,6 +214,9 @@ impl Snapshot {
         Ok(Checked {
             name,
             origin,
+            provider,
+            #[cfg(unix)]
+            worker,
             sources,
             checked,
             warnings,

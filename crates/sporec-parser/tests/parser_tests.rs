@@ -284,11 +284,24 @@ fn parses_extern_functions_and_keeps_extern_contextual() {
         module,
         sporec_parser::parse("pub fn write(text: Str) ~> Bool;\nstatic extern = 1;").unwrap()
     );
+    for (source, levels, generics) in [
+        ("pub extern fn write[A: Type](x: A) ~> Bool;", 0, 1),
+        ("pub extern fn@<u> stdout_write(text: Str) ~> Int;", 1, 0),
+        (
+            "pub extern fn stdout_write[A: Type](text: Str) ~> Int;",
+            0,
+            1,
+        ),
+    ] {
+        let parsed = sporec_parser::parse(source).unwrap();
+        let item = &parsed.items[0];
+        assert_eq!(item.source, Source::Extern);
+        assert_eq!((item.levels.len(), item.generics.len()), (levels, generics));
+    }
     for invalid in [
         "pub extern fn write(text: Str) -> Bool;",
         "pub extern fn write(text: Str) ~> Bool { true }",
         "pub open extern fn write(text: Str) ~> Bool;",
-        "pub extern fn write[A: Type](x: A) ~> Bool;",
         "pub extern static x: Int;",
         "type T { pub extern fn write(text: Str) ~> Bool; }",
         "fn f() -> Unit { extern fn write(text: Str) ~> Bool; () }",

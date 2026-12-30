@@ -14,6 +14,9 @@ use sporec_typeck::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+mod tests;
+
 type Scope = BTreeMap<String, u32>;
 
 #[derive(Serialize)]
@@ -27,7 +30,10 @@ impl Program {
         aot::encode(self)
     }
     pub fn is_project(&self) -> bool {
-        matches!(self.data.entry, Entry::Console | Entry::Basic { .. })
+        matches!(
+            self.data.entry,
+            Entry::Console | Entry::Stdout | Entry::Worker(_) | Entry::Basic { .. }
+        )
     }
     pub fn compile(mut self) -> Result<(Vec<u8>, Vec<u8>)> {
         let code = emit::compile(&mut self).map_err(|e| e.to_string())?;
@@ -77,11 +83,42 @@ fn accelerated(name: &str) -> bool {
     name != "builtin.WellFoundedTree.induct" && sporec_exec::accelerated(name)
 }
 
+// Only literal construction may share data. In particular, retaining a
+// computed field can keep arbitrarily large call results alive until exit.
+fn literal(image: &Image, t: &T) -> bool {
+    match &**t {
+        Unit | Bool(_) | Integer(_) | Natural(_) | Text(_) => true,
+        Argument {
+            value,
+            execute: false,
+            ..
+        } => literal(image, value),
+        Record(tag, fields) => {
+            let Nominal(name, _) = &**tag else {
+                return false;
+            };
+            !name.starts_with("task.")
+                && !matches!(name.as_str(), "builtin.Ref" | "builtin.HostHandle")
+                && fields
+                    .iter()
+                    .chain(&image.case_arguments(tag))
+                    .all(|(_, value)| literal(image, value))
+        }
+        _ => false,
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GlobalSlot {
+    id: u32,
+    share: bool,
+}
+
 struct Lower<'a> {
     image: &'a Image,
     layout: Layout,
     host: Option<&'a str>,
-    globals: Scope,
+    globals: BTreeMap<String, GlobalSlot>,
     strings: Scope,
     records: BTreeMap<T, labels::Origin>,
     pending: Vec<String>,
@@ -125,8 +162,10 @@ pub fn tests(image: &Image, cases: &[(&str, &str)]) -> Result<TestPlan> {
 }
 
 pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
-    if !matches!(entry, Entry::Console | Entry::Basic { .. })
-        || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
+    if !matches!(
+        entry,
+        Entry::Console | Entry::Stdout | Entry::Worker(_) | Entry::Basic { .. }
+    ) || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
     {
         return Err("expected a CLI run export".into());
     }
@@ -139,7 +178,7 @@ impl<'a> Lower<'a> {
             image,
             layout: Layout::default(),
             host,
-            globals: Scope::new(),
+            globals: BTreeMap::new(),
             strings: Scope::new(),
             records: BTreeMap::new(),
             pending: vec![],
@@ -192,7 +231,10 @@ impl<'a> Lower<'a> {
         }
         self.globals.clear();
         for (name, entry) in cases {
-            suite.push(((*name).to_owned(), entry.clone().map(|id| self.global(id))));
+            suite.push((
+                (*name).to_owned(),
+                entry.clone().map(|id| self.global(id).id),
+            ));
         }
         self.compile()
     }
@@ -216,7 +258,7 @@ impl<'a> Lower<'a> {
             }
             self.term(&def.body, &mut scope, &mut out, None)
                 .map_err(|e| format!("in '{}': {e}", sporec_typeck::core::show(&name)))?;
-            self.program.functions[self.globals[&name] as usize] = out;
+            self.program.functions[self.globals[&name].id as usize] = out;
         }
         Ok(())
     }
@@ -243,14 +285,20 @@ impl<'a> Lower<'a> {
         id
     }
 
-    fn global(&mut self, name: &str) -> u32 {
-        if let Some(&id) = self.globals.get(name) {
-            return id;
+    fn global(&mut self, name: &str) -> GlobalSlot {
+        if let Some(&slot) = self.globals.get(name) {
+            return slot;
         }
-        let id = self.reserve();
+        // Check a nested literal once per definition, not once per read.
+        let def = &self.image.definitions[name];
+        let slot = GlobalSlot {
+            id: self.reserve(),
+            share: def.levels.is_empty()
+                && (matches!(&*def.body, Lambda(..)) || literal(self.image, &def.body)),
+        };
         self.pending.push(name.into());
-        self.globals.insert(name.into(), id);
-        id
+        self.globals.insert(name.into(), slot);
+        slot
     }
 
     fn lambda<'s>(
@@ -260,7 +308,8 @@ impl<'a> Lower<'a> {
         body: &T,
         outer: &Scope,
         caller: &mut Function,
-    ) -> Result<u32> {
+        result: u32,
+    ) -> Result<()> {
         let id = self.reserve();
         let mut scope = Scope::new();
         let mut captures = vec![];
@@ -290,10 +339,9 @@ impl<'a> Lower<'a> {
         }
         self.term(body, &mut scope, &mut out, None)?;
         self.program.functions[id as usize] = out;
-        let result = caller.slot();
         caller.inputs(&captures);
         caller.call(Api::Closure, result, id, 0);
-        Ok(result)
+        Ok(())
     }
 
     fn import<'n>(&self, name: &'n str) -> Option<&'n str> {
@@ -304,7 +352,10 @@ impl<'a> Lower<'a> {
         // Let the source definitions determine demands on closures
         // and elements before replacing the list traversals.
         accelerated(name)
-            || matches!(name, "builtin.List.fold_left" | "builtin.Array.index")
+            || matches!(
+                name,
+                "builtin.List.fold_left" | "builtin.List.length" | "builtin.Array.index"
+            )
             || !self.image.definitions.contains_key(name)
     }
 
@@ -354,6 +405,11 @@ impl<'a> Lower<'a> {
         out: &mut Function,
         dest: Option<u32>,
     ) -> Result<()> {
+        if dest.is_none() && matches!(&**t, Local(_)) {
+            let i = self.value(t, scope, out)?;
+            out.call(Api::Return, i, 0, 0);
+            return Ok(());
+        }
         let d = dest.unwrap_or_else(|| out.slot());
         match &**t {
             Unit
@@ -426,14 +482,10 @@ impl<'a> Lower<'a> {
                         };
                         args.push(self.level(h, scope, out));
                     }
-                    // Only the closed lambda is shared, never a call result or
-                    // a closure specialized with the caller's universe levels.
-                    let def = &self.image.definitions[name];
-                    let closed = levels.is_empty()
-                        && def.levels.is_empty()
-                        && matches!(&*def.body, Lambda(..));
+                    let slot = self.global(name);
+                    let closed = levels.is_empty() && slot.share;
                     out.inputs(&args);
-                    out.call(Api::Global, d, self.global(name), u32::from(closed));
+                    out.call(Api::Global, d, slot.id, u32::from(closed));
                 }
             }
             AtLevels(body, levels) => {
@@ -456,8 +508,7 @@ impl<'a> Lower<'a> {
             Lambda(..) if self.layout.uncalled(t) => out.call(Api::Unit, d, 0, 0),
             Lambda(slots, body) => {
                 let keys = slots.iter().map(|p| (!p.erased).then_some(p.key.as_str()));
-                let f = self.lambda(keys, None, body, scope, out)?;
-                out.call(Api::Copy, d, f, 0);
+                self.lambda(keys, None, body, scope, out, d)?;
             }
             Rebuild {
                 recur,
@@ -466,7 +517,9 @@ impl<'a> Lower<'a> {
                 value,
             } => {
                 let arg = self.value(value, scope, out)?;
-                let mapper = self.lambda([Some(input.as_str())], Some(recur), body, scope, out)?;
+                let mapper = out.slot();
+                let slots = [Some(input.as_str())];
+                self.lambda(slots, Some(recur), body, scope, out, mapper)?;
                 out.inputs(&[arg]);
                 out.call(Api::Call, d, mapper, 0);
             }
@@ -572,7 +625,7 @@ impl<'a> Lower<'a> {
                 let tag = self.string(&tag);
                 out.test(Api::Tag, [receiver, self.keys(vec![tag]), 0], next);
                 let f = out.slot();
-                out.call(Api::Global, f, self.global(&method), 0);
+                out.call(Api::Global, f, self.global(&method).id, 0);
                 out.inputs(&[receiver]);
                 out.call(Api::Call, d, f, 0);
                 out.body.push(Inst::Jump(done));
@@ -672,6 +725,20 @@ fn level_keys(t: &T, keys: &mut BTreeSet<String>) {
 
 fn strict(t: &T) -> bool {
     matches!(&**t, Argument { execute: true, .. })
+}
+
+#[test]
+fn identity_closure_needs_only_its_result_and_parameter_slots() {
+    use sporec_typeck::core::Slot;
+    let image = Image::default();
+    let mut lower = Lower::empty(&image, Entry::Script(aot::Script::Value), None);
+    let identity = T::local("x").lambda(&[Slot::new("x", T::builtin("Int"))]);
+    let mut outer = Function::default();
+    lower
+        .term(&identity, &mut Scope::new(), &mut outer, None)
+        .unwrap();
+    assert_eq!(outer.slots, 1);
+    assert_eq!(lower.program.functions[0].slots, 1);
 }
 
 #[test]

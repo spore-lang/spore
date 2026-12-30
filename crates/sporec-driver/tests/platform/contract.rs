@@ -128,6 +128,15 @@ fn the_selected_module_cannot_supply_pure_or_unchecked_implementations() {
         ("pub fn write(s: Str) -> Int;", "platform_host"),
         ("pub fn write(s: Str) ~> Int { 0 }", "platform_host"),
         ("pub fn write[A](s: A) ~> Int;", "platform_host"),
+        (
+            "pub extern fn write[A: Type](x: A) ~> Bool;",
+            "platform_host",
+        ),
+        (
+            "pub extern fn write[A: Type](s: Str) ~> Int;",
+            "platform_host",
+        ),
+        ("pub extern fn@<u> write(s: Str) ~> Int;", "platform_host"),
         ("pub static write: Str ~> Int;", "platform_host"),
         ("fn write(s: Str) ~> Int;", "platform_host"),
         (
@@ -458,5 +467,5 @@ fn explicit_extern_fn_is_accepted_only_in_the_selected_host_module() {
         "third-party/src/api.sp",
         &format!("{API}\npub extern fn extra(s: Str) ~> Int;"),
     );
-    bad.reject("extern fn is only allowed");
+    bad.reject("platform_host");
 }

@@ -40,7 +40,7 @@ pub struct Value(Rc<Node>);
 enum Node {
     Unit,
     Bool(bool),
-    Int(BigInt),
+    Int(integer::Int),
     Rational(rational::Rational),
     Scalar(char),
     MachineInt(machine_int::MachineInt),
@@ -257,7 +257,7 @@ impl Value {
                 Item(v, ty) => (v, ty),
             };
             match &*value.0 {
-                Node::Int(n) => text.push_str(&n.to_string()),
+                Node::Int(n) => text.push_str(&n.big().to_string()),
                 Node::Rational(r) => text.push_str(&r.to_string()),
                 Node::Scalar(c) => text.push_str(&format!("Scalar({})", u32::from(*c))),
                 Node::MachineInt(m) => text.push_str(&m.to_string()),

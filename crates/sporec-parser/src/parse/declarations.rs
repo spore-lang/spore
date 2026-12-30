@@ -155,15 +155,12 @@ impl Parser<'_> {
     }
     fn callable(&mut self, d: &mut Item) -> Result<()> {
         self.binder(d)?;
-        if d.source == Source::Extern && (!d.levels.is_empty() || !d.generics.is_empty()) {
-            return Err(self.error("an extern function cannot take level or type parameters"));
-        }
         d.params = self.params()?;
-        if d.source == Source::Axiom && self.text() != "->" {
-            return Err(self.error("an axiom function requires '->'"));
-        }
         if d.source == Source::Extern && self.text() != "~>" {
             return Err(self.error("an extern function requires '~>'"));
+        }
+        if d.source == Source::Axiom && self.text() != "->" {
+            return Err(self.error("an axiom function requires '->'"));
         }
         if let Some(purity) = self.arrow()? {
             d.purity = purity;
@@ -293,10 +290,10 @@ impl Parser<'_> {
             d.open = true;
         } else {
             d.source = self.source_modifier(self.pos);
+            if d.source == Source::Extern && scope != Scope::Module {
+                return Err(self.error("extern fn is a module declaration"));
+            }
             if d.source != Source::Ordinary {
-                if d.source == Source::Extern && scope != Scope::Module {
-                    return Err(self.error("extern is only allowed on module functions"));
-                }
                 self.bump();
             }
         }

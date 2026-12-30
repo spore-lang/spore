@@ -226,6 +226,14 @@ impl World {
                 self.assertions.push(d);
                 continue;
             }
+            if item.source == Source::Extern
+                && self.assembly.as_ref().is_none_or(|a| a.host != scope)
+            {
+                return Err(d.error(
+                    "platform_host",
+                    "extern fn requires the selected platform's private host module",
+                ));
+            }
             if item.source == Source::Primitive
                 && (!trusted
                     || !(scope == "builtin"
@@ -236,16 +244,6 @@ impl World {
                 return Err(d.error(
                     "unknown_primitive",
                     "only registered builtins may introduce primitives",
-                ));
-            }
-            if item.source == Source::Extern
-                && !(k == Kind::Fn
-                    && item.public.as_deref() == Some("")
-                    && self.assembly.as_ref().is_some_and(|a| scope == a.host))
-            {
-                return Err(d.error(
-                    "platform_host",
-                    "extern fn is only allowed as a public top-level declaration in the selected platform host module",
                 ));
             }
             let mut short = local_name(item);

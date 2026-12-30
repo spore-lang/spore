@@ -64,8 +64,8 @@ pub enum Source {
     #[default]
     Ordinary,
     Axiom,
-    Primitive,
     Extern,
+    Primitive,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

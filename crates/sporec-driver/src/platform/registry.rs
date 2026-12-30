@@ -9,9 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) mod archive;
 mod solve;
 mod tool;
-pub(super) use solve::{locked, resolve};
+pub(super) use solve::{check_pins, locked, resolve, solve};
 pub use tool::Tool;
 pub(super) use tool::load as tool;
 
@@ -28,6 +29,7 @@ pub(super) type Index = BTreeMap<String, Vec<Release>>;
 
 #[derive(Default)]
 pub(super) struct Catalog {
+    pub aggregates: BTreeMap<(String, Version), Release>,
     pub packages: Index,
     pub tools: Index,
 }
@@ -76,14 +78,26 @@ pub fn search(query: &str) -> Result<Vec<SearchResult>, String> {
     let mut matches = Vec::new();
     for (kind, entries) in [("package", catalog.packages), ("tool", catalog.tools)] {
         for (name, versions) in entries {
-            if name.contains(&query)
-                && let Some(release) = select(versions, None)
-            {
-                matches.push(SearchResult {
-                    kind,
-                    name,
-                    release,
-                });
+            if !name.contains(&query) {
+                continue;
+            }
+            let mut roles = BTreeMap::<_, Vec<_>>::new();
+            for release in versions {
+                let role = match release.archive.as_ref().map(|a| a.role.as_str()) {
+                    Some("platform") => "platform",
+                    Some("library") => "library",
+                    _ => kind,
+                };
+                roles.entry(role).or_default().push(release);
+            }
+            for (kind, versions) in roles {
+                if let Some(release) = select(versions, None) {
+                    matches.push(SearchResult {
+                        kind,
+                        name: name.clone(),
+                        release,
+                    });
+                }
             }
         }
     }
@@ -93,6 +107,8 @@ pub fn search(query: &str) -> Result<Vec<SearchResult>, String> {
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Release {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<archive::Archive>,
     pub version: Version,
     pub git: String,
     pub rev: String,
@@ -133,7 +149,12 @@ impl Release {
 
     pub(super) fn validate(&self, name: &str, tool: bool) -> Result<(), String> {
         validate_name(name)?;
-        if tool != self.directory.is_some()
+        if let Some(a) = &self.archive {
+            a.validate(name, tool)?;
+            if self.directory.is_some() {
+                return Err("unexpected target directory override".into());
+            }
+        } else if tool != self.directory.is_some()
             || self.directory.as_ref().is_some_and(|dir| {
                 !dir.is_empty()
                     && dir.split('/').any(|part| {
@@ -163,6 +184,9 @@ impl Release {
     }
 
     pub(super) fn load(&self, fetch: bool, restore: &str) -> Result<Package, String> {
+        if let Some(a) = &self.archive {
+            return a.load(self, fetch, restore);
+        }
         let root = git::home()?.join("registry/sha256").join(&self.sha256);
         let path = root.join("sources");
         if let Ok(bytes) = fs::read(&path)
@@ -323,30 +347,58 @@ fn read_index(repo: &Path, revision: &str, tool: Tools<'_>) -> Result<Catalog, S
 
     // An unrelated tool must not block package resolution. When a tool is
     // requested, its records and dependency pins must come from one Git tree.
-    let mut args = vec!["ls-tree", "-rz", revision, "--", "config.toml", "packages"];
-    let path = match tool {
-        Tools::Skip => None,
-        Tools::Named(name) => Some(format!("tools/{name}")),
-        Tools::All => Some("tools".to_owned()),
-    };
-    args.extend(path.as_deref());
+    let args = [
+        "ls-tree",
+        "-rz",
+        revision,
+        "--",
+        "config.toml",
+        "packages",
+        "releases",
+        "tools",
+    ];
     let tree = git::git(repo, &args)?;
     let mut catalog = Catalog::default();
     let mut format = None;
+    let mut seen = BTreeMap::new();
     for entry in tree.split(|&b| b == 0).filter(|e| !e.is_empty()) {
         let text = std::str::from_utf8(entry).map_err(|e| e.to_string())?;
         let (object, path) = text.split_once('\t').ok_or("invalid registry tree")?;
-        let source = git::blob(repo, object, path)?;
         if path == "config.toml" {
+            let source = git::blob(repo, object, path)?;
             let config: Config = toml::from_str(&source).map_err(|e| format!("{path}: {e}"))?;
             format = Some(config.format);
             continue;
         }
-        let release: Release = toml::from_str(&source).map_err(|e| format!("{path}: {e}"))?;
+
         let (kind, rest) = path.split_once('/').ok_or("invalid registry path")?;
+        if let Some(previous) = seen.insert(rest.to_owned(), kind.to_owned())
+            && (previous == "releases" || kind == "releases")
+        {
+            return Err(format!("duplicate release {rest}"));
+        }
+        if kind == "tools"
+            && match tool {
+                Tools::Skip => true,
+                Tools::Named(name) => !rest.starts_with(&format!("{name}/")),
+                Tools::All => false,
+            }
+        {
+            continue;
+        }
         let (name, file) = rest
             .split_once('/')
             .ok_or("invalid registry release path")?;
+        let source = git::blob(repo, object, path)?;
+        if kind == "releases" {
+            archive::insert(&mut catalog, name, file, &source)
+                .map_err(|e| format!("{path}: {e}"))?;
+            continue;
+        }
+        let release: Release = toml::from_str(&source).map_err(|e| format!("{path}: {e}"))?;
+        if release.archive.is_some() {
+            return Err("unexpected archive in v1 record".into());
+        }
         if file != format!("{}.toml", release.version) {
             return Err(format!("registry path and version disagree: {path}"));
         }
