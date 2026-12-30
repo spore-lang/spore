@@ -234,6 +234,8 @@ keeps the change from input zero to input zero. Agda reconstructs the
 pattern contexts, unguarded coverage, each call's justification and the
 closure of this graph. A weak self-edge refutes the projected order even
 when the body typechecks. This does not establish divergence.
+A definition taking a named callback as a value needs an edge that makes
+no assumption about the argument that the callback will eventually see.
 
 The reader observes selected rows in head reduction after all guards
 succeed, reads the demanded data and runs `Checker::compare` in both
@@ -265,6 +267,22 @@ its two components. The checker reconstructs the pair in the successful
 arm, including the instantiated inner case. In `match-pair-fields-distinct`
 two lists get the same concrete probes. The symbolic partition keeps their
 heads independent and the counterexample assigns `[1]` and `[0]` to them.
+
+The reader keeps local definitions when it removes a terminal `refl`.
+A destructuring `let` must correspond to one unguarded arm. In
+`match-let-bound-pair`, the binding `(let right, let left)` shadows both
+parameters. The new `right` still denotes the original left component.
+
+In the pure model, `Agreement.agree` also recovers both subjects of a
+successful match. `Refinement.restore` consumes bindings and saved
+projections in field order, leaving the caller's variables intact.
+`Equation.enter` repeats the test after simultaneous substitution.
+
+The Rust checker can orient a branch equation as `p = (g, a)`. It uses
+earlier pure bindings for known fields and keeps the origins of neutral
+projections for Kan checking. This lets `g(a)` constrain the carrier
+supplied alongside that callback. The driver tests cover these constraints
+and saved runtime values separately from the pure replay.
 
 In `recursive-callback-forwarding`, the checker follows the original
 targets of `f` through the exact wrapper `x => f(x)` for a captured pure

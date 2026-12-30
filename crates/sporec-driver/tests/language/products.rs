@@ -18,6 +18,36 @@ fn trace(body: &str, expected: &str) {
 }
 
 #[test]
+fn tuple_refinement_keeps_known_values_and_distinguishes_siblings() {
+    let src = "fn nested(a: Int, b: Int) -> (a ~= a) {
+                   let p = ((a, b), true);
+                   let q = p;
+                   match q {
+                       ((let x, let y), Bool.True {}) => refl(x),
+                       _ => refl(a),
+                   }
+               }
+               fn first(p: (: Int, : Int)) -> Int { match p { (let x, _) => x } }
+               fn twice(p: (: Int, : Int)) -> Int {
+                   let q = p;
+                   let before = first(p);
+                   let (let a, _) = p;
+                   let (let x, let y) = q;
+                   let proof: (a ~= x) = refl(a);
+                   let prior: (before ~= x) = refl(x);
+                   y
+               }";
+    check(src);
+    for bad in [
+        src.replace("refl(x)", "refl(y)"),
+        src.replace("a ~= x", "a ~= y"),
+        src.replace("before ~= x", "before ~= y"),
+    ] {
+        reject(&bad, "type_mismatch");
+    }
+}
+
+#[test]
 fn tuple_construction_is_strict_in_every_position() {
     for condition in [
         "mark(log,1), mark(log,2)",

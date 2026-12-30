@@ -133,7 +133,14 @@ impl Checker {
             let mut slot = Slot::new(self.key(n), ty.clone());
             slot.erased = erased;
             env.insert(n, &slot);
-            env.facts.push((slot.term(), subject.clone()));
+            // Capture known components before the enclosing match reorients
+            // the equation for its subject. Do not evaluate a field here.
+            let value = if matches!(mode, Scrutiny::Refine) && matches!(&**subject, Select(..)) {
+                env.subject(subject)
+            } else {
+                subject.clone()
+            };
+            env.facts.push((slot.term(), value));
             return Ok((Pat::Bind(slot.key), None));
         }
         if matches!(p, Pattern::Any) {
@@ -820,16 +827,37 @@ fn refutation() -> T {
 impl Env {
     fn refine_subject(&mut self, subject: &T, concrete: T) {
         let Local(key) = &**subject else { return };
+        let source = self.subject(subject);
+        let prior = (source != *subject && !source.contains(key))
+            .then(|| Subst::from([(key.clone(), source)]));
         let sub = Subst::from([(key.to_owned(), concrete.clone())]);
-        // A further match on a bound field refines its parent's constructor.
-        // Keep that equation for dependent siblings such as next : P(request) -> ….
         self.facts.retain_mut(|(lhs, rhs)| {
             if !rhs.contains(key) {
                 return true;
             }
-            if matches!(&**rhs, Record(..)) && lhs != subject {
+            if lhs == subject {
+                return false;
+            }
+            // Refining a field also refines its parent for dependent siblings.
+            if matches!(&**rhs, Record(..)) {
                 *rhs = rhs.sub(&sub);
                 return true;
+            }
+            let Local(k) = &**lhs else { return false };
+            // With p = (x, y), x = p.0 would be circular. Earlier aliases
+            // z = p or z = first(p) can still use the new equation.
+            if !concrete.contains(k) {
+                return true;
+            }
+            if let Some(before) = &prior {
+                *rhs = rhs.sub(before);
+                return true;
+            }
+            // A neutral projection still identifies the caller's argument.
+            // Keep it for Kan dispatch only, outside conversion.
+            if matches!(&**rhs, Select(..)) {
+                self.kan_binders
+                    .insert(k.clone(), rhs.sub(&self.kan_binders));
             }
             false
         });

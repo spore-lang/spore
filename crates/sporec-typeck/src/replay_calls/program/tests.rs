@@ -14,6 +14,24 @@ fn tuple_refinement_preserves_field_positions() {
 }
 
 #[test]
+fn a_destructuring_let_preserves_outer_positions_and_the_error_path() {
+    let src = "fn keep(x: Int) -> Int { x }
+    fn proof(x: Int, y: Int) -> (keep(x) ~= x) {
+        let pair = (y, x);
+        let (let x, let y) = pair;
+        refl(y)
+    }";
+    let trace = project(src, Convert, 0).unwrap();
+    assert!(trace.contains("(let-in (put tuple (var 1) (var 0))"));
+    assert!(trace.contains("(arm (fields tuple bind bind) done (var 1) end)"));
+    let wrong = src.replace("refl(y)", "refl(x)");
+    let trace = project(&wrong, Mismatch, 0).unwrap();
+    assert!(trace.contains("Cases.local (Cases.nested (Cases.this Cases.original))"));
+    assert!(trace.contains("(arm (fields tuple bind bind) done (var 0) end)"));
+    assert!(trace.contains("Motive.find"));
+}
+
+#[test]
 fn a_nested_case_refines_only_the_scrutinized_local() {
     let src = "fn single(xs: List[Int]) -> Int {
         match xs {
@@ -189,6 +207,31 @@ fn forwarding_retains_the_body_and_instance_edges() {
     assert_eq!(trace.matches("cell strong").count(), 2);
     assert_eq!(trace.matches("(lam int (app (var 2) (var 0)))").count(), 1);
     assert!(trace.contains("allArguments"));
+}
+
+#[test]
+fn passing_a_named_callback_records_the_edge_from_its_actual_application() {
+    let src = "fn keep(x: Int) -> Int { x }
+
+    fn walk(xs: List[Int], use: Int -> Int) -> Int {
+        match xs {
+            List[Int].Empty {} => use(7),
+            List[Int].Item { rest: let tail, ... } => walk(tail, keep),
+        }
+    }
+
+    fn proof(x: Int) -> ([walk([], y => x), walk([x], y => x)] ~= [x, 7]) {
+        refl([x, 7])
+    }";
+    let trace = project(src, Convert, 0).unwrap();
+    assert!(trace.contains("(app (invoke (more first) (var 0)) (entry first))"));
+    assert!(
+        trace.contains("edges (more first) first = (cell unknown ∷ [])"),
+        "{trace}"
+    );
+    assert!(trace.contains("edges (more first) (more first) = (cell strong ∷ [])"));
+    let wrong = src.replace("refl([x, 7])", "refl([x, x])");
+    assert!(project(&wrong, Mismatch, 0).is_some());
 }
 
 #[test]

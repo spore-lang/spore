@@ -18,7 +18,7 @@ use crate::{
     termination,
 };
 use num_bigint::{BigInt, Sign};
-use sporec_parser::{Expr, Item, Module, Span, Term, parse};
+use sporec_parser::{Expr, Item, Module, Pattern, Span, Statement, Term, parse};
 use std::{cell::RefCell, fmt::Write};
 
 fn integer(i: &BigInt) -> String {
@@ -43,6 +43,27 @@ struct Leaf {
 
 fn witnesses(e: &Expr, path: &mut Vec<usize>, leaves: &mut Vec<Leaf>) -> Option<Expr> {
     match &e.node {
+        Term::Block(ss, Some(last)) => {
+            let depth = path.len();
+            for s in ss {
+                let Statement::Let { pattern, .. } = s else {
+                    return None;
+                };
+                // A destructuring let enters the single arm checked by block.
+                if !matches!(pattern.node, Pattern::Bind(_)) {
+                    path.push(0);
+                }
+            }
+            let value = witnesses(last, path, leaves)?;
+            path.truncate(depth);
+            if ss.is_empty() {
+                return Some(value);
+            }
+            Some(sporec_parser::expr(
+                Term::Block(ss.clone(), Some(value)),
+                e.span,
+            ))
+        }
         Term::Match(x, bs) => {
             let mut arms = bs.clone();
             for (i, arm) in arms.iter_mut().enumerate() {
@@ -65,7 +86,8 @@ fn witnesses(e: &Expr, path: &mut Vec<usize>, leaves: &mut Vec<Leaf>) -> Option<
 }
 
 fn checked_witness(body: &T, ty: &T) -> Option<T> {
-    match &**body {
+    match &**body.unblock() {
+        Form::Let(k, x, b) => Some(Form::Let(k.clone(), x.clone(), checked_witness(b, ty)?).into()),
         Form::Match(x, bs) => {
             let mut arms = bs.clone();
             for (_, b) in &mut arms {
@@ -97,16 +119,17 @@ fn syntax(caller: &Item) -> Option<Source> {
     let [left, right] = ends.as_slice() else {
         return None;
     };
-    let Term::Block(ss, Some(proof)) = &caller.body.as_ref()?.node else {
+    let body = caller.body.as_ref()?;
+    let Term::Block(ss, Some(proof)) = &body.node else {
         return None;
     };
-    (op == "~=" && ss.is_empty()).then_some(())?;
+    (op == "~=").then_some(())?;
     let mut leaves = vec![];
-    let witness = witnesses(proof, &mut vec![], &mut leaves)?;
+    let witness = witnesses(body, &mut vec![], &mut leaves)?;
     Some(Source {
         terms: [left.clone(), right.clone(), witness],
         leaves,
-        dependent: matches!(proof.node, Term::Match(..)),
+        dependent: !ss.is_empty() || matches!(proof.node, Term::Match(..)),
     })
 }
 
@@ -323,6 +346,13 @@ fn expose(body: &T, path: &[usize]) -> Option<(T, String)> {
     let Some((&i, rest)) = path.split_first() else {
         return Some((body.clone(), "Cases.original".into()));
     };
+    if let Form::Let(k, x, b) = &**body {
+        let (new, inner) = expose(b, path)?;
+        return Some((
+            Form::Let(k.clone(), x.clone(), new).into(),
+            format!("(Cases.local {inner})"),
+        ));
+    }
     let Form::Match(x, arms) = &**body else {
         return None;
     };
@@ -603,6 +633,8 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/recursive-callback-list-dropped-tail", Mismatch),
     ("accept/match-pair-motive", Convert),
     ("reject/match-pair-fields-distinct", Mismatch),
+    ("accept/match-let-bound-pair", Convert),
+    ("reject/match-let-shadowed-component", Mismatch),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {

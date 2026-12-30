@@ -169,17 +169,32 @@ impl<'a> Scope<'a> {
         else {
             return None;
         };
-        let (Pattern::Bind(name), Form::Let(k, x, b)) = (&pattern.node, &**t) else {
-            return None;
-        };
         levels.is_empty().then_some(())?;
-        let mut binding = Self::empty(self.types);
-        binding.push(name, k)?;
-        Some(format!(
-            "(let-in {} {})",
-            self.term(names, v, x)?,
-            self.entered(binding).block(names, rest, last, b)?
-        ))
+        match (&pattern.node, &**t) {
+            (Pattern::Bind(name), Form::Let(k, x, b)) => {
+                let mut binding = Self::empty(self.types);
+                binding.push(name, k)?;
+                Some(format!(
+                    "(let-in {} {})",
+                    self.term(names, v, x)?,
+                    self.entered(binding).block(names, rest, last, b)?
+                ))
+            }
+            (Pattern::Bind(_), _) => None,
+            (pat, Form::Match(x, arms)) => {
+                let [(head, b)] = arms.as_slice() else {
+                    return None;
+                };
+                head.guards.is_empty().then_some(())?;
+                let (p, scope) = self.matching(pat, &head.pattern)?;
+                Some(format!(
+                    "(match {} (arm {p} done {} end))",
+                    self.term(names, v, x)?,
+                    scope.block(names, rest, last, b)?
+                ))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn term(&self, names: &[String], e: &Expr, t: &T) -> Option<String> {
