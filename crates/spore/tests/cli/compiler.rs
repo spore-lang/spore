@@ -1,5 +1,16 @@
 use serde_json::Value;
-use std::process::Command;
+use std::{
+    path::Path,
+    process::{Command, Output},
+};
+
+fn compiler(file: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_spore"))
+        .args(args)
+        .arg(file)
+        .output()
+        .unwrap()
+}
 
 #[test]
 fn check_distinguishes_shared_names_without_printing_internal_keys() {
@@ -7,13 +18,7 @@ fn check_distinguishes_shared_names_without_printing_internal_keys() {
     let file = dir.path().join("members.sp");
     let source = "type T { property count: Int = 1; pub fn count() -> Int { 2 } }";
     std::fs::write(&file, source).unwrap();
-    let check = |flag: &str| {
-        Command::new(env!("CARGO_BIN_EXE_sporec"))
-            .args(["check", flag])
-            .arg(&file)
-            .output()
-            .unwrap()
-    };
+    let check = |flag: &str| compiler(&file, &["check", flag]);
     let verbose = check("--verbose");
     assert!(verbose.status.success(), "{verbose:?}");
     let out = String::from_utf8(verbose.stdout).unwrap();
@@ -33,13 +38,7 @@ fn check_distinguishes_shared_names_without_printing_internal_keys() {
 fn colliding_instance_members_never_leak_internal_keys_in_types_holes_or_errors() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("colliding.sp");
-    let check = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_sporec"))
-            .args(args)
-            .arg(&file)
-            .output()
-            .unwrap()
-    };
+    let check = |flag: &str| compiler(&file, &["check", flag]);
 
     // 1. --verbose signatures with dependent type mentioning colliding property.
     std::fs::write(
@@ -53,7 +52,7 @@ fn colliding_instance_members_never_leak_internal_keys_in_types_holes_or_errors(
         "#,
     )
     .unwrap();
-    let verbose = check(&["check", "--verbose"]);
+    let verbose = check("--verbose");
     assert!(verbose.status.success(), "{verbose:?}");
     let out = String::from_utf8(verbose.stdout).unwrap();
     assert!(out.contains("T.step"), "{out}");
@@ -73,7 +72,7 @@ fn colliding_instance_members_never_leak_internal_keys_in_types_holes_or_errors(
         "#,
     )
     .unwrap();
-    let hole_out = check(&["check", "--json"]);
+    let hole_out = check("--json");
     assert!(!hole_out.status.success());
     let hole_json = String::from_utf8(hole_out.stdout).unwrap();
     assert!(hole_json.contains("T.step"), "{hole_json}");
@@ -116,7 +115,7 @@ fn colliding_instance_members_never_leak_internal_keys_in_types_holes_or_errors(
         "#,
     )
     .unwrap();
-    let mismatch = check(&["check", "--json"]);
+    let mismatch = check("--json");
     assert!(!mismatch.status.success());
     let mismatch_json = String::from_utf8(mismatch.stdout).unwrap();
     assert!(mismatch_json.contains("T.step"), "{mismatch_json}");
@@ -133,11 +132,7 @@ fn json_check_and_run_emit_warnings_before_the_result() {
     )
     .unwrap();
     for verb in ["check", "run"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_sporec"))
-            .args([verb, "--json"])
-            .arg(&file)
-            .output()
-            .unwrap();
+        let output = compiler(&file, &[verb, "--json"]);
         assert!(output.status.success(), "{output:?}");
         let events = serde_json::Deserializer::from_slice(&output.stdout)
             .into_iter::<Value>()
