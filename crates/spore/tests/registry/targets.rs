@@ -435,11 +435,19 @@ fn a_worker_requires_an_explicit_digest_for_the_selected_platform_archive() {
         .unwrap()
         .replace("platform = \"console\"", "platform = \"talk\"")
         .replace("console = { path = \"console\" }", "talk = \"=1.0.0\"");
-    fs::write(manifest, text).unwrap();
+    // Publish the same entry as a tool, with the upstream platform pin.
+    let platform = HOST.replace("spore-console-v1", "tiny-console-v2");
+    fs::create_dir(p.app.join("cmd")).unwrap();
+    fs::copy(p.app.join("src/main.sp"), p.app.join("cmd/main.sp")).unwrap();
+    fs::write(&manifest, format!("{HEADER}{platform}{CLI}")).unwrap();
+    commit(&p.registry);
+    p.ok(&["sync"]);
     let mut targets = toml::Table::new();
+    archive(&p, "1.0.0", CLI, &["cmd/main.sp"], &mut targets);
     archive(
         &p,
-        &HOST.replace("spore-console-v1", "tiny-console-v2"),
+        "1.0.0",
+        &platform,
         &["pf/bridge.sp", "pf/cli.sp", "pf/native.sp"],
         &mut targets,
     );
@@ -447,7 +455,11 @@ fn a_worker_requires_an_explicit_digest_for_the_selected_platform_archive() {
         .as_str()
         .unwrap()
         .to_owned();
-    release(&p, targets, &"a".repeat(40), &"c".repeat(64));
+    release(&p, "1.0.0", targets, &"a".repeat(40), &"c".repeat(64));
+
+    // The consumer selects its own worker. No launch authority is in the tool.
+    fs::remove_file(p.app.join("spore.lock")).unwrap();
+    fs::write(manifest, text).unwrap();
     p.ok(&["sync"]);
 
     let worker = p.app.join("host");
@@ -525,6 +537,25 @@ exec /bin/cat right.tar.gz
     assert!(audit["provider_source"].as_str().unwrap().contains(&host));
     assert_eq!(p.ok(&["run", "--host", &host, "."]), b"ok");
     assert_eq!(p.ok(&["run", "--interpret", "--host", &host, "."]), b"ok");
+    p.reject(
+        &["run", "--allow-terminal", "--host", &host, "."],
+        "permissions are unavailable",
+    );
+    p.reject(
+        &[
+            "run",
+            "--interpret",
+            "--allow-terminal",
+            "--host",
+            &host,
+            ".",
+        ],
+        "permissions are unavailable",
+    );
+    p.ok(&["install", "--host", &host, "talk"]);
+    fs::rename(&p.registry, p.registry.with_file_name("offline")).unwrap();
+    assert_eq!(p.ok(&["x", "--host", &host, "talk"]), b"ok");
+    p.reject(&["x", "talk", "--host", &host], "no compatible provider");
     let cached = p
         .home
         .join("hosts")
