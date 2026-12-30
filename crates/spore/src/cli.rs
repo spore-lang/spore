@@ -42,12 +42,18 @@ pub(crate) struct RunOptions {
     pub json: bool,
     pub allow_file_read: bool,
     pub interpret: bool,
+    pub host: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
     Doc(doc::Options),
     Cache(bool),
+    Audit {
+        file: String,
+        host: Option<std::path::PathBuf>,
+        json: bool,
+    },
     CheckFill {
         script: bool,
         file: String,
@@ -56,6 +62,7 @@ pub(crate) enum Cmd {
         apply: bool,
     },
     Check {
+        host: Option<std::path::PathBuf>,
         script: bool,
         files: Vec<String>,
         verbose: bool,
@@ -121,6 +128,7 @@ pub(crate) enum Cmd {
         file: String,
     },
     Build {
+        host: Option<std::path::PathBuf>,
         script: bool,
         file: String,
         output: Option<std::path::PathBuf>,
@@ -174,7 +182,11 @@ pub(crate) fn parse() -> Cmd {
                 break;
             }
             script |= !tool && arg == "--script";
-            i += if arg == "--allow-argv-exec" { 2 } else { 1 };
+            i += if arg == "--allow-argv-exec" || arg == "--host" {
+                2
+            } else {
+                1
+            };
         }
     }
     let command = build_parser()
@@ -199,6 +211,12 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Use a .sp file with optional inline script metadata")
             .switch()
     };
+    let host = || {
+        long("host")
+            .help("Bind a Spore provider from this trusted profile")
+            .argument::<std::path::PathBuf>("PROFILE")
+            .optional()
+    };
     let check_cmd = {
         let script = script();
         let verbose = short('v')
@@ -210,7 +228,9 @@ fn build_parser() -> OptionParser<Cmd> {
         let files = positional::<String>("PATH")
             .help("Spore .sp file(s), directories, or spore.toml (defaults to current directory)")
             .many();
+        let host = host();
         construct!(Cmd::Check {
+            host,
             script,
             verbose,
             json,
@@ -228,6 +248,15 @@ fn build_parser() -> OptionParser<Cmd> {
             .non_strict()
             .help("Spore source file, project directory or spore.toml (default: current project)")
             .fallback(".".to_owned())
+    };
+    let audit_cmd = {
+        let file = input();
+        let host = host();
+        let json = json_flag();
+        construct!(Cmd::Audit { host, json, file })
+            .to_options()
+            .descr("List assumptions, external operations and their checked dependencies")
+            .command("audit")
     };
     let check_fill_cmd = {
         let script = script();
@@ -370,7 +399,9 @@ fn build_parser() -> OptionParser<Cmd> {
             .argument("FILE")
             .optional();
         let permissions = permissions();
+        let host = host();
         construct!(Cmd::Build {
+            host,
             script,
             permissions,
             output,
@@ -398,7 +429,9 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Application arguments (after `--` for projects, after FILE for scripts)")
             .strict()
             .many();
+        let host = host();
         let options = construct!(RunOptions {
+            host,
             script,
             json,
             allow_file_read,
@@ -510,6 +543,7 @@ fn build_parser() -> OptionParser<Cmd> {
     let projects = construct!([
         new_cmd,
         check_cmd,
+        audit_cmd,
         check_fill_cmd,
         test_cmd,
         run_cmd,

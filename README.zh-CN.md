@@ -118,6 +118,8 @@ spc run examples/grow.sp        # 参考解释器
 
 **三个模块都处于实验阶段。** 公开名称和签名可能改变，不保证先经过弃用期。请把编译器和随附的标准库固定在同一提交。`spore doc -f json` 离线列出公开 API 和已有的弃用说明，添加 `-l zh-Hans` 可查阅简体中文手册。新工具链从 `0.0.1-alpha.1` 开始，Python 包版本写作 `0.0.1a1`。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 虽然版本号更高，却是旧实现。
 
+用 `spore audit PATH` 检查公理、外部声明及其依赖，无需执行程序。[用 Spore 实现标准输出](examples/write-cli/README.md) 演示了如何声明 `extern fn`，以及如何用 `--host` 绑定实现。
+
 `spore check`、`spore test` 和 `spore run` 接受项目目录，默认使用当前项目。检查和测试不需要宿主。`spore test` 运行应用或指定文件中签名为 `fn test_*() -> Bool` 的纯函数，不调用 `main`。找不到测试、签名不符或测试返回 `false` 都会使命令失败。
 
 大型测试集可以用 `spore test --native [PATH]` 把相同的测试编译成一个原生程序。每个测试使用独立的运行时，没有平台绑定。总耗时包含编译，程序大小受原生模板容量限制。省略 `--native` 时使用解释器。

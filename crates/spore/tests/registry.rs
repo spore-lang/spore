@@ -2,6 +2,10 @@
 #[path = "support/cache.rs"]
 mod cache;
 
+#[cfg(unix)]
+#[path = "registry/targets.rs"]
+mod targets;
+
 use sha2::{Digest, Sha256};
 use std::{
     fmt::Write,

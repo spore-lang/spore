@@ -94,6 +94,7 @@ pub(super) fn launch(program: Program, vm: &mut Runtime) -> Result<u8> {
         })
         .collect::<std::result::Result<_, _>>()?;
     vm.connect(match &program.data.entry {
+        Entry::Stdout => Provider::Console(console::stdout()?, Console { args }),
         Entry::Console => Provider::Console(console::bindings()?, Console { args }),
         #[cfg(unix)]
         Entry::Basic {

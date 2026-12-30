@@ -28,6 +28,8 @@ Common project commands (pass a directory or `spore.toml`, or run inside the pro
 spore fetch path/to/spore.toml          # resolve if unlocked; reject a stale lock
 spore sync path/to/spore.toml           # reconcile edited requirements, preferring existing pins
 spore sync --locked path/to/spore.toml  # like fetch --locked: restore without changing the lock or reading the index
+spore audit path/to/project --json     # inspect assumptions and externs without running code
+spore check path/to/project --host host.toml  # check a trusted Spore stdout provider
 spore check path/to/spore.toml          # validate project without linking a host
 spore test path/to/spore.toml           # run pure `fn test_*() -> Bool` without calling entry or host ops
 spore test --native path/to/project     # optional native suite, one fresh runtime per test

@@ -305,8 +305,19 @@ impl Definition {
         self.body.sub(&sub)
     }
 }
+/// The declaration site is kept even if no executable code uses the name.
+/// For the private host, Ordinary denotes a legacy, implicit external.
+#[derive(Clone, Debug)]
+pub struct TrustSite {
+    pub file: usize,
+    pub span: sporec_parser::Span,
+    pub source: sporec_parser::Source,
+    pub ty: T,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Image {
+    pub trust: BTreeMap<String, TrustSite>,
     pub definitions: BTreeMap<String, Definition>,
     pub parents: BTreeMap<String, Vec<String>>,
     pub methods: BTreeMap<(String, String), String>,
@@ -314,6 +325,8 @@ pub struct Image {
     /// Static output information. An interpreter may recover the types of
     /// nested values from the entry signature, even after erasing parameters.
     pub field_types: BTreeMap<String, BTreeMap<String, T>>,
+    /// Proof-only fields may mention assumptions absent from the runtime layout.
+    pub erased_field_types: BTreeMap<String, Vec<T>>,
     pub case_families: BTreeMap<String, String>,
     /// Existential payloads of each concrete constructor, expressed in
     /// its own telescope. They are never source-visible record fields.

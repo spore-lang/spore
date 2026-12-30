@@ -64,9 +64,10 @@ pub(crate) fn exec_run(
         json,
         allow_file_read,
         interpret,
+        host,
     } = options;
     let inline = crate::target::script_mode(file, script);
-    let files = match crate::target::resolve(file, inline) {
+    let files = match crate::target::resolve_with_host(file, inline, host.as_deref()) {
         Err(err) => return cli::report_failure(err, json),
         Ok(ResolvedScript::Standalone(files)) => files,
         Ok(ResolvedScript::Application(snapshot)) => {

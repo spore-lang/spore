@@ -19,7 +19,7 @@ pub(crate) fn exec_watch(files: &[String], json: bool, deny_warnings: bool) -> E
     let mut session = sporec_driver::CheckSession::default();
     let mut check = || {
         sporec_driver::cli::check_target_with(
-            check_input(files, false),
+            check_input(files, false, None),
             false,
             json,
             deny_warnings,

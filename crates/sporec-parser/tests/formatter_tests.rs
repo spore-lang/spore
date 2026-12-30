@@ -232,3 +232,21 @@ fn round_trips_and_is_idempotent_on_all_examples_and_stdlib() {
         );
     }
 }
+
+#[test]
+fn extern_is_a_contextual_runtime_signature() {
+    let src = "pub extern fn write(s:Str)~>Bool; static extern = 1;";
+    let module = parse(src).unwrap();
+    let formatted = format(src).unwrap();
+    assert_eq!(parse(&formatted).unwrap(), module);
+    assert_eq!(format(&formatted).unwrap(), formatted);
+    for invalid in [
+        "extern fn f() -> Bool;",
+        "extern fn f() ~> Bool { true }",
+        "type T { extern fn f() ~> Int; }",
+        "fn f() { extern fn g() ~> Int; }",
+        "extern static x: Int;",
+    ] {
+        assert!(parse(invalid).is_err(), "{invalid}");
+    }
+}
