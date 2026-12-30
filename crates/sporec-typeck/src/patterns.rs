@@ -97,6 +97,16 @@ impl Checker {
         seen: &mut BTreeSet<String>,
         span: Span,
     ) -> Result<Pat> {
+        // A pure alias tests the original variable. Reconstruct it
+        // there so both names see the same constructor in this arm.
+        let alias = match (&*input.term, p) {
+            (Local(k), Pattern::Tuple(_) | Pattern::Record(..)) => {
+                let t = env.subject(&input.term);
+                matches!(&*t, Local(n) if n != k).then(|| Value::new(t, input.ty.clone()))
+            }
+            _ => None,
+        };
+        let input = alias.as_ref().unwrap_or(input);
         let mode = Scrutiny::new(erased, matches!(&*input.term, Local(_)));
         let (pat, case) = self.checked_pattern(env, p, input, mode, seen, span)?;
         if let Some(concrete) = case {
@@ -203,20 +213,38 @@ impl Checker {
                     return Err(error(span, "pattern_arity", "wrong tuple arity"));
                 }
                 let refine = matches!(mode, Scrutiny::Refine);
+                let known = env.subject(subject);
                 let mut fields = vec![];
                 let mut values = vec![];
                 let mut sub = Subst::new();
                 for (i, (pat, slot)) in xs.iter().zip(slots).enumerate() {
                     let name = i.to_string();
                     let v = subject.select(&name);
-                    let (p, nested) = self.checked_pattern(
-                        env,
-                        pat,
-                        &Value::new(v.clone(), slot.ty.sub(&sub)),
-                        Scrutiny::new(slot.erased, refine),
-                        seen,
-                        span,
-                    )?;
+                    // A constructed tuple may contain both an existing
+                    // variable and a saved action. Refine the former at
+                    // its source. Keep projections of the latter intact.
+                    let (p, nested) = if let Record(tag, parts) = &*known
+                        && tag.is("#tuple")
+                        && let Some((key, part)) = parts.get(i)
+                        && key == &name
+                        && matches!(pat, Pattern::Tuple(_) | Pattern::Record(..))
+                        && matches!(&**part, Local(_) | Record(..))
+                    {
+                        let input = Value::new(part.clone(), slot.ty.sub(&sub));
+                        (
+                            self.pattern(env, pat, &input, slot.erased, seen, span)?,
+                            None,
+                        )
+                    } else {
+                        self.checked_pattern(
+                            env,
+                            pat,
+                            &Value::new(v.clone(), slot.ty.sub(&sub)),
+                            Scrutiny::new(slot.erased, refine),
+                            seen,
+                            span,
+                        )?
+                    };
                     if refine {
                         let value = matched_value(&p, nested).unwrap_or_else(|| env.subject(&v));
                         values.push((name.clone(), value));

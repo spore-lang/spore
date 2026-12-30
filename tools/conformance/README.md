@@ -288,7 +288,10 @@ each pattern and guard and removes just the outer `refl` at each leaf.
 The [test recorder](../../crates/sporec-typeck/src/replay_calls/program/local.rs)
 observes each original source span just before `Checker::expect`. It
 compares both endpoints to the elaborated argument in that very scope,
-in both directions. The reader rejects exhaustion, a gap in the visited
+in both directions. It also reads the types of the visible and shadowed
+slots, using checker creation order and source binder groups to recover
+the local telescope. Agda obtains that telescope from the typing
+derivation of the witness. The reader rejects exhaustion, a gap in the visited
 prefix, inconsistent repeat visits or a first discrepancy outside the
 reported leaf. Only the observed test world installs the recorder.
 
@@ -313,6 +316,18 @@ it checks an exhaustive symbolic partition. The remaining tail can have
 any length. `Family.Ordered.proof` inhabits the kernel `Id` between the
 two separately computed fields. `Family.Ordered.Natural.commutes` relates
 all three fields to source executions after kernel substitution.
+
+In `recursive-guard-motive` the guard pairs a flag with the tail of
+a list. Its successful branch passes a captured item through a recursive
+callback. The fallback has only the original pattern bindings.
+Dropping the flag from the proof guard gives a counterexample on
+`[1, 0]` with the flag off. Both endpoints return the first item while
+the witness returns the second.
+
+A tuple assembled from existing locals can refine those same locals.
+In `match-shared-list-alias` the second field aliases the original list
+through a let. The two input lists may vary independently. A saved
+runtime read in the other field still refers to its own stored value.
 
 A pair can also be a single caller parameter. In `match-pair-motive` the
 left endpoint matches the pair directly and the right one first binds

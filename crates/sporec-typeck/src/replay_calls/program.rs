@@ -41,22 +41,40 @@ fn fin(i: usize) -> String {
 struct Leaf {
     span: Span,
     path: Vec<usize>,
+    groups: Vec<usize>,
 }
 
-fn witnesses(e: &Expr, path: &mut Vec<usize>, leaves: &mut Vec<Leaf>) -> Option<Expr> {
+fn bindings(p: &Pattern) -> usize {
+    match p {
+        Pattern::Bind(_) => 1,
+        Pattern::Tuple(ps) => ps.iter().map(bindings).sum(),
+        Pattern::Record(_, ps, _) => ps.iter().map(|(_, p)| bindings(p)).sum(),
+        Pattern::Default | Pattern::Any | Pattern::Number(_) => 0,
+    }
+}
+
+fn witnesses(
+    e: &Expr,
+    path: &mut Vec<usize>,
+    groups: &mut Vec<usize>,
+    leaves: &mut Vec<Leaf>,
+) -> Option<Expr> {
     match &e.node {
         Term::Block(ss, Some(last)) => {
             let depth = path.len();
+            let outer = groups.len();
             for s in ss {
                 let Statement::Let { pattern, .. } = s else {
                     return None;
                 };
+                groups.push(bindings(&pattern.node));
                 // A destructuring let enters the single arm checked by block.
                 if !matches!(pattern.node, Pattern::Bind(_)) {
                     path.push(0);
                 }
             }
-            let value = witnesses(last, path, leaves)?;
+            let value = witnesses(last, path, groups, leaves)?;
+            groups.truncate(outer);
             path.truncate(depth);
             if ss.is_empty() {
                 return Some(value);
@@ -70,7 +88,13 @@ fn witnesses(e: &Expr, path: &mut Vec<usize>, leaves: &mut Vec<Leaf>) -> Option<
             let mut arms = bs.clone();
             for (i, arm) in arms.iter_mut().enumerate() {
                 path.push(i);
-                arm.body = witnesses(&arm.body, path, leaves)?;
+                let outer = groups.len();
+                groups.push(bindings(&arm.pattern));
+                if let Some(guard) = &arm.guard {
+                    groups.push(bindings(&guard.pattern));
+                }
+                arm.body = witnesses(&arm.body, path, groups, leaves)?;
+                groups.truncate(outer);
                 path.pop();
             }
             Some(sporec_parser::expr(Term::Match(x.clone(), arms), e.span))
@@ -80,6 +104,7 @@ fn witnesses(e: &Expr, path: &mut Vec<usize>, leaves: &mut Vec<Leaf>) -> Option<
             leaves.push(Leaf {
                 span: e.span,
                 path: path.clone(),
+                groups: groups.clone(),
             });
             Some(x.clone())
         }
@@ -127,7 +152,12 @@ fn syntax(caller: &Item) -> Option<Source> {
     };
     (op == "~=").then_some(())?;
     let mut leaves = vec![];
-    let witness = witnesses(body, &mut vec![], &mut leaves)?;
+    let witness = witnesses(
+        body,
+        &mut vec![],
+        &mut vec![caller.params.len()],
+        &mut leaves,
+    )?;
     Some(Source {
         terms: [left.clone(), right.clone(), witness],
         leaves,
@@ -429,7 +459,7 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
         writeln!(out, "    {}", locals.term(&names, expr, t)?).ok()?;
     }
     if raw.dependent || matches!(expected, Expect::Blocked | Expect::PointwiseOnly) {
-        local::emit(&mut out, &raw.leaves, &prefix, failure)?;
+        local::emit(&mut out, &schema, &raw.leaves, &prefix, failure)?;
     }
     if matches!(expected, Expect::Blocked | Expect::PointwiseOnly) {
         let rows = RefCell::default();
@@ -461,7 +491,13 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
     } else {
         writeln!(out, "  module Test = Review group edges problem").ok()?;
         let fact = run.trial(&mut out, &obs.terms, 0, "Test")?;
-        (prefix == [fact] && expected != Expect::BlockedArm).then_some(())?;
+        let [visit] = prefix.as_slice() else {
+            return None;
+        };
+        (visit.pair == fact
+            && expected != Expect::BlockedArm
+            && visit.types.iter().eq(obs.slots.iter().map(|s| &s.ty)))
+        .then_some(())?;
         if accept {
             if obs.slots.iter().any(|x| x.ty != T::builtin("Int")) {
                 return None;
@@ -794,6 +830,10 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/recursive-record-motive-wrong-field", Mismatch),
     ("accept/match-open-record-enabled-first", Convert),
     ("reject/match-open-record-items-first", BlockedArm),
+    ("accept/recursive-guard-motive", Convert),
+    ("reject/recursive-guard-missing-condition", Mismatch),
+    ("accept/match-shared-list-alias", Convert),
+    ("reject/match-shared-list-alias-swapped", Mismatch),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {

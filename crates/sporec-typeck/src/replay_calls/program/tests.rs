@@ -214,7 +214,10 @@ fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
         )
     );
     assert!(trace.contains("failed-path localFailure ≡ (1 ∷ [])"));
-    assert!(trace.contains("failed-report localFailure ≡ ((true , true) ∷ (false , false) ∷ [])"));
+    let scope = "((sum unit (product (list int) bool)) ∷ [])";
+    assert!(trace.contains(&format!(
+        "failed-report localFailure ≡ (({scope} , true , true) ∷ ({scope} , false , false) ∷ [])"
+    )));
     assert!(trace.contains("Open.stuck (there here) tt"));
     assert!(!trace.contains("Family.Ordered.proof"));
 }

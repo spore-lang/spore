@@ -1,7 +1,7 @@
 //! Observe both endpoint comparisons in the lexical scope of each
-//! source refl. Only this test world records sites. It keeps no locals
-//! or checker state alive after a failed declaration.
-use super::{Leaf, compare, global, seq};
+//! source refl. Only this test world records sites. It retains the
+//! input types, never the checker, bindings or branch equations.
+use super::{Leaf, compare, global, seq, types::Types};
 use crate::{
     Checker, Env, World,
     core::{Form, T},
@@ -13,14 +13,36 @@ use std::{cell::RefCell, fmt::Write, rc::Rc};
 #[derive(Clone)]
 pub(crate) struct LeafChecks(Rc<RefCell<Trace>>);
 
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Visit {
+    pub(super) types: Vec<T>,
+    pub(super) pair: (bool, bool),
+}
+
+// Checker::key numbers slots at insertion. Reunite visible and shadowed
+// slots in that order, keeping types only. Never infer a binder's type
+// from the value observed after specializing the branch.
+fn context(c: &Checker, env: &Env) -> Option<Vec<T>> {
+    let mut slots = Vec::new();
+    for value in env.locals.values().chain(env.shadowed.values()) {
+        let Form::Local(key) = &*value.term else {
+            return None;
+        };
+        let (serial, _) = key.split_once('#')?;
+        slots.push((serial.parse::<usize>().ok()?, c.resolve_levels(&value.ty)));
+    }
+    slots.sort_unstable_by_key(|(i, _)| *i);
+    Some(slots.into_iter().map(|(_, ty)| ty).collect())
+}
+
 struct Trace {
     sites: Vec<Span>,
-    prefix: Vec<(bool, bool)>,
+    prefix: Vec<Visit>,
     invalid: bool,
 }
 
 impl Trace {
-    fn visit(&mut self, i: usize, pair: Option<(bool, bool)>) {
+    fn visit(&mut self, i: usize, pair: Option<Visit>) {
         match pair {
             Some(p) if i == self.prefix.len() => self.prefix.push(p),
             // Re-elaboration must repeat the same observations. Never
@@ -30,9 +52,9 @@ impl Trace {
         }
     }
 
-    fn validate(&self, failed: Option<usize>) -> Option<Vec<(bool, bool)>> {
+    fn validate(&self, failed: Option<usize>) -> Option<Vec<Visit>> {
         let expected = failed.map_or(self.sites.len(), |i| i + 1);
-        let first_bad = self.prefix.iter().position(|p| *p != (true, true));
+        let first_bad = self.prefix.iter().position(|p| p.pair != (true, true));
         (!self.invalid && self.prefix.len() == expected && first_bad == failed)
             .then(|| self.prefix.clone())
     }
@@ -73,12 +95,15 @@ impl LeafChecks {
                 return None;
             };
             target.is("builtin.Id").then_some(())?;
-            Some((compare(c, env, x, z)?, compare(c, env, y, z)?))
+            Some(Visit {
+                types: context(c, env)?,
+                pair: (compare(c, env, x, z)?, compare(c, env, y, z)?),
+            })
         })();
         self.0.borrow_mut().visit(i, verdict);
     }
 
-    pub(super) fn validate(&self, failed: Option<usize>) -> Option<Vec<(bool, bool)>> {
+    pub(super) fn validate(&self, failed: Option<usize>) -> Option<Vec<Visit>> {
         self.0.borrow().validate(failed)
     }
 }
@@ -91,12 +116,26 @@ fn path(site: &Leaf) -> Option<String> {
 // exactly the visited prefix and the location of the first error.
 pub(super) fn emit(
     out: &mut String,
+    schema: &Types,
     sites: &[Leaf],
-    prefix: &[(bool, bool)],
+    prefix: &[Visit],
     failed: Option<usize>,
 ) -> Option<()> {
     let paths = seq(sites.iter().map(path))?;
-    let report = seq(prefix.iter().map(|(x, y)| Some(format!("({x} , {y})"))))?;
+    let report = seq(prefix.iter().zip(sites).map(|(visit, site)| {
+        // The newest block comes first in the de Bruijn context.
+        // Keep the written field order *within* each block.
+        let mut types = visit.types.as_slice();
+        let mut telescope = Vec::with_capacity(types.len());
+        for n in site.groups.iter().rev() {
+            let (outer, group) = types.split_at(types.len().checked_sub(*n)?);
+            telescope.extend(group.iter().map(|t| schema.carrier(t)));
+            types = outer;
+        }
+        types.is_empty().then_some(())?;
+        let (x, y) = visit.pair;
+        Some(format!("({} , {x} , {y})", seq(telescope.into_iter())?))
+    }))?;
     writeln!(
         out,
         "  module Cases = Arms group edges problem
@@ -131,29 +170,40 @@ pub(super) fn emit(
 
 #[test]
 fn only_a_stable_checked_prefix_can_be_exported() {
+    let read = |pair| Visit {
+        types: vec![T::builtin("Int")],
+        pair,
+    };
     let mut trace = Trace {
         sites: vec![Span::default(); 3],
         prefix: Vec::new(),
         invalid: false,
     };
-    trace.visit(0, Some((true, true)));
-    trace.visit(0, Some((true, true)));
+    trace.visit(0, Some(read((true, true))));
+    trace.visit(0, Some(read((true, true))));
     assert!(trace.validate(None).is_none());
-    trace.visit(1, Some((false, true)));
+    trace.visit(1, Some(read((false, true))));
     assert!(trace.validate(Some(0)).is_none());
     assert_eq!(
         trace.validate(Some(1)).unwrap(),
-        [(true, true), (false, true)]
+        [read((true, true)), read((false, true))]
     );
-    trace.visit(2, Some((true, true)));
+    trace.visit(2, Some(read((true, true))));
     assert!(trace.validate(Some(1)).is_none());
-    for bad in [None, Some((true, false))] {
+    for bad in [
+        None,
+        Some(read((true, false))),
+        Some(Visit {
+            types: vec![T::builtin("Bool")],
+            pair: (true, true),
+        }),
+    ] {
         trace.invalid = false;
         trace.visit(0, bad);
         assert!(trace.invalid);
     }
     trace.invalid = false;
     trace.prefix.clear();
-    trace.visit(1, Some((true, true)));
+    trace.visit(1, Some(read((true, true))));
     assert!(trace.invalid);
 }

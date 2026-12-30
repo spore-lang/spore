@@ -48,6 +48,61 @@ fn tuple_refinement_keeps_known_values_and_distinguishes_siblings() {
 }
 
 #[test]
+fn tuple_tests_refine_only_the_variables_that_supplied_the_fields() {
+    let head = "fn head(xs: List[Int]) -> Int {
+        match xs { List[Int].Item { value: let n, ... } => n, _ => 0 }
+    }";
+    for subject in ["(b, xs)", "(b, alias)", "pair"] {
+        let code = format!(
+            "{head}
+            fn proof(b: Bool, xs: List[Int], ys: List[Int]) -> (head(xs) ~= head(xs)) {{
+                let alias = xs;
+                let pair = (b, alias);
+                match {subject} {{
+                    (_, List[Int].Item {{ value: let n, ... }}) => refl(n),
+                    (_, List[Int].Empty {{}}) => refl(0),
+                }}
+            }}"
+        );
+        check(&code);
+        reject(
+            &code.replace("head(xs) ~= head(xs)", "head(xs) ~= head(ys)"),
+            "type_mismatch",
+        );
+    }
+    let twice = format!(
+        "{head}
+        fn shared(xs: List[Int]) -> (head(xs) ~= head(xs)) {{
+            match (xs, xs) {{
+                (List[Int].Item {{ value: let a, ... }}, List[Int].Item {{ value: let b, ... }}) =>
+                    {{ let same: (a ~= b) = refl(a); refl(b) }},
+                _ => refl(head(xs)),
+            }}
+        }}"
+    );
+    check(&twice);
+    let mixed = format!(
+        "{head}
+        fn saved(xs: List[Int], r: Ref[Int]) ~> (head(xs) ~= head(xs)) {{
+            let pair = (Ref.get(r), xs);
+            match pair {{
+                (0, List[Int].Item {{ value: let n, ... }}) => {{
+                    Ref.set(r, 1);
+                    let ok: (pair.0 ~= 0) = refl(0);
+                    refl(n)
+                }},
+                _ => refl(head(xs)),
+            }}
+        }}"
+    );
+    check(&mixed);
+    reject(
+        &mixed.replace("let ok: (pair.0", "let now = Ref.get(r); let ok: (now"),
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn tuple_construction_is_strict_in_every_position() {
     for condition in [
         "mark(log,1), mark(log,2)",
