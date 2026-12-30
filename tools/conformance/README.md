@@ -285,9 +285,26 @@ different integer as its witness.
 
 For a caller matching on its inputs to prove an `Id`, the reader keeps
 each pattern and guard and removes just the outer `refl` at each leaf.
-For a wrong witness it requires a type mismatch in that leaf and checks the
-three expressions again in copies of the original telescope. It exposes
-the indicated arm even if an earlier arm shadows it. Four concrete inputs
+The [test recorder](../../crates/sporec-typeck/src/replay_calls/program/local.rs)
+observes each original source span just before `Checker::expect`. It
+compares both endpoints to the elaborated argument in that very scope,
+in both directions. The reader rejects exhaustion, a gap in the visited
+prefix, inconsistent repeat visits or a first discrepancy outside the
+reported leaf. Only the observed test world installs the recorder.
+
+Agda reconstructs the source paths and checks each visited comparison
+in the open branch environment. In `match-open-record-items-first`,
+the first leaf succeeds. In the second leaf the flag is false but the
+list is unknown. Testing the list first blocks both comparisons, even
+though every concrete input gives the right result. The replay refutes
+the implication from all exposed instances to open conversion. Testing
+the flag first in `match-open-record-enabled-first` instead discharges
+all four leaves. Both open and symbolic proofs are required to construct
+the kernel term.
+
+For a wrong witness the reader also checks the three expressions again
+in copies of the original telescope. It exposes the indicated arm even
+if an earlier arm shadows it. Four concrete inputs
 exercise the Rust reducer. For example, the probe lists are prefixes of
 `[0, 1, 2]`, so a witness using the constant `1` for the second element
 would pass those probes. Agda independently searches for a typed
@@ -309,8 +326,8 @@ A destructuring `let` must correspond to one unguarded arm. In
 `match-let-bound-pair`, the binding `(let right, let left)` shadows both
 parameters. The new `right` still denotes the original left component.
 
-In the pure model, `Agreement.agree` also recovers both subjects of a
-successful match. `Refinement.restore` consumes bindings and saved
+In the pure model, `Refinement.recover` reconstructs the subject of any
+successful pattern test. `Refinement.restore` consumes bindings and saved
 projections in field order, leaving the caller's variables intact.
 `Equation.enter` repeats the test after simultaneous substitution.
 

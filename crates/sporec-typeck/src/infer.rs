@@ -112,6 +112,10 @@ impl Checker {
                     self.input_kinds.insert(k.clone(), t.clone());
                     v.ty = t.clone();
                 }
+                #[cfg(test)]
+                if let Some(checks) = &self.world.leaf_checks {
+                    checks.record(self, env, x.span, t, &v.term);
+                }
                 self.expect(env, v, t, x)
             } else {
                 Ok(v)

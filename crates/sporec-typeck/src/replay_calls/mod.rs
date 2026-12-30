@@ -1,6 +1,7 @@
 //! Emit safe Agda obligations for selected calls and definition groups. No source
 //! substring, compiler diagnostic or pretty-printed term enters Agda.
 mod program;
+pub(crate) use program::LeafChecks;
 mod readback;
 mod source;
 

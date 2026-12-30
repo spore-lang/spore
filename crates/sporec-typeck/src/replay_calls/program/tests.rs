@@ -179,6 +179,47 @@ fn a_later_mismatch_cannot_rescue_a_blocked_first_test() {
 }
 
 #[test]
+fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
+    let fields = "enabled: Bool.True {}, items: List[Int].Item { ... }";
+    let src = format!(
+        "type Batch {{ cases {{
+            Missing;
+            Ready {{ pub field items: List[Int]; pub field enabled: Bool; }}
+        }} }}
+        fn result(b: Batch) -> Int {{
+            match b {{ Batch.Ready {{ {fields} }} => 1, _ => 2 }}
+        }}
+        fn proof(b: Batch) -> (result(b) ~= result(b)) {{
+            match b {{
+                Batch.Missing {{}} => refl(2),
+                Batch.Ready {{ enabled: Bool.False {{}}, ... }} => refl(2),
+                Batch.Ready {{ items: List[Int].Empty {{}}, enabled: Bool.True {{}} }} => refl(2),
+                Batch.Ready {{ {fields} }} => refl(1),
+            }}
+        }}"
+    );
+    let good = project(&src, Convert, 0).unwrap();
+    assert!(good.contains("Cases.checked symbolic 4096 tt localProof"));
+    assert!(good.contains("Open.report localProof"));
+    let blocked = src.replacen(
+        fields,
+        "items: List[Int].Item { ... }, enabled: Bool.True {}",
+        1,
+    );
+    assert!(project(&blocked, Convert, 0).is_none());
+    let trace = project(&blocked, BlockedArm, 0).unwrap();
+    assert!(
+        trace.contains(
+            "sourcePaths : Open.paths ≡ ((0 ∷ []) ∷ (1 ∷ []) ∷ (2 ∷ []) ∷ (3 ∷ []) ∷ [])"
+        )
+    );
+    assert!(trace.contains("failed-path localFailure ≡ (1 ∷ [])"));
+    assert!(trace.contains("failed-report localFailure ≡ ((true , true) ∷ (false , false) ∷ [])"));
+    assert!(trace.contains("Open.stuck (there here) tt"));
+    assert!(!trace.contains("Family.Ordered.proof"));
+}
+
+#[test]
 fn written_bindings_reconstruct_fields_in_declaration_order() {
     let src = "type Message { cases {
         Empty;

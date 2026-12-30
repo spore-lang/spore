@@ -1,7 +1,9 @@
 //! Read a group of pure definitions and a caller proving an Id. The
 //! observers below use the real elaborator, termination graph, match
 //! reducer and comparison. Agda reconstructs the derivations separately.
+mod local;
 mod project;
+pub(crate) use local::LeafChecks;
 mod tests;
 mod types;
 
@@ -371,6 +373,7 @@ enum Expect {
     Mismatch,
     Blocked,
     PointwiseOnly,
+    BlockedArm,
     Stalled,
 }
 
@@ -378,6 +381,7 @@ enum Obligation<'a> {
     Accepted,
     Counterexample(&'a [usize]),
     Pointwise,
+    BlockedArm(usize),
 }
 
 fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
@@ -390,17 +394,19 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
     project::plain_fn(caller).then_some(())?;
     let name = format!("#root.{}", caller.name.node);
     let raw = syntax(caller)?;
-    let (obs, failure) = match checked_module(&module) {
+    let (checked, leaves) = LeafChecks::run(&module, &raw.leaves);
+    let (obs, failure) = match checked {
         Ok(c) if accept => (accepted(c, &name)?, None),
         Err(e) if !accept && e.code == "type_mismatch" && e.file.is_none_or(|f| f == 0) => {
-            let leaf = raw
+            let i = raw
                 .leaves
                 .iter()
-                .find(|l| l.span.start <= e.span.start && e.span.end <= l.span.end)?;
-            (rejected(&module, &raw.terms)?, Some(leaf.path.as_slice()))
+                .position(|l| l.span.start <= e.span.start && e.span.end <= l.span.end)?;
+            (rejected(&module, &raw.terms)?, Some(i))
         }
         _ => return None,
     };
+    let prefix = leaves.validate(failure)?;
     let c = &obs.checker;
     let Group {
         mut out,
@@ -422,6 +428,9 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
     for (expr, t) in raw.terms.iter().zip(&obs.terms) {
         writeln!(out, "    {}", locals.term(&names, expr, t)?).ok()?;
     }
+    if raw.dependent || matches!(expected, Expect::Blocked | Expect::PointwiseOnly) {
+        local::emit(&mut out, &raw.leaves, &prefix, failure)?;
+    }
     if matches!(expected, Expect::Blocked | Expect::PointwiseOnly) {
         let rows = RefCell::default();
         let [x, _, z] = &obs.terms;
@@ -434,7 +443,7 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
             "  module Test = Review group edges problem\n  stuck = Test.blocked-left 4096 tt"
         )
         .ok()?;
-        let path = failure?;
+        let path = raw.leaves.get(failure?)?.path.as_slice();
         let obligation = if expected == Expect::PointwiseOnly {
             path.is_empty().then_some(())?;
             Obligation::Pointwise
@@ -443,14 +452,16 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
         };
         run.dependent(&mut out, obligation)?;
     } else if raw.dependent {
-        let obligation = failure.map_or(Obligation::Accepted, Obligation::Counterexample);
+        let obligation = match failure {
+            None => Obligation::Accepted,
+            Some(i) if expected == Expect::BlockedArm => Obligation::BlockedArm(i),
+            Some(i) => Obligation::Counterexample(&raw.leaves.get(i)?.path),
+        };
         run.dependent(&mut out, obligation)?;
     } else {
         writeln!(out, "  module Test = Review group edges problem").ok()?;
         let fact = run.trial(&mut out, &obs.terms, 0, "Test")?;
-        if fact != accept {
-            return None;
-        }
+        (prefix == [fact] && expected != Expect::BlockedArm).then_some(())?;
         if accept {
             if obs.slots.iter().any(|x| x.ty != T::builtin("Int")) {
                 return None;
@@ -474,6 +485,16 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
         out.push_str(PAIRED);
     }
     Some(out)
+}
+
+fn compare(c: &Checker, env: &Env, a: &T, b: &T) -> Option<bool> {
+    let forward = c.compare(env, a, b);
+    (c.compare(env, b, a) == forward).then_some(())?;
+    match forward {
+        Comparison::Equal => Some(true),
+        Comparison::Mismatch => Some(false),
+        Comparison::Exhausted => None,
+    }
 }
 
 struct Probe<'a> {
@@ -541,16 +562,16 @@ impl Probe<'_> {
     }
 
     fn compare(&self, a: &T, b: &T) -> Option<bool> {
-        let forward = self.ends.checker.compare(self.env, a, b);
-        (self.ends.checker.compare(self.env, b, a) == forward).then_some(())?;
-        match forward {
-            Comparison::Equal => Some(true),
-            Comparison::Mismatch => Some(false),
-            Comparison::Exhausted => None,
-        }
+        compare(&self.ends.checker, self.env, a, b)
     }
 
-    fn trial(&self, out: &mut String, terms: &[T; 3], i: usize, scope: &str) -> Option<bool> {
+    fn trial(
+        &self,
+        out: &mut String,
+        terms: &[T; 3],
+        i: usize,
+        scope: &str,
+    ) -> Option<(bool, bool)> {
         let [x, y, z] = terms;
         let xy = self.compare(x, y)?;
         let xz = self.compare(x, z)?;
@@ -569,17 +590,16 @@ impl Probe<'_> {
   verdict{i} = {scope}.{proof} evidence{i} refl"
         )
         .ok()?;
-        Some(xz && yz)
+        Some((xz, yz))
     }
 
     // These closed probes exercise the real reducer. They cannot
     // establish a universal result: that requires Cases.verify.
     fn dependent(&self, out: &mut String, obligation: Obligation<'_>) -> Option<()> {
-        writeln!(out, "  module Cases = Arms group edges problem").ok()?;
         let mut observed = self.ends.terms.clone();
         let selected = match obligation {
             Obligation::Counterexample(path) => path,
-            Obligation::Accepted | Obligation::Pointwise => &[],
+            Obligation::Accepted | Obligation::Pointwise | Obligation::BlockedArm(_) => &[],
         };
         let (witness, path) = expose(&observed[2], selected)?;
         observed[2] = witness;
@@ -599,7 +619,7 @@ impl Probe<'_> {
             )
             .ok()?;
             let terms = observed.each_ref().map(|t| t.sub(&sub));
-            if !self.trial(out, &terms, i, &scope)?
+            if self.trial(out, &terms, i, &scope)? != (true, true)
                 && !matches!(obligation, Obligation::Counterexample(_))
             {
                 return None;
@@ -634,10 +654,22 @@ impl Probe<'_> {
   noReflection reflect = stuck (reflect instantiated)"
                 )
                 .ok()?;
+            } else if let Obligation::BlockedArm(i) = obligation {
+                // The exposed variants all work on concrete inputs, but
+                // the very leaf that raised the diagnostic is suspended.
+                let at = format!("{}here{}", "(there ".repeat(i), ")".repeat(i));
+                writeln!(
+                    out,
+                    "  blockedHere : ¬ Open.Converted
+  blockedHere = Open.stuck {at} tt
+  noReflection : ¬ (Cases.Proof Cases.bound → Open.Converted)
+  noReflection reflect = blockedHere (reflect symbolic)"
+                )
+                .ok()?;
             } else {
                 writeln!(
                     out,
-                    "  module Family = BranchKernel group edges problem symbolic
+                    "  module Family = BranchKernel group edges problem (Cases.checked symbolic 4096 tt localProof)
   actual : K.Tm _ Family.Ordered.target
   actual = Family.Ordered.proof"
                 )
@@ -760,6 +792,8 @@ const CASES: &[(&str, Expect)] = &[
     ("accept/match-interleaved-callback", Convert),
     ("accept/recursive-record-motive", Convert),
     ("reject/recursive-record-motive-wrong-field", Mismatch),
+    ("accept/match-open-record-enabled-first", Convert),
+    ("reject/match-open-record-items-first", BlockedArm),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
