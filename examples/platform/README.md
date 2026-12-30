@@ -424,11 +424,14 @@ Both instances can suspend before the host starts draining the queue.
   `native`. On Unix it also implements `spore-basic-cli-v1` for
   `basic-cli` 0.0.1-alpha.3. The provider also recognizes 0.0.1-alpha.2,
   0.0.1-alpha.1 and 0.2.0, but their sources must still parse and type-check.
-  Other targets use the Rust embedding API.
+  For a CLI exporting `run: () ~> Int`, an explicit [Spore provider
+  profile](../write-cli/README.md) can bind the operations to a single
+  stdout capability. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
-  are monomorphic `pub fn` runtime signatures without bodies. An export record
+  are monomorphic `pub extern fn` runtime signatures without bodies. Legacy
+  `pub fn` signatures here count as implicit externals. An export record
   exposes public callable fields. Spore callbacks, records and proofs
   stay on the Spore side. A checked signature cannot guarantee that a
   host wrote the promised bytes or observed its cancellation contract.

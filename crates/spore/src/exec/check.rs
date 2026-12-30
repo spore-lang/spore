@@ -11,13 +11,15 @@ pub(crate) fn exec_check(
     verbose: bool,
     json: bool,
     deny: bool,
+    host: Option<&Path>,
 ) -> ExitCode {
-    cli::check_target(check_input(files, script), verbose, json, deny)
+    cli::check_target(check_input(files, script, host), verbose, json, deny)
 }
 
 pub(super) fn check_input(
     files: &[String],
     script: bool,
+    host: Option<&Path>,
 ) -> Result<sporec_driver::platform::ResolvedScript, CheckFailure> {
     let single = match files {
         [] => Some("."),
@@ -25,11 +27,11 @@ pub(super) fn check_input(
         _ => None,
     };
     let inline = single.is_some_and(|file| script_mode(file, script));
-    if script || inline || single.and_then(project).is_some() {
+    if host.is_some() || script || inline || single.and_then(project).is_some() {
         let Some(file) = single else {
             return Err(CheckFailure::Message("expected one script path".into()));
         };
-        return resolve(file, inline);
+        return crate::target::resolve_with_host(file, inline, host);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
     let paths = resolve_sp_targets(files, &cwd).map_err(CheckFailure::Message)?;

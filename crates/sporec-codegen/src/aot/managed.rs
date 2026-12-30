@@ -27,7 +27,10 @@ impl Program {
         aot::encode(self)
     }
     pub fn is_project(&self) -> bool {
-        matches!(self.data.entry, Entry::Console | Entry::Basic { .. })
+        matches!(
+            self.data.entry,
+            Entry::Console | Entry::Stdout | Entry::Basic { .. }
+        )
     }
     pub fn compile(mut self) -> Result<(Vec<u8>, Vec<u8>)> {
         let code = emit::compile(&mut self).map_err(|e| e.to_string())?;
@@ -125,7 +128,7 @@ pub fn tests(image: &Image, cases: &[(&str, &str)]) -> Result<TestPlan> {
 }
 
 pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
-    if !matches!(entry, Entry::Console | Entry::Basic { .. })
+    if !matches!(entry, Entry::Console | Entry::Stdout | Entry::Basic { .. })
         || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
     {
         return Err("expected a CLI run export".into());

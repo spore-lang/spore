@@ -156,6 +156,9 @@ impl Parser<'_> {
     fn callable(&mut self, d: &mut Item) -> Result<()> {
         self.binder(d)?;
         d.params = self.params()?;
+        if d.source == Source::Extern && self.text() != "~>" {
+            return Err(self.error("an extern function requires '~>'"));
+        }
         if d.source == Source::Axiom && self.text() != "->" {
             return Err(self.error("an axiom function requires '->'"));
         }
@@ -287,6 +290,9 @@ impl Parser<'_> {
             d.open = true;
         } else {
             d.source = self.source_modifier(self.pos);
+            if d.source == Source::Extern && scope != Scope::Module {
+                return Err(self.error("extern fn is a module declaration"));
+            }
             if d.source != Source::Ordinary {
                 self.bump();
             }
