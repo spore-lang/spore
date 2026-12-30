@@ -24,12 +24,36 @@ type Changes = BTreeMap<(Parameter, Parameter), Change>;
 #[derive(Clone)]
 enum Origin {
     Value(Parameter, Change),
-    Fields(Rc<BTreeMap<String, Origin>>),
+    Fields(Rc<FieldOrigins>),
     Children(Parameter),
     BoundMethod(Parameter, Change),
     Inductor(String),
     Hypothesis,
 }
+
+struct FieldOrigins(BTreeMap<String, Origin>);
+
+impl Drop for FieldOrigins {
+    fn drop(&mut self) {
+        // A let-bound list can leave a deep chain of projections. Drain
+        // only the last reference, preserving aliases in outer scopes.
+        fn detach(fields: &mut FieldOrigins, pending: &mut Vec<Rc<FieldOrigins>>) {
+            for value in std::mem::take(&mut fields.0).into_values() {
+                if let Origin::Fields(child) = value {
+                    pending.push(child);
+                }
+            }
+        }
+        let mut pending = Vec::new();
+        detach(self, &mut pending);
+        while let Some(mut child) = pending.pop() {
+            if let Some(fields) = Rc::get_mut(&mut child) {
+                detach(fields, &mut pending);
+            }
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 struct Locals {
     origins: BTreeMap<String, Option<Origin>>,
@@ -97,14 +121,15 @@ fn origin(
     match &**x {
         Local(n) => locals.origins.get(n)?.clone(),
         // Packing a value and projecting it again is not a decrease.
-        Record(_, fields) if matches!(access, Access::Fields) => Some(Origin::Fields(Rc::new(
-            fields
+        Record(_, fields) if matches!(access, Access::Fields) => {
+            let entries = fields
                 .iter()
                 .filter_map(|(k, v)| trace(v, Access::Fields).map(|from| (k.clone(), from)))
-                .collect(),
-        ))),
+                .collect();
+            Some(Origin::Fields(Rc::new(FieldOrigins(entries))))
+        }
         Select(t, core::Projection { name: k, .. }) => match trace(t, Access::Fields)? {
-            Origin::Fields(fields) => fields.get(k).cloned(),
+            Origin::Fields(fields) => fields.0.get(k).cloned(),
             // Stored fields of an induction hypothesis are part of that result.
             // Stop at any intervening call: its output need not come from the tail.
             Origin::Hypothesis => Some(Origin::Hypothesis),
@@ -186,7 +211,7 @@ fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals:
             for (name, p) in fields {
                 let sub = match &v {
                     _ if core::is_index(name) => None,
-                    Some(Origin::Fields(fields)) => fields.get(name).cloned(),
+                    Some(Origin::Fields(fields)) => fields.0.get(name).cloned(),
                     Some(Origin::Value(i, _)) if recursive_child(c, scope, tag, name) => {
                         Some(Origin::Children(*i))
                     }

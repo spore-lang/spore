@@ -657,7 +657,7 @@ pub(super) struct Visit {
 // gets its own empty environment and never shares the caller's reductions.
 struct Conversion<'a> {
     env: &'a Env,
-    locals: OnceCell<Subst>,
+    locals: OnceCell<core::LocalSubst>,
     exhausted: &'a Cell<bool>,
     heads: Option<&'a RefCell<ConversionHeads>>,
     #[cfg(test)]
@@ -918,20 +918,27 @@ impl Checker {
         if env.facts.is_empty() {
             return self.tracked_head(&env.scope, t, &Subst::new(), cx.exhausted);
         }
-        let subst = cx.locals.get_or_init(|| {
-            env.facts
-                .iter()
-                .filter_map(|(x, y)| match &**x {
-                    Local(n) => Some((n.clone(), y.clone())),
-                    _ => None,
-                })
-                .collect()
+        let locals = cx.locals.get_or_init(|| {
+            core::LocalSubst::new(
+                env.facts
+                    .iter()
+                    .filter_map(|(x, y)| match &**x {
+                        Local(n) => Some((n.clone(), y.clone())),
+                        _ => None,
+                    })
+                    .collect(),
+            )
         });
-        let mut value = t.sub(subst);
+        let subst = locals.terms();
+        let mut value = if cx.heads.is_some() {
+            locals.apply(t)
+        } else {
+            t.sub(subst)
+        };
         let mut subject = None;
         for (x, y) in env.facts.iter().rev() {
             if &value != x {
-                if &value == y || !matches!(&**x, Call(..) | Select(..)) {
+                if !matches!(&**x, Call(..) | Select(..)) || &value == y {
                     continue;
                 }
                 let (bare, head) = subject.get_or_insert_with(|| {
@@ -1218,14 +1225,15 @@ mod tests {
                     List[Int].Item { value: x, rest: copy(tail) },
             }
         }";
-        // A long literal also exercises substitution and termination
-        // analysis on the full argument, before and after conversion.
+        // The local alias forces a simultaneous substitution at every
+        // comparison. Both the literal and its untouched tails stay shared.
         let prefix = "x, ".repeat(2047);
         let proof = |last| {
             let source = format!(
                 "{copy}\n{}
                 fn proof(x: Int, y: Int) -> (copy([{prefix}y]) ~= rebuild([{prefix}{last}])) {{
-                    refl(copy([{prefix}y]))
+                    let xs = [{prefix}y];
+                    refl(copy(xs))
                 }}",
                 copy.replace("copy", "rebuild")
             );

@@ -801,6 +801,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dropping_a_long_field_path_preserves_its_shared_tail() {
+        let field = |child| Rc::new(FieldOrigins(BTreeMap::from([("item".into(), child)])));
+        let tail = field(Origin::Value(Parameter::Input(0), Change::Same));
+        let mut node = tail.clone();
+        for _ in 0..8192 {
+            node = field(Origin::Fields(node));
+        }
+        let head = Rc::downgrade(&node);
+        drop(node);
+        assert!(head.upgrade().is_none());
+        assert_eq!(Rc::strong_count(&tail), 1);
+        assert!(matches!(
+            tail.0["item"],
+            Origin::Value(Parameter::Input(0), Change::Same)
+        ));
+    }
+
+    #[test]
     fn a_packed_argument_preserves_the_original_change_only_on_projection() {
         let checker = Checker::default();
         let mut locals = Locals::default();

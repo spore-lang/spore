@@ -179,6 +179,14 @@ both sides rebuild a list recursively. Eta and renaming can produce new
 terms and always consume available allowance. Syntactic identity still
 succeeds at zero. The independent head reduction and alias limits remain.
 
+The compiler also tests a long list passed through a local alias. One
+simultaneous substitution can turn `x` into `y` and a second one can turn
+`y` into `Int`. The checker reuses only subtrees the current substitution
+left in place. Shadowing a key starts a separate substitution. The height
+table is independent and borrowed only while the measured roots are live.
+The Rust tests cover sharing, stack growth and release of field origins.
+The Agda replay checks the observed terms and conversion steps.
+
 ### Recursion on a known list
 
 The [recursive readback](../../crates/sporec-typeck/src/replay_calls/readback/recursive.rs)

@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     ops::Deref,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 pub use super::purity::Purity;
@@ -30,6 +30,33 @@ pub(super) fn plain_arm(pattern: Pat, body: T) -> Arm {
 }
 
 pub type Subst = BTreeMap<String, T>;
+
+// Local facts stay fixed during one conversion. Only remember inputs
+// that this substitution left in place. A weak key prevents address
+// reuse without keeping the term or any of its children alive.
+type Fixed = BTreeMap<*const Form, Weak<Form>>;
+
+pub(super) struct LocalSubst {
+    terms: Subst,
+    fixed: std::cell::RefCell<Fixed>,
+}
+
+impl LocalSubst {
+    pub fn new(terms: Subst) -> Self {
+        Self {
+            terms,
+            fixed: std::cell::RefCell::default(),
+        }
+    }
+
+    pub fn terms(&self) -> &Subst {
+        &self.terms
+    }
+
+    pub fn apply(&self, term: &T) -> T {
+        term.sub_in::<true>(&self.terms, &mut self.fixed.borrow_mut())
+    }
+}
 
 /// A fixed type constructor with two invariant indices. The reserved token
 /// cannot name a user declaration or provide a record constructor.
@@ -522,12 +549,27 @@ impl T {
     // Keep that DAG shared through subsequent substitutions. The original
     // term owns every key for the lifetime of this one traversal.
     pub fn sub(&self, subst: &Subst) -> Self {
-        fn visit(t: &T, sub: &Subst, seen: &mut BTreeMap<*const Form, T>, left: u8) -> T {
+        self.sub_in::<false>(subst, &mut Fixed::new())
+    }
+
+    fn sub_in<const KEEP: bool>(&self, subst: &Subst, fixed: &mut Fixed) -> Self {
+        fn visit<const KEEP: bool>(
+            t: &T,
+            sub: &Subst,
+            seen: &mut BTreeMap<*const Form, T>,
+            fixed: &mut Fixed,
+            left: u8,
+        ) -> T {
             if left == 0 {
-                return super::descend(|| visit(t, sub, seen, T::STACK_CHECK_INTERVAL));
+                return super::descend(|| {
+                    visit::<KEEP>(t, sub, seen, fixed, T::STACK_CHECK_INTERVAL)
+                });
             }
             let shared = Rc::strong_count(&t.0) > 1;
             let key = Rc::as_ptr(&t.0);
+            if KEEP && fixed.contains_key(&key) {
+                return t.clone();
+            }
             if shared && let Some(result) = seen.get(&key) {
                 return result.clone();
             }
@@ -535,12 +577,14 @@ impl T {
                 // Under binders substitution can only lose entries. A
                 // shadowed name starts a separate substitution environment.
                 if inner.len() == sub.len() {
-                    visit(child, inner, seen, left - 1)
+                    visit::<KEEP>(child, inner, seen, fixed, left - 1)
                 } else {
                     super::descend(|| child.sub(inner))
                 }
             });
-            if shared {
+            if KEEP && Rc::ptr_eq(&t.0, &result.0) {
+                fixed.insert(key, Rc::downgrade(&t.0));
+            } else if shared {
                 seen.insert(key, result.clone());
             }
             result
@@ -548,10 +592,11 @@ impl T {
         if subst.is_empty() {
             return self.clone();
         }
-        visit(
+        visit::<KEEP>(
             self,
             subst,
             &mut BTreeMap::new(),
+            fixed,
             Self::STACK_CHECK_INTERVAL,
         )
     }
@@ -645,7 +690,18 @@ impl T {
                 let xs = telescope(xs, &mut inner, go);
                 Pi(xs, e.sub(&inner), go(r, &inner)).into()
             }
-            _ => self.map(&mut |t| go(t, subst)),
+            _ => {
+                // For these forms substitution only maps the children.
+                // Pointer identity also preserves non-logical metadata,
+                // such as the declaring type of a projection.
+                let mut changed = false;
+                let result = self.map(&mut |t| {
+                    let child = go(t, subst);
+                    changed |= !Rc::ptr_eq(&t.0, &child.0);
+                    child
+                });
+                if changed { result } else { self.clone() }
+            }
         }
     }
     pub fn map(&self, f: &mut impl FnMut(&T) -> T) -> T {
@@ -1207,6 +1263,43 @@ mod tests {
         };
         proof(42).unwrap();
         assert_eq!(proof(7).unwrap_err().code, "type_mismatch");
+    }
+
+    #[test]
+    fn fixed_subtrees_are_local_to_one_substitution() {
+        let x = T::local("x");
+        let y = T::local("y");
+        let integer = T::builtin("Int");
+        let wrap = |t: T| T::from(Nominal("Box".into(), vec![t]));
+        let locals = LocalSubst::new(Subst::from([
+            ("x".into(), y.clone()),
+            ("y".into(), integer.clone()),
+        ]));
+
+        // A single substitution is simultaneous, even on a cache hit.
+        let before = wrap(x.clone());
+        let once = locals.apply(&before);
+        assert_eq!(once, wrap(y.clone()));
+        assert_eq!(locals.apply(&before), once);
+        let twice = locals.apply(&once);
+        assert_eq!(twice, wrap(integer));
+        assert!(Rc::ptr_eq(&twice.0, &locals.apply(&twice).0));
+
+        // Visiting the same node under a binder cannot classify it for
+        // the outer environment. Separate conversions can bind it afresh.
+        let bound = T::from(Let("x".into(), y, before.clone()));
+        let Let(_, _, body) = &*locals.apply(&bound) else {
+            panic!()
+        };
+        assert_eq!(body, &before);
+        assert_eq!(locals.apply(&before), once);
+        let other = LocalSubst::new(Subst::from([("x".into(), T::builtin("Bool"))]));
+        assert_eq!(other.apply(&before), wrap(T::builtin("Bool")));
+
+        assert!(Rc::weak_count(&twice.0) > 0);
+        let retained = Rc::downgrade(&twice.0);
+        drop(twice);
+        assert!(retained.upgrade().is_none());
     }
 
     #[test]
