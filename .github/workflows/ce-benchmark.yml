@@ -31,13 +31,21 @@ jobs:
       CARGO_INCREMENTAL: 0
       SPORE_CACHE: "off"
     steps:
+      - name: Require an Apple Silicon macOS guest
+        run: |
+          test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+          model=$(sysctl -n hw.model)
+          case "$model" in
+            VirtualMac*) echo "Guest model $model" ;;
+            *) echo "Expected a disposable macOS VM, got $model" >&2; exit 1 ;;
+          esac
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Verify the host and record the toolchain
+      - name: Record the toolchain
         run: |
-          test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
           sw_vers
           sysctl hw.model machdep.cpu.brand_string
           rustup toolchain install --no-self-update
