@@ -1,5 +1,6 @@
 //! Independent readback of the checked tree. The local identities here
 //! are fresh keys from the image, never the spellings in the source.
+pub(super) mod recursive;
 use super::{Site, builtin, key, seq};
 use crate::{
     Checker, Env,
@@ -57,7 +58,6 @@ pub(super) struct Audit {
     pub equal: usize,
     pub distinct: usize,
     pub different_types: usize,
-    pub limited: usize,
 }
 
 struct Tree {
@@ -156,7 +156,11 @@ impl Context<'_> {
     // Keep the same scope and local keys as the checked caller. In
     // particular an Id proof does not become a conversion premise.
     fn equal(&self, a: &T, b: &T) -> bool {
-        let test = |x, y| self.checker.equal(&self.env, x, y);
+        let test = |x, y| match self.checker.compare(&self.env, x, y) {
+            crate::normalize::Comparison::Equal => true,
+            crate::normalize::Comparison::Mismatch => false,
+            crate::normalize::Comparison::Exhausted => panic!("incomplete comparison: {x} and {y}"),
+        };
         let result = test(a, b);
         assert_eq!(result, test(b, a), "asymmetric conversion: {a} and {b}");
         result
@@ -183,11 +187,10 @@ impl Context<'_> {
     // Check every unordered pair in the same scope. ExpressionAudit
     // checks the entire table and proves the criterion for every pair.
     // Never compare inhabitants of incompatible types.
-    fn audit(&self, counts: &mut Audit) -> Vec<(usize, usize)> {
-        let mut cutoffs = vec![];
+    fn audit(&self, counts: &mut Audit) {
         counts.occurrences += self.entries.len();
         for (i, a) in self.entries.iter().enumerate() {
-            for (j, b) in self.entries[..i].iter().enumerate() {
+            for b in &self.entries[..i] {
                 let same_type = self.equal(&a.ty, &b.ty);
                 assert_eq!(
                     same_type,
@@ -200,20 +203,21 @@ impl Context<'_> {
                     counts.different_types += 1;
                     continue;
                 }
-                if self.equal(&a.term, &b.term) {
-                    assert_eq!(a.normal, b.normal, "terms {} and {}", a.term, b.term);
+                let equal = self.equal(&a.term, &b.term);
+                assert_eq!(
+                    equal,
+                    a.normal == b.normal,
+                    "terms {} and {}",
+                    a.term,
+                    b.term
+                );
+                if equal {
                     counts.equal += 1;
-                } else if a.normal != b.normal {
-                    counts.distinct += 1;
                 } else {
-                    // Agda must independently reject this pair at the
-                    // production depth and recover it at the next depth.
-                    counts.limited += 1;
-                    cutoffs.push((j, i));
+                    counts.distinct += 1;
                 }
             }
         }
-        cutoffs
     }
 
     fn slot(&self, key: &str) -> Option<(usize, &Slot)> {
@@ -502,7 +506,6 @@ pub struct Observation {
     pub result: String,
     pub parameters: String,
     pub labels: String,
-    pub cutoffs: Vec<(usize, usize)>,
 }
 
 pub fn project(
@@ -587,10 +590,10 @@ pub fn project(
     }
     let context = seq(locals.iter().map(|s| ctx.code(&s.ty)))?;
     let parameters = seq(locals.iter().map(|s| Some(ctx.tree(&s.ty)?.raw)))?;
+    ctx.audit(counts);
     Some(Observation {
         result: format!("{context} , {observed}"),
         parameters,
         labels: seq(ctx.entries.iter().map(|e| Some(e.label())))?,
-        cutoffs: ctx.audit(counts),
     })
 }

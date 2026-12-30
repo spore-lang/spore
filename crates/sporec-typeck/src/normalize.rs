@@ -3,7 +3,7 @@
 use super::*;
 use num_bigint::{BigInt, Sign};
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{Cell, LazyCell, OnceCell, RefCell},
     rc::Weak,
 };
 
@@ -78,10 +78,19 @@ pub fn arithmetic(n: &str, x: &BigInt, y: &BigInt) -> Option<T> {
 struct Reduction<'a> {
     locals: &'a Subst,
     steps: Cell<usize>,
+    exhausted: &'a Cell<bool>,
     client: Option<(&'a World, &'a str)>,
 }
 
 impl Reduction<'_> {
+    fn stopped(&self, remaining: usize) -> bool {
+        if remaining == 0 {
+            self.exhausted.set(true);
+            return true;
+        }
+        false
+    }
+
     fn can_unfold(&self, name: &str) -> bool {
         // Keep the original client throughout reduction, even inside an open body.
         self.client.is_none_or(|(world, module)| {
@@ -93,9 +102,15 @@ impl Reduction<'_> {
 
 impl Image {
     pub fn whnf(&self, t: &T) -> T {
-        self.whnf_in(t, &Subst::new(), None)
+        self.whnf_in(t, &Subst::new(), None, &Cell::new(false))
     }
-    fn whnf_in(&self, t: &T, locals: &Subst, client: Option<(&World, &str)>) -> T {
+    fn whnf_in(
+        &self,
+        t: &T,
+        locals: &Subst,
+        client: Option<(&World, &str)>,
+        exhausted: &Cell<bool>,
+    ) -> T {
         // Pending mutual definitions may still lack a termination proof.
         // Share the reduction allowance among branches. Exhaustion keeps
         // a neutral term and can never supply a missing equality proof.
@@ -103,6 +118,7 @@ impl Image {
             locals,
             client,
             steps: Cell::new(4096),
+            exhausted,
         };
         let head = self.head_step(t, &budget);
         // Canonicalize only at the requested head, not recursively in the
@@ -133,13 +149,13 @@ impl Image {
         loop {
             let t = &current;
             match &**t {
-                Local(n) if remaining > 0 => {
+                Local(n) => {
                     let Some(body) = budget.locals.get(n) else {
                         return t.clone();
                     };
                     // A constructor fact can refer back to the subject through
                     // unmatched fields. It is not a transparent definition.
-                    if body.contains(n) {
+                    if budget.stopped(remaining) || body.contains(n) {
                         return t.clone();
                     }
                     remaining -= 1;
@@ -152,8 +168,8 @@ impl Image {
                     let Some(d) = self.definitions.get(n).filter(|_| budget.can_unfold(n)) else {
                         return t.clone();
                     };
-                    if remaining == 0
-                        || matches!(&*d.body, Lambda(ps, _) if !core::dimension_slots(ps))
+                    if matches!(&*d.body, Lambda(ps, _) if !core::dimension_slots(ps))
+                        || budget.stopped(remaining)
                     {
                         return t.clone();
                     }
@@ -167,8 +183,8 @@ impl Image {
                     let Some(resolved) = self.specialize_body(q, args, body) else {
                         return t.clone();
                     };
-                    if remaining == 0
-                        || matches!(&*resolved, Lambda(ps, _) if !core::dimension_slots(ps))
+                    if matches!(&*resolved, Lambda(ps, _) if !core::dimension_slots(ps))
+                        || budget.stopped(remaining)
                     {
                         return t.clone();
                     }
@@ -185,10 +201,7 @@ impl Image {
             }
         }
         let t = &current;
-        if budget.steps.get() == 0 {
-            return t.clone();
-        }
-        if matches!(
+        let costs = matches!(
             &**t,
             Call(..)
                 | Instantiate(..)
@@ -198,8 +211,14 @@ impl Image {
                 | Match(..)
                 | Predicate(..)
                 | At(..)
-        ) || matches!(&**t,Record(ty,_) if ty.is("builtin.Nat.Succ"))
-        {
+        ) || matches!(&**t,Record(ty,_) if ty.is("builtin.Nat.Succ"));
+        if budget.steps.get() == 0 {
+            if costs || matches!(&**t, Record(ty,_) if ty.is("builtin.Nat.Zero")) {
+                budget.exhausted.set(true);
+            }
+            return t.clone();
+        }
+        if costs {
             budget.steps.set(budget.steps.get() - 1);
         }
         let go = |x: &T| self.head_step(x, budget);
@@ -557,7 +576,7 @@ impl Image {
         None
     }
     fn match_known(&self, t: &T, p: &Pat, s: &mut Subst, fuel: &Reduction<'_>) -> Option<bool> {
-        if fuel.steps.get() == 0 {
+        if fuel.stopped(fuel.steps.get()) {
             return None;
         }
         Some(match p {
@@ -616,7 +635,22 @@ impl Image {
 #[derive(Default)]
 pub(super) struct FactHeads {
     module: String,
-    entries: Vec<(Weak<core::Form>, T)>,
+    entries: Vec<FactHead>,
+}
+
+struct FactHead {
+    key: Weak<core::Form>,
+    head: T,
+    exhausted: bool,
+}
+
+// Replay follows the actual recursive comparisons, including cache hits.
+// Only the selected test invocation keeps references to core terms.
+#[cfg(test)]
+pub(super) struct Visit {
+    pub credits: (usize, usize),
+    pub inputs: [T; 2],
+    pub heads: [T; 2],
 }
 
 // The environment stays fixed for a conversion. A bare fact comparison
@@ -624,15 +658,25 @@ pub(super) struct FactHeads {
 struct Conversion<'a> {
     env: &'a Env,
     locals: OnceCell<Subst>,
+    exhausted: &'a Cell<bool>,
     heads: Option<&'a RefCell<ConversionHeads>>,
+    #[cfg(test)]
+    visits: Option<RefCell<Vec<Visit>>>,
 }
 
 impl<'a> Conversion<'a> {
-    fn new(env: &'a Env, heads: Option<&'a RefCell<ConversionHeads>>) -> Self {
+    fn new(
+        env: &'a Env,
+        heads: Option<&'a RefCell<ConversionHeads>>,
+        exhausted: &'a Cell<bool>,
+    ) -> Self {
         Self {
             env,
             locals: OnceCell::new(),
+            exhausted,
             heads,
+            #[cfg(test)]
+            visits: None,
         }
     }
 }
@@ -680,6 +724,80 @@ impl ConversionHeads {
     }
 }
 
+/// Only a positive comparison may discharge a conversion obligation.
+/// A stopped search is not evidence that the terms are apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Comparison {
+    Equal,
+    Mismatch,
+    Exhausted,
+}
+
+pub(super) const EXPANSIONS: usize = 48;
+
+// Reducing an unchecked recursive call can generate another copy of
+// itself. Bound those steps independently on each side. If neither
+// counter drops, an operand with credit must strictly decrease in height.
+// Switching sides never replenishes either counter.
+#[derive(Clone, Copy)]
+struct Guard {
+    left: usize,
+    right: usize,
+}
+
+impl Guard {
+    fn new(n: usize) -> Self {
+        Self { left: n, right: n }
+    }
+
+    // Renaming, eta and branch alignment can manufacture obligations.
+    fn generated(self) -> Self {
+        Self {
+            left: self.left.saturating_sub(1),
+            right: self.right.saturating_sub(1),
+        }
+    }
+
+    // Congruence only: the next pair consists of actual children of a and b.
+    fn children(self, x: &T, y: &T, a: &T, b: &T) -> Self {
+        let next = |n: usize, term: &T, head: &T| {
+            if n == 0 || term == head || n == 1 && non_growing(term, head) {
+                n
+            } else {
+                n - 1
+            }
+        };
+        Self {
+            left: next(self.left, x, a),
+            right: next(self.right, y, b),
+        }
+    }
+}
+
+// On the last guarded step, the exposed constructor can carry a
+// recursive call on a smaller input. If the head is no taller than
+// the original term, all its children are strictly shorter. Measure
+// the shared graph once per pair, keeping no pointers after the check.
+fn non_growing(term: &T, head: &T) -> bool {
+    let (before, after) = heights(term, head);
+    after <= before
+}
+
+pub(super) fn heights(term: &T, head: &T) -> (usize, usize) {
+    fn height(t: &T, seen: &mut BTreeMap<*const core::Form, usize>) -> usize {
+        let key = Rc::as_ptr(&t.0);
+        if let Some(n) = seen.get(&key) {
+            return *n;
+        }
+        let mut n = 0;
+        descend(|| t.for_each_child(|c| n = n.max(1 + height(c, seen))));
+        seen.insert(key, n);
+        n
+    }
+    let mut seen = BTreeMap::new();
+    (height(term, &mut seen), height(head, &mut seen))
+}
+
 impl Checker {
     // Nested declarations may publish new definitions. Resume an enclosing
     // body with an empty table even when the nested check returns an error.
@@ -718,10 +836,14 @@ impl Checker {
     }
 
     pub(super) fn whnf_in(&self, scope: &str, t: &T, locals: &Subst) -> T {
+        self.tracked_head(scope, t, locals, &Cell::new(false))
+    }
+
+    fn tracked_head(&self, scope: &str, t: &T, locals: &Subst, exhausted: &Cell<bool>) -> T {
         let module = self.reduction_module(scope);
         self.report
             .image
-            .whnf_in(t, locals, Some((&self.world, module)))
+            .whnf_in(t, locals, Some((&self.world, module)), exhausted)
     }
 
     pub(super) fn whnf(&self, t: &T) -> T {
@@ -730,11 +852,11 @@ impl Checker {
 
     // Cache only whole fact reductions with an empty substitution and
     // their own full budget. Conversion still runs at its original depth.
-    fn fact_head(&self, scope: &str, fact: &T) -> T {
+    fn fact_head(&self, scope: &str, fact: &T, exhausted: &Cell<bool>) -> T {
         const LIMIT: usize = 32;
-        let reduce = || self.whnf_in(scope, fact, &Subst::new());
+        let reduce = |limit: &Cell<bool>| self.tracked_head(scope, fact, &Subst::new(), limit);
         let Some(cache) = &self.fact_heads else {
-            return reduce();
+            return reduce(exhausted);
         };
         let module = self.reduction_module(scope);
         let mut cache = cache.borrow_mut();
@@ -742,29 +864,38 @@ impl Checker {
             cache.entries.clear();
             module.clone_into(&mut cache.module);
         }
-        if let Some((_, head)) = cache
+        if let Some(hit) = cache
             .entries
             .iter()
-            .find(|(key, _)| key.as_ptr() == Rc::as_ptr(&fact.0))
+            .find(|e| e.key.as_ptr() == Rc::as_ptr(&fact.0))
         {
-            return head.clone();
+            exhausted.set(exhausted.get() || hit.exhausted);
+            return hit.head.clone();
         }
-        let head = reduce();
+        // A cutoff in another branch must not poison this entry. Save the
+        // status of this reduction alone and replay it on every cache hit.
+        let stopped = Cell::new(false);
+        let head = reduce(&stopped);
+        exhausted.set(exhausted.get() || stopped.get());
         if cache.entries.len() == LIMIT {
             cache.entries.clear();
         }
-        cache.entries.push((Rc::downgrade(&fact.0), head.clone()));
+        cache.entries.push(FactHead {
+            key: Rc::downgrade(&fact.0),
+            head: head.clone(),
+            exhausted: stopped.get(),
+        });
         head
     }
 
     pub(super) fn reduce(&self, env: &Env, t: &T) -> T {
-        self.reduce_in(&Conversion::new(env, None), t)
+        self.reduce_in(&Conversion::new(env, None, &Cell::new(false)), t)
     }
 
     fn reduce_in(&self, cx: &Conversion<'_>, t: &T) -> T {
         let env = cx.env;
         if env.facts.is_empty() {
-            return self.whnf_in(&env.scope, t, &Subst::new());
+            return self.tracked_head(&env.scope, t, &Subst::new(), cx.exhausted);
         }
         let subst = cx.locals.get_or_init(|| {
             env.facts
@@ -787,35 +918,68 @@ impl Checker {
                         scope: env.scope.clone(),
                         ..Env::default()
                     };
-                    let head = self.reduce(&bare, &value);
+                    let head = self.tracked_head(&bare.scope, &value, &Subst::new(), cx.exhausted);
                     (bare, head)
                 });
-                let fact = self.fact_head(&env.scope, x);
-                if !self.compare_heads(&Conversion::new(bare, None), head.clone(), fact, 16) {
+                let fact = self.fact_head(&env.scope, x, cx.exhausted);
+                if !self.compare_heads(
+                    &Conversion::new(bare, None, cx.exhausted),
+                    (head.clone(), fact),
+                    None,
+                    Guard::new(16),
+                ) {
                     continue;
                 }
             }
             value = y.clone();
             break;
         }
-        self.whnf_in(&env.scope, &value, subst)
+        self.tracked_head(&env.scope, &value, subst, cx.exhausted)
     }
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
+        self.compare(env, x, y) == Comparison::Equal
+    }
+    pub(super) fn compare(&self, env: &Env, x: &T, y: &T) -> Comparison {
+        if x == y {
+            return Comparison::Equal;
+        }
+        let cache = RefCell::new(ConversionHeads::default());
+        self.compare_in(&Conversion::new(env, Some(&cache), &Cell::new(false)), x, y)
+    }
+
+    #[cfg(test)]
+    pub(super) fn observe_conversion(&self, env: &Env, x: &T, y: &T) -> Option<Vec<Visit>> {
+        let cache = RefCell::new(ConversionHeads::default());
+        let exhausted = Cell::new(false);
+        let mut cx = Conversion::new(env, Some(&cache), &exhausted);
+        cx.visits = Some(RefCell::default());
+        (self.compare_in(&cx, x, y) == Comparison::Equal).then_some(())?;
+        Some(cx.visits?.into_inner())
+    }
+
+    fn compare_in(&self, cx: &Conversion<'_>, x: &T, y: &T) -> Comparison {
         // Equal recursive calls may contain different holes solved to the same
         // level. Compare their instances before unfolding either body.
-        x == y
-            || self.conv(
-                &Conversion::new(env, Some(&RefCell::new(ConversionHeads::default()))),
-                &self.resolve_levels(x),
-                &self.resolve_levels(y),
-                48,
-            )
+        if self.conv(
+            cx,
+            &self.resolve_levels(x),
+            &self.resolve_levels(y),
+            Guard::new(EXPANSIONS),
+        ) {
+            Comparison::Equal
+        } else if cx.exhausted.get() {
+            Comparison::Exhausted
+        } else {
+            Comparison::Mismatch
+        }
     }
-    fn conv(&self, cx: &Conversion<'_>, x: &T, y: &T, n: usize) -> bool {
+
+    fn conv(&self, cx: &Conversion<'_>, x: &T, y: &T, guard: Guard) -> bool {
         if x == y {
             return true;
         }
-        if n == 0 {
+        if guard.left == 0 && guard.right == 0 {
+            cx.exhausted.set(true);
             return false;
         }
         let reduce = |t: &T| self.reduce_in(cx, t);
@@ -823,10 +987,24 @@ impl Checker {
             Some(cache) => cache.borrow_mut().pair(x, y, reduce),
             None => (reduce(x), reduce(y)),
         };
-        self.compare_heads(cx, a, b, n)
+        #[cfg(test)]
+        if let Some(log) = &cx.visits {
+            log.borrow_mut().push(Visit {
+                credits: (guard.left, guard.right),
+                inputs: [x.clone(), y.clone()],
+                heads: [a.clone(), b.clone()],
+            });
+        }
+        self.compare_heads(cx, (a, b), Some((x, y)), guard)
     }
 
-    fn compare_heads(&self, cx: &Conversion<'_>, a: T, b: T, n: usize) -> bool {
+    fn compare_heads(
+        &self,
+        cx: &Conversion<'_>,
+        (a, b): (T, T),
+        originals: Option<(&T, &T)>,
+        guard: Guard,
+    ) -> bool {
         let env = cx.env;
         fn independent(fields: &[(String, T)]) -> impl Iterator<Item = &(String, T)> {
             fields.iter().filter(|(k, _)| !core::is_index(k))
@@ -834,12 +1012,20 @@ impl Checker {
         if a == b {
             return true;
         }
-        let same = |a: &T, b: &T| self.conv(cx, a, b, n - 1);
+        // Do not walk the inputs to measure height on a rigid mismatch.
+        // The fact lookup has already reduced its roots separately.
+        let children = LazyCell::new(|| match originals {
+            Some((x, y)) => guard.children(x, y, &a, &b),
+            None => guard.generated(),
+        });
+        let child = |x: &T, y: &T| descend(|| self.conv(cx, x, y, *children));
+        let same = |x: &T, y: &T| descend(|| self.conv(cx, x, y, guard.generated()));
         let eta = |f: &T| {
             self.neutral_type(env, f)
-                .is_some_and(|ty| matches!(&*self.whnf(&ty), Pi(_, p, _) if p.is_pure()))
+                .is_some_and(|ty| matches!(&*self.tracked_head("", &ty, &Subst::new(), cx.exhausted), Pi(_, p, _) if p.is_pure()))
         };
-        let all = |a: &[T], b: &[T]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same(x, y));
+        let all =
+            |a: &[T], b: &[T]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| child(x, y));
         match (&*a, &*b) {
             (Cube(..), _) | (_, Cube(..)) => self.same_cube(env, &a, &b),
             (Nominal(x, xs), Nominal(y, ys)) => x == y && all(xs, ys),
@@ -847,9 +1033,9 @@ impl Checker {
             (Global(x, l), Global(y, r)) | (Specialized(x, l, _), Specialized(y, r, _)) => {
                 x == y && all(l, r)
             }
-            (Select(x, k), Select(y, l)) => k == l && same(x, y),
+            (Select(x, k), Select(y, l)) => k == l && child(x, y),
             (Call(x, xs), Call(y, ys)) | (Instantiate(x, xs), Instantiate(y, ys)) => {
-                same(x, y) && all(xs, ys)
+                child(x, y) && all(xs, ys)
             }
             (Lambda(xs, r), Lambda(ys, s)) | (Forall(xs, r), Forall(ys, s))
                 if xs.len() == ys.len() =>
@@ -881,9 +1067,9 @@ impl Checker {
             (Record(t, fs), Record(u, gs)) => {
                 // The tag determines the hidden conversions. Only independent
                 // fields participate in record equality and eta.
-                same(t, u)
+                child(t, u)
                     && independent(fs).count() == independent(gs).count()
-                    && independent(fs).all(|(k, x)| gs.iter().any(|(l, y)| l == k && same(x, y)))
+                    && independent(fs).all(|(k, x)| gs.iter().any(|(l, y)| l == k && child(x, y)))
             }
             (Record(tag, fs), _) | (_, Record(tag, fs)) => {
                 let other = if matches!(&*a, Record(..)) { &b } else { &a };
@@ -924,7 +1110,7 @@ impl Checker {
                             && same(&left.sub(&rename), right)
                     })
             }
-            (At(p, is, _), At(q, js, _)) => is == js && same(p, q),
+            (At(p, is, _), At(q, js, _)) => is == js && child(p, q),
             _ => false,
         }
     }
@@ -964,15 +1150,18 @@ mod tests {
         let env = Env::default();
         let cache = RefCell::new(ConversionHeads::default());
         let wrapped = || T::from(Let("b".into(), Bool(true).into(), T::local("b")));
-        let cx = Conversion::new(&env, Some(&cache));
-        let compare = |n| checker.conv(&cx, &wrapped(), &Bool(true).into(), n);
+        let exhausted = Cell::new(false);
+        let cx = Conversion::new(&env, Some(&cache), &exhausted);
+        let compare = |n| checker.conv(&cx, &wrapped(), &Bool(true).into(), Guard::new(n));
         for _ in 0..ConversionHeads::WARMUP {
             assert!(compare(1));
         }
         assert!(cache.borrow().entries.is_empty());
         assert!(compare(1));
         assert_eq!(cache.borrow().entries.len(), 2);
+        assert!(!exhausted.get());
         assert!(!compare(0));
+        assert!(exhausted.get());
         cache
             .borrow_mut()
             .pair(&wrapped(), &Bool(true).into(), |_| {
@@ -996,6 +1185,85 @@ mod tests {
             cache.pair(&Integer(i.into()).into(), &T::local("y"), Clone::clone);
         }
         assert_eq!(cache.entries.len(), ConversionHeads::MAX_ENTRIES);
+    }
+
+    #[test]
+    fn recursive_heads_on_both_sides_can_descend_past_the_guard() {
+        let copy = "fn copy(xs: List[Int]) -> List[Int] {
+            match xs {
+                List[Int].Empty {} => [],
+                List[Int].Item { value: let x, rest: let tail } =>
+                    List[Int].Item { value: x, rest: copy(tail) },
+            }
+        }";
+        let prefix = "x, ".repeat(EXPANSIONS + 16);
+        let proof = |last| {
+            let source = format!(
+                "{copy}\n{}
+                fn proof(x: Int, y: Int) -> (copy([{prefix}y]) ~= rebuild([{prefix}{last}])) {{
+                    refl(copy([{prefix}y]))
+                }}",
+                copy.replace("copy", "rebuild")
+            );
+            check(&[ast::parse(&source).unwrap()])
+        };
+        proof("y").unwrap();
+        assert_eq!(proof("x").unwrap_err().code, "type_mismatch");
+    }
+
+    #[test]
+    fn growing_cyclic_facts_stop_without_proving_a_disequality() {
+        let checker = Checker {
+            module: "#root".into(),
+            ..Checker::default()
+        };
+        let x = T::local("x");
+        let y = T::local("y");
+        let wrap = |v: &T| T::from(Record(T::named("Box"), vec![("value".into(), v.clone())]));
+        let env = Env {
+            facts: vec![(x.clone(), wrap(&x)), (y.clone(), wrap(&y))],
+            ..Env::default()
+        };
+        assert_eq!(checker.compare(&env, &x, &y), Comparison::Exhausted);
+        assert!(!checker.equal(&env, &x, &y));
+        assert_eq!(checker.compare(&env, &x, &x), Comparison::Equal);
+        assert_eq!(
+            checker.compare(&Env::default(), &x, &y),
+            Comparison::Mismatch
+        );
+    }
+
+    #[test]
+    fn a_finite_operand_can_finish_after_the_other_guard_is_spent() {
+        let checker = Checker {
+            module: "#root".into(),
+            ..Checker::default()
+        };
+        let x = T::local("x");
+        let next = |t| T::from(Nominal("Next".into(), vec![t]));
+        let env = Env {
+            facts: vec![(x.clone(), next(x.clone()))],
+            ..Env::default()
+        };
+        let mut finite = T::named("End");
+        for _ in 0..EXPANSIONS + 2 {
+            finite = next(finite);
+        }
+        // One side keeps growing, but the last rigid tags differ.
+        for (a, b) in [(&x, &finite), (&finite, &x)] {
+            assert_eq!(checker.compare(&env, a, b), Comparison::Mismatch);
+        }
+    }
+
+    #[test]
+    fn height_counts_shared_children_without_expanding_their_tree() {
+        let mut t = T::local("x");
+        for _ in 0..40 {
+            let parent = T::from(Nominal("Pair".into(), vec![t.clone(), t.clone()]));
+            assert!(non_growing(&parent, &t));
+            assert!(!non_growing(&t, &parent));
+            t = parent;
+        }
     }
 
     #[test]
@@ -1024,6 +1292,53 @@ mod tests {
     }
 
     #[test]
+    fn head_cutoffs_are_visible_even_across_cached_fact_lookups() {
+        // During checking, mutual definitions can be visible before
+        // their termination certificate is established.
+        let source = "fn a() -> Bool { true } fn b() -> Bool { false }";
+        let mut checker =
+            elaborate(World::collect(&[ast::parse(source).unwrap()]).unwrap()).unwrap();
+        checker.module = "#root".into();
+        let a = T::global("#root.a");
+        let b = T::global("#root.b");
+        let call = a.call(vec![]);
+        for (name, next) in [("#root.a", &b), ("#root.b", &a)] {
+            checker.image_mut().definitions.get_mut(name).unwrap().body =
+                next.call(vec![]).lambda(&[]);
+        }
+        let env = Env::default();
+        let bit = T::from(Bool(true));
+        assert_eq!(checker.compare(&env, &call, &bit), Comparison::Exhausted);
+        // The alias-chain bound is independent of the beta-step limit.
+        checker
+            .image_mut()
+            .definitions
+            .get_mut("#root.a")
+            .unwrap()
+            .body = b.clone();
+        checker
+            .image_mut()
+            .definitions
+            .get_mut("#root.b")
+            .unwrap()
+            .body = a.clone();
+        checker.with_fact_heads(|c| {
+            for _ in 0..2 {
+                let exhausted = Cell::new(false);
+                c.fact_head("#root", &a, &exhausted);
+                assert!(exhausted.get());
+            }
+            assert_eq!(c.fact_heads.as_ref().unwrap().borrow().entries.len(), 1);
+            assert_eq!(c.compare(&env, &a, &bit), Comparison::Exhausted);
+            let exhausted = Cell::new(true);
+            c.fact_head("#root", &bit, &exhausted);
+            assert!(exhausted.replace(false));
+            c.fact_head("#root", &bit, &exhausted);
+            assert!(!exhausted.get());
+        });
+    }
+
+    #[test]
     fn fact_heads_follow_publication_and_module_visibility() {
         let source = "module api { pub fn answer() -> Bool { true } }";
         let world = World::collect(&[ast::parse(source).unwrap()]).unwrap();
@@ -1033,10 +1348,13 @@ mod tests {
         let answer = checker.image_mut().definitions.remove(name).unwrap();
 
         checker.with_fact_heads(|c| {
-            assert_eq!(c.fact_head("#root.api", &fact), fact);
+            assert_eq!(c.fact_head("#root.api", &fact, &Cell::new(false)), fact);
             c.image_mut().definitions.insert(name.into(), answer);
-            assert_eq!(c.fact_head("#root.api", &fact), Bool(true).into());
-            assert_eq!(c.fact_head("#root", &fact), fact);
+            assert_eq!(
+                c.fact_head("#root.api", &fact, &Cell::new(false)),
+                Bool(true).into()
+            );
+            assert_eq!(c.fact_head("#root", &fact, &Cell::new(false)), fact);
         });
     }
 
@@ -1049,16 +1367,16 @@ mod tests {
         let fact = T::global("#root.test").call(vec![]);
         let count = |c: &Checker| c.fact_heads.as_ref().unwrap().borrow().entries.len();
         checker.with_fact_heads(|outer| {
-            outer.fact_head("", &fact);
+            outer.fact_head("", &fact, &Cell::new(false));
             let result = outer.with_fact_heads(|inner| {
                 assert_eq!(count(inner), 0);
-                inner.fact_head("", &fact);
+                inner.fact_head("", &fact, &Cell::new(false));
                 Err::<(), _>("failed declaration")
             });
             assert!(result.is_err());
             assert_eq!(count(outer), 0);
-            outer.fact_head("", &fact);
-            outer.fact_head("", &fact);
+            outer.fact_head("", &fact, &Cell::new(false));
+            outer.fact_head("", &fact, &Cell::new(false));
             assert_eq!(count(outer), 1);
         });
         assert!(checker.fact_heads.is_none());

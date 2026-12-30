@@ -244,6 +244,23 @@ impl Calls {
     }
 }
 
+// Read back the unique single-input self-edge for the recursive
+// list example. Run the same analysis again on the checked image.
+#[cfg(test)]
+pub(super) fn unary_self_edge(checker: &Checker, name: &str) -> Option<bool> {
+    let calls = flow::analyze(checker, None);
+    let mut edges = calls
+        .edges
+        .iter()
+        .filter(|edge| edge.from == name && edge.to == name);
+    let edge = edges.next()?;
+    if edges.next().is_some() || edge.pairs.len() != 1 {
+        return None;
+    }
+    let input = Parameter::Input(0);
+    Some(*edge.pairs.get(&(input, input))? == Change::Smaller)
+}
+
 impl Checker {
     pub(super) fn analyze(&mut self, session: Option<&mut CheckSession>) -> Result<()> {
         self.check_measures()?;

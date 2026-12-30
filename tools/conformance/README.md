@@ -102,10 +102,11 @@ Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
 ## Replay dependent expression trees
 
-Use a trusted local `spore-spec` checkout with `Cartesian.ExpressionAudit`
-and the `dependent-implicit-*` cases. This opt-in task is independent of
-the pinned conformance catalog. It compiles the generated `ObservedCalls`
-module with Agda in safe mode, then removes its temporary directory.
+Use a trusted local `spore-spec` checkout with `Cartesian.ExpressionAudit`,
+`Cartesian.RecursiveKernel` and the corresponding conformance cases. This
+opt-in task is independent of the pinned catalog. It compiles the generated
+`ObservedCalls` module with Agda in safe mode, then removes its temporary
+directory.
 
 ```bash
 SPORE_SPEC="$(cd ../spore-spec && pwd)" mise run replay:calls
@@ -156,32 +157,56 @@ to parameter and result types, and to each live clause of a wall. With
 
 Readback visits complete subexpressions in postorder, preserving distinct
 occurrences even if the compiler shares a term. In each scope it compares
-every pair of types in both directions with `Checker::equal` and does the
-same for the terms when the types agree. A negative comparison between
-siblings is possible in a well-typed program. In particular two local
-proofs of the same `Id` need not be convertible.
+every pair of types in both directions with `Checker::compare` and does the
+same for the terms when the types agree. Only `Equal` makes `Checker::equal`
+succeed. Readback also distinguishes a mismatch from a stopped search and
+fails the replay on exhaustion. A mismatch between siblings can be valid.
+Two local proofs of the same `Id`, for instance, can have distinct values.
 
-`ExpressionAudit` checks one table of positions, classifiers and normal
-forms. Its `Between` theorem gives the typed conversion criterion for any
-two ordinary positions. `Inference.Conversion` uses the declaration's
-instruction and argument stack, independently of the reported result.
-`Inference.Comparison` also computes a sufficient depth for each tree.
-The harness checks that the catalog examples fit the current depth.
+`ExpressionAudit` checks the table of positions, classifiers and normal
+forms. `Between.verified` recovers a typed conversion from the structural
+comparison. For example, the lists at positions 196 and 390 in `audit124`
+differ only in the spelling of the last element, `keep(y)` versus `y`.
+One unit per operand suffices for the structural check at length 64. The
+earlier depth check fails at 48 and succeeds at 65. The numbers describe
+the implementations and impose no length limit on the language.
 
-A separate probe compares two lists of length 48 that differ only in the
-last item, `keep(x)` versus `x`. The checker runs out of comparison depth
-there. The probe also compares the second list with a call returning the
-first. For each cutoff, Agda checks the negative answer at depth 48 and
-recovers a conversion at depth 49. This characterizes an implementation
-limit without adding a language rule or changing the checker.
+The [conversion guard](../../crates/sporec-typeck/src/normalize.rs) spends
+no allowance on unchanged constructor fields. Each operand has its own
+counter. On its last unit, an operand can still descend into actual children
+of an exposed head no taller than its input. This makes progress even when
+both sides rebuild a list recursively. Eta and renaming can produce new
+terms and always consume available allowance. Syntactic identity still
+succeeds at zero. The independent head reduction and alias limits remain.
 
-The fragment covers uniquely resolved pure first-order calls, small type
-parameters, `List` values, `Id` indices and witnesses, and one source guard
-with potentially many clauses on a path projection. Open definitions may
-use other such definitions acyclically and must reduce to a projection or
-an empty list. The parser, the two projections, general recursive
-definitions, the separate head reduction step limit and the full Rust
-conversion algorithm remain outside the proof.
+### Recursion on a known list
+
+The [recursive readback](../../crates/sporec-typeck/src/replay_calls/readback/recursive.rs)
+recognizes two pure clauses over `List[Int]`, returning `[]` or rebuilding
+an item with a recursive call on the original tail. It checks binder
+positions against the parsed caller, checks the three comparisons needed
+by `refl`, and records the actual inputs, weak heads and both counters
+inside `Checker::conv` for the forward comparison. Each new pair must be
+the residual call and literal tail from the preceding step. This recorder
+exists only in the test build. The harness reruns the checker's flow analysis
+on the same image to extract the unary self-edge. For a rejected caller it
+requires a type error in the witness and checks the declaration separately.
+
+Agda checks this edge, both endpoints, the witness, the reduced elements,
+the before and after heights and the counter sequence down to the empty
+clause. The left counter stops decreasing at one and the right stays at its
+initial value. `CopyKernel.proof` interprets the witness after arbitrary
+kernel substitution. `CopyKernel.commutes` compares substitution before
+and after list induction. Both use the same positions as `Copy.verify`.
+
+The general theorem needs specified equations and termination for calls
+reachable from the two operands. The source replay covers uniquely resolved
+pure first-order calls, small type parameters, lists, `Id` indices and
+witnesses, and one source guard with potentially many clauses on a path
+projection. Acyclic definitions export projections or empty lists. The
+recursive case above has its own checked equations. The parser, projections
+and arbitrary Rust executions, including opacity, general recursion and
+the independent head reduction limit, remain outside this correspondence.
 
 ## Standard library examples
 
