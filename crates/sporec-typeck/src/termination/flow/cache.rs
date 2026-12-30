@@ -23,6 +23,7 @@ struct Snapshot {
     shortcut: Option<Shortcut>,
     input: Box<[u8]>,
     calls: Arc<Calls>,
+    history: Option<Arc<propagate::History>>,
 }
 
 #[derive(Default)]
@@ -199,6 +200,7 @@ impl CheckSession {
         graph.expand(c);
         let mut layout = graph.layout.take().unwrap();
         layout.globals = graph.globals.clone();
+        let roots = layout.roots.values().map(|r| r.start).collect::<Vec<_>>();
         let shortcut = Shortcut::record(layout, c, &graph);
         let skipped = std::mem::take(&mut graph.skipped);
         // The solver only consults the constraints and the assumption set.
@@ -206,18 +208,21 @@ impl CheckSession {
         let Ok(input) = postcard::to_allocvec(&(&graph, &c.report.image.assumptions)) else {
             return graph.solve(c).at_source_points(&skipped);
         };
-        let calls = if let Some(old) = previous
+        let (calls, history) = if let Some(old) = previous
             && *old.input == *input
         {
-            Arc::clone(&old.calls)
+            (Arc::clone(&old.calls), old.history.clone())
         } else {
-            Arc::new(graph.solve(c))
+            let old = previous.and_then(|s| s.history.as_deref());
+            let (calls, history) = graph.solve_with(c, &roots, old);
+            (Arc::new(calls), history.map(Arc::new))
         };
         let result = calls.at_source_points(&skipped);
         self.previous = Some(Arc::new(Snapshot {
             shortcut,
             input: input.into_boxed_slice(),
             calls,
+            history,
         }));
         result
     }
@@ -359,5 +364,45 @@ mod tests {
             assert!(Arc::ptr_eq(&before, session.previous.as_ref().unwrap()));
         }
         check(&mut session, original).unwrap();
+    }
+
+    #[test]
+    fn callbacks_cross_modules_and_lose_old_writes_on_deletion() {
+        let mut session = CheckSession::default();
+        let check = |session: &mut CheckSession, body: &str| {
+            let helper = "pub type Box { pub field f: Nat -> Int; }
+                pub fn idle(b: Box) -> Int { 7 }
+                pub fn invoke(b: Box) -> Int { b.f(Nat.Zero {}) }
+                pub fn send(k: Box -> Int, h: Nat -> Int) -> Int { k(Box { f: h }) }";
+            let main = format!(
+                "import helper;
+                fn left(n: Nat) -> Int decreases n {{
+                    match n {{
+                        Nat.Zero {{}} => {body},
+                        Nat.Succ {{ previous: let k }} => left(k),
+                    }}
+                }}
+                fn right(n: Nat) -> Int {{ 0 }}
+                fn main() -> Int {{ left(Nat.Zero {{}}) }}"
+            );
+            let modules = [main.as_str(), helper].map(|s| sporec_parser::parse(s).unwrap());
+            session.check_package(&["main".to_owned(), "helper".to_owned()], &modules)
+        };
+
+        // Passing left is safe until a newly discovered call writes the
+        // box into invoke's formal. Reaching left then closes a cycle.
+        for body in [
+            "helper.send(helper.idle, left)",
+            "helper.send(helper.invoke, right)",
+            "0",
+            "helper.send(helper.idle, left)",
+        ] {
+            check(&mut session, body).unwrap();
+            let before = Arc::clone(session.previous.as_ref().unwrap());
+            assert!(before.history.is_some());
+            let err = check(&mut session, "helper.send(helper.invoke, left)").unwrap_err();
+            assert_eq!(err.code, "invalid_decreases");
+            assert!(Arc::ptr_eq(&before, session.previous.as_ref().unwrap()));
+        }
     }
 }
