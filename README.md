@@ -91,7 +91,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## Install and explore
 
-Install the [native release](docs/release.md#consuming-published-releases) or pin `uv tool install 'spore-lang==0.0.1a4'`. The published `0.0.1-alpha.4` CLI supports `fetch` and `update` but not `sync`, `remove` or `uninstall`. For those commands, build from this checkout:
+Install the [native release](docs/release.md#consuming-published-releases) or run `uv tool install 'spore-lang==0.0.1a5'`. Use `0.0.1-alpha.5` or later for `sync`, `remove` and `uninstall`. To build from source instead, run these commands from the repository root:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -186,7 +186,7 @@ With [signed publication](examples/platform/README.md#signed-publication) enable
 
 ### Run a tool without adding a dependency
 
-With Spore `0.0.1-alpha.4`, check that [SemVer](examples/platform/README.md#registry-tools) is at least `0.0.1-alpha.2` in the registry. The original `0.0.1-alpha.1` uses the old branch syntax.
+With Spore `0.0.1-alpha.5`, check that [SemVer](examples/platform/README.md#registry-tools) is at least `0.0.1-alpha.2` in the registry. The original `0.0.1-alpha.1` uses the old branch syntax.
 
 ```sh
 spore search semver --json
