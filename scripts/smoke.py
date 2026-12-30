@@ -23,10 +23,10 @@ import zipfile
 
 
 PYPI_DIST_PREFIX = "spore_lang"
-NATIVE_BINARIES = ("spore", "sp", "sporec", "spc", "sporex", "spx", "spore-lsp")
-PYTHON_BINARIES = ("spore", "sp", "sporec", "spc", "sporex", "spx")
 VERSIONED_CLI_BINARIES = ("spore", "sp", "sporec", "spc")
 TOOL_LAUNCHER_BINARIES = ("sporex", "spx")
+PYTHON_BINARIES = VERSIONED_CLI_BINARIES + TOOL_LAUNCHER_BINARIES
+NATIVE_BINARIES = (*PYTHON_BINARIES, "spore-lsp")
 
 SMOKE_SOURCE = "static main: Int = 20 + 22;\n"
 SMOKE_EXPECTED_STDOUT = "42"
@@ -66,7 +66,6 @@ def semver_to_pep440(version: str) -> str:
 def run_cmd(
     args: list[str],
     *,
-    cwd: Path | None = None,
     env: dict[str, str] | None = None,
     input_bytes: bytes | None = None,
     timeout: float = CLI_TIMEOUT,
@@ -75,12 +74,10 @@ def run_cmd(
     try:
         result = subprocess.run(
             args,
-            cwd=cwd,
             env=env,
             stdin=subprocess.DEVNULL if input_bytes is None else None,
             input=input_bytes,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             timeout=timeout,
             check=False,
         )
@@ -258,18 +255,15 @@ def verify_bin_dir(
             "SPORE_CACHE_DIR": str(cache_dir),
         }
 
-        for name in VERSIONED_CLI_BINARIES:
-            binary = bin_dir / name
-            help_out = run_cmd([str(binary), "--help"], env=isolated_env).stdout.decode(
-                "utf-8"
-            )
+        for name in PYTHON_BINARIES:
+            binary = str(bin_dir / name)
+            help_out = run_cmd([binary, "--help"], env=isolated_env).stdout.decode("utf-8")
             if not help_out.strip():
                 raise RuntimeError(f"Empty {name} --help output")
-            ver_out = (
-                run_cmd([str(binary), "--version"], env=isolated_env)
-                .stdout.decode("utf-8")
-                .strip()
-            )
+
+        for name in VERSIONED_CLI_BINARIES:
+            cmd = [str(bin_dir / name), "--version"]
+            ver_out = run_cmd(cmd, env=isolated_env).stdout.decode("utf-8").strip()
             if not ver_out:
                 raise RuntimeError(f"Empty {name} --version output")
             if expected_version and expected_version not in ver_out:
@@ -277,14 +271,6 @@ def verify_bin_dir(
                     f"Unexpected {name} --version output {ver_out!r}; "
                     f"expected {expected_version!r}"
                 )
-
-        for name in TOOL_LAUNCHER_BINARIES:
-            binary = bin_dir / name
-            help_out = run_cmd([str(binary), "--help"], env=isolated_env).stdout.decode(
-                "utf-8"
-            )
-            if not help_out.strip():
-                raise RuntimeError(f"Empty {name} --help output")
 
         source = work_dir / "main.sp"
         source.write_text(SMOKE_SOURCE, encoding="utf-8")
@@ -490,59 +476,22 @@ def cmd_python(args: argparse.Namespace) -> None:
             timeout=BUILD_TIMEOUT,
         )
 
+        install = ["uv", "pip", "install", "--python", str(venv_python), "--no-deps"]
         if args.from_index:
-            install_cmd = [
-                "uv",
-                "pip",
-                "install",
-                "--python",
-                str(venv_python),
-                "--refresh",
-                "--no-deps",
-                "--no-build",
-                args.dist,
-            ]
-            last_error: Exception | None = None
-            for attempt in range(1, 7):
+            install.extend(["--refresh", "--no-build", args.dist])
+            for retries_left in reversed(range(6)):
                 try:
-                    run_cmd(install_cmd, timeout=BUILD_TIMEOUT)
-                    last_error = None
+                    run_cmd(install, timeout=BUILD_TIMEOUT)
                     break
-                except Exception as err:
-                    last_error = err
-                    if attempt < 6:
-                        time.sleep(15)
-            if last_error is not None:
-                raise last_error
-        elif args.is_sdist:
-            run_cmd(
-                [
-                    "uv",
-                    "pip",
-                    "install",
-                    "--python",
-                    str(venv_python),
-                    "--no-deps",
-                    str(Path(args.dist).resolve()),
-                ],
-                timeout=INSTALL_TIMEOUT,
-            )
+                except (OSError, RuntimeError):
+                    if not retries_left:
+                        raise
+                    time.sleep(15)
         else:
-            run_cmd(
-                [
-                    "uv",
-                    "pip",
-                    "install",
-                    "--python",
-                    str(venv_python),
-                    "--no-deps",
-                    "--no-index",
-                    "--no-build",
-                    "--offline",
-                    str(Path(args.dist).resolve()),
-                ],
-                timeout=BUILD_TIMEOUT,
-            )
+            if not args.is_sdist:
+                install.extend(["--no-index", "--no-build", "--offline"])
+            install.append(str(dist_path))
+            run_cmd(install, timeout=INSTALL_TIMEOUT if args.is_sdist else BUILD_TIMEOUT)
 
         verify_bin_dir(
             venv_dir / "bin",
