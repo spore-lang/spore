@@ -67,8 +67,8 @@ Run these commands inside an application or pass its directory or manifest last:
   requirement it writes the chosen stable version as a compatible range.
   It prefers existing pins, preserves manifest comments and does not choose
   a platform for you. Edit existing requirements in `spore.toml` instead.
-- `spore remove NAME` (build from this checkout) removes a direct registry,
-  path or Git dependency from `spore.toml` and syncs the remaining graph.
+- `spore remove NAME` removes a direct registry, path or Git dependency
+  from `spore.toml` and syncs the remaining graph.
   It prefers compatible pins, keeps packages still needed transitively and
   leaves shared sources alone. It cannot remove the selected platform.
   For scripts, edit the header directly and run `spore sync --script FILE.sp`.
@@ -78,11 +78,11 @@ Run these commands inside an application or pass its directory or manifest last:
   [spore.lock](../../crates/spore/src/exec/template/spore.lock).
   A lock records the direct requirements, dependency edges of local and Git
   inputs, and each registry version, source commit, SHA-256 and dependencies.
-- `spore sync` (build from this checkout) works like `fetch` when the lock
-  is missing or up to date. If the application, a local package or a Git
-  package changes its dependencies, `sync` resolves the new graph, preferring
-  compatible pins and dropping unused ones from the lock. It does not edit
-  the manifest or prune shared sources.
+- `spore sync` works like `fetch` when the lock is missing or up to date.
+  If the application, a local package or a Git package changes its
+  dependencies, `sync` resolves the new graph, preferring compatible pins
+  and dropping unused ones from the lock. It does not edit the manifest
+  or prune shared sources.
 - `spore sync --locked` and `spore fetch --locked` require a matching lock
   for registry dependencies. Neither writes the lock nor reads the index.
   Both can still download missing sources. For an inline script, use
@@ -180,7 +180,7 @@ new default. Uninstall works offline, even if sources are missing. It only
 removes tool receipts and the corresponding default, never project files,
 shared sources or build caches. A missing tool or version is an error.
 
-With CLI 0.0.1-alpha.4 and the compatible SemVer release in the index:
+With CLI 0.0.1-alpha.5 and the compatible SemVer release in the index:
 
 ```sh
 spore search semver
@@ -286,7 +286,7 @@ steps:
       persist-credentials: false
   - uses: spore-lang/setup-spore@6d8a0063017336adc67456f54b45ca88bd7886b2 # v0.1.0
     with:
-      version: 0.0.1-alpha.4
+      version: 0.0.1-alpha.5
   - run: spore fetch --locked
   - run: spore test
   - run: spore publish --dry-run
@@ -296,8 +296,8 @@ Use a separate, protected release job on a trusted commit for `spore publish`.
 Only that job needs permission to push the source tag and access to the
 registered signing key. Configure Git's tagger identity and signing key there,
 not in setup or a pull request job. No registry token is needed. Check the
-exit status; do not turn exit 3 into success. CLI 0.0.1-alpha.4 can recover
-the original tag in a shallow checkout. With 0.0.1-alpha.3, fetch it before
+exit status; do not turn exit 3 into success. CLI 0.0.1-alpha.4 and later can
+recover the original tag in a shallow checkout. With 0.0.1-alpha.3, fetch it before
 querying or retrying (`fetch-depth: 0` on checkout).
 
 ### Local rehearsal

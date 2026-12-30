@@ -90,7 +90,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 安装与使用
 
-可安装[原生发行版](docs/release.md#consuming-published-releases)，或用 `uv tool install 'spore-lang==0.0.1a4'` 指定版本。已发布的 `0.0.1-alpha.4` 版 CLI 支持 `fetch` 和 `update`，还没有 `sync`、`remove` 和 `uninstall`。要使用这些命令，请在仓库根目录从源码安装：
+可安装[原生发行版](docs/release.md#consuming-published-releases)，或运行 `uv tool install 'spore-lang==0.0.1a5'`。`sync`、`remove` 和 `uninstall` 需要 `0.0.1-alpha.5` 或更新版本。如果想从源码安装，请在仓库根目录运行：
 
 ```sh
 cargo install --path crates/spore --locked
@@ -183,7 +183,7 @@ spore build hello-app
 
 ### 不添加依赖，直接运行工具
 
-使用 Spore `0.0.1-alpha.4` 时，先确认索引中的 [SemVer](examples/platform/README.md#registry-tools) 至少是 `0.0.1-alpha.2`。最初的 `0.0.1-alpha.1` 使用旧语法。
+使用 Spore `0.0.1-alpha.5` 时，先确认索引中的 [SemVer](examples/platform/README.md#registry-tools) 至少是 `0.0.1-alpha.2`。最初的 `0.0.1-alpha.1` 使用旧语法。
 
 ```sh
 spore search semver --json
