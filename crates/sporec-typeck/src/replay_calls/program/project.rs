@@ -5,7 +5,7 @@ use super::super::{
     readback::{empty_type, list_item, recursive::function},
     source::{bare, ordinary, user_name},
 };
-use super::{fin, integer};
+use super::{fin, integer, seq};
 use crate::core::{Definition, Form, Pat, Slot, T};
 use sporec_parser::{Expr, Item, Kind, Located, Pattern, Statement, Term};
 use std::fmt::Write;
@@ -41,14 +41,19 @@ impl<'a> Scope<'a> {
         Some(())
     }
 
-    pub(super) fn caller(types: &'a Types, item: &Item, slots: &[Slot]) -> Option<Self> {
+    pub(super) fn caller(
+        types: &'a Types,
+        item: &Item,
+        slots: &[Slot],
+    ) -> Option<(Self, Vec<String>)> {
         let mut scope = Self::empty(types);
+        let mut domains = Vec::with_capacity(slots.len());
         (item.params.len() == slots.len()).then_some(())?;
         for (p, x) in item.params.iter().zip(slots) {
-            types.parameter(p, x)?;
+            domains.push(types.parameter(p, x)?);
             scope.push(&p.name.node, &x.key)?;
         }
-        Some(scope)
+        Some((scope, domains))
     }
 
     fn entered(&self, mut bindings: Self) -> Self {
@@ -329,21 +334,19 @@ impl<'a> Scope<'a> {
             (Term::Apply(f, xs), Form::Call(target, args))
                 if xs.len() == args.len() && !xs.is_empty() =>
             {
-                let mut pairs = xs.iter().zip(args);
-                let mut out = if let Form::Global(n, levels) = &**target {
+                let pairs = xs.iter().zip(args).map(|(x, y)| go(x, y));
+                if let Form::Global(n, levels) = &**target {
                     let src = bare(f)?;
                     (levels.is_empty()
                         && n == &format!("#root.{src}")
                         && !self.locals.iter().any(|(s, _)| s == src))
                     .then_some(())?;
                     let index = names.iter().position(|q| q == n)?;
-                    let (x, y) = pairs.next()?;
-                    format!("(invoke {} {})", fin(index), go(x, y)?)
-                } else {
-                    go(f, target)?
-                };
-                for (x, y) in pairs {
-                    out = format!("(app {out} {})", go(x, y)?)
+                    return Some(format!("(invoke {} {})", fin(index), seq(pairs)?));
+                }
+                let mut out = go(f, target)?;
+                for arg in pairs {
+                    out = format!("(app {out} {})", arg?)
                 }
                 Some(out)
             }
@@ -389,18 +392,11 @@ pub(super) fn definition(
     def: &Definition,
 ) -> Option<String> {
     let (slots, body, result) = function(def)?;
-    let mut scope = Scope::caller(types, item, slots)?;
+    let (mut scope, domains) = Scope::caller(types, item, slots)?;
     scope.locals.reverse();
-    let mut ty = types.annotated(item.annotation.as_ref()?, result)?;
-    let mut term = scope.term(names, item.body.as_ref()?, body)?;
-    let ((first, others), (param, params)) = (slots.split_first()?, item.params.split_first()?);
-    for (s, x) in params.iter().zip(others).rev() {
-        let a = types.parameter(s, x)?;
-        ty = format!("({a} ⇒ {ty})");
-        term = format!("(lam {a} {term})");
-    }
-    Some(format!(
-        "(define {} {ty} {term})",
-        types.parameter(param, first)?
-    ))
+    let ty = types.annotated(item.annotation.as_ref()?, result)?;
+    let term = scope.term(names, item.body.as_ref()?, body)?;
+    let (first, rest) = domains.split_first()?;
+    let tail = seq(rest.iter().cloned().map(Some))?;
+    Some(format!("(define {first} {tail} {ty} {term})"))
 }

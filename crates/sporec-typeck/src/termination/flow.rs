@@ -80,7 +80,18 @@ pub(super) fn analyze(checker: &Checker, session: Option<&mut CheckSession>) -> 
     graph.solve(checker)
 }
 
-// Project the first input of each direct call in the replayed group.
+// Keep all explicit slots of each direct call in the replayed group.
+// Missing entries, including padding at smaller arities, are unknown.
+#[cfg(test)]
+type InputMatrix = Vec<Vec<Option<bool>>>;
+
+#[cfg(test)]
+pub(crate) struct InputGraph {
+    pub(crate) width: usize,
+    pub(crate) calls: BTreeSet<(usize, usize, InputMatrix)>,
+    pub(crate) rejected: BTreeSet<(usize, InputMatrix)>,
+}
+
 // A higher-order instance has a synthetic entry routine. Only the
 // function linked into its entry by expand_instance stands for the
 // declaration. Nested closures also have owners but different inputs.
@@ -88,7 +99,9 @@ pub(super) fn analyze(checker: &Checker, session: Option<&mut CheckSession>) -> 
 pub(crate) fn structural_inputs(
     checker: &Checker,
     names: &[String],
-) -> BTreeSet<(usize, usize, Option<bool>)> {
+    arities: &[usize],
+) -> Option<InputGraph> {
+    let width = *arities.iter().max()?;
     let mut graph = prepare(checker);
     graph.expand(checker);
     let entries: BTreeSet<_> = graph.instances.values().copied().collect();
@@ -103,23 +116,36 @@ pub(crate) fn structural_inputs(
             positions.insert(name.clone(), i);
         }
     }
-    let input = Parameter::Input(0);
-    graph
-        .solve(checker)
-        .edges
-        .into_iter()
-        .filter_map(|edge| {
-            let strict = edge
-                .pairs
-                .get(&(input, input))
-                .map(|c| *c == Change::Smaller);
-            Some((
-                *positions.get(&edge.from)?,
-                *positions.get(&edge.to)?,
-                strict,
-            ))
-        })
-        .collect()
+    let matrix = |from: usize, to: usize, edge: &Edge| {
+        let mut rows = vec![vec![None; width]; width];
+        for (&(i, j), &c) in &edge.pairs {
+            let (Parameter::Input(i), Parameter::Input(j)) = (i, j) else {
+                return None;
+            };
+            if i >= *arities.get(from)? || j >= *arities.get(to)? {
+                return None;
+            }
+            rows[i][j] = Some(c == Change::Smaller);
+        }
+        Some(rows)
+    };
+    let mut calls = BTreeSet::new();
+    for edge in graph.solve(checker).edges {
+        if let (Some(&from), Some(&to)) = (positions.get(&edge.from), positions.get(&edge.to)) {
+            calls.insert((from, to, matrix(from, to, &edge)?));
+        }
+    }
+    let mut rejected = BTreeSet::new();
+    for edge in checker.rejected_loops.0.borrow().iter() {
+        if let Some(&i) = positions.get(&edge.from) {
+            rejected.insert((i, matrix(i, i, edge)?));
+        }
+    }
+    Some(InputGraph {
+        width,
+        calls,
+        rejected,
+    })
 }
 
 fn prepare(checker: &Checker) -> Graph {

@@ -223,19 +223,30 @@ Its [program reader](../../crates/sporec-typeck/src/replay_calls/program.rs)
 pairs parsed declarations with elaborated definitions. It checks nominal
 names before encoding sums of products, matches binder positions against
 fresh keys and retains written list specializations on patterns. The
-projection accepts ordinary pure functions with one explicit parameter
-group. It curries the remaining inputs after the first structural argument.
+projection accepts ordinary pure functions with one nonempty group of
+explicit parameters. Direct calls keep their argument lists in source
+order. Agda relates the whole call to successive unary applications.
 An ordinary two-case tree can have one field of type `I -> Tree`.
 
 The test build projects direct edges from the checker's flow solver.
 Only the entry function of a contextual instance represents the original
-declaration. A nested lambda has its own parameter positions. The projection
-keeps the change from input zero to input zero. Agda reconstructs the
-pattern contexts, unguarded coverage, each call's justification and the
-closure of this graph. A weak self-edge refutes the projected order even
-when the body typechecks. This does not establish divergence.
-A definition taking a named callback as a value needs an edge that makes
-no assumption about the argument that the callback will eventually see.
+declaration. A nested lambda has its own parameter positions. The reader
+checks each observed row against the caller's arity and each column
+against the callee's. Smaller arities use unknown padding. Agda derives
+the width from the definitions and checks every claimed link against
+the corresponding argument. Packing and unpacking a value preserves its
+origin. Only a further descent can supply a new strict link. Acquiring a
+named callback needs an edge valid for any later arguments.
+
+In `recursive-alternating-lists`, the tail moves to the other position.
+The square of the call matrix decreases on both list inputs. In
+`recursive-reset-loses-descent`, the second position receives a tail
+but never supplies the next input. Squaring loses every link. The test
+build records the idempotent matrix that triggered rejection. Agda
+checks that this matrix occurs in every closed extension of the direct
+edges and has no decreasing diagonal. Hitting the checker's search
+limit cannot supply that evidence. A direct self-edge with no strict
+links also refutes the projected order. Neither result proves divergence.
 
 The reader observes selected rows in head reduction after all guards
 succeed, reads the demanded data and runs `Checker::compare` in both
@@ -286,13 +297,16 @@ and saved runtime values separately from the pure replay.
 
 In `recursive-callback-forwarding`, the checker follows the original
 targets of `f` through the exact wrapper `x => f(x)` for a captured pure
-unary input. The source lambda remains intact. `allArguments` checks the
-forwarding and direct definitions together for arbitrary related inputs.
-There is no function equality rule. A wrapper changing or duplicating the
-argument and a real cycle through a callback still undergo flow analysis.
+unary input. The source lambda remains intact. Agda checks a map between the two
+definitions. `mappedBody` uses the target's own recursion evidence and
+`mappedQuery` retypes each endpoint and the witness. `allArguments` relates
+the two functions at arbitrary related inputs. For each later kernel
+substitution, `Mapped.commutes` recovers the same three encoded values.
+This adds no function equality rule. Wrappers that change or duplicate the
+argument and real cycles through callbacks still undergo flow analysis.
 
 The projection omits general dependent fields, other result motives,
-multi-input descent and runtime arrows. The replay checks selected
+explicit termination measures and runtime arrows. The replay checks selected
 observations. It does not verify the parser, the reader or all Rust
 executions.
 

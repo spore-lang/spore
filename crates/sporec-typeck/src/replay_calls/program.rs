@@ -255,11 +255,29 @@ impl Endpoints {
     }
 }
 
-fn program(
-    declarations: &[Item],
-    c: &Checker,
-    index: usize,
-) -> Option<(String, Vec<String>, types::Types)> {
+fn matrix(rows: &[Vec<Option<bool>>]) -> String {
+    fn row(parts: impl DoubleEndedIterator<Item = String>) -> String {
+        parts
+            .rev()
+            .fold("end-row".into(), |tail, x| format!("(cell {x} {tail})"))
+    }
+    row(rows.iter().map(|xs| {
+        row(xs.iter().map(|x| match x {
+            None => "unknown".into(),
+            Some(false) => "weak".into(),
+            Some(true) => "strong".into(),
+        }))
+    }))
+}
+
+struct Group {
+    out: String,
+    names: Vec<String>,
+    schema: types::Types,
+    graph: termination::InputGraph,
+}
+
+fn program(declarations: &[Item], c: &Checker, index: usize) -> Option<Group> {
     let (data, defs) = declarations.split_at(
         declarations
             .iter()
@@ -282,29 +300,32 @@ fn program(
         let body = project::definition(&schema, &names, def, c.report.image.definitions.get(q)?)?;
         writeln!(out, "  group {} = {body}", fin(i)).ok()?;
     }
-    let edges = termination::structural_inputs(c, &names);
-    writeln!(out, "\n  edges : Table {}", defs.len()).ok()?;
+    let arities: Vec<_> = defs.iter().map(|f| f.params.len()).collect();
+    let graph = termination::structural_inputs(c, &names, &arities)?;
+    let width = graph.width;
+    writeln!(
+        out,
+        "\n  calls : Fin {0} → Fin {0} → List (Matrix {width})",
+        defs.len()
+    )
+    .ok()?;
     for i in 0..names.len() {
         for j in 0..names.len() {
-            let grades =
-                seq(edges
-                    .iter()
-                    .filter(|(a, b, _)| (*a, *b) == (i, j))
-                    .map(|(_, _, strict)| {
-                        Some(format!(
-                            "cell {}",
-                            match strict {
-                                None => "unknown",
-                                Some(false) => "weak",
-                                Some(true) => "strong",
-                            }
-                        ))
-                    }))?;
-            writeln!(out, "  edges {} {} = {grades}", fin(i), fin(j)).ok()?;
+            let matrices = seq(graph
+                .calls
+                .iter()
+                .filter(|(a, b, _)| (*a, *b) == (i, j))
+                .map(|(_, _, rows)| Some(matrix(rows))))?;
+            writeln!(out, "  calls {} {} = {matrices}", fin(i), fin(j)).ok()?;
         }
     }
-
-    Some((out, names, schema))
+    writeln!(out, "  edges = table-for group calls").ok()?;
+    Some(Group {
+        out,
+        names,
+        schema,
+        graph,
+    })
 }
 
 // A failed check normally returns no image. Retain the very same
@@ -321,21 +342,39 @@ fn stalled(text: &str, index: usize) -> Option<String> {
     (error.code == "purity_mismatch"
         && rejected.code == error.code
         && rejected.span == error.span
-        && rejected.message == error.message
-        && error.span == module.items.last()?.name.span)
+        && rejected.message == error.message)
         .then_some(())?;
-    let (mut out, names, _) = program(&module.items, &checker, index)?;
-    (names.len() == 1
-        && termination::structural_inputs(&checker, &names).contains(&(0, 0, Some(false))))
-    .then_some(())?;
+    let Group {
+        mut out,
+        names,
+        graph,
+        ..
+    } = program(&module.items, &checker, index)?;
+    let def = module.items.iter().find(|d| d.name.span == error.span)?;
+    let name = format!("#root.{}", def.name.node);
+    let index = names.iter().position(|q| *q == name)?;
+    let (_, bad) = graph.rejected.iter().find(|(i, _)| *i == index)?;
     writeln!(
         out,
-        "  module Refusal = Loop group edges first
+        "  module Refusal = Loop group edges {}
   typedBodies = Refusal.bodies tt
-  impossibleOrder = Refusal.fails here
-  stalledCall = Refusal.stalled here"
+  impossibleClosure = Refusal.refute {} tt",
+        fin(index),
+        matrix(bad)
     )
     .ok()?;
+    // A direct self-edge with no strict cells admits a constant
+    // assignment. Other bad summaries need not be repeatable as calls.
+    if graph.calls.iter().any(|(i, j, rows)| {
+        *i == index && *j == index && rows.iter().flatten().all(|x| *x != Some(true))
+    }) {
+        writeln!(
+            out,
+            "  impossibleOrder = Refusal.fails tt
+  stalledCall = Refusal.stalled tt"
+        )
+        .ok()?;
+    }
     Some(out)
 }
 
@@ -385,11 +424,11 @@ enum Expect {
     Forward,
     Mismatch,
     Blocked,
-    WeakLoop,
+    Stalled,
 }
 
 fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
-    if expected == Expect::WeakLoop {
+    if expected == Expect::Stalled {
         return stalled(text, index);
     }
     let accept = matches!(expected, Expect::Convert | Expect::Forward);
@@ -410,10 +449,16 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
         _ => return None,
     };
     let c = &obs.checker;
-    let (mut out, names, schema) = program(declarations, c, index)?;
+    let Group {
+        mut out,
+        names,
+        schema,
+        graph,
+    } = program(declarations, c, index)?;
+    graph.rejected.is_empty().then_some(())?;
     let env = scope(c, &name, obs.slots.iter())?;
-    let locals = project::Scope::caller(&schema, caller, &obs.slots)?;
-    let types = seq(obs.slots.iter().map(|s| schema.carrier(&s.ty)))?;
+    let (locals, domains) = project::Scope::caller(&schema, caller, &obs.slots)?;
+    let types = seq(domains.into_iter().map(Some))?;
     let ty = schema.carrier(&obs.ty)?;
     writeln!(out, "\n  problem : Query\n  problem = query {types} {ty}").ok()?;
     for (expr, t) in raw.terms.iter().zip(&obs.terms) {
@@ -450,7 +495,7 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
             writeln!(
                 out,
                 "  module Verified = Kernel.Verified group edges problem evidence0 verdict0 {} refl
-  module Realized = Verified.Realize tt tt tt using (goal; proof-term; proof; module Natural)
+  module Realized = Verified.Realize tt tt tt using (goal; proof-term; proof; module Natural; module Redirect)
   actual : K.Tm _ Realized.goal
   actual = Realized.proof-term
   headProof = Test.Head.sound evidence0 verdict0",
@@ -603,7 +648,10 @@ const PAIRED: &str = "
   correspondence (more first) = refl
   correspondence (more (more ()))
   module AllCalls = Transfer.Verified correspondence
-    using (functions; compatible; weak-head; preserves)
+    using (typed-body; retyped; functions; compatible; weak-head; preserves)
+  module Mapped = Realized.Redirect Transfer.π correspondence
+  mappedBody = AllCalls.typed-body first
+  mappedQuery = AllCalls.retyped
   allArguments = AllCalls.functions first
 ";
 
@@ -626,15 +674,24 @@ const CASES: &[(&str, Expect)] = &[
     ("accept/recursive-mutual-captured-callback", Convert),
     ("accept/recursive-list-of-functions", Convert),
     ("accept/recursive-tree-branch-result", Convert),
-    ("reject/recursive-tree-same-input", WeakLoop),
+    ("reject/recursive-tree-same-input", Stalled),
     ("accept/recursive-callback-forwarding", Forward),
-    ("reject/recursive-callback-forwarding-no-descent", WeakLoop),
+    ("reject/recursive-callback-forwarding-no-descent", Stalled),
     ("accept/recursive-callback-list-motive", Convert),
     ("reject/recursive-callback-list-dropped-tail", Mismatch),
     ("accept/match-pair-motive", Convert),
     ("reject/match-pair-fields-distinct", Mismatch),
     ("accept/match-let-bound-pair", Convert),
     ("reject/match-let-shadowed-component", Mismatch),
+    ("accept/recursive-named-callback", Convert),
+    ("accept/recursive-second-input", Convert),
+    ("reject/recursive-second-input-wrong-witness", Mismatch),
+    ("accept/recursive-alternating-lists", Forward),
+    ("reject/recursive-alternating-no-descent", Stalled),
+    ("reject/recursive-reset-loses-descent", Stalled),
+    ("accept/recursive-mutual-tree-slots", Convert),
+    ("accept/recursive-destructured-list", Convert),
+    ("reject/recursive-destructuring-no-descent", Stalled),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {

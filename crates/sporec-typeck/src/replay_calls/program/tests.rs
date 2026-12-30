@@ -180,12 +180,12 @@ fn applying_a_branch_field_reaches_a_subtree_but_reusing_the_root_does_not() {
     );
     let trace = project(&pass, Convert, 0).unwrap();
     assert!(trace.contains("(grow int int right"));
-    assert!(trace.contains("edges first first = (cell strong ∷ [])"));
+    assert!(trace.contains("calls first first = ((cell (cell strong end-row) end-row) ∷ [])"));
     let cycle = program.replace("read(f(1))", "read(t)");
-    let trace = project(&cycle, WeakLoop, 0).unwrap();
-    assert!(trace.contains("edges first first = (cell weak ∷ [])"));
+    let trace = project(&cycle, Stalled, 0).unwrap();
+    assert!(trace.contains("calls first first = ((cell (cell weak end-row) end-row) ∷ [])"));
     assert!(trace.contains("Refusal.fails"));
-    assert!(project(&cycle.replace("=> x,", "=> false,"), WeakLoop, 0).is_none());
+    assert!(project(&cycle.replace("=> x,", "=> false,"), Stalled, 0).is_none());
 }
 
 #[test]
@@ -206,6 +206,9 @@ fn forwarding_retains_the_body_and_instance_edges() {
     let trace = project(&src, Forward, 0).unwrap();
     assert_eq!(trace.matches("cell strong").count(), 2);
     assert_eq!(trace.matches("(lam int (app (var 2) (var 0)))").count(), 1);
+    assert!(trace.contains("mappedBody = AllCalls.typed-body first"));
+    assert!(trace.contains("mappedQuery = AllCalls.retyped"));
+    assert!(trace.contains("Realized.Redirect Transfer.π correspondence"));
     assert!(trace.contains("allArguments"));
 }
 
@@ -224,14 +227,55 @@ fn passing_a_named_callback_records_the_edge_from_its_actual_application() {
         refl([x, 7])
     }";
     let trace = project(src, Convert, 0).unwrap();
-    assert!(trace.contains("(app (invoke (more first) (var 0)) (entry first))"));
-    assert!(
-        trace.contains("edges (more first) first = (cell unknown ∷ [])"),
-        "{trace}"
-    );
-    assert!(trace.contains("edges (more first) (more first) = (cell strong ∷ [])"));
+    assert!(trace.contains("(invoke (more first) ((var 0) ∷ (entry first) ∷ []))"));
+    let mut edge = vec![vec![None; 2]; 2];
+    assert!(trace.contains(&format!(
+        "calls (more first) first = ({} ∷ [])",
+        matrix(&edge)
+    )));
+    edge[0][0] = Some(true);
+    assert!(trace.contains(&format!(
+        "calls (more first) (more first) = ({} ∷ [])",
+        matrix(&edge)
+    )));
     let wrong = src.replace("refl([x, 7])", "refl([x, x])");
     assert!(project(&wrong, Mismatch, 0).is_some());
+}
+
+#[test]
+fn a_tail_can_move_to_the_other_slot_before_the_next_call() {
+    let src = "fn weave(xs: List[Int], ys: List[Int]) -> List[Int] {
+        match xs {
+            List[Int].Empty {} => ys,
+            List[Int].Item { value: let x, rest: let tail } => weave(ys, tail),
+        }
+    }";
+    let accepted = format!(
+        "{src}
+        fn law(x: Int) -> (weave([x], [x, x]) ~= [x]) {{ refl([x]) }}"
+    );
+    let checker = checked_module(&parse(&accepted).unwrap()).unwrap();
+    assert!(termination::structural_inputs(&checker, &["#root.weave".into()], &[1]).is_none());
+    let trace = project(&accepted, Convert, 0).unwrap();
+    assert!(trace.contains("(invoke first ((var 2) ∷ (var 1) ∷ []))"));
+    // Row 0 supplies its tail at column 1. Row 1 survives at column 0.
+    assert!(trace.contains(
+        "(cell (cell unknown (cell strong end-row)) (cell (cell weak (cell unknown end-row)) end-row))"
+    ));
+    let unchanged = src.replace("weave(ys, tail)", "weave(ys, xs)");
+    let cycle = project(&unchanged, Stalled, 0).unwrap();
+    assert_eq!(cycle.matches("cell weak").count(), 4);
+    assert!(cycle.contains("impossibleClosure = Refusal.refute (cell (cell weak"));
+    assert!(!cycle.contains("cell strong"));
+
+    // The only strict edge goes from input 0 to input 1. No input 1
+    // is read by the next call. The reported loop must be the square.
+    let reset = src.replace("weave(ys, tail)", "weave([x], tail)");
+    let broken = project(&reset, Stalled, 0).unwrap();
+    assert!(broken.contains("calls first first = ((cell (cell unknown (cell strong end-row))"));
+    let empty = matrix(&[vec![None; 2], vec![None; 2]]);
+    assert!(broken.contains(&format!("impossibleClosure = Refusal.refute {empty} tt")));
+    assert!(!broken.contains("impossibleOrder"));
 }
 
 #[test]
@@ -246,7 +290,7 @@ fn a_function_argument_keeps_its_declaration_and_the_chosen_tuple_slot() {
     let trace = project(src, Convert, 0).unwrap();
     assert!(trace.contains("(put item (var 0) (nil int))"));
     assert!(
-        trace.contains("(app (invoke (more first) (entry first)) (put tuple (var 0) (var 1)))")
+        trace.contains("(invoke (more first) ((entry first) ∷ (put tuple (var 0) (var 1)) ∷ []))")
     );
     let swapped = src.replace("(x, y)", "(y, x)");
     let trace = project(&swapped, Mismatch, 0).unwrap();
