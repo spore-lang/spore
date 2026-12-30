@@ -502,6 +502,31 @@ fn erased_constructors_use_the_result_type_without_replaying_initializers() {
 }
 
 #[test]
+fn record_fields_keep_aliases_effects_and_the_specialized_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type@<u> Stamp {
+            pub field first: Int;
+            pub field again: Int;
+            pub field last: Int;
+        }
+        fn tick(r: Ref[Int]) ~> Int { Ref.set(r, Ref.get(r) + 1); Ref.get(r) }
+        fn@<u> stamp(r: Ref[Int]) ~> Stamp@<u> {
+            let n = tick(r);
+            Stamp@<u> { first: n, again: n, last: tick(r) }
+        }
+        fn main() ~> (: Stamp@<3>, : Int) {
+            let r = Ref.new(0);
+            (stamp@<3>(r), Ref.get(r))
+        }
+        "#,
+    );
+    assert_eq!(output, "(Stamp@<3> { first: 1, again: 1, last: 2 }, 2)\n");
+}
+
+#[test]
 fn opened_indices_remain_computable_but_are_not_extra_fields() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(

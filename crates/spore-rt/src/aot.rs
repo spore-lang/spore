@@ -131,6 +131,22 @@ fn compiled(id: u32, env: Vec<Value>) -> Value {
     Value(Rc::new(Node::Compiled(id, env)))
 }
 
+// Only empty vectors move between calls. Bound both the number of idle
+// frames and their capacity so one unusually large function or deep call
+// cannot permanently inflate a long-lived runtime.
+#[derive(Default)]
+pub(super) struct Scratch {
+    locals: Vec<Vec<Option<Value>>>,
+    arguments: Vec<Vec<Value>>,
+}
+
+fn recycle<T>(pool: &mut Vec<Vec<T>>, mut values: Vec<T>) {
+    if pool.len() < 32 && (1..=256).contains(&values.capacity()) {
+        values.clear();
+        pool.push(values);
+    }
+}
+
 pub struct Frame<'a> {
     vm: &'a mut Runtime,
     data: &'static Data,
@@ -141,15 +157,26 @@ pub struct Frame<'a> {
     result: Option<Result<Next>>,
 }
 
+impl Drop for Frame<'_> {
+    fn drop(&mut self) {
+        let scratch = &mut self.vm.scratch;
+        recycle(&mut scratch.arguments, std::mem::take(&mut self.args));
+        recycle(&mut scratch.locals, std::mem::take(&mut self.slots));
+        recycle(&mut scratch.arguments, std::mem::take(&mut self.inputs));
+    }
+}
+
 pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -> Result<Next> {
     let program = vm.program.ok_or("no compiled program")?;
     let f = &program.data.functions[id as usize];
+    let mut slots = vm.scratch.locals.pop().unwrap_or_default();
+    slots.resize(f.slots, None);
     let mut frame = Frame {
         vm,
         data: program.data,
         env,
         args,
-        slots: vec![None; f.slots],
+        slots,
         inputs: vec![],
         result: None,
     };
@@ -292,6 +319,9 @@ services! {
     Capture(s,d,i,_z) { s.put(d, s.env[i as usize].clone()) }
     Copy(s,d,i,_z) { s.put(d, s.get(i).clone()) }
     Push(s,i,_y,_z) {
+        if s.inputs.capacity() == 0 {
+            s.inputs = s.vm.scratch.arguments.pop().unwrap_or_default();
+        }
         s.inputs.push(s.get(i).clone());
         Ok(true)
     }
@@ -342,12 +372,14 @@ services! {
         s.result = Some(Ok(Next::Done(s.get(i).clone())));
         Ok(true)
     }
-    Record(s,d,keys,levels) {
-        let names = &s.data.keys[keys as usize];
-        let mut values = s.take().into_iter();
-        let label = Label::new(s.text(names[1]),values.by_ref().take(levels as usize).collect());
-        let fields = names[2..].iter().map(|&k| s.text(k)).zip(values).collect();
-        s.put(d, Value::record(s.text(names[0]), label, fields))
+    Record(s,d,keys,slots) {
+        let (&[tag, label], names) = s.data.keys[keys as usize]
+            .split_first_chunk().expect("native record tag and label");
+        let (values, levels) = s.data.keys[slots as usize].split_at(names.len());
+        let label = Label::new(s.text(label), levels.iter().map(|&i| s.get(i).clone()).collect());
+        let fields = names.iter().zip(values)
+            .map(|(&k, &i)| (s.text(k), s.get(i).clone())).collect();
+        s.put(d, Value::record(s.text(tag), label, fields))
     }
     Field(s,d,i,key) {
         match s.get(i).field(s.text(key)) {
@@ -374,6 +406,48 @@ services! {
 mod tests {
     use super::*;
     use std::sync::LazyLock;
+
+    #[test]
+    fn recycled_frames_release_values_on_error_and_start_empty() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec![],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 2,
+            }],
+        });
+        fn invoke(_: usize, frame: &mut Frame<'_>) {
+            assert!(frame.slots.iter().all(Option::is_none));
+            assert!(frame.inputs.is_empty());
+            if let Some(value) = frame.args.first() {
+                frame.slots[0] = Some(value.clone());
+                frame.inputs.push(value.clone());
+                frame.result = Some(Err("failed".into()));
+            } else {
+                frame.result = Some(Ok(Next::Done(Value::unit())));
+            }
+        }
+        let mut vm = Runtime {
+            program: Some(Program {
+                data: &DATA,
+                invoke,
+                request: |_, _, _| unreachable!(),
+            }),
+            ..Runtime::default()
+        };
+        let v = Value::handle(());
+        assert!(call(&mut vm, 0, &[], vec![v.clone()]).is_err());
+        assert_eq!(Rc::strong_count(&v.0), 1);
+        assert_eq!(vm.scratch.arguments.len(), 2);
+        let ptr = vm.scratch.locals[0].as_ptr();
+        assert!(call(&mut vm, 0, &[], vec![]).is_ok());
+        assert_eq!(vm.scratch.locals[0].as_ptr(), ptr);
+        recycle(&mut vm.scratch.locals, Vec::with_capacity(1024));
+        assert_eq!(vm.scratch.locals.len(), 1);
+    }
 
     #[test]
     fn self_tail_calls_reuse_storage_but_never_a_different_environment() {
