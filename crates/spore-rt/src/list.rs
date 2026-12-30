@@ -87,6 +87,37 @@ impl Value {
                 .clone()
         })
     }
+    // A size check before a bulk write needs no per-element projection,
+    // callback, or intermediate Int. Only a linked prefix needs traversal.
+    pub(super) fn list_length(&self) -> Result<usize> {
+        let mut xs = self;
+        let mut count = 0;
+        loop {
+            match &*xs.0 {
+                Node::Bytes(bytes, start) => return Ok(count + (bytes.len() - start)),
+                Node::Scalars(text, start) => {
+                    return Ok(count + text.as_str()?[*start..].chars().count());
+                }
+                Node::Record {
+                    tag: "builtin.List.Empty",
+                    ..
+                } => return Ok(count),
+                Node::Record {
+                    tag: "builtin.List.Item",
+                    fields,
+                    ..
+                } => {
+                    xs = &fields
+                        .iter()
+                        .find(|(key, _)| *key == "rest")
+                        .ok_or("missing list tail")?
+                        .1;
+                    count += 1;
+                }
+                _ => return Err("not a list".into()),
+            }
+        }
+    }
     pub fn raw_bytes(&self) -> Result<Vec<u8>> {
         self.collect_bytes(usize::MAX)?
             .ok_or_else(|| "cannot allocate byte list".into())
@@ -102,6 +133,18 @@ impl ByteList for Value {
     }
 
     fn uncons(&self) -> Result<Option<(u8, Self)>> {
+        // The normal constructor order lets us inspect the byte in place
+        // and retain only the tail. Keep named lookup for other layouts.
+        if let Node::Record {
+            tag: "builtin.List.Item",
+            fields,
+            ..
+        } = &*self.0
+            && let [("value", value), ("rest", tail)] = fields.as_slice()
+        {
+            let byte = u8::try_from(value.integer()?).map_err(|_| "not a byte")?;
+            return Ok(Some((byte, tail.clone())));
+        }
         match self.tag() {
             Some("builtin.List.Empty") => Ok(None),
             Some("builtin.List.Item") => {
@@ -221,5 +264,24 @@ fn a_constructed_prefix_can_be_folded_and_rendered_with_a_scalar_tail() -> Resul
     );
     let result = Runtime::default().fold_left(&append, Value::text(""), list)?;
     assert_eq!(result.as_str()?, ":7:65:129302");
+    Ok(())
+}
+
+#[test]
+fn length_counts_linked_prefixes_and_compact_suffixes_without_expanding_them() -> Result<()> {
+    let bytes = Value::bytes(vec![0, 1, 2, 3]).required("rest")?;
+    let text = Value::text("a葉😀").scalars()?.required("rest")?;
+    for (tail, len) in [(bytes, 3), (text, 2), (Value::bytes(vec![]), 0)] {
+        let xs = Value::record(
+            "builtin.List.Item",
+            "",
+            vec![("rest", tail), ("value", Value::unit())],
+        );
+        assert_eq!(xs.list_length()?, len + 1);
+    }
+    assert_eq!(
+        Value::list("", "", [Value::int(42)].into_iter()).list_length()?,
+        1
+    );
     Ok(())
 }

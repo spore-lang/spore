@@ -2,7 +2,7 @@
 //! snapshot owns the current bytes, so the next writer must first detach.
 use super::{Node, Result, Value};
 use num_bigint::BigInt;
-use std::{cell::RefCell, rc::Rc};
+use std::{borrow::Cow, cell::RefCell, rc::Rc};
 
 pub struct ByteBuffer(RefCell<Rc<Vec<u8>>>);
 
@@ -51,7 +51,7 @@ impl ByteBuffer {
         };
         Ok(source
             .collect_bytes(limit)?
-            .is_some_and(|bytes| self.write_at(start, &bytes)))
+            .is_some_and(|bytes| self.write_range(start, Cow::Owned(bytes))))
     }
 
     pub fn write_u32_le(&self, offset: &BigInt, value: &BigInt) -> bool {
@@ -62,6 +62,10 @@ impl ByteBuffer {
     }
 
     fn write_at(&self, start: usize, source: &[u8]) -> bool {
+        self.write_range(start, Cow::Borrowed(source))
+    }
+
+    fn write_range(&self, start: usize, source: Cow<'_, [u8]>) -> bool {
         let mut storage = self.0.borrow_mut();
         if start > storage.len() || source.len() > storage.len() - start {
             return false;
@@ -69,16 +73,30 @@ impl ByteBuffer {
         if source.is_empty() {
             return true;
         }
-        // Rc::make_mut would abort on allocation failure. Reserve and copy
-        // before committing any change to storage or to the visible bytes.
         let range = start..start + source.len();
         if let Some(unique) = Rc::get_mut(&mut storage) {
-            unique[range].copy_from_slice(source);
+            unique[range].copy_from_slice(&source);
         } else {
-            let Some(mut bytes) = copy(&storage) else {
+            let old = &storage[range.clone()];
+            if std::ptr::eq(source.as_ref(), old) || source == old {
+                return true;
+            }
+            // A snapshot still owns the old bytes. Reuse an already staged
+            // full replacement, or copy just the unaffected regions around
+            // the new data. A failed reservation leaves all aliases intact.
+            if source.len() == storage.len()
+                && let Cow::Owned(bytes) = source
+            {
+                *storage = Rc::new(bytes);
+                return true;
+            }
+            let mut bytes = Vec::new();
+            if bytes.try_reserve_exact(storage.len()).is_err() {
                 return false;
-            };
-            bytes[range].copy_from_slice(source);
+            }
+            bytes.extend_from_slice(&storage[..start]);
+            bytes.extend_from_slice(&source);
+            bytes.extend_from_slice(&storage[range.end..]);
             *storage = Rc::new(bytes);
         }
         true
@@ -174,6 +192,44 @@ mod tests {
         assert!(!Rc::ptr_eq(&whole, &buffer.0.borrow()));
         assert_eq!(whole.as_slice(), [0; 4]);
         assert_eq!(part.as_slice(), [0; 2]);
+        assert_eq!(buffer.0.borrow().as_slice(), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn writes_from_shared_snapshots_preserve_the_old_source_and_unaffected_bytes() {
+        let buffer = ByteBuffer::new(&6.into()).unwrap();
+        assert!(buffer.write_at(0, &[1, 2, 3, 4, 5, 6]));
+        let original = buffer.snapshot(&0.into(), &6.into()).unwrap();
+        assert!(buffer.write_at(0, &original));
+        assert!(buffer.write_at(2, &[3, 4]));
+        assert!(Rc::ptr_eq(&original, &buffer.0.borrow()));
+        assert!(buffer.write_at(1, &original[2..5]));
+        assert_eq!(original.as_slice(), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(buffer.0.borrow().as_slice(), [1, 3, 4, 5, 5, 6]);
+    }
+
+    #[test]
+    fn full_staged_writes_reuse_the_allocation_after_validation() {
+        let buffer = ByteBuffer::new(&4.into()).unwrap();
+        let old = buffer.snapshot(&0.into(), &4.into()).unwrap();
+        let staged = vec![9, 8, 7, 6];
+        let ptr = staged.as_ptr();
+        assert!(!buffer.write_at(1, &staged));
+        assert!(Rc::ptr_eq(&old, &buffer.0.borrow()));
+        assert!(buffer.write_range(0, Cow::Owned(staged)));
+        assert_eq!(ptr, buffer.0.borrow().as_ptr());
+        assert_eq!(old.as_slice(), [0; 4]);
+        let mixed = Value::record(
+            "builtin.List.Item",
+            "",
+            vec![
+                ("value", Value::byte(1)),
+                ("rest", Value::bytes(vec![2, 3, 4])),
+            ],
+        );
+        assert!(!buffer.write(&1.into(), &mixed).unwrap());
+        assert_eq!(buffer.0.borrow().as_slice(), [9, 8, 7, 6]);
+        assert!(buffer.write(&0.into(), &mixed).unwrap());
         assert_eq!(buffer.0.borrow().as_slice(), [1, 2, 3, 4]);
     }
 
