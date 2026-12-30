@@ -170,7 +170,7 @@ spore build hello-app
 ./target/hello-app
 ```
 
-Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. A `package` can be a dependency; a `tool` runs separately.
+Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. For [multi-target packages](examples/platform/README.md#one-package-with-a-library-and-tool), search distinguishes `library`, `platform` and `tool`. Legacy dependency records still appear as `package`.
 
 Use `spore add NAME[@REQUIREMENT]` to add a registry dependency and `spore remove NAME` to remove a direct dependency. Packages still required by other dependencies stay in the lock.
 

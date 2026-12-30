@@ -149,6 +149,48 @@ For compiler tests `mise run test` prepares the cache under `.artifacts/`;
 before invoking `cargo test` directly, run
 `cargo run --locked -p spore -- fetch --locked crates/spore/src/exec/template` once.
 
+## One package with a library and tool
+
+A [v2 release](https://github.com/spore-lang/spore-registry/blob/main/TARGETS.md)
+has one owner, version and signed tag. Omit `package.type` and give each
+target a separate directory. For example, put public module `talk.sp` under
+`src/` and import `talk` and `cli` from `cmd/main.sp`.
+
+```toml
+[package]
+name = "talk"
+version = "1.0.0"
+
+[library]
+path = "src"
+exposes = ["talk"]
+
+[tool]
+entry = "cmd/main.sp"
+platform = { name = "basic-cli", version = "=0.0.1-alpha.3" }
+```
+
+Run `spore sync` in the tool project. It pins the sibling library and selected
+platform under `roots.tool.packages` in a format 2 lock. Edit requirements in
+the appropriate target's `dependencies` table and repeat `spore sync` after
+changing the sibling sources. Commit the manifest, lock and sources together.
+`spore sync --locked` restores a tool project against one registry snapshot
+without updating its pins. Subsequent `spore check .` and `spore run .` use
+only local data. A package containing only a library or platform needs a
+consuming application for an executable check.
+
+Register the targets under `publishers/packages/talk.toml`. Use `spore publish
+--dry-run` before signing with `spore publish`. The registry verifies the lock
+and projects a separate `.tar.gz` per target. `spore install talk` follows the
+published tool lock. `spore x talk` uses the prepared version offline. Neither
+changes the calling application's lock.
+
+An application that needs only `talk` adds `talk = "^1.0.0"` under its own
+`[dependencies]`. Its format 1 lock records the library descriptor and archive
+digest. The tool and its platform stay out of that dependency graph. The
+client checks compressed size, SHA-256, paths, manifest and the logical target
+digest before caching. Archive contents never select native providers.
+
 ## Registry tools
 
 `spore x`, `sporex` and `spx` share one parser. Use `spx ./app` for a local

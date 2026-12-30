@@ -15,7 +15,7 @@ struct Lock {
     packages: registry::Releases,
 }
 
-fn existing(path: &Path) -> Result<Option<String>, String> {
+pub(super) fn existing(path: &Path) -> Result<Option<String>, String> {
     match path.symlink_metadata() {
         Ok(meta) if meta.is_file() => read(path).map(Some),
         Ok(_) => Err(format!("expected a regular file: {}", path.display())),
@@ -32,11 +32,15 @@ fn load(text: &str, name: &str) -> Result<Lock, String> {
     Ok(lock)
 }
 
-fn pinned(
+pub(super) fn pinned(
     name: &str,
     pin: &registry::Release,
     package: git::Package,
 ) -> Result<PackageFiles, String> {
+    if let Some(a) = &pin.archive {
+        pin.validate(name, false)?;
+        return targets::projected(name, pin, &a.descriptor, package);
+    }
     let expected = pin.directory.is_none().then_some(name);
     let manifest = parse(&package.root, &package.manifest, expected)?;
     if manifest.package.name != name || manifest.package.version != pin.version.to_string()
@@ -246,7 +250,17 @@ pub(super) fn plan(
             command,
             Some(Packages::Sync | Packages::Add(_) | Packages::Remove(_))
         );
-        registry::resolve(&needs, &fixed, pins, prefer_locked)?
+        registry::resolve(
+            &needs,
+            &fixed,
+            pins,
+            prefer_locked,
+            graph[app]
+                .manifest
+                .project
+                .as_ref()
+                .map(|p| p.platform.as_str()),
+        )?
     };
     let application = graph.get_mut(app).unwrap();
     let manifest = if let Some((name, req)) = add {
@@ -354,4 +368,18 @@ impl Edit {
         }
         Ok(())
     }
+}
+pub(super) fn publish_tool(
+    lock_path: PathBuf,
+    original: Option<String>,
+    data: String,
+) -> Result<(), String> {
+    Edit {
+        lock_path,
+        original,
+        text: Some(data),
+        manifest: None,
+        before: registry::Releases::new(),
+    }
+    .publish()
 }

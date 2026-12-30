@@ -1681,3 +1681,63 @@ fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
     p.reject(&["sync"], "unsupported spore.lock");
     p.reject(&["remove", "extra"], "unsupported spore.lock");
 }
+
+#[test]
+fn target_tool_locks_its_own_library_and_checks_the_project_offline() {
+    let p = Project::new();
+    let pf = read(&p.console());
+    p.register(
+        "packages/talk",
+        "targets=['library','tool']",
+        &"A".repeat(40),
+    );
+    commit(&p.registry);
+    let dir = p.app.join("cmd");
+    fs::create_dir(&dir).unwrap();
+    let main = include_str!("../../../examples/platform/src/main.sp")
+        .replace("import cli;", "import cli;\nimport talk;")
+        .replace("echo(text)", "echo(talk.identity(text))");
+    fs::write(dir.join("main.sp"), main).unwrap();
+    fs::remove_file(p.app.join("src/main.sp")).unwrap();
+    fs::write(
+        p.app.join("src/talk.sp"),
+        "pub fn identity(s: Str) -> Str { s }\n",
+    )
+    .unwrap();
+    fs::write(p.app.join("spore.toml"),"[package]\nname='talk'\nversion='1.0.0'\n[library]\npath='src'\nexposes=['talk']\n[tool]\nentry='cmd/main.sp'\nplatform={name='console',version='=0.0.1-alpha.1'}\n").unwrap();
+    p.reject(&["sync", "--locked"], "missing locked tool root");
+    p.ok(&["sync"]);
+    let path = p.app.join("spore.lock");
+    let lock = read(&path);
+    assert_eq!(lock["format"].as_integer(), Some(2));
+    let pins = &lock["roots"]["tool"]["packages"];
+    assert_eq!(pins["talk"]["version"].as_str(), Some("1.0.0"));
+    assert!(
+        pins["talk"]["library"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    assert_eq!(
+        pins["console"]["platform"].as_str().unwrap(),
+        format!("spore-package-v1:sha256:{}", pf["sha256"].as_str().unwrap())
+    );
+    p.ok(&["sync", "--locked"]);
+    git(&p.app, &["init", "--template=", "-q"]);
+    commit(&p.app);
+    let signed = p.preview(&["publish"]);
+    assert_eq!(signed["tag"], "spore/packages/talk/v1.0.0");
+    fs::rename(&p.registry, p.registry.with_file_name("offline")).unwrap();
+    p.ok(&["check", "."]);
+    assert_eq!(p.ok(&["run", ".", "--", "ok"]), b"ok");
+    fs::write(
+        p.app.join("src/talk.sp"),
+        "pub fn identity(s: Str) -> Str { s }\n# edit\n",
+    )
+    .unwrap();
+    p.reject(&["check", "."], "changed same-release target");
+    assert_eq!(read(&path), lock);
+    fs::rename(p.registry.with_file_name("offline"), &p.registry).unwrap();
+    commit(&p.app);
+    p.reject(&["publish", "--dry-run"], "stale same-release tool pin");
+}
