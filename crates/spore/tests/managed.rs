@@ -653,6 +653,34 @@ fn native_driver_releases_before_continuing_and_builds_the_whole_product_once() 
     );
 }
 
+#[test]
+fn list_length_preserves_strict_inputs_and_counts_compact_tails() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn mark(log: Ref[Int]) ~> Byte {
+            Ref.set(log, Ref.get(log) + 1);
+            9
+        }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let log = Ref.new(0);
+            let size = List.length[Byte];
+            let input = match ByteBuffer.new(7) {
+                Either.Left { ... } => List[Byte].Empty {},
+                Either.Right { value: let buffer } => match ByteBuffer.snapshot(buffer, 2, 5) {
+                    Either.Left { ... } => List[Byte].Empty {},
+                    Either.Right { value: let xs } => xs,
+                }
+            };
+            let n = size(List[Byte].Item { value: mark(log), rest: input });
+            (n, Ref.get(log), List.length[Int](Str.scalars("a葉🤖")), size([]))
+        }
+        "#,
+    );
+    assert_eq!(output, "(6, 1, 3, 0)\n");
+}
+
 fn compare(root: &Path, source: &str) -> String {
     fs::write(root.join("input.sp"), source).unwrap();
     let reference = Command::new(COMPILER)

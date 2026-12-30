@@ -307,7 +307,10 @@ impl<'a> Lower<'a> {
         // Let the source definitions determine demands on closures
         // and elements before replacing the list traversals.
         accelerated(name)
-            || matches!(name, "builtin.List.fold_left" | "builtin.Array.index")
+            || matches!(
+                name,
+                "builtin.List.fold_left" | "builtin.List.length" | "builtin.Array.index"
+            )
             || !self.image.definitions.contains_key(name)
     }
 
