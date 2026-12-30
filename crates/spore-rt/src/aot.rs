@@ -372,12 +372,14 @@ services! {
         s.result = Some(Ok(Next::Done(s.get(i).clone())));
         Ok(true)
     }
-    Record(s,d,keys,levels) {
-        let names = &s.data.keys[keys as usize];
-        let mut values = s.take().into_iter();
-        let label = Label::new(s.text(names[1]),values.by_ref().take(levels as usize).collect());
-        let fields = names[2..].iter().map(|&k| s.text(k)).zip(values).collect();
-        s.put(d, Value::record(s.text(names[0]), label, fields))
+    Record(s,d,keys,slots) {
+        let (&[tag, label], names) = s.data.keys[keys as usize]
+            .split_first_chunk().expect("native record tag and label");
+        let (values, levels) = s.data.keys[slots as usize].split_at(names.len());
+        let label = Label::new(s.text(label), levels.iter().map(|&i| s.get(i).clone()).collect());
+        let fields = names.iter().zip(values)
+            .map(|(&k, &i)| (s.text(k), s.get(i).clone())).collect();
+        s.put(d, Value::record(s.text(tag), label, fields))
     }
     Field(s,d,i,key) {
         match s.get(i).field(s.text(key)) {
