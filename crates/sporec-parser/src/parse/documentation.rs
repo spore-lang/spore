@@ -339,6 +339,7 @@ impl<'s> Parser<'s> {
                 };
                 entry.origin = match item.source {
                     Source::Ordinary => None,
+                    Source::Extern => Some("extern"),
                     Source::Axiom => Some("axiom"),
                     Source::Primitive => Some("primitive"),
                 };

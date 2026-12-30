@@ -117,6 +117,17 @@ impl Slot {
     pub fn term(&self) -> T {
         T::local(&self.key)
     }
+    pub(super) fn same_mode(&self, other: &Slot) -> bool {
+        self.erased == other.erased && self.upper == other.upper
+    }
+    /// A dependent domain sees only earlier binders, not the one it introduces.
+    pub(super) fn align_to(&self, other: &Slot, names: &mut Subst) -> T {
+        let ty = self.ty.sub(names);
+        if self.key != "_" {
+            names.insert(self.key.clone(), other.term());
+        }
+        ty
+    }
     pub(super) fn coercion_key(&self) -> String {
         format!("{}#coerce", self.key)
     }
@@ -305,8 +316,19 @@ impl Definition {
         self.body.sub(&sub)
     }
 }
+/// The declaration site is kept even if no executable code uses the name.
+/// For the private host, Ordinary denotes a legacy, implicit external.
+#[derive(Clone, Debug)]
+pub struct TrustSite {
+    pub file: usize,
+    pub span: sporec_parser::Span,
+    pub source: sporec_parser::Source,
+    pub ty: T,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Image {
+    pub trust: BTreeMap<String, TrustSite>,
     pub definitions: BTreeMap<String, Definition>,
     pub parents: BTreeMap<String, Vec<String>>,
     pub methods: BTreeMap<(String, String), String>,
@@ -314,6 +336,8 @@ pub struct Image {
     /// Static output information. An interpreter may recover the types of
     /// nested values from the entry signature, even after erasing parameters.
     pub field_types: BTreeMap<String, BTreeMap<String, T>>,
+    /// Proof-only fields may mention assumptions absent from the runtime layout.
+    pub erased_field_types: BTreeMap<String, Vec<T>>,
     pub case_families: BTreeMap<String, String>,
     /// Existential payloads of each concrete constructor, expressed in
     /// its own telescope. They are never source-visible record fields.
@@ -385,30 +409,22 @@ impl Form {
     }
 }
 impl Pat {
-    pub(super) fn binders(&self, keys: &mut Vec<String>) {
+    fn for_each_binder(&self, f: &mut impl FnMut(&str)) {
         match self {
-            Pat::Bind(n) => keys.push(n.clone()),
+            Pat::Bind(n) => f(n),
             Pat::Record(_, fields) => {
                 for (_, p) in fields {
-                    p.binders(keys)
+                    p.for_each_binder(f);
                 }
             }
             _ => {}
         }
     }
-
+    pub(super) fn binders(&self, keys: &mut Vec<String>) {
+        self.for_each_binder(&mut |n| keys.push(n.to_owned()));
+    }
     fn shadow(&self, scope: &mut Cow<'_, Subst>) {
-        match self {
-            Pat::Bind(n) => {
-                shadow_name(scope, n);
-            }
-            Pat::Record(_, fields) => {
-                for (_, p) in fields {
-                    p.shadow(scope)
-                }
-            }
-            _ => {}
-        }
+        self.for_each_binder(&mut |n| shadow_name(scope, n));
     }
 }
 impl T {
@@ -705,21 +721,14 @@ impl T {
         }
     }
     pub fn map(&self, f: &mut impl FnMut(&T) -> T) -> T {
-        fn slots(xs: &[Slot], f: &mut impl FnMut(&T) -> T) -> Vec<Slot> {
-            xs.iter()
-                .map(|x| Slot {
-                    ty: f(&x.ty),
-                    ..x.clone()
-                })
-                .collect()
-        }
+        let mut slots = |ps: &[Slot]| map_slots(ps, |p| f(&p.ty));
         match &**self {
             Nominal(n, ts) => Nominal(n.clone(), ts.iter().map(f).collect()),
             Global(n, levels) => Global(n.clone(), levels.iter().map(f).collect()),
-            Pi(ps, e, b) => Pi(slots(ps, f), e.iter().map(&mut *f).collect(), f(b)),
-            Forall(ps, b) => Forall(slots(ps, f), f(b)),
-            Sigma(ps) => Sigma(slots(ps, f)),
-            Lambda(ps, b) => Lambda(slots(ps, f), f(b)),
+            Pi(ps, e, b) => Pi(slots(ps), e.iter().map(&mut *f).collect(), f(b)),
+            Forall(ps, b) => Forall(slots(ps), f(b)),
+            Sigma(ps) => Sigma(slots(ps)),
+            Lambda(ps, b) => Lambda(slots(ps), f(b)),
             Argument {
                 value,
                 execute,
@@ -855,18 +864,25 @@ fn shadow_name(scope: &mut Cow<'_, Subst>, key: &str) {
         scope.to_mut().remove(key);
     }
 }
+pub(super) fn map_slots(xs: &[Slot], mut ty: impl FnMut(&Slot) -> T) -> Vec<Slot> {
+    xs.iter()
+        .map(|x| Slot {
+            ty: ty(x),
+            ..x.clone()
+        })
+        .collect()
+}
+
 fn telescope(
     xs: &[Slot],
     scope: &mut Cow<'_, Subst>,
     go: &mut impl FnMut(&T, &Subst) -> T,
 ) -> Vec<Slot> {
-    xs.iter()
-        .map(|x| {
-            let ty = go(&x.ty, scope);
-            shadow_name(scope, &x.key);
-            Slot { ty, ..x.clone() }
-        })
-        .collect()
+    map_slots(xs, |x| {
+        let ty = go(&x.ty, scope);
+        shadow_name(scope, &x.key);
+        ty
+    })
 }
 
 fn sub_tests(
@@ -901,19 +917,20 @@ fn sub_branches(arms: &[Arm], subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> 
         .collect()
 }
 pub fn sub_slots(xs: &[Slot], subst: &Subst) -> Vec<Slot> {
-    xs.iter()
-        .map(|x| Slot {
-            ty: x.ty.sub(subst),
-            ..x.clone()
-        })
-        .collect()
+    map_slots(xs, |x| x.ty.sub(subst))
 }
-pub fn bind(xs: &[Slot], values: &[T]) -> Subst {
+fn bind_with<V>(xs: &[Slot], values: &[V], term: impl Fn(&V) -> T) -> Subst {
     xs.iter()
         .zip(values)
         .filter(|(p, _)| p.key != "_")
-        .map(|(p, v)| (p.key.clone(), v.clone()))
+        .map(|(p, v)| (p.key.clone(), term(v)))
         .collect()
+}
+pub fn bind(xs: &[Slot], values: &[T]) -> Subst {
+    bind_with(xs, values, T::clone)
+}
+pub(super) fn renaming(xs: &[Slot], ys: &[Slot]) -> Subst {
+    bind_with(xs, ys, Slot::term)
 }
 pub fn name(key: &str) -> &str {
     key.rsplit_once('#').map_or(key, |(_, n)| n)

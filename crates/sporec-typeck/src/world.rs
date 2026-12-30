@@ -228,6 +228,14 @@ impl World {
                 self.assertions.push(d);
                 continue;
             }
+            if item.source == Source::Extern
+                && self.assembly.as_ref().is_none_or(|a| a.host != scope)
+            {
+                return Err(d.error(
+                    "platform_host",
+                    "extern fn requires the selected platform's private host module",
+                ));
+            }
             if item.source == Source::Primitive
                 && (!trusted || !(scope == "builtin" || scope.starts_with("builtin.")))
             {

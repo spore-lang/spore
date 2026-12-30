@@ -67,8 +67,8 @@ Run these commands inside an application or pass its directory or manifest last:
   requirement it writes the chosen stable version as a compatible range.
   It prefers existing pins, preserves manifest comments and does not choose
   a platform for you. Edit existing requirements in `spore.toml` instead.
-- `spore remove NAME` (build from this checkout) removes a direct registry,
-  path or Git dependency from `spore.toml` and syncs the remaining graph.
+- `spore remove NAME` removes a direct registry, path or Git dependency
+  from `spore.toml` and syncs the remaining graph.
   It prefers compatible pins, keeps packages still needed transitively and
   leaves shared sources alone. It cannot remove the selected platform.
   For scripts, edit the header directly and run `spore sync --script FILE.sp`.
@@ -78,11 +78,11 @@ Run these commands inside an application or pass its directory or manifest last:
   [spore.lock](../../crates/spore/src/exec/template/spore.lock).
   A lock records the direct requirements, dependency edges of local and Git
   inputs, and each registry version, source commit, SHA-256 and dependencies.
-- `spore sync` (build from this checkout) works like `fetch` when the lock
-  is missing or up to date. If the application, a local package or a Git
-  package changes its dependencies, `sync` resolves the new graph, preferring
-  compatible pins and dropping unused ones from the lock. It does not edit
-  the manifest or prune shared sources.
+- `spore sync` works like `fetch` when the lock is missing or up to date.
+  If the application, a local package or a Git package changes its
+  dependencies, `sync` resolves the new graph, preferring compatible pins
+  and dropping unused ones from the lock. It does not edit the manifest
+  or prune shared sources.
 - `spore sync --locked` and `spore fetch --locked` require a matching lock
   for registry dependencies. Neither writes the lock nor reads the index.
   Both can still download missing sources. For an inline script, use
@@ -91,11 +91,15 @@ Run these commands inside an application or pass its directory or manifest last:
   version and each reverse dependency edge once, including the requirement,
   Git pin or path. Local and Git inputs must be available; registry source
   snapshots are not needed. Use `--json` for `name`, `version` and `edges`.
-- `spore update --dry-run` previews resolution without installing sources or
-  writing a lock. It can fetch the Git index; fixed Git inputs must already
-  be available. `--json` prints `lock_changed` and `changes` to stdout. Each
-  change has `name`, `from` and `to` (null for an addition or removal).
-  A preview is not a source-integrity or build check.
+- `spore sync --dry-run` previews the lock changes `sync` would make. A
+  matching lock needs no index. Add `--locked` to reject a missing required
+  lock or a stale one. Use `spore update --dry-run` to preview upgrades instead.
+  Both previews can read the Git index when resolving, but neither writes
+  project files nor downloads package sources. Fixed Git inputs must already
+  be available. A preview does not verify source integrity or build the project.
+  `--json` prints `lock_changed` and `changes` to stdout. Each change has
+  `name`, `from` and `to` (null for an addition or removal). If only the
+  requirements change, `lock_changed` can be true with no version changes.
 - `spore update` looks for newer compatible releases even if the lock
   matches. It skips yanked versions. `sync`, `add` and `remove` may keep a
   yanked version already pinned, but never select one for the first time.
@@ -145,6 +149,52 @@ For compiler tests `mise run test` prepares the cache under `.artifacts/`;
 before invoking `cargo test` directly, run
 `cargo run --locked -p spore -- fetch --locked crates/spore/src/exec/template` once.
 
+## One package with a library and tool
+
+A [v2 release](https://github.com/spore-lang/spore-registry/blob/main/TARGETS.md)
+has one owner, version and signed tag. Omit `package.type` and give each
+target a separate directory. For example, put public module `talk.sp` under
+`src/` and import `talk` and `cli` from `cmd/main.sp`.
+
+```toml
+[package]
+name = "talk"
+version = "1.0.0"
+
+[library]
+path = "src"
+exposes = ["talk"]
+
+[tool]
+entry = "cmd/main.sp"
+platform = { name = "basic-cli", version = "=0.0.1-alpha.3" }
+```
+
+Run `spore sync` in the tool project. It pins the sibling library and selected
+platform under `roots.tool.packages` in a format 2 lock. Edit requirements in
+the appropriate target's `dependencies` table and repeat `spore sync` after
+changing the sibling sources. Commit the manifest, lock and sources together.
+If a tool uses one external package as both platform and library, even
+through a transitive library dependency, the lock records one version
+and both target digests. `spore sync` prefers that version. Use `spore update`
+to move both targets to a newer compatible version.
+`spore sync --locked` restores a tool project against one registry snapshot
+without updating its pins. Subsequent `spore check .` and `spore run .` use
+only local data. A package containing only a library or platform needs a
+consuming application for an executable check.
+
+Register the targets under `publishers/packages/talk.toml`. Use `spore publish
+--dry-run` before signing with `spore publish`. The registry verifies the lock
+and projects a separate `.tar.gz` per target. `spore install talk` follows the
+published tool lock. `spore x talk` uses the prepared version offline. Neither
+changes the calling application's lock.
+
+An application that needs only `talk` adds `talk = "^1.0.0"` under its own
+`[dependencies]`. Its format 1 lock records the library descriptor and archive
+digest. The tool and its platform stay out of that dependency graph. The
+client checks compressed size, SHA-256, paths, manifest and the logical target
+digest before caching. Archive contents never select native providers.
+
 ## Registry tools
 
 `spore x`, `sporex` and `spx` share one parser. Use `spx ./app` for a local
@@ -168,7 +218,15 @@ installation on `PATH`. It takes no application arguments or host grants.
 does not change the default. Repeat `spore install NAME` to upgrade it;
 `spore update` changes a project's lock, not installed tools.
 
-With CLI 0.0.1-alpha.4 and the compatible SemVer release in the index:
+`spore uninstall NAME` removes all local versions prepared by `install` or
+`spx --fetch`. Use `spore uninstall NAME@X.Y.Z` for just one exact version,
+not a range or `@latest`. Removing the default clears the selection: run a
+remaining version by its exact name or use `spore install NAME` to select a
+new default. Uninstall works offline, even if sources are missing. It only
+removes tool receipts and the corresponding default, never project files,
+shared sources or build caches. A missing tool or version is an error.
+
+With CLI 0.0.1-alpha.5 and the compatible SemVer release in the index:
 
 ```sh
 spore search semver
@@ -274,7 +332,7 @@ steps:
       persist-credentials: false
   - uses: spore-lang/setup-spore@6d8a0063017336adc67456f54b45ca88bd7886b2 # v0.1.0
     with:
-      version: 0.0.1-alpha.4
+      version: 0.0.1-alpha.5
   - run: spore fetch --locked
   - run: spore test
   - run: spore publish --dry-run
@@ -284,8 +342,8 @@ Use a separate, protected release job on a trusted commit for `spore publish`.
 Only that job needs permission to push the source tag and access to the
 registered signing key. Configure Git's tagger identity and signing key there,
 not in setup or a pull request job. No registry token is needed. Check the
-exit status; do not turn exit 3 into success. CLI 0.0.1-alpha.4 can recover
-the original tag in a shallow checkout. With 0.0.1-alpha.3, fetch it before
+exit status; do not turn exit 3 into success. CLI 0.0.1-alpha.4 and later can
+recover the original tag in a shallow checkout. With 0.0.1-alpha.3, fetch it before
 querying or retrying (`fetch-depth: 0` on checkout).
 
 ### Local rehearsal
@@ -294,6 +352,72 @@ For isolated testing, `SPORE_REGISTRY` still reads **only** a trusted
 checkout's committed `HEAD`. Publication requires a local scope and the
 registration and records in that snapshot. `pending` (exit 3) means a local
 tag only: no push or HTTP request. A local signature cannot authorize a public release.
+
+### Deliver a text provider on Unix
+
+A v2 platform target pins the portable interface. The launcher may separately
+choose a native process for a specific compressed platform archive. This profile
+supports exactly `run: () ~> Int`, one `() ~> Str` operation and one
+`Str ~> Bool` operation. For a Spore implementation, see the
+[write provider](../write-cli/README.md).
+
+The provider author prepares a directory for a single OS and architecture.
+Include the executable, any interpreter and libraries it needs, and a
+`worker.json`. Use the release's platform `archive-sha256` for `archive`,
+and the platform target string for `protocol`. Replace the placeholder
+with the actual lowercase digest.
+
+```json
+{
+  "package": "tiny-console",
+  "version": "1.0.0",
+  "archive": "<platform archive SHA-256>",
+  "protocol": "tiny-console-v2",
+  "os": "macos",
+  "arch": "aarch64",
+  "read": "greeting",
+  "write": "write",
+  "runtime": "native",
+  "executable": "bin/tiny-console",
+  "args": [],
+  "libraries": ["lib/libtinyio.dylib"]
+}
+```
+
+Run `spore host pack provider -o tiny.tar.gz` on the target system.
+It rejects links, special files, missing declared libraries and a missing
+or non-executable entry. Deliver the resulting archive and communicate its
+printed digest through a trusted channel. The archive is separate from
+the registry's source targets. A digest authenticates the chosen bytes
+only if the user trusts its origin.
+
+```sh
+spore host install tiny.tar.gz --sha256 "$DIGEST"
+spore sync --locked app
+spore audit --host "sha256:$DIGEST" app
+spore run --host "sha256:$DIGEST" app
+spore build --host "sha256:$DIGEST" --output hello app
+```
+
+An explicit HTTPS URL also works with `host install`. Installation verifies
+the bundle without running it. The launcher checks the cached bytes, package,
+version, target, platform archive, and operation signatures. Use `--host`
+before the name in `spore install` and `spore x`. The native executable
+embeds the selected worker and needs no installed copy.
+
+**Trust the worker as a local program.** It is unsandboxed. Audit reports
+`process.unsandboxed` and the selected digest. Spore cannot inventory system
+calls made inside an external executable. The child starts with an empty
+environment in a private directory, with a duplex socket on descriptor 0.
+Standard output and error are inherited.
+
+Each frame starts with a four-byte big-endian payload size, at most 1 MiB.
+The initial frame in this example is the exact UTF-8 string
+`pf-worker/1 tiny-console-v2 greeting:()->Str write:Str->Bool`.
+The launcher sends `G` and expects UTF-8 bytes, or `W` followed by UTF-8
+bytes and expects a single byte of value 0 or 1. On `Q` the worker must exit
+successfully without replying. The startup read timeout is 30 seconds, later
+socket operations have a 5-second timeout, and shutdown allows 3 seconds.
 
 ## Select and connect a platform
 
@@ -412,11 +536,14 @@ Both instances can suspend before the host starts draining the queue.
   `native`. On Unix it also implements `spore-basic-cli-v1` for
   `basic-cli` 0.0.1-alpha.3. The provider also recognizes 0.0.1-alpha.2,
   0.0.1-alpha.1 and 0.2.0, but their sources must still parse and type-check.
-  Other targets use the Rust embedding API.
+  For a CLI exporting `run: () ~> Int`, an explicit [Spore provider
+  profile](../write-cli/README.md) can bind the operations to a single
+  stdout capability. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
-  are monomorphic `pub fn` runtime signatures without bodies. An export record
+  are monomorphic `pub extern fn` runtime signatures without bodies. Legacy
+  `pub fn` signatures here count as implicit externals. An export record
   exposes public callable fields. Spore callbacks, records and proofs
   stay on the Spore side. A checked signature cannot guarantee that a
   host wrote the promised bytes or observed its cancellation contract.

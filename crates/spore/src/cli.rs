@@ -1,5 +1,5 @@
 use bpaf::*;
-use sporec_driver::platform::Packages;
+use sporec_driver::platform::Resolution;
 use std::ffi::OsString;
 
 use crate::exec::doc;
@@ -42,12 +42,18 @@ pub(crate) struct RunOptions {
     pub json: bool,
     pub allow_file_read: bool,
     pub interpret: bool,
+    pub host: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum Cmd {
     Doc(doc::Options),
     Cache(bool),
+    Audit {
+        file: String,
+        host: Option<std::path::PathBuf>,
+        json: bool,
+    },
     CheckFill {
         script: bool,
         file: String,
@@ -56,6 +62,7 @@ pub(crate) enum Cmd {
         apply: bool,
     },
     Check {
+        host: Option<std::path::PathBuf>,
         script: bool,
         files: Vec<String>,
         verbose: bool,
@@ -72,23 +79,37 @@ pub(crate) enum Cmd {
         query: String,
         json: bool,
     },
+    PackHost {
+        dir: std::path::PathBuf,
+        output: std::path::PathBuf,
+    },
+    InstallHost {
+        source: String,
+        sha256: String,
+    },
     Install {
+        host: Option<std::path::PathBuf>,
+        target: String,
+    },
+    Uninstall {
         target: String,
     },
     Tool {
+        host: Option<std::path::PathBuf>,
         fetch: bool,
         permissions: Permissions,
         target: String,
         args: Vec<OsString>,
     },
-    Restore {
+    Fetch {
         script: bool,
         file: String,
-        mode: Packages<'static>,
+        locked: bool,
     },
-    Update {
+    Resolve {
         script: bool,
         file: String,
+        mode: Resolution,
         dry_run: bool,
         json: bool,
     },
@@ -117,6 +138,7 @@ pub(crate) enum Cmd {
         file: String,
     },
     Build {
+        host: Option<std::path::PathBuf>,
         script: bool,
         file: String,
         output: Option<std::path::PathBuf>,
@@ -170,7 +192,11 @@ pub(crate) fn parse() -> Cmd {
                 break;
             }
             script |= !tool && arg == "--script";
-            i += if arg == "--allow-argv-exec" { 2 } else { 1 };
+            i += if arg == "--allow-argv-exec" || arg == "--host" {
+                2
+            } else {
+                1
+            };
         }
     }
     let command = build_parser()
@@ -195,6 +221,12 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Use a .sp file with optional inline script metadata")
             .switch()
     };
+    let host = || {
+        long("host")
+            .help("Use a trusted Spore profile or installed sha256:DIGEST worker")
+            .argument::<std::path::PathBuf>("PROFILE")
+            .optional()
+    };
     let check_cmd = {
         let script = script();
         let verbose = short('v')
@@ -206,7 +238,9 @@ fn build_parser() -> OptionParser<Cmd> {
         let files = positional::<String>("PATH")
             .help("Spore .sp file(s), directories, or spore.toml (defaults to current directory)")
             .many();
+        let host = host();
         construct!(Cmd::Check {
+            host,
             script,
             verbose,
             json,
@@ -224,6 +258,15 @@ fn build_parser() -> OptionParser<Cmd> {
             .non_strict()
             .help("Spore source file, project directory or spore.toml (default: current project)")
             .fallback(".".to_owned())
+    };
+    let audit_cmd = {
+        let file = input();
+        let host = host();
+        let json = json_flag();
+        construct!(Cmd::Audit { host, json, file })
+            .to_options()
+            .descr("List assumptions, external operations and their checked dependencies")
+            .command("audit")
     };
     let check_fill_cmd = {
         let script = script();
@@ -248,39 +291,47 @@ fn build_parser() -> OptionParser<Cmd> {
         .descr("Verify one hole replacement and print the JSON edit (read-only unless --apply)")
         .command("check-fill")
     };
-    let restore = |unlocked| {
+    let locked = || {
+        long("locked").help("Require a matching lock for registry dependencies; never change it")
+    };
+    let fetch_cmd = {
         let script = script();
         let file = input();
-        let mode = long("locked")
-            .help("Require a matching lock for registry dependencies; never change it")
-            .flag(Packages::Fetch { locked: true }, unlocked);
-        construct!(Cmd::Restore { script, mode, file }).to_options()
-    };
-    let fetch_cmd = restore(Packages::Fetch { locked: false })
+        let locked = locked().switch();
+        construct!(Cmd::Fetch {
+            script,
+            locked,
+            file
+        })
+        .to_options()
         .descr("Fetch pinned sources, resolving registry dependencies on first use")
-        .command("fetch");
-    let sync_cmd = restore(Packages::Sync)
-        .descr("Sync sources with the manifest, preferring locked versions")
-        .command("sync");
-    let update_cmd = {
+        .command("fetch")
+    };
+    let resolve = |mode: Box<dyn Parser<Resolution>>| {
         let script = script();
         let file = input();
         let dry_run = long("dry-run")
-            .help("Preview version changes without downloading sources or writing the project")
+            .help("Preview lock changes without downloading sources or writing the project")
             .switch();
         let json = long("json")
             .help("Print the preview as JSON (requires --dry-run)")
             .switch();
-        construct!(Cmd::Update {
+        construct!(Cmd::Resolve {
             script,
+            mode,
             dry_run,
             json,
             file
         })
         .to_options()
-        .descr("Resolve registry versions again and write the lock file")
-        .command("update")
     };
+    let sync_mode = locked().switch().map(|locked| Resolution::Sync { locked });
+    let sync_cmd = resolve(sync_mode.boxed())
+        .descr("Sync sources with the manifest, preferring locked versions")
+        .command("sync");
+    let update_cmd = resolve(pure(Resolution::Update).boxed())
+        .descr("Resolve registry versions again and write the lock file")
+        .command("update");
     let why_cmd = {
         let script = script();
         let json = json_flag();
@@ -358,7 +409,9 @@ fn build_parser() -> OptionParser<Cmd> {
             .argument("FILE")
             .optional();
         let permissions = permissions();
+        let host = host();
         construct!(Cmd::Build {
+            host,
             script,
             permissions,
             output,
@@ -386,7 +439,9 @@ fn build_parser() -> OptionParser<Cmd> {
             .help("Application arguments (after `--` for projects, after FILE for scripts)")
             .strict()
             .many();
+        let host = host();
         let options = construct!(RunOptions {
+            host,
             script,
             json,
             allow_file_read,
@@ -416,13 +471,45 @@ fn build_parser() -> OptionParser<Cmd> {
             .footer("Shows one active release per name and kind, preferring stable versions. Use --json for source pins and dependencies.")
             .command("search")
     };
+    let tool_name = || positional::<String>("NAME[@VERSION]").help("Tool name or exact version");
+    let host_cmd = {
+        let dir = positional::<std::path::PathBuf>("DIR");
+        let output = long("output")
+            .short('o')
+            .argument::<std::path::PathBuf>("FILE");
+        let pack = construct!(Cmd::PackHost { output, dir })
+            .to_options()
+            .descr("Pack a dedicated text worker directory for this host")
+            .command("pack");
+        let source = positional::<String>("FILE_OR_HTTPS_URL");
+        let sha256 = long("sha256").argument::<String>("DIGEST");
+        let install = construct!(Cmd::InstallHost { sha256, source })
+            .to_options()
+            .descr("Verify and cache an explicitly trusted worker without executing it")
+            .command("install");
+        construct!([pack, install])
+            .to_options()
+            .descr("Package and verify text worker providers (Unix)")
+            .command("host")
+    };
     let install_cmd = {
-        let target = positional::<String>("NAME[@VERSION]").help("Tool name or exact version");
-        construct!(Cmd::Install { target })
+        let host = host();
+        let target = tool_name();
+        construct!(Cmd::Install { host, target })
             .to_options()
             .descr("Prepare a registry tool for offline use with spx, without running it")
             .footer("Use spx NAME after installation. An exact version installs alongside the default; run it with spx NAME@VERSION.")
             .command("install")
+    };
+    let uninstall_cmd = {
+        let target = tool_name();
+        construct!(Cmd::Uninstall { target })
+            .to_options()
+            .descr("Remove all prepared versions of a tool or one exact version, offline")
+            .footer(
+                "Removing the default leaves no default. Shared source and build caches are kept.",
+            )
+            .command("uninstall")
     };
     let tool_cmd = {
         let fetch = long("fetch")
@@ -433,7 +520,8 @@ fn build_parser() -> OptionParser<Cmd> {
             .non_strict()
             .help("./project, file.sp, NAME, NAME@X.Y.Z or NAME@latest");
         let args = positional::<OsString>("ARG").strict().many();
-        construct!(Cmd::Tool { fetch, permissions, target, args })
+        let host = host();
+        construct!(Cmd::Tool { host, fetch, permissions, target, args })
             .to_options()
             .descr("Run a local path or prepared registry tool (sporex, spx)")
             .usage("Usage: spore x [OPTIONS] TARGET [--] [ARG]...")
@@ -487,6 +575,7 @@ fn build_parser() -> OptionParser<Cmd> {
     let projects = construct!([
         new_cmd,
         check_cmd,
+        audit_cmd,
         check_fill_cmd,
         test_cmd,
         run_cmd,
@@ -507,7 +596,8 @@ fn build_parser() -> OptionParser<Cmd> {
         publish_cmd
     ])
     .group_help("Packages");
-    let tools = construct!([install_cmd, tool_cmd, cache_cmd]).group_help("Tools");
+    let tools =
+        construct!([install_cmd, uninstall_cmd, tool_cmd, host_cmd, cache_cmd]).group_help("Tools");
     construct!([projects, packages, tools])
     .to_options()
     .descr("Spore · projects, packages and native builds (spore or sp)")

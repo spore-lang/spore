@@ -197,7 +197,7 @@ impl Graph {
         mut self,
         checker: &Checker,
         roots: &[Point],
-        old: Option<&History>,
+        old: Option<(&History, &[u8])>,
     ) -> (Calls, Option<History>) {
         let immediate = std::mem::take(&mut self.calls.edges);
         let mut inputs = vec![vec![]; self.points];

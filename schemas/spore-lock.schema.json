@@ -4,33 +4,63 @@
   "title": "Spore Lockfile",
   "description": "Structure of spore.lock and sidecar FILE.sp.lock files.",
   "type": "object",
-  "required": ["format", "root", "packages"],
-  "additionalProperties": false,
-  "properties": {
-    "format": {
-      "type": "integer",
-      "const": 1,
-      "description": "Lockfile format version."
+  "oneOf": [
+    {
+      "required": ["format", "root", "packages"],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "type": "integer",
+          "const": 1,
+          "description": "Lockfile format version."
+        },
+        "root": {
+          "$ref": "#/$defs/dependencies",
+          "description": "Direct dependency requirements of the locked application or script."
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/dependencies"
+          },
+          "description": "Dependency requirements of local and Git input packages."
+        },
+        "packages": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/release"
+          },
+          "description": "Resolved registry package releases pinned by version, commit, and SHA-256."
+        }
+      }
     },
-    "root": {
-      "$ref": "#/$defs/dependencies",
-      "description": "Direct dependency requirements of the locked application or script."
-    },
-    "inputs": {
+    {
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/dependencies"
-      },
-      "description": "Dependency requirements of local and Git input packages."
-    },
-    "packages": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/release"
-      },
-      "description": "Resolved registry package releases pinned by version, commit, and SHA-256."
+      "required": ["format", "roots"],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": 2
+        },
+        "roots": {
+          "type": "object",
+          "required": ["tool"],
+          "additionalProperties": false,
+          "properties": {
+            "library": {
+              "$ref": "#/$defs/targetRoot"
+            },
+            "tool": {
+              "$ref": "#/$defs/targetRoot"
+            },
+            "platform": {
+              "$ref": "#/$defs/targetRoot"
+            }
+          }
+        }
+      }
     }
-  },
+  ],
   "$defs": {
     "dependencies": {
       "type": "object",
@@ -105,6 +135,76 @@
         },
         "yanked": {
           "type": "boolean"
+        },
+        "archive": {
+          "$ref": "#/$defs/archive"
+        }
+      }
+    },
+    "archive": {
+      "type": "object",
+      "required": ["name", "role", "sha256", "size", "sibling", "descriptor"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "role": {
+          "enum": ["library", "platform"]
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sibling": {
+          "const": false
+        },
+        "descriptor": {
+          "type": "object"
+        }
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^(spore-package-v1:)?sha256:[0-9a-f]{64}$"
+    },
+    "targetPin": {
+      "type": "object",
+      "required": ["version"],
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "library": {
+          "$ref": "#/$defs/digest"
+        },
+        "platform": {
+          "$ref": "#/$defs/digest"
+        }
+      },
+      "minProperties": 2
+    },
+    "targetRoot": {
+      "type": "object",
+      "required": ["packages"],
+      "additionalProperties": false,
+      "properties": {
+        "packages": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/targetPin"
+          }
         }
       }
     }

@@ -122,6 +122,14 @@ hooks = [
     pass_filenames = false,
   },
   {
+    id = "release-tests",
+    name = "Offline release verification",
+    entry = "python3 -I scripts/test_release.py",
+    language = "system",
+    files = '^scripts/(test_)?release\.py$',
+    pass_filenames = false,
+  },
+  {
     id = "conformance-tests",
     name = "Conformance runner unit tests",
     entry = "python3 -B -m unittest discover -s tools/conformance",

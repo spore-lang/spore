@@ -32,7 +32,7 @@ impl std::fmt::Display for CheckFailure {
 /// A standalone checked batch of Spore source files. Execution always uses the
 /// checked input snapshot.
 pub struct CheckedFiles {
-    image: Image,
+    pub(crate) image: Image,
     entry_module: Option<String>,
     entry: Option<String>,
     pub sources: Vec<SourceFile>,
@@ -96,7 +96,7 @@ impl ParsedFiles {
     fn parse(
         mut sources: Vec<SourceFile>,
         modules: &mut Vec<Module>,
-        resolve: impl Fn(&Path) -> Result<Option<SourceFile>, CheckFailure>,
+        mut resolve: impl FnMut(&Path) -> Result<Option<SourceFile>, CheckFailure>,
     ) -> Result<(Vec<String>, Vec<SourceFile>), CheckFailure> {
         let mut diagnostics = vec![];
         let mut names = sources.iter().map(module_name).collect::<Vec<_>>();
@@ -152,9 +152,10 @@ impl CheckedFiles {
     }
 
     /// Use a single editor-owned snapshot across successive full reparses.
+    /// The overlay sees transitive sibling lookups before disk fallback, including misses.
     pub fn check_document_with(
         source: SourceFile,
-        overlay: impl Fn(&Path) -> Option<SourceFile>,
+        mut overlay: impl FnMut(&Path) -> Option<SourceFile>,
         session: Option<&mut crate::CheckSession>,
     ) -> (Option<Module>, Result<Self, CheckFailure>) {
         let mut modules = Vec::new();
@@ -239,7 +240,7 @@ impl CheckedFiles {
         sporec_codegen::aot::standalone(&self.image, &self.entry(), host)
     }
 
-    fn entry(&self) -> String {
+    pub(crate) fn entry(&self) -> String {
         let prefix = self
             .entry_module
             .as_ref()

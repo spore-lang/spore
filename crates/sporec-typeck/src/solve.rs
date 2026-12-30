@@ -316,10 +316,7 @@ impl Checker {
                 let mut scope = env.clone();
                 let mut rename = Subst::new();
                 for (x, y) in xs.iter().zip(ys) {
-                    recur(&x.ty, &y.ty.sub(&rename), solution)?;
-                    if y.key != "_" {
-                        rename.insert(y.key.clone(), x.term());
-                    }
+                    recur(&x.ty, &y.align_to(x, &mut rename), solution)?;
                     scope.insert(&x.key, x);
                 }
                 if let (Pi(_, e, a), Pi(_, f, b)) = (&*left, &*right) {
@@ -388,10 +385,7 @@ impl Checker {
             let mut under = env.clone();
             let mut names = Subst::new();
             for (x, p) in xs.iter().zip(ps) {
-                self.unify_levels(&under, &p.ty, &x.ty.sub(&names), span)?;
-                if x.key != "_" {
-                    names.insert(x.key.clone(), p.term());
-                }
+                self.unify_levels(&under, &p.ty, &x.align_to(p, &mut names), span)?;
                 under.insert(&p.key, p);
             }
             return self.inferred_input(&under, body, &r.sub(&names), span);

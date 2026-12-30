@@ -91,7 +91,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## Install and explore
 
-Install the [native release](docs/release.md#consuming-published-releases) or pin `uv tool install 'spore-lang==0.0.1a4'`. The published `0.0.1-alpha.4` CLI supports `fetch` and `update` but not `sync` or `remove`. For those commands, build from this checkout:
+Install the [native release](docs/release.md#consuming-published-releases) or run `uv tool install 'spore-lang==0.0.1a5'`. Use `0.0.1-alpha.5` or later for `sync`, `remove` and `uninstall`. To build from source instead, run these commands from the repository root:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -118,6 +118,8 @@ spc run examples/grow.sp      # reference evaluator
 This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
 
 **All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. The new toolchain starts at `0.0.1-alpha.1` (`0.0.1a1` in Python packages). [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) is an older implementation despite the higher version number.
+
+Use `spore audit PATH` to inspect assumptions, external declarations and their dependencies without executing a program. See the [Spore stdout provider](examples/write-cli/README.md) for a complete `extern fn` and `--host` example.
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
@@ -170,11 +172,13 @@ spore build hello-app
 ./target/hello-app
 ```
 
-Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. A `package` can be a dependency; a `tool` runs separately.
+Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. For [multi-target packages](examples/platform/README.md#one-package-with-a-library-and-tool), search distinguishes `library`, `platform` and `tool`. Legacy dependency records still appear as `package`.
 
 Use `spore add NAME[@REQUIREMENT]` to add a registry dependency and `spore remove NAME` to remove a direct dependency. Packages still required by other dependencies stay in the lock.
 
 After editing `spore.toml` by hand, run `spore sync` to restore sources and bring `spore.lock` up to date, preferring versions already locked. Commit both files. In CI, `spore sync --locked` (like `spore fetch --locked`) restores the reviewed graph without changing the lock or consulting the index. Use `spore update` to look for newer compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
+
+Use `spore sync --dry-run --json` to preview lock changes without writing the project or downloading package sources. A change to a requirement alone can give `lock_changed: true` with an empty `changes` list.
 
 Run `sp why basic-cli hello-app` to see which requirements select the platform. The template pins an exact version, so `spore update` will not change it automatically. To upgrade an older project, [migrate the source and change the requirement](examples/platform/README.md#package-sources) in `spore.toml`. Keep the old lock, run `spore update --dry-run hello-app` to preview, then `spore update hello-app` to apply. The preview reads the index without downloading sources or editing the project.
 
@@ -182,7 +186,7 @@ With [signed publication](examples/platform/README.md#signed-publication) enable
 
 ### Run a tool without adding a dependency
 
-With Spore `0.0.1-alpha.4`, check that [SemVer](examples/platform/README.md#registry-tools) is at least `0.0.1-alpha.2` in the registry. The original `0.0.1-alpha.1` uses the old branch syntax.
+With Spore `0.0.1-alpha.5`, check that [SemVer](examples/platform/README.md#registry-tools) is at least `0.0.1-alpha.2` in the registry. The original `0.0.1-alpha.1` uses the old branch syntax.
 
 ```sh
 spore search semver --json
@@ -192,6 +196,8 @@ spx semver validate 1.0.0                 # valid
 ```
 
 Repeat `spore install semver` to upgrade the offline default. It prefers the latest active stable release, falling back to prereleases. An exact install (`semver@0.0.1-alpha.2`) leaves the default alone. Neither form edits your project or `PATH`.
+
+`spore uninstall semver` removes all prepared versions of the tool. To remove just one, use `spore uninstall semver@0.0.1-alpha.2`. Removing the default leaves no default; run `spore install semver` to set one again. Uninstall works offline and keeps shared caches.
 
 `spx name` never downloads or searches for a local program. For a checkout use `spore fetch --locked examples/semver` and `spx ./examples/semver compare 1.0.0 2.0.0`. `spx --fetch name` fetches **and runs** a registry tool. Check the name and source first. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
