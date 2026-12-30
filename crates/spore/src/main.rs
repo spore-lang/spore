@@ -149,6 +149,13 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Cmd::Install { target } => native::install(&target),
+        Cmd::Uninstall { target } => match platform::Tool::uninstall(&target) {
+            Ok(()) => {
+                println!("uninstalled {target}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => util::fail_message(&format!("cannot uninstall '{target}': {err}"), false),
+        },
         Cmd::Tool {
             target,
             fetch,

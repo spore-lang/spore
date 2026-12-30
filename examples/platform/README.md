@@ -214,6 +214,14 @@ installation on `PATH`. It takes no application arguments or host grants.
 does not change the default. Repeat `spore install NAME` to upgrade it;
 `spore update` changes a project's lock, not installed tools.
 
+`spore uninstall NAME` removes all local versions prepared by `install` or
+`spx --fetch`. Use `spore uninstall NAME@X.Y.Z` for just one exact version,
+not a range or `@latest`. Removing the default clears the selection: run a
+remaining version by its exact name or use `spore install NAME` to select a
+new default. Uninstall works offline, even if sources are missing. It only
+removes tool receipts and the corresponding default, never project files,
+shared sources or build caches. A missing tool or version is an error.
+
 With CLI 0.0.1-alpha.4 and the compatible SemVer release in the index:
 
 ```sh

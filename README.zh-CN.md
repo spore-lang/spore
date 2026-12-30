@@ -90,7 +90,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 安装与使用
 
-可安装[原生发行版](docs/release.md#consuming-published-releases)，或用 `uv tool install 'spore-lang==0.0.1a4'` 指定版本。已发布的 `0.0.1-alpha.4` 版 CLI 支持 `fetch` 和 `update`，还没有 `sync` 和 `remove`。要使用这两个命令，请在仓库根目录从源码安装：
+可安装[原生发行版](docs/release.md#consuming-published-releases)，或用 `uv tool install 'spore-lang==0.0.1a4'` 指定版本。已发布的 `0.0.1-alpha.4` 版 CLI 支持 `fetch` 和 `update`，还没有 `sync`、`remove` 和 `uninstall`。要使用这些命令，请在仓库根目录从源码安装：
 
 ```sh
 cargo install --path crates/spore --locked
@@ -193,6 +193,8 @@ spx semver validate 1.0.0                 # 离线输出 valid
 ```
 
 再次运行 `spore install semver` 即可升级离线默认版本。优先选最新的有效稳定版，没有稳定版时才选预发布版。指定精确版本（如 `semver@0.0.1-alpha.2`）不会改变默认版本。两种安装方式都不改项目文件或 `PATH`。
+
+`spore uninstall semver` 卸载这个工具的所有已安装版本。只卸载一个版本，用 `spore uninstall semver@0.0.1-alpha.2`。卸载默认版本后，Spore 不会自动改用其他版本；重新运行 `spore install semver` 即可设置默认版本。卸载全程离线，保留共享缓存。
 
 `spx name` 不自动下载，也不查找本地同名程序。要运行仓库里的示例，用 `spore fetch --locked examples/semver` 和 `spx ./examples/semver compare 1.0.0 2.0.0`。`spx --fetch name` 会获取**并运行**索引工具，请先确认名称和来源。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
