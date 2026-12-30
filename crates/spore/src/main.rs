@@ -160,6 +160,7 @@ fn main() -> ExitCode {
         }
         Cmd::Update { file, script, .. } => packages(&file, script, Packages::Update),
         Cmd::Add { package, file } => packages(&file, false, Packages::Add(&package)),
+        Cmd::Remove { package, file } => packages(&file, false, Packages::Remove(&package)),
         Cmd::Publish { mode, file, json } => {
             let Some(root) = target::project(&file) else {
                 return util::fail_message("expected a project directory or spore.toml", json);

@@ -280,7 +280,7 @@ pub fn preview_script(path: &Path) -> Result<UpdatePlan, String> {
 }
 
 pub fn script_packages(path: &Path, command: Packages<'_>) -> Result<(), String> {
-    if matches!(command, Packages::Add(_)) {
+    if matches!(command, Packages::Add(_) | Packages::Remove(_)) {
         return Err("edit the script's [dependencies] block directly".into());
     }
     let script = Script::read(path)?;

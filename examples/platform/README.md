@@ -67,6 +67,11 @@ Run these commands inside an application or pass its directory or manifest last:
   requirement it writes the chosen stable version as a compatible range.
   It prefers existing pins, preserves manifest comments and does not choose
   a platform for you. Edit existing requirements in `spore.toml` instead.
+- `spore remove NAME` (build from this checkout) removes a direct registry,
+  path or Git dependency from `spore.toml` and syncs the remaining graph.
+  It prefers compatible pins, keeps packages still needed transitively and
+  leaves shared sources alone. It cannot remove the selected platform.
+  For scripts, edit the header directly and run `spore sync --script FILE.sp`.
 - `spore fetch` resolves the graph if the application needs a registry
   package and has no lock. Otherwise it restores the locked sources without
   reading the index and rejects a stale lock. Review and commit
@@ -92,8 +97,8 @@ Run these commands inside an application or pass its directory or manifest last:
   change has `name`, `from` and `to` (null for an addition or removal).
   A preview is not a source-integrity or build check.
 - `spore update` looks for newer compatible releases even if the lock
-  matches. It skips yanked versions. `sync` and `add` may keep a yanked
-  version already pinned, but never select one for the first time.
+  matches. It skips yanked versions. `sync`, `add` and `remove` may keep a
+  yanked version already pinned, but never select one for the first time.
   A changed or missing published pin is an error, not a replacement release.
 
 Projects locked to `basic-cli` 0.2.0 can still use `spore fetch --locked`.
@@ -125,7 +130,7 @@ Registry packages can only depend on registry versions. Git and path projects
 without registry dependencies need no lock. Keep pinned commits reachable;
 there is no fallback to a branch, tag or different source.
 
-Project dependency resolution may use Git during `add`, `fetch`, `sync` and `update`.
+Project dependency resolution may use Git during `add`, `remove`, `fetch`, `sync` and `update`.
 [Publication](#signed-publication) also uses Git. Spore reads regular Git blobs
 for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
 or build scripts. It verifies the registry digest and the source manifest's

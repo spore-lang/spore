@@ -35,7 +35,8 @@ spore run path/to/spore.toml -- arg1    # compile natively and execute with appl
 spore build path/to/spore.toml -o target/app
 ```
 
-- Check `spore sync --help` for availability. The published Alpha.4 CLI lacks `sync`; use `fetch --locked` for a matching lock. Do not substitute `update` for `sync` after edits: it may upgrade unrelated dependencies.
+- The published Alpha.4 CLI lacks `sync` and `remove`; check availability with `--help`. Use `fetch --locked` for a matching lock. Do not substitute `update` for `sync` after edits: it may upgrade unrelated dependencies.
+- `spore remove NAME` removes a direct dependency from `spore.toml` unless it is the selected platform. It keeps transitive dependencies that are still needed. For scripts, edit the header directly.
 - Review and commit the application's `spore.lock`. Restoring missing sources can require network access even with `--locked`.
 - Use `spore add NAME[@REQUIREMENT]` for a new direct registry dependency, and `spore update` only to re-resolve versions deliberately.
 - Inspect pins with `spore why NAME --json` and preview updates with `spore update --dry-run --json` (reads the index without installing sources or modifying files).

@@ -158,6 +158,7 @@ fn visit(
     spec: &Dependency,
     expected: Option<&str>,
     fetch: bool,
+    remove: Option<&str>,
 ) -> Result<String, String> {
     let (root, contents, pinned) = match spec {
         Dependency::Local { path } => {
@@ -175,7 +176,13 @@ fn visit(
         }
         Dependency::Registry(_) => unreachable!("registry requirements are solved together"),
     };
-    let manifest = parse(&root, &contents, expected)?;
+    let mut manifest = parse(&root, &contents, expected)?;
+    // Drop the root edge before visiting paths or fetching Git sources it alone needs.
+    if let Some(dep) = remove
+        && manifest.dependencies.remove(dep).is_none()
+    {
+        return Err(format!("'{dep}' is not a direct dependency"));
+    }
     let name = manifest.package.name.clone();
     if ancestry.contains(&name) {
         return Err(format!(
@@ -229,7 +236,7 @@ fn visit_dependencies(
                 "Git package '{name}' cannot access local dependency '{dep}'"
             ));
         }
-        visit(graph, ancestry, root, spec, Some(dep), fetch)?;
+        visit(graph, ancestry, root, spec, Some(dep), fetch, None)?;
     }
     ancestry.pop();
     Ok(())
@@ -342,6 +349,10 @@ fn imports(
 }
 
 fn local(root: &Path, fetch: bool) -> Result<(Graph, String), String> {
+    project(root, fetch, None)
+}
+
+fn project(root: &Path, fetch: bool, remove: Option<&str>) -> Result<(Graph, String), String> {
     let mut graph = Graph::new();
     let name = visit(
         &mut graph,
@@ -350,12 +361,16 @@ fn local(root: &Path, fetch: bool) -> Result<(Graph, String), String> {
         &Dependency::Local { path: ".".into() },
         None,
         fetch,
+        remove,
     )?;
     Ok((graph, name))
 }
 
 pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
-    let (graph, name) = local(root, command.is_some())?;
+    let (graph, name) = match command {
+        Some(Packages::Remove(dep)) => project(root, true, Some(dep))?,
+        _ => local(root, command.is_some())?,
+    };
     resolve_graph(graph, name, command, None)
 }
 
