@@ -9,28 +9,63 @@ type InputMatrix = Vec<Vec<Option<bool>>>;
 pub(crate) struct InputGraph {
     pub(crate) width: usize,
     pub(crate) captures: Vec<Vec<Option<usize>>>,
+    pub(crate) cycles: Vec<ClosureCycle>,
     pub(crate) calls: BTreeSet<(usize, usize, InputMatrix)>,
     pub(crate) rejected: BTreeSet<(usize, InputMatrix)>,
+}
+
+// An SCC may include several contextual instances of the same declaration.
+// Keep its own node numbers and distinguish multiple matrices per edge.
+pub(crate) struct ClosureCycle {
+    pub(crate) size: usize,
+    pub(crate) edges: Vec<ClosureEdge>,
+}
+
+pub(crate) struct ClosureEdge {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) sources: BTreeSet<Location>,
+    pub(crate) matrix: InputMatrix,
+}
+
+type Location = (usize, usize, usize); // declaration, call ordinal, parameter
+
+#[derive(Default)]
+struct Captures {
+    slots: Vec<Vec<Option<usize>>>,
+    by_caller: BTreeMap<String, BTreeMap<Changes, BTreeSet<Location>>>,
+}
+
+impl Captures {
+    fn record(&mut self, instances: &[&Apply], location: Location) {
+        for site in instances {
+            self.by_caller
+                .entry(site.caller.clone())
+                .or_default()
+                .entry(site.pairs.clone())
+                .or_default()
+                .insert(location);
+        }
+    }
 }
 
 // Record the actual diagonal of every local call, including calls
 // without a descent. All expansions of one lexical site must agree.
 // Use source order, not the order in which instances are expanded.
-fn capture_slots(
-    graph: &Graph,
-    checker: &Checker,
-    names: &[String],
-) -> Option<Vec<Vec<Option<usize>>>> {
+fn capture_slots(graph: &Graph, checker: &Checker, names: &[String]) -> Option<Captures> {
     let mut sites = BTreeMap::new();
     for &(node, i) in graph.local_calls.as_ref()? {
-        let pairs = &graph.sites[i].pairs;
-        let strict = pairs.get(&(Parameter::Closure, Parameter::Closure)) == Some(&Change::Smaller);
-        if sites.insert(node, strict).is_some_and(|old| old != strict) {
+        let site = &graph.sites[i];
+        let strict =
+            site.pairs.get(&(Parameter::Closure, Parameter::Closure)) == Some(&Change::Smaller);
+        let (observed, instances) = sites.entry(node).or_insert_with(|| (strict, vec![]));
+        if *observed != strict {
             return None;
         }
+        instances.push(site);
     }
-    let mut result = Vec::with_capacity(names.len());
-    for name in names {
+    let mut result = Captures::default();
+    for (definition, name) in names.iter().enumerate() {
         let params = &checker.headers.get(name)?.params;
         let def = checker.report.image.definitions.get(name)?;
         let mut calls = vec![];
@@ -39,16 +74,92 @@ fn capture_slots(
                 && let Local(k) = &**f
             {
                 // Arguments are pushed on the front of the environment.
+                let ordinal = calls.len();
                 calls.push(match sites.get(&std::ptr::from_ref(node)) {
-                    Some(true) => params.iter().rev().position(|p| &p.key == k).map(Some),
-                    Some(false) => Some(None),
+                    Some((true, instances)) => {
+                        params.iter().rev().position(|p| &p.key == k).map(|j| {
+                            result.record(instances, (definition, ordinal, j));
+                            Some(j)
+                        })
+                    }
+                    Some((false, _)) => Some(None),
                     None => None,
                 });
             }
         });
-        result.push(calls.into_iter().collect::<Option<_>>()?);
+        result.slots.push(calls.into_iter().collect::<Option<_>>()?);
     }
     Some(result)
+}
+
+// Resolution can merge applications, or split one application across
+// targets. Keep all candidate sites for a caller and change matrix.
+fn closure_cycles(
+    graph: Graph,
+    checker: &Checker,
+    captures: &Captures,
+) -> Option<(Calls, Vec<ClosureCycle>)> {
+    let slot = |p| match p {
+        Parameter::Input(0) => Some(0),
+        Parameter::Closure => Some(1),
+        _ => None,
+    };
+    let unary: BTreeSet<_> = graph
+        .objects
+        .values()
+        .filter_map(|object| match object {
+            Object::Function {
+                name: Some(q),
+                params,
+                ..
+            } if params.len() == 1 => Some(q.clone()),
+            _ => None,
+        })
+        .collect();
+    let solved = graph.solve(checker);
+    let mut cycles = vec![];
+    for group in solved.components().ordered() {
+        if !group.edges.iter().any(|e| {
+            captures.by_caller.contains_key(&e.from)
+                && e.pairs
+                    .contains_key(&(Parameter::Closure, Parameter::Closure))
+        }) {
+            continue;
+        }
+        // The source reader currently represents unary lambdas. Reject
+        // mixed components rather than dropping an unsupported row.
+        if !group.names.iter().all(|q| unary.contains(q)) {
+            return None;
+        }
+        let mut edges = vec![];
+        for edge in group.edges {
+            let sources = captures.by_caller.get(&edge.from)?.get(&edge.pairs)?;
+            edges.push(ClosureEdge {
+                from: group.names.binary_search(&edge.from).ok()?,
+                to: group.names.binary_search(&edge.to).ok()?,
+                sources: sources.clone(),
+                matrix: cells(2, &edge.pairs, |a, b| Some((slot(a)?, slot(b)?)))?,
+            });
+        }
+        cycles.push(ClosureCycle {
+            size: group.names.len(),
+            edges,
+        });
+    }
+    Some((solved, cycles))
+}
+
+fn cells(
+    width: usize,
+    pairs: &Changes,
+    indices: impl Fn(Parameter, Parameter) -> Option<(usize, usize)>,
+) -> Option<InputMatrix> {
+    let mut rows = vec![vec![None; width]; width];
+    for (&(a, b), &c) in pairs {
+        let (i, j) = indices(a, b)?;
+        rows[i][j] = Some(c == Change::Smaller);
+    }
+    Some(rows)
 }
 
 // A higher-order instance has a synthetic entry routine. Only the
@@ -77,20 +188,16 @@ pub(crate) fn structural_inputs(
         }
     }
     let matrix = |from: usize, to: usize, edge: &Edge| {
-        let mut rows = vec![vec![None; width]; width];
-        for (&(i, j), &c) in &edge.pairs {
-            let (Parameter::Input(i), Parameter::Input(j)) = (i, j) else {
+        cells(width, &edge.pairs, |a, b| {
+            let (Parameter::Input(i), Parameter::Input(j)) = (a, b) else {
                 return None;
             };
-            if i >= *arities.get(from)? || j >= *arities.get(to)? {
-                return None;
-            }
-            rows[i][j] = Some(c == Change::Smaller);
-        }
-        Some(rows)
+            (i < *arities.get(from)? && j < *arities.get(to)?).then_some((i, j))
+        })
     };
     let mut calls = BTreeSet::new();
-    for edge in graph.solve(checker).edges {
+    let (solved, cycles) = closure_cycles(graph, checker, &captures)?;
+    for edge in solved.edges {
         if let (Some(&from), Some(&to)) = (positions.get(&edge.from), positions.get(&edge.to)) {
             calls.insert((from, to, matrix(from, to, &edge)?));
         }
@@ -103,7 +210,8 @@ pub(crate) fn structural_inputs(
     }
     Some(InputGraph {
         width,
-        captures,
+        captures: captures.slots,
+        cycles,
         calls,
         rejected,
     })

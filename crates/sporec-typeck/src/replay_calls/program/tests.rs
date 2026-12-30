@@ -87,6 +87,53 @@ fn only_direct_reads_of_captured_inputs_get_a_closure_descent() {
 }
 
 #[test]
+fn a_solved_cycle_keeps_the_inputs_of_both_captured_calls() {
+    let src = "fn down(n: Nat, use: Bool -> Bool) -> Bool {
+        match n {
+            Nat.Zero {} => use(true),
+            Nat.Succ { previous: let k } => down(k, x => use(use(x))),
+        }
+    }";
+    let module = parse(src).unwrap();
+    let image = checked_module(&module).unwrap();
+    let group = program(&module.items, &image, 0).unwrap();
+    let [cycle] = group.graph.cycles.as_slice() else {
+        panic!("expected a single closure cycle")
+    };
+    assert_eq!(cycle.size, 1);
+    assert_eq!(cycle.edges.len(), 2);
+    for edge in &cycle.edges {
+        assert_eq!((edge.from, edge.to), (0, 0));
+        assert_eq!(edge.sources.len(), 1);
+        let input = match edge.sources.first().copied() {
+            Some((0, 1, 0)) => None,        // outer call
+            Some((0, 2, 0)) => Some(false), // inner call
+            _ => panic!("unexpected call position"),
+        };
+        assert_eq!(edge.matrix, [[input, None], [None, Some(true)]]);
+    }
+    assert!(group.out.contains("decreasing0 = Cycle0.well-founded tt"));
+
+    // The solver merges identical matrices. Two lexical sites can
+    // then explain one edge. Both need independent certificates.
+    let repeated = src.replace(
+        "use(use(x))",
+        "match use(x) { Bool.True {} => use(x), _ => x }",
+    );
+    let module = parse(&repeated).unwrap();
+    let image = checked_module(&module).unwrap();
+    let group = program(&module.items, &image, 0).unwrap();
+    let cycles = group.graph.cycles;
+    assert_eq!(cycles.len(), 1);
+    let [edge] = cycles[0].edges.as_slice() else {
+        panic!("identical matrices must coalesce")
+    };
+    assert_eq!(edge.sources, [(0, 1, 0), (0, 2, 0)].into());
+    assert!(group.out.contains("strictCalls first 1 0 refl"));
+    assert!(group.out.contains("strictCalls first 2 0 refl"));
+}
+
+#[test]
 fn a_destructuring_let_preserves_outer_positions_and_the_error_path() {
     let src = "fn keep(x: Int) -> Int { x }
     fn proof(x: Int, y: Int) -> (keep(x) ~= x) {
@@ -437,7 +484,9 @@ fn forwarding_retains_the_body_and_instance_edges() {
     ) {{ refl(x) }}"
     );
     let trace = project(&src, Forward, 0).unwrap();
-    assert_eq!(trace.matches("cell strong").count(), 2);
+    let (named, closures) = trace.split_once("  closures0 :").unwrap();
+    assert_eq!(named.matches("cell strong").count(), 2);
+    assert_eq!(closures.matches("cell strong").count(), 1);
     assert_eq!(trace.matches("(lam int (app (var 2) (var 0)))").count(), 1);
     assert!(trace.contains("mappedBody = AllCalls.typed-body first"));
     assert!(trace.contains("mappedQuery = AllCalls.retyped"));

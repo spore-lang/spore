@@ -248,6 +248,25 @@ fn matrix(rows: &[Vec<Option<bool>>]) -> String {
     }))
 }
 
+// Both tables retain empty cells as well as distinct edges with
+// the same endpoints. Declaration indices and SCC indices are local
+// to their own tables.
+fn table(
+    out: &mut String,
+    name: &str,
+    count: usize,
+    entry: &str,
+    edges: impl Fn(usize, usize) -> Option<String>,
+) -> Option<()> {
+    writeln!(out, "  {name} : Fin {count} → Fin {count} → List {entry}").ok()?;
+    for i in 0..count {
+        for j in 0..count {
+            writeln!(out, "  {name} {} {} = {}", fin(i), fin(j), edges(i, j)?).ok()?;
+        }
+    }
+    Some(())
+}
+
 struct Group {
     out: String,
     names: Vec<String>,
@@ -280,23 +299,20 @@ fn program(declarations: &[Item], c: &Checker, index: usize) -> Option<Group> {
     }
     let arities: Vec<_> = defs.iter().map(|f| f.params.len()).collect();
     let graph = termination::structural_inputs(c, &names, &arities)?;
-    let width = graph.width;
-    writeln!(
-        out,
-        "\n  calls : Fin {0} → Fin {0} → List (Matrix {width})",
-        defs.len()
-    )
-    .ok()?;
-    for i in 0..names.len() {
-        for j in 0..names.len() {
-            let matrices = seq(graph
+    out.push('\n');
+    table(
+        &mut out,
+        "calls",
+        names.len(),
+        &format!("(Matrix {})", graph.width),
+        |i, j| {
+            seq(graph
                 .calls
                 .iter()
                 .filter(|(a, b, _)| (*a, *b) == (i, j))
-                .map(|(_, _, rows)| Some(matrix(rows))))?;
-            writeln!(out, "  calls {} {} = {matrices}", fin(i), fin(j)).ok()?;
-        }
-    }
+                .map(|(_, _, rows)| Some(matrix(rows))))
+        },
+    )?;
     writeln!(
         out,
         "  edges = table-for group calls
@@ -316,6 +332,34 @@ fn program(declarations: &[Item], c: &Checker, index: usize) -> Option<Group> {
         writeln!(out, "  captured {} = refl", fin(i)).ok()?;
     }
     writeln!(out, "  strictCalls = Captures.certify stored captured").ok()?;
+    for (k, cycle) in graph.cycles.iter().enumerate() {
+        table(
+            &mut out,
+            &format!("closures{k}"),
+            cycle.size,
+            "Captures.Edge",
+            |i, j| {
+                seq(cycle
+                    .edges
+                    .iter()
+                    .filter(|e| (e.from, e.to) == (i, j))
+                    .map(|e| {
+                        let mut sources = e.sources.iter().map(|&(owner, i, j)| {
+                            let f = fin(owner);
+                            format!("(Captures.source {f} (strictCalls {f} {i} {j} refl) refl)")
+                        });
+                        let first = sources.next()?;
+                        let rest = seq(sources.map(Some))?;
+                        Some(format!(
+                            "(Captures.edge {} {first} {rest})",
+                            matrix(&e.matrix)
+                        ))
+                    }))
+            },
+        )?;
+        writeln!(out, "  module Cycle{k} = Captures.Cycle closures{k}").ok()?;
+        writeln!(out, "  decreasing{k} = Cycle{k}.well-founded tt").ok()?;
+    }
     Some(Group {
         out,
         names,

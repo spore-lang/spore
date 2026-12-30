@@ -401,8 +401,26 @@ records that diagonal at every local call, including its absence. Instances
 of the same site must agree. Agda recovers each declaration slot from the
 typing derivation, including the `let` in `recursive-callback-exchange`.
 `strictCalls` links the site to the smaller callee after any substitution.
-For a terminating group, `Verified.Total` gives related executions and
-preserves conversion of observable results at that site.
+For a terminating group, `Verified.Total.operands` supplies the two
+argument runs before choosing a later substitution. `contextual` preserves
+conversion of observable results under any common continuation. The
+substitution acts on the original stack. A new caller can use values
+outside its image.
+
+The reader also exports cyclic components of unary closures calling
+captured parameters. Each solved matrix stays in its own component,
+with the argument first and the closure second. The solver can merge
+several sites with the same caller, target and matrix. The reader
+therefore keeps every candidate with the observed caller and matrix.
+Agda checks all four cells against each candidate. In
+`recursive-callback-exchange`, both `right(x)` and `left(y)` read the
+nearest variable. Only the former passes the original argument.
+
+`Cycle.applies` uses the saved value and the argument run to derive
+the actual step into the callback and its descent after substitution.
+`Cycle.well-founded` uses the same size-change checker as named calls.
+The replay rejects unsupported mixed components. The Rust solver supplies
+the target sets, candidate associations and component partition.
 
 Only the exact forwarding example, `recursive-callback-forwarding`,
 compares the wrapper with the original function. Agda checks the map
