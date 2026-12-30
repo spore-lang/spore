@@ -834,6 +834,11 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/recursive-guard-missing-condition", Mismatch),
     ("accept/match-shared-list-alias", Convert),
     ("reject/match-shared-list-alias-swapped", Mismatch),
+    ("accept/match-suspended-fallback", Convert),
+    ("reject/match-suspended-fallback-other", Mismatch),
+    ("accept/match-guard-continuation", Convert),
+    ("reject/match-guard-continuation-open", BlockedArm),
+    ("reject/match-guard-continuation-changed", Mismatch),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {

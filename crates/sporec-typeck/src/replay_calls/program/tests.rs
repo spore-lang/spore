@@ -95,10 +95,13 @@ fn a_nested_case_refines_only_the_scrutinized_local() {
     }
     // Every probe supplies xs and ys with the same contents. Even then
     // a rejected arm requires an independent counterexample in Agda.
-    let wrong = src.replace("refl(x)", "refl(single(ys))");
-    let trace = project(&wrong, Mismatch, 0).unwrap();
-    assert_eq!(trace.matches(".accept evidence").count(), 4);
-    assert!(trace.contains("Motive.find"));
+    for (i, witness) in ["refl(x)", "refl(single(xs))"].into_iter().enumerate() {
+        let wrong = src.replace(witness, "refl(single(ys))");
+        let trace = project(&wrong, Mismatch, 0).unwrap();
+        assert_eq!(trace.matches(".accept evidence").count(), 4);
+        assert!(trace.contains(&format!("failed-path localFailure ≡ ({i} ∷ [])")));
+        assert!(trace.contains("Motive.find"));
+    }
     // Failure of an unrelated declaration must never discharge a
     // negative conversion obligation in the observer.
     let unrelated = src.replace("=> x,", "=> false,");

@@ -296,7 +296,24 @@ prefix, inconsistent repeat visits or a first discrepancy outside the
 reported leaf. Only the observed test world installs the recorder.
 
 Agda reconstructs the source paths and checks each visited comparison
-in the open branch environment. In `match-open-record-items-first`,
+in the open branch environment. Two calls convert precisely when their
+machine traces can meet. At a suspended pattern or guard, this requires
+the entire stopped states to agree, including their continuations.
+In `match-suspended-fallback`, all three occurrences of `single(xs)`
+wait for the same list. Replacing the witness argument with `single(ys)`
+changes the state. For `xs = []` and `ys = [1]` the endpoints give 9 and
+the witness gives 1. Agda computes both decisions before comparing
+them with the recorded booleans.
+
+The three `match-guard-continuation` cases all stop on the same
+unknown flag. The two endpoints must still apply `mark` after `pick`
+returns. Omitting that call in the witness fails open conversion even
+when `mark` tests 7 and sends every integer to itself. In that case
+Agda proves agreement at every concrete input. Changing just the result
+at 7 to 8 gives a counterexample at `[7]` with the flag on. The four
+fixed samples miss this difference.
+
+In `match-open-record-items-first`,
 the first leaf succeeds. In the second leaf the flag is false but the
 list is unknown. Testing the list first blocks both comparisons, even
 though every concrete input gives the right result. The replay refutes
