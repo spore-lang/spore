@@ -70,11 +70,15 @@ impl Scope<'_> {
     }
 }
 
+fn user_name(n: &str) -> bool {
+    !matches!(n, "_" | "Path" | "refl") && builtin(n).is_none()
+}
+
 fn ordinary(f: &Item) -> bool {
     let mut bound = std::collections::BTreeSet::new();
     f.generics.iter().chain(&f.params).all(|p| {
         let n = &p.name.node;
-        !matches!(n.as_str(), "_" | "Path" | "refl") && builtin(n).is_none() && bound.insert(n)
+        user_name(n) && bound.insert(n)
     }) && matches!(f.kind, Kind::Fn | Kind::Static)
         && f.source == Source::Ordinary
         && !f.erased
@@ -306,11 +310,10 @@ pub fn project(
     schemas: &mut Dependencies<'_>,
 ) -> Option<Query> {
     if !ordinary(caller)
-        || module.items.iter().any(|i| {
-            !matches!(i.kind, Kind::Fn | Kind::Static)
-                || builtin(&i.name.node).is_some()
-                || matches!(i.name.node.as_str(), "refl" | "Path")
-        })
+        || module
+            .items
+            .iter()
+            .any(|i| !matches!(i.kind, Kind::Fn | Kind::Static) || !user_name(&i.name.node))
     {
         return None;
     }
@@ -418,4 +421,55 @@ pub fn project(
         term: span,
         annotation,
     })
+}
+
+// Project the actual caller independently of the checked binders.
+// The recursive function itself is recognized from its open core,
+// where the tail pattern and the callee have unambiguous identities.
+pub(super) fn recursive(caller: &Item, callee: &Item) -> Option<([Vec<usize>; 3], Span)> {
+    if !ordinary(caller)
+        || !ordinary(callee)
+        || !user_name(&caller.name.node)
+        || !user_name(&callee.name.node)
+        || caller.name.node == callee.name.node
+        || !callee.generics.is_empty()
+        || !caller.generics.is_empty()
+        || caller
+            .params
+            .iter()
+            .any(|p| plain(p).and_then(bare) != Some("Int") || p.name.node == callee.name.node)
+    {
+        return None;
+    }
+    let Term::Operator(op, ends) = &caller.annotation.as_ref()?.node else {
+        return None;
+    };
+    let [left, right] = ends.as_slice() else {
+        return None;
+    };
+    let Term::Apply(f, xs) = &left.node else {
+        return None;
+    };
+    let Term::Block(ss, Some(result)) = &caller.body.as_ref()?.node else {
+        return None;
+    };
+    let Term::Apply(g, zs) = &result.node else {
+        return None;
+    };
+    let ([x], [z]) = (xs.as_slice(), zs.as_slice()) else {
+        return None;
+    };
+    if op != "~=" || bare(f)? != callee.name.node || !ss.is_empty() || bare(g)? != "refl" {
+        return None;
+    }
+    let spine = |term: &Expr| {
+        let Term::List(items) = &term.node else {
+            return None;
+        };
+        items
+            .iter()
+            .map(|e| index(&caller.params, bare(e)?))
+            .collect::<Option<Vec<_>>>()
+    };
+    Some(([spine(x)?, spine(right)?, spine(z)?], result.span))
 }

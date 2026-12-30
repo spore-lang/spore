@@ -6,7 +6,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     ops::Deref,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 pub use super::purity::Purity;
@@ -30,6 +30,33 @@ pub(super) fn plain_arm(pattern: Pat, body: T) -> Arm {
 }
 
 pub type Subst = BTreeMap<String, T>;
+
+// Local facts stay fixed during one conversion. Only remember inputs
+// that this substitution left in place. A weak key prevents address
+// reuse without keeping the term or any of its children alive.
+type Fixed = BTreeMap<*const Form, Weak<Form>>;
+
+pub(super) struct LocalSubst {
+    terms: Subst,
+    fixed: std::cell::RefCell<Fixed>,
+}
+
+impl LocalSubst {
+    pub fn new(terms: Subst) -> Self {
+        Self {
+            terms,
+            fixed: std::cell::RefCell::default(),
+        }
+    }
+
+    pub fn terms(&self) -> &Subst {
+        &self.terms
+    }
+
+    pub fn apply(&self, term: &T) -> T {
+        term.sub_in::<true>(&self.terms, &mut self.fixed.borrow_mut())
+    }
+}
 
 /// A fixed type constructor with two invariant indices. The reserved token
 /// cannot name a user declaration or provide a record constructor.
@@ -144,8 +171,32 @@ impl Ord for Projection {
 
 /// Only a lexical binder introduces a local. Names are freshened before
 /// substitution so that reusing a source spelling cannot capture an index.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Eq)]
 pub struct T(pub Rc<Form>);
+
+// A constructor spine can be much deeper than the syntax that produced
+// it. Keep the structural semantics of Form and grow the stack on descent.
+// In particular, removing a cloned key from a set needs no traversal.
+impl PartialEq for T {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || super::descend(|| **self == **other)
+    }
+}
+impl PartialOrd for T {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for T {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        if Rc::ptr_eq(&self.0, &other.0) {
+            std::cmp::Ordering::Equal
+        } else {
+            super::descend(|| self.0.cmp(&other.0))
+        }
+    }
+}
+
 impl Deref for T {
     type Target = Form;
     fn deref(&self) -> &Form {
@@ -489,13 +540,36 @@ impl T {
         }
     }
 
+    // Both walks can follow the entire spine of a literal. Check for a
+    // fresh stack segment in small batches within descend's 512 KiB
+    // reserve, without a stack probe on every field of a shallow term.
+    const STACK_CHECK_INTERVAL: u8 = 16;
+
     // Substitution inserts an argument at every occurrence of a binder.
     // Keep that DAG shared through subsequent substitutions. The original
     // term owns every key for the lifetime of this one traversal.
     pub fn sub(&self, subst: &Subst) -> Self {
-        fn visit(t: &T, sub: &Subst, seen: &mut BTreeMap<*const Form, T>) -> T {
+        self.sub_in::<false>(subst, &mut Fixed::new())
+    }
+
+    fn sub_in<const KEEP: bool>(&self, subst: &Subst, fixed: &mut Fixed) -> Self {
+        fn visit<const KEEP: bool>(
+            t: &T,
+            sub: &Subst,
+            seen: &mut BTreeMap<*const Form, T>,
+            fixed: &mut Fixed,
+            left: u8,
+        ) -> T {
+            if left == 0 {
+                return super::descend(|| {
+                    visit::<KEEP>(t, sub, seen, fixed, T::STACK_CHECK_INTERVAL)
+                });
+            }
             let shared = Rc::strong_count(&t.0) > 1;
             let key = Rc::as_ptr(&t.0);
+            if KEEP && fixed.contains_key(&key) {
+                return t.clone();
+            }
             if shared && let Some(result) = seen.get(&key) {
                 return result.clone();
             }
@@ -503,12 +577,14 @@ impl T {
                 // Under binders substitution can only lose entries. A
                 // shadowed name starts a separate substitution environment.
                 if inner.len() == sub.len() {
-                    visit(child, inner, seen)
+                    visit::<KEEP>(child, inner, seen, fixed, left - 1)
                 } else {
-                    child.sub(inner)
+                    super::descend(|| child.sub(inner))
                 }
             });
-            if shared {
+            if KEEP && Rc::ptr_eq(&t.0, &result.0) {
+                fixed.insert(key, Rc::downgrade(&t.0));
+            } else if shared {
                 seen.insert(key, result.clone());
             }
             result
@@ -516,7 +592,13 @@ impl T {
         if subst.is_empty() {
             return self.clone();
         }
-        visit(self, subst, &mut BTreeMap::new())
+        visit::<KEEP>(
+            self,
+            subst,
+            &mut BTreeMap::new(),
+            fixed,
+            Self::STACK_CHECK_INTERVAL,
+        )
     }
 
     fn sub_step(&self, subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Self {
@@ -608,7 +690,18 @@ impl T {
                 let xs = telescope(xs, &mut inner, go);
                 Pi(xs, e.sub(&inner), go(r, &inner)).into()
             }
-            _ => self.map(&mut |t| go(t, subst)),
+            _ => {
+                // For these forms substitution only maps the children.
+                // Pointer identity also preserves non-logical metadata,
+                // such as the declaring type of a projection.
+                let mut changed = false;
+                let result = self.map(&mut |t| {
+                    let child = go(t, subst);
+                    changed |= !Rc::ptr_eq(&t.0, &child.0);
+                    child
+                });
+                if changed { result } else { self.clone() }
+            }
         }
     }
     pub fn map(&self, f: &mut impl FnMut(&T) -> T) -> T {
@@ -693,16 +786,19 @@ impl T {
     }
     /// Search in the same order as `map` without rebuilding the visited terms.
     pub fn any(&self, pred: &impl Fn(&Form) -> bool) -> bool {
-        self.search(&mut |node| pred(node))
+        self.search(Self::STACK_CHECK_INTERVAL, &mut |node| pred(node))
     }
     pub(super) fn for_each(&self, mut f: impl FnMut(&Form)) {
-        self.search(&mut |node| {
+        self.search(Self::STACK_CHECK_INTERVAL, &mut |node| {
             f(node);
             false
         });
     }
-    fn search(&self, pred: &mut impl FnMut(&Form) -> bool) -> bool {
-        pred(self) || self.any_child(|t| t.search(pred))
+    fn search(&self, left: u8, pred: &mut impl FnMut(&Form) -> bool) -> bool {
+        if left == 0 {
+            return super::descend(|| self.search(Self::STACK_CHECK_INTERVAL, pred));
+        }
+        pred(self) || self.any_child(|t| t.search(left - 1, pred))
     }
     /// Visit only the immediate children, in the same order as `map`.
     pub(super) fn for_each_child(&self, mut f: impl FnMut(&T)) {
@@ -1170,9 +1266,52 @@ mod tests {
     }
 
     #[test]
+    fn fixed_subtrees_are_local_to_one_substitution() {
+        let x = T::local("x");
+        let y = T::local("y");
+        let integer = T::builtin("Int");
+        let wrap = |t: T| T::from(Nominal("Box".into(), vec![t]));
+        let locals = LocalSubst::new(Subst::from([
+            ("x".into(), y.clone()),
+            ("y".into(), integer.clone()),
+        ]));
+
+        // A single substitution is simultaneous, even on a cache hit.
+        let before = wrap(x.clone());
+        let once = locals.apply(&before);
+        assert_eq!(once, wrap(y.clone()));
+        assert_eq!(locals.apply(&before), once);
+        let twice = locals.apply(&once);
+        assert_eq!(twice, wrap(integer));
+        assert!(Rc::ptr_eq(&twice.0, &locals.apply(&twice).0));
+
+        // Visiting the same node under a binder cannot classify it for
+        // the outer environment. Separate conversions can bind it afresh.
+        let bound = T::from(Let("x".into(), y, before.clone()));
+        let Let(_, _, body) = &*locals.apply(&bound) else {
+            panic!()
+        };
+        assert_eq!(body, &before);
+        assert_eq!(locals.apply(&before), once);
+        let other = LocalSubst::new(Subst::from([("x".into(), T::builtin("Bool"))]));
+        assert_eq!(other.apply(&before), wrap(T::builtin("Bool")));
+
+        assert!(Rc::weak_count(&twice.0) > 0);
+        let retained = Rc::downgrade(&twice.0);
+        drop(twice);
+        assert!(retained.upgrade().is_none());
+    }
+
+    #[test]
     fn shared_substitution_respects_rebound_names() {
         let item: T = Nominal("Box".into(), vec![T::local("x"), T::local("y")]).into();
-        let pair: T = Nominal("Pair".into(), vec![item.clone(), item]).into();
+        // One path crosses a stack check, the other goes straight to
+        // the same node. Only shadowing a key should split the memo.
+        let mut nested = item.clone();
+        for _ in 0..T::STACK_CHECK_INTERVAL {
+            nested = Block(nested).into();
+        }
+        let pair: T = Nominal("Pair".into(), vec![item, nested]).into();
         let term: T = Let("x".into(), pair.clone(), pair).into();
         let sub = Subst::from([
             ("x".into(), T::builtin("Int")),
@@ -1183,7 +1322,7 @@ mod tests {
             panic!()
         };
         for side in [outer, inner] {
-            assert!(Rc::ptr_eq(&side.args()[0].0, &side.args()[1].0));
+            assert!(Rc::ptr_eq(&side.args()[0].0, &side.args()[1].unblock().0));
         }
         assert_eq!(
             outer.args()[0].args(),

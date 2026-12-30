@@ -24,12 +24,36 @@ type Changes = BTreeMap<(Parameter, Parameter), Change>;
 #[derive(Clone)]
 enum Origin {
     Value(Parameter, Change),
-    Fields(Rc<BTreeMap<String, Origin>>),
+    Fields(Rc<FieldOrigins>),
     Children(Parameter),
     BoundMethod(Parameter, Change),
     Inductor(String),
     Hypothesis,
 }
+
+struct FieldOrigins(BTreeMap<String, Origin>);
+
+impl Drop for FieldOrigins {
+    fn drop(&mut self) {
+        // A let-bound list can leave a deep chain of projections. Drain
+        // only the last reference, preserving aliases in outer scopes.
+        fn detach(fields: &mut FieldOrigins, pending: &mut Vec<Rc<FieldOrigins>>) {
+            for value in std::mem::take(&mut fields.0).into_values() {
+                if let Origin::Fields(child) = value {
+                    pending.push(child);
+                }
+            }
+        }
+        let mut pending = Vec::new();
+        detach(self, &mut pending);
+        while let Some(mut child) = pending.pop() {
+            if let Some(fields) = Rc::get_mut(&mut child) {
+                detach(fields, &mut pending);
+            }
+        }
+    }
+}
+
 #[derive(Default, Clone)]
 struct Locals {
     origins: BTreeMap<String, Option<Origin>>,
@@ -77,26 +101,42 @@ impl Edge {
     }
 }
 
-fn origin(checker: &Checker, scope: &str, x: &T, locals: &Locals) -> Option<Origin> {
-    let trace = |t: &T| origin(checker, scope, t, locals);
+// Only bindings, patterns and projections can observe packed fields.
+// As a whole argument a newly built record cannot contribute a size
+// relation. Materializing its field map would copy an entire spine.
+#[derive(Clone, Copy)]
+enum Access {
+    Whole,
+    Fields,
+}
+
+fn origin(
+    checker: &Checker,
+    scope: &str,
+    x: &T,
+    locals: &Locals,
+    access: Access,
+) -> Option<Origin> {
+    let trace = |t: &T, need| descend(|| origin(checker, scope, t, locals, need));
     match &**x {
         Local(n) => locals.origins.get(n)?.clone(),
         // Packing a value and projecting it again is not a decrease.
-        Record(_, fields) => Some(Origin::Fields(Rc::new(
-            fields
+        Record(_, fields) if matches!(access, Access::Fields) => {
+            let entries = fields
                 .iter()
-                .filter_map(|(k, v)| trace(v).map(|from| (k.clone(), from)))
-                .collect(),
-        ))),
-        Select(t, core::Projection { name: k, .. }) => match trace(t)? {
-            Origin::Fields(fields) => fields.get(k).cloned(),
+                .filter_map(|(k, v)| trace(v, Access::Fields).map(|from| (k.clone(), from)))
+                .collect();
+            Some(Origin::Fields(Rc::new(FieldOrigins(entries))))
+        }
+        Select(t, core::Projection { name: k, .. }) => match trace(t, Access::Fields)? {
+            Origin::Fields(fields) => fields.0.get(k).cloned(),
             // Stored fields of an induction hypothesis are part of that result.
             // Stop at any intervening call: its output need not come from the tail.
             Origin::Hypothesis => Some(Origin::Hypothesis),
             _ => None,
         },
-        Argument { value, .. } | AtLevels(value, _) | Block(value) => trace(value),
-        Call(f, _) if let Some(Origin::Children(i)) = trace(f) => {
+        Argument { value, .. } | AtLevels(value, _) | Block(value) => trace(value, access),
+        Call(f, _) if let Some(Origin::Children(i)) = trace(f, Access::Whole) => {
             Some(Origin::Value(i, Change::Smaller))
         }
         // Selecting a method binds its receiver. Carry that relation
@@ -109,12 +149,13 @@ fn origin(checker: &Checker, scope: &str, x: &T, locals: &Locals) -> Option<Orig
                     .defs
                     .get(q)
                     .is_some_and(|d| d.item.kind == Kind::Method)
-                && let Some(Origin::Value(i, c)) = trace(receiver) =>
+                && let Some(Origin::Value(i, c)) = trace(receiver, Access::Whole) =>
         {
             Some(Origin::BoundMethod(i, c))
         }
         Instantiate(f, _)
-            if let Some(bound @ (Origin::BoundMethod(..) | Origin::Inductor(_))) = trace(f) =>
+            if let Some(bound @ (Origin::BoundMethod(..) | Origin::Inductor(_))) =
+                trace(f, Access::Whole) =>
         {
             Some(bound)
         }
@@ -170,7 +211,7 @@ fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals:
             for (name, p) in fields {
                 let sub = match &v {
                     _ if core::is_index(name) => None,
-                    Some(Origin::Fields(fields)) => fields.get(name).cloned(),
+                    Some(Origin::Fields(fields)) => fields.0.get(name).cloned(),
                     Some(Origin::Value(i, _)) if recursive_child(c, scope, tag, name) => {
                         Some(Origin::Children(*i))
                     }
@@ -242,6 +283,23 @@ impl Calls {
         }
         Ok(true)
     }
+}
+
+// Read back the unique single-input self-edge for the recursive
+// list example. Run the same analysis again on the checked image.
+#[cfg(test)]
+pub(super) fn unary_self_edge(checker: &Checker, name: &str) -> Option<bool> {
+    let calls = flow::analyze(checker, None);
+    let mut edges = calls
+        .edges
+        .iter()
+        .filter(|edge| edge.from == name && edge.to == name);
+    let edge = edges.next()?;
+    if edges.next().is_some() || edge.pairs.len() != 1 {
+        return None;
+    }
+    let input = Parameter::Input(0);
+    Some(*edge.pairs.get(&(input, input))? == Change::Smaller)
 }
 
 impl Checker {

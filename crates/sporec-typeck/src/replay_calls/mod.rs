@@ -3,13 +3,9 @@
 mod readback;
 mod source;
 
-use crate::{World, elaborate};
+use crate::{World, elaborate, normalize::EXPANSIONS};
 use sporec_parser::{Module, parse};
 use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
-
-// Compare the checker's public verdict to the proof for this depth.
-// The last list element in the depth probe detects a change to it.
-const COMPARISON_DEPTH: usize = 48;
 
 fn builtin(n: &str) -> Option<&'static str> {
     match n {
@@ -75,6 +71,12 @@ struct Replay {
     count: usize,
 }
 
+// Same elaborator as check_package, retaining the Checker to query
+// conversion in the original module and caller context.
+fn checked_module(module: &Module) -> crate::Result<crate::Checker> {
+    World::package(std::slice::from_ref(module), &["input".into()]).and_then(elaborate)
+}
+
 impl Replay {
     fn record(&mut self, case: &str, text: &str, callers: &[(&str, Site)]) {
         let module = parse(text).unwrap_or_else(|p| panic!("parse failure in {case}: {p:?}"));
@@ -89,10 +91,7 @@ impl Replay {
             })
             .collect();
 
-        // Same elaborator as check_package, retaining the Checker to
-        // query conversion in the original module and caller context.
-        let checked =
-            World::package(std::slice::from_ref(&module), &["input".into()]).and_then(elaborate);
+        let checked = checked_module(&module);
         assert_eq!(
             checked.is_ok(),
             case.starts_with("accept/"),
@@ -114,10 +113,6 @@ impl Replay {
                     &mut self.counts,
                 )
                 .unwrap_or_else(|| panic!("unsupported definition in {case}/{}", decl.name.node));
-                assert!(
-                    obs.cutoffs.is_empty(),
-                    "limited conversion in definition {n}"
-                );
                 if let Some(previous) = self.definitions.insert(n, obs) {
                     assert_eq!(
                         previous, self.definitions[&n],
@@ -190,17 +185,11 @@ evidence{n} = Case{n}.{proof}{observation} refl{context}"
 module Links{n} = A.Audit.Links audit{n} lib{lib} refl using (unfold-at)",
                     obs.parameters, obs.labels
                 ).unwrap();
-                let limit = COMPARISON_DEPTH + usize::from(!obs.cutoffs.is_empty());
                 writeln!(
                     self.examples,
-                    "depth{n} = A.Audit.fits audit{n} {limit} refl"
+                    "budget{n} = A.Audit.within audit{n} {EXPANSIONS} refl"
                 )
                 .unwrap();
-                for (i, j) in obs.cutoffs {
-                    writeln!(self.examples,
-                        "module Limit{n}At{i}And{j} = A.Audit.Between audit{n} {i} {j} refl refl using (retry)
-retry{n}At{i}And{j} = Limit{n}At{i}And{j}.retry {COMPARISON_DEPTH} {limit} refl refl refl").unwrap();
-                }
             }
         }
     }
@@ -214,6 +203,9 @@ import Cartesian.ExpressionCore
 import Cartesian.ExpressionAudit as A
 import Cartesian.ExpressionDefinition as D
 import Inference.Conversion as C
+import Cartesian.ImplicitLists
+import Cartesian.RecursiveKernel as Recursive
+import Data.Matrix as Matrix
 "
         .to_owned();
         for (src, n) in self.schemas.ordered() {
@@ -238,7 +230,7 @@ image{n} = ({})
 def{n} = Source{n}.Query.certificate {{o = image{n}}} refl Body{n}.locals-ok
 binding{n} = Export{n}.publish def{n}
 params{n} = A.audit {{h = def{n}}} {{parameters = {}}} {{reported = {}}} refl refl
-declDepth{n} = A.Audit.fits params{n} {COMPARISON_DEPTH} refl",
+declBudget{n} = A.Audit.within params{n} {EXPANSIONS} refl",
                 obs.result, obs.parameters, obs.labels
             )
             .unwrap();
@@ -479,8 +471,76 @@ const CASES: &[(&str, &[(&str, Site)])] = {
             "reject/dependent-implicit-definition-conversion",
             &[("wrong", Refl)],
         ),
+        ("accept/structural-conversion", &[("proof", Refl)]),
+        ("reject/structural-conversion-distinct", &[("wrong", Refl)]),
     ]
 };
+
+// The declaration is recursive, so its open body cannot be exported
+// as an acyclic projection. Reuse the same source/core boundary and
+// let Agda check the self-edge, result, endpoints and witness.
+fn recursive_observation(text: &str, accept: bool) -> Option<String> {
+    let mut module = parse(text).ok()?;
+    let [callee, caller] = module.items.as_slice() else {
+        return None;
+    };
+    let (inputs, span) = source::recursive(caller, callee)?;
+    let arity = caller.params.len();
+    let name = format!("#root.{}", callee.name.node);
+    let who = format!("#root.{}", caller.name.node);
+    let list = |xs: &[usize]| seq(xs.iter().map(|i| Some(i.to_string())));
+    let (checker, alias, proof) = match checked_module(&module) {
+        Ok(c) if accept => {
+            let obs = readback::recursive::project(&c, &name, &who)?;
+            if inputs != obs.positions {
+                return None;
+            }
+            let pairs =
+                |xs: &[(usize, usize)]| seq(xs.iter().map(|(a, b)| Some(format!("({a} , {b})"))));
+            let proof = format!(
+                "copyHeights = Copy.measures {} refl
+copySteps = Copy.steps {EXPANSIONS} {} (λ ()) refl
+copyValue = Copy.evaluates {} refl
+copyWitness = Copy.verify {EXPANSIONS} refl refl
+module CopyKernel = Copy.Realize copyWitness using (proof; commutes)",
+                pairs(&obs.heights)?,
+                pairs(&obs.credits)?,
+                list(&obs.result)?
+            );
+            (c, "Copy", proof)
+        }
+        // No checked caller exists here. Check the original declaration
+        // alone before asking Agda to refute the projected endpoints.
+        Err(e)
+            if !accept
+                && e.code == "type_mismatch"
+                && e.file.is_none_or(|f| f == 0)
+                && span.start <= e.span.start
+                && e.span.end <= span.end =>
+        {
+            module.items.pop()?;
+            (
+                checked_module(&module).ok()?,
+                "Apart",
+                format!("copyDistinct = Apart.reject {EXPANSIONS} refl"),
+            )
+        }
+        _ => return None,
+    };
+    let grade = if readback::recursive::definition(&checker, &name)? {
+        "strong"
+    } else {
+        "weak"
+    };
+    let [xs, ys, zs] = inputs;
+    Some(format!(
+        "\nmodule {alias} = Recursive.Observed Matrix.{grade} refl {arity} {} {} {} refl refl refl
+{proof}\n",
+        list(&xs)?,
+        list(&ys)?,
+        list(&zs)?
+    ))
+}
 
 #[test]
 #[ignore = "requires a trusted spec checkout and scratch directory via mise run replay:calls"]
@@ -493,17 +553,18 @@ fn emit() {
         let text = fs::read_to_string(root.join(case).with_extension("sp")).expect("missing case");
         output.record(case, &text, callers);
     }
-    assert_eq!(output.counts.limited, 0);
-    output.record(
-        "accept/depth",
-        &depth_probe(COMPARISON_DEPTH, "keep(x)"),
-        &[("probe", Site::Body)],
-    );
-    // The second argument is compared with the first and with the
-    // enclosing application, which exposes the first argument.
-    assert_eq!(output.counts.limited, 2);
+    for (case, accept) in [
+        ("accept/recursive-list-conversion.sp", true),
+        ("reject/recursive-list-conversion-distinct.sp", false),
+    ] {
+        let text = fs::read_to_string(root.join(case)).expect("missing case");
+        output.examples.push_str(
+            &recursive_observation(&text, accept)
+                .unwrap_or_else(|| panic!("unsupported recursion in {case}")),
+        );
+    }
     eprintln!(
-        "Generated {} expression and {} declaration obligations ({} observed open bodies)",
+        "Generated two recursive, {} expression and {} declaration obligations ({} observed open bodies)",
         output.count,
         output.schemas.0.len(),
         output.definitions.len()
@@ -511,6 +572,50 @@ fn emit() {
     eprintln!("{:?}", output.counts);
     let mut file = fs::File::create_new(dir.join("ObservedCalls.agda")).unwrap();
     std::io::Write::write_all(&mut file, output.agda().as_bytes()).unwrap();
+}
+
+#[test]
+fn recursive_definition_uses_the_original_tail() {
+    let src = "fn copy(xs: List[Int]) -> List[Int] {
+        match xs {
+            List[Int].Empty {} => [],
+            List[Int].Item { value: let n, rest: let tail } =>
+                List[Int].Item { value: n, rest: copy(tail) },
+        }
+    }
+    fn proof(x: Int, y: Int) -> (copy([y, x]) ~= [y, x]) { refl([y, x]) }";
+    let obs = recursive_observation(src, true).unwrap();
+    assert!(obs.contains("Matrix.strong refl"));
+    assert_eq!(obs.matches("(1 ∷ 0 ∷ [])").count(), 4);
+    // This still has the same observed value, but implements no recursion.
+    assert!(recursive_observation(&src.replace("copy(tail)", "tail"), true).is_none());
+    assert!(recursive_observation(&src.replace("copy(tail)", "copy(xs)"), true).is_none());
+    assert!(recursive_observation(&src.replace("refl([y, x])", "refl([y, y])"), true).is_none());
+    assert!(recursive_observation(&src.replace("~= [y, x]", "~= [y, y]"), false).is_some());
+}
+
+#[test]
+fn recursive_projection_requires_unambiguous_calls_before_checking() {
+    // A negative query has no elaborated caller. Do not interpret a
+    // shadowed name or an extra computation as the primitive witness.
+    let src = "fn copy(xs: List[Int]) -> List[Int] { xs }
+        fn proof(x: Int) -> (copy([x]) ~= []) { refl([x]) }";
+    let supported = |s: &str| {
+        let module = parse(s).unwrap();
+        source::recursive(&module.items[1], &module.items[0]).is_some()
+    };
+    assert!(supported(src));
+    for other in [
+        src.replace("fn proof", "fn refl"),
+        src.replace("copy", "refl"),
+        src.replace("proof(x", "proof(copy: Int, x"),
+        src.replace("[x]", "[42]"),
+        src.replace("refl([x])", "copy([x])"),
+        src.replace("refl([x])", "let y = x; refl([y])"),
+        src.replace("copy([x])", "[x]"),
+    ] {
+        assert!(!supported(&other), "{other}");
+    }
 }
 
 #[test]
@@ -578,36 +683,19 @@ fn rejects_only_errors_in_the_selected_expression() {
     assert!(!query(Site::Parameter(0)).contains(problem.span));
 }
 
-// Build a comparison in a well-typed body. Only the final item
-// needs a head reduction. The preceding tails spend the budget.
-fn depth_probe(length: usize, last: &str) -> String {
-    let prefix = "x, ".repeat(length - 1);
-    format!(
+#[test]
+fn compare_every_suffix_of_a_long_list() {
+    let mut replay = Replay::default();
+    let prefix = "x, ".repeat(47);
+    let src = format!(
         "fn keep[A: Type@<0>](x: A) -> A {{ x }}
         fn first[A: Type@<0>](x: A, y: A) -> A {{ x }}
-        fn probe(x: Int) {{ first([{prefix}{last}], [{prefix}x]) }}"
-    )
-}
-
-#[test]
-fn conversion_depth_is_spent_on_children() {
-    let mut replay = Replay::default();
-    let mut limited = |n| {
-        let before = replay.counts.limited;
-        replay.record(
-            "accept/depth",
-            &depth_probe(n, "keep(x)"),
-            &[("probe", Site::Body)],
-        );
-        replay.counts.limited - before
-    };
-    assert_eq!(limited(COMPARISON_DEPTH - 1), 0);
-    assert_eq!(limited(COMPARISON_DEPTH), 2);
-    // An identical suffix is accepted even at depth zero.
-    let same = depth_probe(COMPARISON_DEPTH, "x");
-    let before = replay.counts.limited;
-    replay.record("accept/identical", &same, &[("probe", Site::Body)]);
-    assert_eq!(replay.counts.limited, before);
+        fn probe(x: Int) {{ first([{prefix}keep(x)], [{prefix}x]) }}"
+    );
+    replay.record("accept/depth", &src, &[("probe", Site::Body)]);
+    // The outer projection and the two lists are among the pairs
+    // checked in both directions against independent normal forms.
+    assert!(replay.counts.equal > 0 && replay.counts.distinct > 0);
 }
 
 #[test]
