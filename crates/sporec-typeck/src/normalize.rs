@@ -740,14 +740,19 @@ pub(super) const EXPANSIONS: usize = 48;
 // counter drops, an operand with credit must strictly decrease in height.
 // Switching sides never replenishes either counter.
 #[derive(Clone, Copy)]
-struct Guard {
+struct Guard<'a> {
     left: usize,
     right: usize,
+    known: Option<&'a Heights>,
 }
 
-impl Guard {
+impl<'a> Guard<'a> {
     fn new(n: usize) -> Self {
-        Self { left: n, right: n }
+        Self {
+            left: n,
+            right: n,
+            known: None,
+        }
     }
 
     // Renaming, eta and branch alignment can manufacture obligations.
@@ -755,47 +760,63 @@ impl Guard {
         Self {
             left: self.left.saturating_sub(1),
             right: self.right.saturating_sub(1),
+            known: None,
         }
     }
 
-    // Congruence only: the next pair consists of actual children of a and b.
-    fn children(self, x: &T, y: &T, a: &T, b: &T) -> Self {
-        let next = |n: usize, term: &T, head: &T| {
-            if n == 0 || term == head || n == 1 && non_growing(term, head) {
+    // The first measured pair stays live while its children are compared.
+    // Borrow only its heights, never extend that table with shorter-lived
+    // terms. Each later step needs scratch space just for the new nodes.
+    fn children(
+        self,
+        x: &'a T,
+        y: &'a T,
+        a: &'a T,
+        b: &'a T,
+        measured: &'a OnceCell<Heights>,
+    ) -> Self {
+        let mut fresh = Heights::default();
+        let mut next = |n: usize, term: &T, head: &T| {
+            if n == 0
+                || term == head
+                || (n == 1 && fresh.height(head, self.known) <= fresh.height(term, self.known))
+            {
                 n
             } else {
                 n - 1
             }
         };
-        Self {
-            left: next(self.left, x, a),
-            right: next(self.right, y, b),
-        }
+        let left = next(self.left, x, a);
+        let right = next(self.right, y, b);
+        let known = self
+            .known
+            .or_else(|| (!fresh.0.is_empty()).then(|| measured.get_or_init(|| fresh)));
+        Self { left, right, known }
     }
 }
 
-// On the last guarded step, the exposed constructor can carry a
-// recursive call on a smaller input. If the head is no taller than
-// the original term, all its children are strictly shorter. Measure
-// the shared graph once per pair, keeping no pointers after the check.
-fn non_growing(term: &T, head: &T) -> bool {
-    let (before, after) = heights(term, head);
-    after <= before
-}
+// Pointer identity is valid only within the lifetime of the input roots.
+// The height of a shared node is independent of its position or context.
+#[derive(Default)]
+struct Heights(BTreeMap<*const core::Form, usize>);
 
-pub(super) fn heights(term: &T, head: &T) -> (usize, usize) {
-    fn height(t: &T, seen: &mut BTreeMap<*const core::Form, usize>) -> usize {
+impl Heights {
+    fn height(&mut self, t: &T, known: Option<&Heights>) -> usize {
         let key = Rc::as_ptr(&t.0);
-        if let Some(n) = seen.get(&key) {
+        if let Some(n) = self.0.get(&key).or_else(|| known?.0.get(&key)) {
             return *n;
         }
         let mut n = 0;
-        descend(|| t.for_each_child(|c| n = n.max(1 + height(c, seen))));
-        seen.insert(key, n);
+        descend(|| t.for_each_child(|c| n = n.max(1 + self.height(c, known))));
+        self.0.insert(key, n);
         n
     }
-    let mut seen = BTreeMap::new();
-    (height(term, &mut seen), height(head, &mut seen))
+}
+
+#[cfg(test)]
+pub(super) fn heights(term: &T, head: &T) -> (usize, usize) {
+    let mut fresh = Heights::default();
+    (fresh.height(term, None), fresh.height(head, None))
 }
 
 impl Checker {
@@ -974,7 +995,7 @@ impl Checker {
         }
     }
 
-    fn conv(&self, cx: &Conversion<'_>, x: &T, y: &T, guard: Guard) -> bool {
+    fn conv(&self, cx: &Conversion<'_>, x: &T, y: &T, guard: Guard<'_>) -> bool {
         if x == y {
             return true;
         }
@@ -1003,7 +1024,7 @@ impl Checker {
         cx: &Conversion<'_>,
         (a, b): (T, T),
         originals: Option<(&T, &T)>,
-        guard: Guard,
+        guard: Guard<'_>,
     ) -> bool {
         let env = cx.env;
         fn independent(fields: &[(String, T)]) -> impl Iterator<Item = &(String, T)> {
@@ -1014,8 +1035,9 @@ impl Checker {
         }
         // Do not walk the inputs to measure height on a rigid mismatch.
         // The fact lookup has already reduced its roots separately.
+        let measured = OnceCell::new();
         let children = LazyCell::new(|| match originals {
-            Some((x, y)) => guard.children(x, y, &a, &b),
+            Some((x, y)) => guard.children(x, y, &a, &b, &measured),
             None => guard.generated(),
         });
         let child = |x: &T, y: &T| descend(|| self.conv(cx, x, y, *children));
@@ -1259,11 +1281,21 @@ mod tests {
     fn height_counts_shared_children_without_expanding_their_tree() {
         let mut t = T::local("x");
         for _ in 0..40 {
-            let parent = T::from(Nominal("Pair".into(), vec![t.clone(), t.clone()]));
-            assert!(non_growing(&parent, &t));
-            assert!(!non_growing(&t, &parent));
-            t = parent;
+            t = Nominal("Pair".into(), vec![t.clone(), t]).into();
         }
+        let parent = T::from(Nominal("Root".into(), vec![t.clone()]));
+        let measured = OnceCell::new();
+        let guard = Guard::new(1).children(&parent, &t, &t, &parent, &measured);
+        assert_eq!((guard.left, guard.right), (1, 0));
+        assert_eq!(measured.get().unwrap().0.len(), 42);
+
+        // Only the new root needs measuring. Its entry must not survive
+        // into the parent's table, even when the shared subtree is huge.
+        let child = T::from(Nominal("Other".into(), vec![t.clone()]));
+        let mut fresh = Heights::default();
+        assert_eq!(fresh.height(&child, guard.known), 41);
+        assert_eq!(fresh.0.len(), 1);
+        assert_eq!(measured.get().unwrap().0.len(), 42);
     }
 
     #[test]
