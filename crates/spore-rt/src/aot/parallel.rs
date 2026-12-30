@@ -97,7 +97,7 @@ impl Block {
                         return None;
                     }
                     p.values.try_reserve(1).ok()?;
-                    p.values.push(u8::try_from(n).ok()?);
+                    p.values.push(u8::try_from(n.big()).ok()?);
                     xs = rest;
                 }
                 _ => return None,

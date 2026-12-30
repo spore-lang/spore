@@ -239,11 +239,17 @@ pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
 macro_rules! services {
     // Both calling conventions use the same arithmetic, including unwrapping
     // refined operands. Keep the existing service indices by appending these.
-    (integers { $($api:ident($op:ident, $a:ident, $b:ident) => $value:expr;)* } $($rest:tt)*) => {
+    (integers { $($api:ident($op:ident, $a:ident, $b:ident) => $fast:expr, $value:expr;)* } $($rest:tt)*) => {
         $(
             fn $op(left: &Value, right: &Value) -> Result<Value> {
-                let $a = left.integer()?;
-                let $b = right.integer()?;
+                use super::integer::Int::Small;
+                let (a,b) = (left.operand()?, right.operand()?);
+                if let (Small($a,_), Small($b,_)) = (a,b)
+                    && let Some(value) = $fast
+                {
+                    return Ok(value);
+                }
+                let ($a,$b) = (a.big(),b.big());
                 Ok($value)
             }
         )*
@@ -283,16 +289,16 @@ macro_rules! services {
 
 services! {
     integers {
-        IntAdd(add, x, y) => Value::int(x + y);
-        IntSubtract(subtract, x, y) => Value::int(x - y);
-        IntMultiply(multiply, x, y) => Value::int(x * y);
-        IntDivide(divide, x, y) => Value::int(super::divide(x, y)?.0);
-        IntRemainder(remainder, x, y) => Value::int(super::divide(x, y)?.1);
-        IntSame(same, x, y) => Value::boolean(x == y);
-        IntLe(le, x, y) => Value::boolean(x <= y);
-        IntGe(ge, x, y) => Value::boolean(x >= y);
-        IntLt(lt, x, y) => Value::boolean(x < y);
-        IntGt(gt, x, y) => Value::boolean(x > y);
+        IntAdd(add, x, y) => x.checked_add(*y).map(Value::small_int), Value::int(x + y);
+        IntSubtract(subtract, x, y) => x.checked_sub(*y).map(Value::small_int), Value::int(x - y);
+        IntMultiply(multiply, x, y) => x.checked_mul(*y).map(Value::small_int), Value::int(x * y);
+        IntDivide(divide, x, y) => x.checked_div_euclid(*y).map(Value::small_int), Value::int(super::divide(x, y)?.0);
+        IntRemainder(remainder, x, y) => x.checked_rem_euclid(*y).map(Value::small_int), Value::int(super::divide(x, y)?.1);
+        IntSame(same, x, y) => Some(Value::boolean(x == y)), Value::boolean(x == y);
+        IntLe(le, x, y) => Some(Value::boolean(x <= y)), Value::boolean(x <= y);
+        IntGe(ge, x, y) => Some(Value::boolean(x >= y)), Value::boolean(x >= y);
+        IntLt(lt, x, y) => Some(Value::boolean(x < y)), Value::boolean(x < y);
+        IntGt(gt, x, y) => Some(Value::boolean(x > y)), Value::boolean(x > y);
     }
     Unit(s,d,_y,_z) { s.put(d, Value::unit()) }
     Bool(s,d,b,_z) { s.put(d, Value::boolean(b != 0)) }
@@ -503,5 +509,45 @@ mod tests {
         };
         assert_eq!(env[0].render().unwrap(), "17");
         assert!(matches!(call(&mut vm, 0, env, args), Ok(Next::Tail(..))));
+    }
+
+    #[test]
+    fn checked_arithmetic_preserves_unbounded_and_euclidean_results() {
+        use num_bigint::BigInt;
+        let min = Value::int(i64::MIN);
+        let max = Value::int(i64::MAX);
+        let one = Value::int(1);
+        let negative = Value::int(-1);
+        let large = BigInt::from(1) << 63;
+        let sum = add(&max, &one).unwrap();
+        assert_eq!(sum.integer().unwrap(), &large);
+        assert_eq!(subtract(&sum, &one).unwrap().integer(), max.integer());
+        assert_eq!(
+            subtract(&min, &one).unwrap().integer().unwrap(),
+            &(-&large - 1)
+        );
+        assert_eq!(
+            multiply(&min, &negative).unwrap().integer().unwrap(),
+            &large
+        );
+        assert_eq!(divide(&min, &negative).unwrap().integer().unwrap(), &large);
+        assert_eq!(
+            remainder(&min, &negative).unwrap().integer().unwrap(),
+            &0.into()
+        );
+        for (a, b, q, r) in [(-7, 3, -3, 2), (-7, -3, 3, 2), (7, -3, -2, 1)] {
+            let a = Value::record("builtin.Refined", "Refined", vec![("value", Value::int(a))]);
+            let b = Value::int(b);
+            assert_eq!(divide(&a, &b).unwrap().integer().unwrap(), &q.into());
+            let op = Value::primitive(primitive("builtin.Int.remainder").unwrap());
+            let result = Runtime::default().call(op, vec![a, b]).unwrap();
+            assert_eq!(result.integer().unwrap(), &r.into());
+        }
+        for op in [divide, remainder] {
+            assert_eq!(
+                op(&one, &Value::int(0)).err().as_deref(),
+                Some("division by zero")
+            );
+        }
     }
 }
