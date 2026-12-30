@@ -185,10 +185,7 @@ impl Checker {
                 if ps.len() != h.generics.len() {
                     return Err(mismatch());
                 }
-                result = out.sub(&bind(
-                    ps,
-                    &h.generics.iter().map(Slot::term).collect::<Vec<_>>(),
-                ));
+                result = out.sub(&core::renaming(ps, &h.generics));
             }
             if function {
                 let arrow = self.whnf(&result);
@@ -198,8 +195,8 @@ impl Checker {
                 if ps.len() != h.params.len() {
                     return Err(mismatch());
                 }
-                let names = bind(ps, &h.params.iter().map(Slot::term).collect::<Vec<_>>());
-                h.purity = purity.iter().map(|t| t.sub(&names)).collect();
+                let names = core::renaming(ps, &h.params);
+                h.purity = purity.sub(&names);
                 result = out.sub(&names);
             }
             h.result = Some(result);
@@ -400,10 +397,7 @@ impl Checker {
         let predicted = self
             .inferred
             .get(q)
-            .map(|(old, purity)| {
-                let sub = bind(old, &h.generics.iter().map(Slot::term).collect::<Vec<_>>());
-                purity.sub(&sub)
-            })
+            .map(|(old, purity)| purity.sub(&core::renaming(old, &h.generics)))
             .unwrap_or_default();
         if declared.is_none()
             && callable
