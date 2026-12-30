@@ -424,7 +424,14 @@ enum Expect {
     Forward,
     Mismatch,
     Blocked,
+    PointwiseOnly,
     Stalled,
+}
+
+enum Obligation<'a> {
+    Accepted,
+    Counterexample(&'a [usize]),
+    Pointwise,
 }
 
 fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
@@ -464,7 +471,7 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
     for (expr, t) in raw.terms.iter().zip(&obs.terms) {
         writeln!(out, "    {}", locals.term(&names, expr, t)?).ok()?;
     }
-    if expected == Expect::Blocked {
+    if matches!(expected, Expect::Blocked | Expect::PointwiseOnly) {
         let rows = RefCell::default();
         let [x, _, z] = &obs.terms;
         let head = c.observe_head(&env, x, &rows)?;
@@ -479,9 +486,17 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
             "  module Test = Review group edges problem\n  stuck = Test.blocked-left 4096 tt"
         )
         .ok()?;
-        obs.dependent(&mut out, &env, failure)?;
+        let path = failure?;
+        let obligation = if expected == Expect::PointwiseOnly {
+            path.is_empty().then_some(())?;
+            Obligation::Pointwise
+        } else {
+            Obligation::Counterexample(path)
+        };
+        obs.dependent(&mut out, &env, obligation)?;
     } else if raw.dependent {
-        obs.dependent(&mut out, &env, failure)?;
+        let obligation = failure.map_or(Obligation::Accepted, Obligation::Counterexample);
+        obs.dependent(&mut out, &env, obligation)?;
     } else {
         writeln!(out, "  module Test = Review group edges problem").ok()?;
         let fact = obs.trial(&mut out, &env, &obs.terms, 0, "Test")?;
@@ -545,10 +560,14 @@ impl Endpoints {
 
     // These closed probes exercise the real reducer. They cannot
     // establish a universal result: that requires Cases.verify.
-    fn dependent(&self, out: &mut String, env: &Env, failure: Option<&[usize]>) -> Option<()> {
+    fn dependent(&self, out: &mut String, env: &Env, obligation: Obligation<'_>) -> Option<()> {
         writeln!(out, "  module Cases = Arms group edges problem").ok()?;
         let mut observed = self.terms.clone();
-        let (witness, path) = expose(&observed[2], failure.unwrap_or_default())?;
+        let selected = match obligation {
+            Obligation::Counterexample(path) => path,
+            Obligation::Accepted | Obligation::Pointwise => &[],
+        };
+        let (witness, path) = expose(&observed[2], selected)?;
         observed[2] = witness;
         writeln!(out, "  module Motive = Cases.Branch {path}").ok()?;
         for i in 0..4 {
@@ -566,11 +585,13 @@ impl Endpoints {
             )
             .ok()?;
             let terms = observed.each_ref().map(|t| t.sub(&sub));
-            if !self.trial(out, env, &terms, i, &scope)? && failure.is_none() {
+            if !self.trial(out, env, &terms, i, &scope)?
+                && !matches!(obligation, Obligation::Counterexample(_))
+            {
                 return None;
             }
         }
-        if failure.is_some() {
+        if matches!(obligation, Obligation::Counterexample(_)) {
             // Even if every concrete probe agreed, require Agda to
             // construct a well-typed input that refutes this exact arm.
             writeln!(
@@ -585,12 +606,29 @@ impl Endpoints {
             writeln!(
                 out,
                 "  symbolic = Cases.verify 2 4096 tt
-  module General = Cases.Sound symbolic using (all-inputs; related; branch-body; head-result)
-  module Family = BranchKernel group edges problem symbolic
-  actual : K.Tm _ Family.Ordered.target
-  actual = Family.Ordered.proof"
+  module General = Cases.Sound symbolic using (all-inputs; related; branch-body; head-result; pointwise)"
             )
             .ok()?;
+            if matches!(obligation, Obligation::Pointwise) {
+                // A neutral comparison may be blocked at the first test
+                // even though every assignment has convertible results.
+                writeln!(
+                    out,
+                    "  instantiated : Test.Pointwise
+  instantiated = General.pointwise tt
+  noReflection : ¬ (Test.Pointwise → Test.Claim)
+  noReflection reflect = stuck (reflect instantiated)"
+                )
+                .ok()?;
+            } else {
+                writeln!(
+                    out,
+                    "  module Family = BranchKernel group edges problem symbolic
+  actual : K.Tm _ Family.Ordered.target
+  actual = Family.Ordered.proof"
+                )
+                .ok()?;
+            }
         }
         Some(())
     }
@@ -692,6 +730,11 @@ const CASES: &[(&str, Expect)] = &[
     ("accept/recursive-mutual-tree-slots", Convert),
     ("accept/recursive-destructured-list", Convert),
     ("reject/recursive-destructuring-no-descent", Stalled),
+    ("accept/match-tail-before-open-head", Convert),
+    ("reject/match-open-head-before-tail", PointwiseOnly),
+    ("accept/match-reversed-field-bindings", Convert),
+    ("accept/recursive-reversed-field-forwarding", Forward),
+    ("accept/match-reversed-list-motive", Convert),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {

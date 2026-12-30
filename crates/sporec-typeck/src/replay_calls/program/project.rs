@@ -19,6 +19,29 @@ fn member(expr: &Expr) -> Option<(&Expr, &str)> {
     levels.is_empty().then_some((base, name.as_str()))
 }
 
+// A tuple literal can acquire a componentwise view during checking.
+// Recover its fields only for the exact let v = (x,y) in (v.0,v.1)
+// expansion. Neither arbitrary coercions nor neutral pairs are erased.
+pub(super) fn tuple(t: &T) -> Option<(&T, &T)> {
+    fn fields(t: &T) -> Option<(&T, &T)> {
+        let Form::Record(tag, cells) = &**t else {
+            return None;
+        };
+        let [(a, x), (b, y)] = cells.as_slice() else {
+            return None;
+        };
+        (tag == &T::named("#tuple") && a == "0" && b == "1").then_some((x, y))
+    }
+    if let Form::Let(key, value, body) = &**t {
+        let (x, y) = fields(body)?;
+        let local = T::local(key);
+        (x == &local.select("0") && y == &local.select("1")).then_some(())?;
+        fields(value)
+    } else {
+        fields(t)
+    }
+}
+
 // A pattern telescope is pushed as a block, in field order. A second
 // guard therefore cannot affect the environment of the next row.
 #[derive(Clone)]
@@ -67,30 +90,50 @@ impl<'a> Scope<'a> {
         (i == j).then_some(i)
     }
 
-    // Written fields are visited in source order. An explicit '_' still
-    // demands a head in match_known, whereas '...' skips missing fields.
+    // Visit binders and tests exactly as written. The encoding stores
+    // the fields in declaration order as a right-associated product.
+    // Each slot may precede or follow the remaining subtree. Reject
+    // an interleaving we cannot represent instead of sorting its tests.
     fn components<'b>(
         &mut self,
+        kind: &str,
         labels: impl IntoIterator<Item = &'b str>,
         source: &[(Located<String>, Pattern)],
         image: &[(String, Pat)],
         rest: bool,
-    ) -> Option<Vec<String>> {
+    ) -> Option<String> {
         (source.len() == image.len()).then_some(())?;
-        let mut it = source.iter().zip(image).peekable();
-        let mut parts = vec![];
+        let mut tests = std::collections::VecDeque::new();
+        for ((n, p), (k, checked)) in source.iter().zip(image) {
+            (&n.node == k).then_some(())?;
+            tests.push_back((k, self.pattern(p, checked)?));
+        }
+        let mut plan = vec![];
         for label in labels {
-            if it.peek().is_some_and(|((n, _), _)| n.node == label) {
-                let ((_, p), (k, pat)) = it.next()?;
-                (k == label).then_some(())?;
-                parts.push(self.pattern(p, pat)?);
+            let step = if tests.front().is_some_and(|(k, _)| *k == label) {
+                (false, tests.pop_front()?.1)
+            } else if tests.back().is_some_and(|(k, _)| *k == label) {
+                (true, tests.pop_back()?.1)
             } else if rest {
-                parts.push("omitted".into());
+                // An omitted field does not even force the head.
+                (false, "omitted".into())
             } else {
                 return None;
-            }
+            };
+            plan.push(step);
         }
-        it.next().is_none().then_some(parts)
+        tests.is_empty().then_some(())?;
+        let Some((_, mut tail)) = plan.pop() else {
+            return Some("wild".into());
+        };
+        for (reverse, p) in plan.into_iter().rev() {
+            tail = if reverse {
+                format!("(swapped {kind} {tail} {p})")
+            } else {
+                format!("(fields {kind} {p} {tail})")
+            };
+        }
+        Some(tail)
     }
 
     fn pattern(&mut self, pat: &Pattern, checked: &Pat) -> Option<String> {
@@ -128,25 +171,28 @@ impl<'a> Scope<'a> {
                         return match case {
                             "Zero" if ps.is_empty() && fields.is_empty() => Some("empty".into()),
                             "Succ" => {
-                                let child = self.components(["previous"], ps, fields, *rest)?;
-                                Some(format!("(fields item omitted {})", child[0]))
+                                let child =
+                                    self.components("tuple", ["previous"], ps, fields, *rest)?;
+                                Some(format!("(fields item omitted {child})"))
                             }
                             _ => None,
                         };
                     }
                     let ct = self.types.constructor(family, case, name)?;
-                    let parts =
-                        self.components(ct.fields.iter().map(String::as_str), ps, fields, *rest)?;
-                    return ct.encode(&parts, true);
+                    let pattern = self.components(
+                        "tuple",
+                        ct.fields.iter().map(String::as_str),
+                        ps,
+                        fields,
+                        *rest,
+                    )?;
+                    return Some(ct.wrap(pattern, true));
                 }
                 (name == &format!("builtin.List.{case}")).then_some(())?;
                 let annotation = self.types.written(base)?;
                 let pattern = match case {
                     "Empty" if ps.is_empty() && fields.is_empty() => "empty".to_owned(),
-                    "Item" => {
-                        let parts = self.components(["value", "rest"], ps, fields, *rest)?;
-                        format!("(fields item {} {})", parts[0], parts[1])
-                    }
+                    "Item" => self.components("item", ["value", "rest"], ps, fields, *rest)?,
                     _ => return None,
                 };
                 Some(format!("(annotated {annotation} {pattern})"))
@@ -249,11 +295,9 @@ impl<'a> Scope<'a> {
                 .ok()?;
                 Some(result)
             }
-            (Term::Tuple(xs), Form::Record(tag, fields)) if tag == &T::named("#tuple") => {
-                let ([x, y], [(a, u), (b, v)]) = (xs.as_slice(), fields.as_slice()) else {
-                    return None;
-                };
-                (a == "0" && b == "1").then_some(())?;
+            (Term::Tuple(xs), _) => {
+                let [x, y] = xs.as_slice() else { return None };
+                let (u, v) = tuple(t)?;
                 Some(format!("(put tuple {} {})", go(x, u)?, go(y, v)?))
             }
             (Term::Record(head, fields), _) => {
@@ -286,7 +330,7 @@ impl<'a> Scope<'a> {
                             go(x, y)
                         })
                         .collect::<Option<Vec<_>>>()?;
-                    return ct.encode(&parts, false);
+                    return Some(ct.construct(&parts));
                 }
                 match (case, fields.as_slice()) {
                     ("Empty", []) => Some(format!(

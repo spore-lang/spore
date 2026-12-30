@@ -62,16 +62,14 @@ pub(super) struct Constructor<'a> {
 }
 
 impl Constructor<'_> {
-    pub fn encode(&self, parts: &[String], pattern: bool) -> Option<String> {
-        (self.fields.len() == parts.len()).then_some(())?;
-        let payload = if pattern {
-            binary("fields tuple", parts, "wild")
-        } else {
-            binary("put tuple", parts, "sole")
-        };
+    pub fn construct(&self, parts: &[String]) -> String {
+        self.wrap(binary("put tuple", parts, "sole"), false)
+    }
+
+    pub fn wrap(&self, payload: String, pattern: bool) -> String {
         if let Some(i) = self.family.branch {
             let s = if self.index == i { "right" } else { "left" };
-            return Some(if pattern {
+            return if pattern {
                 format!("(tag {s} {payload})")
             } else {
                 format!(
@@ -79,7 +77,7 @@ impl Constructor<'_> {
                     self.family.fields[1 - i],
                     self.family.fields[i]
                 )
-            });
+            };
         }
         let alternatives = &self.family.fields;
         let wrap = |side: &str, other: &[String], x: String| {
@@ -98,7 +96,7 @@ impl Constructor<'_> {
         for ty in alternatives[..self.index].iter().rev() {
             value = wrap("right", std::slice::from_ref(ty), value);
         }
-        Some(value)
+        value
     }
 }
 

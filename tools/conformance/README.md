@@ -227,6 +227,12 @@ projection accepts ordinary pure functions with one nonempty group of
 explicit parameters. Direct calls keep their argument lists in source
 order. Agda relates the whole call to successive unary applications.
 An ordinary two-case tree can have one field of type `I -> Tree`.
+The reader retains the written order of tests and bindings. In a
+right-associated product a field can precede or follow the remaining
+subtree. The reader rejects interleavings outside this representation.
+For a tuple literal with an inserted view, the reader requires both
+projections of that same literal in order. Swapping a projection,
+reusing one or applying another coercion fails the readback.
 
 The test build projects direct edges from the checker's flow solver.
 Only the entry function of a contextual instance represents the original
@@ -258,9 +264,18 @@ field wildcard forces its head. An omitted field in `...` stays suspended.
 In `match-multi-case-fields` only the third input needs to call `test`.
 The selected rows in order are `2, 3, 1, 3`, counting from zero.
 
+Field order can determine whether a comparison on an open term is
+blocked. In `match-tail-before-open-head`, testing the tail of `[x, 1]`
+against the empty list fails before inspecting `x`. In
+`match-open-head-before-tail`, the test of `x` against zero comes first
+and blocks. Substituting any integer for `x` gives the same result in
+both programs. The replay derives `Test.Pointwise` and refutes
+`Test.Claim` for the latter program. It cannot turn pointwise agreement
+into a kernel witness for the rejected source.
+
 For a caller matching on its inputs to prove an `Id`, the reader keeps
 each pattern and guard and removes just the outer `refl` at each leaf.
-For a rejection it requires a type mismatch in that leaf and checks the
+For a wrong witness it requires a type mismatch in that leaf and checks the
 three expressions again in copies of the original telescope. It exposes
 the indicated arm even if an earlier arm shadows it. Four concrete inputs
 exercise the Rust reducer. For example, the probe lists are prefixes of

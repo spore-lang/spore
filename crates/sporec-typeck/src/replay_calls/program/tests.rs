@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn tuple_views_must_project_both_fields_of_the_same_literal_in_order() {
+    let pair = |a, b| {
+        T::from(Form::Record(
+            T::named("#tuple"),
+            vec![("0".into(), a), ("1".into(), b)],
+        ))
+    };
+    let (x, y, v) = (T::local("x"), T::local("y"), T::local("v"));
+    let view = |x, y| {
+        T::from(Form::Let(
+            "v".into(),
+            pair(T::local("x"), T::local("y")),
+            pair(x, y),
+        ))
+    };
+    let (first, second) = (v.select("0"), v.select("1"));
+    assert_eq!(
+        project::tuple(&view(first.clone(), second.clone())),
+        Some((&x, &y))
+    );
+    for bad in [
+        view(second.clone(), first.clone()),
+        view(first.clone(), first.clone()),
+        view(x.select("0"), second.clone()),
+        view(first.clone(), second.call(vec![y.clone()])),
+        Form::Let("v".into(), x, pair(first, second)).into(),
+    ] {
+        assert!(project::tuple(&bad).is_none());
+    }
+}
+
+#[test]
 fn tuple_refinement_preserves_field_positions() {
     let src = "fn first(p: (: Int, : Int)) -> Int {
         match p { (let x, _) => x }
@@ -118,6 +150,56 @@ fn one_unknown_test_blocks_the_entire_match() {
     let mismatch = project(&closed, Mismatch, 0).unwrap();
     assert!(mismatch.contains("false , false , true)"));
     assert!(mismatch.contains("headRefutation"));
+}
+
+#[test]
+fn a_later_mismatch_cannot_rescue_a_blocked_first_test() {
+    let fields = "rest: List[Int].Empty {}, value: 0";
+    let src = format!(
+        "fn test(xs: List[Int]) -> Int {{
+        match xs {{ List[Int].Item {{ {fields} }} => 1, _ => 2 }}
+    }}
+    fn proof(x: Int) -> (test([x, 1]) ~= 2) {{ refl(2) }}"
+    );
+    let trace = project(&src, Convert, 0).unwrap();
+    assert!(trace.contains("(swapped item (annotated (list int) empty) (number (pos 0)))"));
+    assert!(trace.contains("observed0 : Test.report evidence0 ≡ (((1 ∷ [])"));
+    let blocked = src.replace(fields, "value: 0, rest: List[Int].Empty {}");
+    assert!(project(&blocked, Convert, 0).is_none());
+    let trace = project(&blocked, PointwiseOnly, 0).unwrap();
+    assert!(trace.contains("(fields item (number (pos 0)) (annotated (list int) empty))"));
+    assert!(trace.contains("Test.blocked-left"));
+    assert!(trace.contains("instantiated = General.pointwise tt"));
+    assert!(trace.contains("noReflection"));
+    assert!(!trace.contains("actual : K.Tm"));
+    // Now substituting zero genuinely changes the outcome.
+    let wrong = blocked.replace("[x, 1]", "[x]");
+    assert!(project(&wrong, PointwiseOnly, 0).is_none());
+    assert!(project(&wrong, Blocked, 0).unwrap().contains("Motive.find"));
+}
+
+#[test]
+fn written_bindings_reconstruct_fields_in_declaration_order() {
+    let src = "type Message { cases {
+        Empty;
+        Three { pub field a: Int; pub field b: Int; pub field c: Int; }
+    } }
+    fn pick(m: Message) -> Int {
+        match m {
+            Message.Three { c: let z, b: let y, a: let x } => x,
+            _ => 0,
+        }
+    }
+    fn proof(i: Int, j: Int) -> (pick(Message.Three { a: i, b: j, c: j }) ~= i) { refl(i) }";
+    let trace = project(src, Convert, 0).unwrap();
+    assert!(trace.contains("(swapped tuple (swapped tuple bind bind) bind)"));
+    assert!(trace.contains("done (var 2)"));
+    assert!(project(&src.replace("=> x,", "=> z,"), Mismatch, 0).is_some());
+    let crossed = src.replace("b: let y, a: let x", "a: let x, b: let y");
+    assert!(checked_module(&parse(&crossed).unwrap()).is_ok());
+    // The reader cannot currently express c, a, b in a right-nested
+    // product. Sorting the fields would change the telescope.
+    assert!(project(&crossed, Convert, 0).is_none());
 }
 
 #[test]
