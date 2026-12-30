@@ -121,34 +121,26 @@ impl Checker {
         match p {
             Pattern::Any | Pattern::Bind(_) => unreachable!(),
             Pattern::Default => unreachable!(),
-            Pattern::Number(n) if ty.is("builtin.Int") => {
-                match numeric::parse_number_literal(n, false, span)? {
-                    numeric::ParsedLiteral::Int(k) => Ok(Pat::Integer(k)),
-                    _ => Err(error(
+            Pattern::Number(n) => {
+                let mismatch = || {
+                    error(
                         span,
                         "pattern_type",
                         format!("integer pattern against {ty}"),
-                    )),
+                    )
+                };
+                let width = ty.head().and_then(numeric::Width::from_type_name);
+                if width.is_none() && !ty.is("builtin.Int") {
+                    return Err(mismatch());
                 }
-            }
-            Pattern::Number(n) if ty.head().and_then(numeric::Width::from_type_name).is_some() => {
-                let width = numeric::Width::from_type_name(ty.head().unwrap()).unwrap();
-                match numeric::parse_number_literal(n, false, span)? {
-                    numeric::ParsedLiteral::MachineInt(m) if m.width() == width => {
+                match (width, numeric::parse_number_literal(n, false, span)?) {
+                    (None, numeric::ParsedLiteral::Int(k)) => Ok(Pat::Integer(k)),
+                    (Some(w), numeric::ParsedLiteral::MachineInt(m)) if m.width() == w => {
                         Ok(Pat::MachineInt(m))
                     }
-                    _ => Err(error(
-                        span,
-                        "pattern_type",
-                        format!("integer pattern against {ty}"),
-                    )),
+                    _ => Err(mismatch()),
                 }
             }
-            Pattern::Number(_) => Err(error(
-                span,
-                "pattern_type",
-                format!("integer pattern against {ty}"),
-            )),
             Pattern::Tuple(xs) => {
                 if xs.is_empty() && ty.is("builtin.Unit") {
                     return Ok(Pat::Any);

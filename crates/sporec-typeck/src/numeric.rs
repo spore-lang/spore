@@ -217,7 +217,7 @@ pub fn parse_number_literal(raw: &str, negated: bool, span: Span) -> super::Resu
     }
 }
 
-pub fn static_machine_constant(name: &str) -> Option<MachineInt> {
+pub(super) fn static_machine_constant(name: &str) -> Option<MachineInt> {
     let (ty_name, field) = name.rsplit_once('.')?;
     let width = Width::from_type_name(ty_name)?;
     match field {

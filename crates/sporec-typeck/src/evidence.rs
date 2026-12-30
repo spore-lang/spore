@@ -158,13 +158,16 @@ impl Checker {
                     *pat = Pat::Integer(k.clone());
                     *test = n.clone();
                 } else if let Call(f, args) = &*reduced
-                    && let Some(q) = f.head()
+                    && let Global(q, _) = &**f
+                    && let Some(owner) = q.strip_suffix(".same")
+                    && let [a, b] = args.as_slice()
+                    && self
+                        .world
+                        .defs
+                        .get(q)
+                        .is_some_and(|d| d.item.source == Source::Primitive)
                 {
-                    if let Some(suffix) = q.strip_prefix("numeric.")
-                        && let Some((w_name, "same")) = suffix.split_once('.')
-                        && numeric::Width::from_type_name(&format!("numeric.{w_name}")).is_some()
-                        && let [a, b] = args.as_slice()
-                    {
+                    if numeric::Width::from_type_name(owner).is_some() {
                         if let MachineInt(k) = &*self.reduce(env, b) {
                             *pat = Pat::MachineInt(*k);
                             *test = a.clone();
@@ -172,9 +175,7 @@ impl Checker {
                             *pat = Pat::MachineInt(*k);
                             *test = b.clone();
                         }
-                    } else if matches!(q, "builtin.Rat.same" | "builtin.Scalar.same")
-                        && let [a, b] = args.as_slice()
-                    {
+                    } else if matches!(owner, "builtin.Rat" | "builtin.Scalar") {
                         let ra = self.reduce(env, a);
                         let rb = self.reduce(env, b);
                         if rb < ra {

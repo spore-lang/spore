@@ -526,6 +526,7 @@ impl Checker {
                     let owner_name = outer(&q);
                     if let Some(owner) = self.headers.get(owner_name).cloned() {
                         let owner_levels = self.level_parameters(owner_name, &owner);
+                        let parameterized = !owner.generics.is_empty() || !owner_levels.is_empty();
                         let mut instance = None;
                         if let Some(view) = self.applied_owner(env, head, alias)? {
                             self.kan_member(env, &q, view.args(), None, x.span);
@@ -538,8 +539,12 @@ impl Checker {
                                 }
                             }
                             ty = self.resolve_levels(&self.resolve_levels(&ty).sub(&sub));
-                            instance = Some((view, sub));
-                        } else if (!owner.generics.is_empty() || !owner_levels.is_empty())
+                            // A plain primitive has no body to specialize. Keep
+                            // the same resolved head through a type alias.
+                            if parameterized || d.item.source != Source::Primitive {
+                                instance = Some((view, sub));
+                            }
+                        } else if parameterized
                             && self.owner_dependency(
                                 &q,
                                 &owner.generics,
@@ -578,6 +583,14 @@ impl Checker {
                             args.extend(levels);
                             t = Specialized(q.clone(), args, body).into();
                         }
+                    }
+                    // A primitive bound has no definition to unfold. Resolve it
+                    // once, including when an alias supplied the owner view.
+                    if d.item.kind == Kind::Static
+                        && d.item.source == Source::Primitive
+                        && let Some(m) = numeric::static_machine_constant(&q)
+                    {
+                        t = MachineInt(m).into();
                     }
                     let value = Value::new(t, ty);
                     return if explicit.is_empty() {

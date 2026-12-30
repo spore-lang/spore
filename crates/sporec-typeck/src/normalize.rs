@@ -153,11 +153,6 @@ impl Image {
                     if n == "builtin.true" || n == "builtin.false" {
                         return Bool(n == "builtin.true").into();
                     }
-                    if levels.is_empty()
-                        && let Some(m) = numeric::static_machine_constant(n)
-                    {
-                        return MachineInt(m).into();
-                    }
                     let Some(d) = self.definitions.get(n).filter(|_| budget.can_unfold(n)) else {
                         return t.clone();
                     };

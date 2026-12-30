@@ -461,6 +461,73 @@ fn forwarded_levels_keep_shifts_joins_and_constant_bounds() {
     );
 }
 
+const NUMERIC_PROGRAM: &str = r#"
+        import numeric;
+        static I = numeric.I8;
+        static U = numeric.U32;
+        static F = numeric.F32;
+        static D = numeric.F64;
+        fn decode(x: I) -> U {
+            match I.to_unsigned_bits(x) { 128u8 => U.max, _ => 0u32 }
+        }
+        fn reads(b: ByteBuffer) ~> Bool {
+            if ByteBuffer.write_u64_be(b, 0, 0x3ff0000000000000u64),
+               Option.Some { value: 0x3ff0u16 } = ByteBuffer.read_u16_be(b, 0),
+               Option.Some { value: let word } = ByteBuffer.read_u32_be(b, 0),
+               Option.Some { ... } = ByteBuffer.read_u64_be(b, 0),
+               Option.None {} = ByteBuffer.read_f32_le(b, 5),
+               Option.Some { value: let d } = ByteBuffer.read_f64_be(b, 0) {
+                match U.from_le_bytes(U.to_le_bytes(word)) {
+                    Option.Some { value: 0x3ff00000u32 } => D.same(d, 1.0f64),
+                    _ => false,
+                }
+            } else { false }
+        }
+        fn main() ~> (: U, : I, : Rat, : F, : D, : Bool) {
+            let ok = match ByteBuffer.new(8) {
+                Option.Some { value: let b } => reads(b),
+                Option.None {} => false,
+            };
+            (decode(I.min), I.min, 1.25, -0.0f32, 1.0f64, ok)
+        }
+        "#;
+
+#[test]
+fn numeric_constants_patterns_and_typed_reads_survive_standalone_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(dir.path(), NUMERIC_PROGRAM);
+    assert_eq!(
+        output,
+        "(4294967295u32, -128i8, Rat(5/4), numeric.F32.from_bits(2147483648u32), numeric.F64.from_bits(4607182418800017408u64), true)\n"
+    );
+}
+
+#[test]
+fn managed_key_tracks_numeric_values_and_patterns_independently_of_spelling() {
+    use sporec_driver::{CheckedFiles, Host};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.sp");
+    let key = |source: &str| {
+        fs::write(&path, source).unwrap();
+        let checked = CheckedFiles::check(&[path.to_str().unwrap()]).unwrap();
+        checked.native(Host::Pure).unwrap().key().unwrap()
+    };
+    let original = key(NUMERIC_PROGRAM);
+    assert!(original == key(&NUMERIC_PROGRAM.replace("1.25", "1.250")));
+    for (from, to) in [
+        ("-0.0f32", "0.0f32"),
+        ("128u8", "127u8"),
+        ("1.25", "1.5"),
+        ("0x3ff0u16", "0x3fe0u16"),
+    ] {
+        assert!(
+            original != key(&NUMERIC_PROGRAM.replace(from, to)),
+            "{from}"
+        );
+    }
+}
+
 #[test]
 fn integer_operations_preserve_order_refinements_and_function_values() {
     let dir = tempfile::tempdir().unwrap();

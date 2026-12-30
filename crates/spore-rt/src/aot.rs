@@ -448,6 +448,62 @@ mod tests {
     use std::sync::LazyLock;
 
     #[test]
+    fn a_literal_pool_entry_is_interpreted_at_the_requested_width() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: ["18446744073709551615", "15", "2", "2147483648"]
+                .map(String::from)
+                .into(),
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 1,
+            }],
+        });
+        let program = Program {
+            data: &DATA,
+            request: |_, _, _| unreachable!(),
+            invoke: |_, frame| {
+                use Api::*;
+                let mut emit = |op: Api, x, y, expected: &str| {
+                    assert_eq!(SERVICES[op as usize](frame, 0, x, y), 1);
+                    assert_eq!(frame.get(0).render().unwrap(), expected);
+                };
+                for (tag, value) in [
+                    "255u8",
+                    "65535u16",
+                    "4294967295u32",
+                    "18446744073709551615u64",
+                    "-1i8",
+                    "-1i16",
+                    "-1i32",
+                    "-1i64",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    emit(MachineInt, tag as u32, 0, value);
+                }
+                emit(Rational, 1, 2, "Rat(15/2)");
+                emit(Scalar, 0x10ffff, 0, "Scalar(1114111)");
+                emit(Float, 0, 3, "numeric.F32.from_bits(2147483648u32)");
+                emit(
+                    Float,
+                    1,
+                    0,
+                    "numeric.F64.from_bits(18446744073709551615u64)",
+                );
+                emit(MachineInt, 4, 0, "-1i8");
+                assert_eq!(SERVICES[IsMachineInt as usize](frame, 0, 0, 0), 0);
+                assert_eq!(SERVICES[IsMachineInt as usize](frame, 0, 4, 0), 1);
+                assert_eq!(SERVICES[Return as usize](frame, 0, 0, 0), 1);
+            },
+        };
+        program.start(&mut Runtime::default()).unwrap();
+    }
+
+    #[test]
     fn recycled_frames_release_values_on_error_and_start_empty() {
         static DATA: LazyLock<Data> = LazyLock::new(|| Data {
             entry: Entry::Script(Script::Value),

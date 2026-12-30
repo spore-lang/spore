@@ -87,7 +87,8 @@ fn accelerated(name: &str) -> bool {
 // computed field can keep arbitrarily large call results alive until exit.
 fn literal(image: &Image, t: &T) -> bool {
     match &**t {
-        Unit | Bool(_) | Integer(_) | Natural(_) | Text(_) => true,
+        Unit | Bool(_) | Integer(_) | Natural(_) | Text(_) | Rational(_) | Scalar(_)
+        | MachineInt(_) | Float(_) => true,
         Argument {
             value,
             execute: false,
@@ -429,7 +430,7 @@ impl<'a> Lower<'a> {
             Scalar(c) => out.call(Api::Scalar, d, u32::from(*c), 0),
             MachineInt(m) => {
                 let bits = self.string(&m.bits_u64().to_string());
-                out.call(Api::MachineInt, d, width_tag(m.width()), bits);
+                out.call(Api::MachineInt, d, m.width() as u32, bits);
             }
             Float(f) => {
                 let (is_f64, bits) = match *f {
@@ -460,11 +461,6 @@ impl<'a> Lower<'a> {
             Global(name, levels) => {
                 if let Some(op) = self.import(name) {
                     out.call(Api::Import, d, self.string(op), 0);
-                } else if levels.is_empty()
-                    && let Some(m) = sporec_typeck::numeric::static_machine_constant(name)
-                {
-                    let bits = self.string(&m.bits_u64().to_string());
-                    out.call(Api::MachineInt, d, width_tag(m.width()), bits);
                 } else if self.primitive(name) {
                     if aot::primitive(name).is_none() {
                         return Err(format!(
@@ -674,7 +670,7 @@ impl<'a> Lower<'a> {
             Pat::Integer(n) => out.test(Api::IsInt, [reg, self.string(&n.to_string()), 0], fail),
             Pat::MachineInt(m) => {
                 let bits = self.string(&m.bits_u64().to_string());
-                out.test(Api::IsMachineInt, [reg, width_tag(m.width()), bits], fail);
+                out.test(Api::IsMachineInt, [reg, m.width() as u32, bits], fail);
             }
             Pat::Record(name, fields) => {
                 let mut tags = vec![self.string(name)];
@@ -696,20 +692,6 @@ impl<'a> Lower<'a> {
                 }
             }
         }
-    }
-}
-
-fn width_tag(w: sporec_typeck::numeric::Width) -> u32 {
-    use sporec_typeck::numeric::Width;
-    match w {
-        Width::U8 => 0,
-        Width::U16 => 1,
-        Width::U32 => 2,
-        Width::U64 => 3,
-        Width::I8 => 4,
-        Width::I16 => 5,
-        Width::I32 => 6,
-        Width::I64 => 7,
     }
 }
 
