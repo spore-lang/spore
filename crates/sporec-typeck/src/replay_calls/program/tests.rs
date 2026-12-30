@@ -1,0 +1,222 @@
+use super::*;
+
+#[test]
+fn tuple_refinement_preserves_field_positions() {
+    let src = "fn first(p: (: Int, : Int)) -> Int {
+        match p { (let x, _) => x }
+    }
+    fn proof(p: (: Int, : Int)) -> (first(p) ~= first(p)) {
+        match p { (let x, let y) => refl(x) }
+    }";
+    assert!(project(src, Convert, 0).is_some());
+    let second = src.replace("refl(x)", "refl(y)");
+    assert!(project(&second, Mismatch, 0).is_some());
+}
+
+#[test]
+fn a_nested_case_refines_only_the_scrutinized_local() {
+    let src = "fn single(xs: List[Int]) -> Int {
+        match xs {
+            List[Int].Item { value: let x, rest: List[Int].Empty {} } => x,
+            _ => 9,
+        }
+    }
+    fn proof(xs: List[Int], ys: List[Int]) -> (single(xs) ~= single(xs)) {
+        match xs {
+            List[Int].Item { value: let x, rest: List[Int].Empty {} } => refl(x),
+            _ => refl(single(xs)),
+        }
+    }";
+    let check = |s: &str| checked_module(&parse(s).unwrap());
+    assert!(
+        project(src, Convert, 0)
+            .unwrap()
+            .contains("Family.Ordered.proof")
+    );
+    for bad in [
+        src.replace("refl(x)", "refl(9)"),
+        src.replace("single(xs) ~= single(xs)", "single(xs) ~= single(ys)"),
+        src.replace(
+            "rest: List[Int].Empty {} } => refl(x)",
+            "rest: _ } => refl(x)",
+        ),
+    ] {
+        assert_eq!(check(&bad).err().unwrap().code, "type_mismatch");
+    }
+    // Every probe supplies xs and ys with the same contents. Even then
+    // a rejected arm requires an independent counterexample in Agda.
+    let wrong = src.replace("refl(x)", "refl(single(ys))");
+    let trace = project(&wrong, Mismatch, 0).unwrap();
+    assert_eq!(trace.matches(".accept evidence").count(), 4);
+    assert!(trace.contains("Motive.find"));
+    // Failure of an unrelated declaration must never discharge a
+    // negative conversion obligation in the observer.
+    let unrelated = src.replace("=> x,", "=> false,");
+    assert!(project(&unrelated, Mismatch, 0).is_none());
+}
+
+#[test]
+fn residual_integer_facts_are_local_to_the_failed_test() {
+    let src = "fn choose(n: Int) -> Int {
+        match n { 0 => 42, 7 => 15, _ => n }
+    }
+    fn proof(x: Int, y: Int) -> (choose(x) ~= choose(x)) {
+        match x { 0 => refl(42), 7 => refl(15), _ => refl(x) }
+    }";
+    let check = |s: &str| checked_module(&parse(s).unwrap());
+    assert!(project(src, Convert, 0).unwrap().contains("Cases.verify"));
+    for bad in [
+        src.replace("7 => refl(15), ", ""),
+        src.replace("0 => refl(42)", "0 when false => refl(42)"),
+        src.replace(
+            "match x { 0 => refl(42), 7 => refl(15), _ => refl(x)",
+            "match y { 0 => refl(choose(x)), 7 => refl(choose(x)), _ => refl(x)",
+        ),
+        src.replace("_ => refl(x)", "_ => refl(42)"),
+    ] {
+        assert_eq!(check(&bad).err().unwrap().code, "type_mismatch");
+    }
+}
+
+#[test]
+fn one_unknown_test_blocks_the_entire_match() {
+    let src = "fn tag(xs: List[Int]) -> Int {
+        match xs { List[Int].Item { value: 3, ... } => 8, _ => 2 }
+    }
+    fn proof(x: Int) -> (tag([x]) ~= 2) { refl(2) }";
+    let open = project(src, Blocked, 0).unwrap();
+    assert!(open.contains("Test.blocked-left"));
+    assert!(project(src, Mismatch, 0).is_none());
+    let closed = src.replace("[x]", "[3]");
+    assert!(project(&closed, Blocked, 0).is_none());
+    let mismatch = project(&closed, Mismatch, 0).unwrap();
+    assert!(mismatch.contains("false , false , true)"));
+    assert!(mismatch.contains("headRefutation"));
+}
+
+#[test]
+fn the_rejected_path_preserves_guards_and_reaches_a_shadowed_arm() {
+    let src = "fn choose(b: Bool, x: Int) -> Int { x }
+    fn proof(b: Bool, x: Int, y: Int) -> (choose(b, x) ~= x) {
+        match b {
+            _ => refl(x),
+            Bool.True {} => match y { 0 when false => refl(x), _ => refl(y) },
+        }
+    }";
+    let trace = project(src, Mismatch, 0).unwrap();
+    let path = trace.lines().find(|s| s.contains("Cases.Branch")).unwrap();
+    assert_eq!(path.matches("Cases.later").count(), 2);
+    assert!(trace.contains("(check (test true) (bit false) done)"));
+    assert!(trace.contains("Motive.find"));
+    assert!(trace.contains("true , false , false)"));
+}
+
+#[test]
+fn failed_guards_discard_bindings_and_record_only_committed_rows() {
+    let src = "type Token { cases {
+        Missing;
+        One { pub field x: Int; pub field keep: Bool; }
+        Many { pub field xs: List[Int]; }
+    } }
+    fn read(t: Token) -> Int {
+        match t {
+            Token.One { x: let n, keep: let b } when b => { let v = n; v },
+            Token.One { ... } => 7,
+            Token.Many { xs: List[Int].Item { value: let x, ... } } => x,
+            _ => 0,
+        }
+    }
+    fn proof(x: Int) -> (
+        [read(Token.One { x: x, keep: false }), read(Token.One { x: x, keep: true }),
+         read(Token.Many { xs: [x] }), read(Token.Missing {})] ~= [7, x, x, 0]
+    ) { refl([7, x, x, 0]) }";
+    let trace = project(src, Convert, 0).unwrap();
+    assert!(trace.contains("(fields tuple omitted omitted)"));
+    assert!(trace.contains("(let-in (var 0) (var 0))"));
+    assert!(trace.contains("((1 ∷ 0 ∷ 2 ∷ 3 ∷ []) , (pack item"));
+}
+
+#[test]
+fn applying_a_branch_field_reaches_a_subtree_but_reusing_the_root_does_not() {
+    let program = "type Tree { cases {
+        Branch { pub field child: Int -> Tree; }
+        Leaf { pub field x: Int; }
+    } }
+    fn read(t: Tree) -> Int { match t {
+        Tree.Branch { child: let f } => read(f(1)),
+        Tree.Leaf { x: let x } => x,
+    } }";
+    let pass = format!(
+        "{program}
+        fn law(x: Int) -> (read(Tree.Branch {{ child: (n: Int) => Tree.Leaf {{ x: x }} }}) ~= x) {{
+            refl(x)
+        }}"
+    );
+    let trace = project(&pass, Convert, 0).unwrap();
+    assert!(trace.contains("(grow int int right"));
+    assert!(trace.contains("edges first first = (cell strong ∷ [])"));
+    let cycle = program.replace("read(f(1))", "read(t)");
+    let trace = project(&cycle, WeakLoop, 0).unwrap();
+    assert!(trace.contains("edges first first = (cell weak ∷ [])"));
+    assert!(trace.contains("Refusal.fails"));
+    assert!(project(&cycle.replace("=> x,", "=> false,"), WeakLoop, 0).is_none());
+}
+
+#[test]
+fn forwarding_retains_the_body_and_instance_edges() {
+    let input = "fn walk(n: Nat, f: Int -> Int) -> (Int -> Int) {
+        match n {
+            Nat.Zero {} => f,
+            Nat.Succ { previous: let k } => walk(k, y => f(y)),
+        }
+    }";
+    let direct = input.replace("walk", "direct").replace("y => f(y)", "f");
+    let arg = "Nat.Succ { previous: Nat.Zero {} }, t => t";
+    let src = format!(
+        "{input}\n{direct}\nfn law(x: Int) -> (
+        walk({arg})(x) ~= direct({arg})(x)
+    ) {{ refl(x) }}"
+    );
+    let trace = project(&src, Forward, 0).unwrap();
+    assert_eq!(trace.matches("cell strong").count(), 2);
+    assert_eq!(trace.matches("(lam int (app (var 2) (var 0)))").count(), 1);
+    assert!(trace.contains("allArguments"));
+}
+
+#[test]
+fn a_function_argument_keeps_its_declaration_and_the_chosen_tuple_slot() {
+    let src = "fn wrap(x: Int) -> List[Int] {
+        List[Int].Item { value: x, rest: List[Int].Empty {} }
+    }
+    fn read(f: Int -> List[Int], p: (: Int, : Int)) -> List[Int] {
+        match p { (_, let last) => f(last) }
+    }
+    fn proof(x: Int, y: Int) -> (read(wrap, (x, y)) ~= [y]) { refl([y]) }";
+    let trace = project(src, Convert, 0).unwrap();
+    assert!(trace.contains("(put item (var 0) (nil int))"));
+    assert!(
+        trace.contains("(app (invoke (more first) (entry first)) (put tuple (var 0) (var 1)))")
+    );
+    let swapped = src.replace("(x, y)", "(y, x)");
+    let trace = project(&swapped, Mismatch, 0).unwrap();
+    assert!(trace.contains("false , false , true)"));
+}
+
+#[test]
+fn the_reader_rejects_swapped_binders_and_nominal_lookalikes() {
+    let src = "type A { cases { Left; Right; } }
+        type B { cases { Left; Right; } }
+        fn pick(a: A, b: A) -> A { a }";
+    let module = parse(src).unwrap();
+    let image = checked_module(&module).unwrap();
+    assert!(program(&module.items, &image, 0).is_some());
+    for modified in [
+        src.replace("{ a }", "{ b }"),
+        src.replace("b: A", "b: B"),
+        src.replace("a: A, b: A) -> A", "a: B, b: A) -> B"),
+    ] {
+        let changed = parse(&modified).unwrap();
+        assert!(checked_module(&changed).is_ok());
+        assert!(program(&changed.items, &image, 0).is_none());
+    }
+}

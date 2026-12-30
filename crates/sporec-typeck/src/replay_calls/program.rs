@@ -2,6 +2,7 @@
 //! observers below use the real elaborator, termination graph, match
 //! reducer and comparison. Agda reconstructs the derivations separately.
 mod project;
+mod tests;
 mod types;
 
 use super::{
@@ -197,6 +198,17 @@ impl Endpoints {
             )),
             Form::Integer(i) => Some(format!("(lit {})", integer(i))),
             Form::Bool(b) => Some(format!("(flag {b})")),
+            Form::Record(tag, fields) if tag.is("#tuple") => {
+                let [(a, x), (b, y)] = fields.as_slice() else {
+                    return None;
+                };
+                (a == "0" && b == "1").then_some(())?;
+                Some(format!(
+                    "(pack tuple {} {})",
+                    self.value(env, x, rows)?,
+                    self.value(env, y, rows)?
+                ))
+            }
             _ if empty_type(&head).is_some() => Some("none".to_owned()),
             _ => {
                 let (_, x, xs) = list_item(&head)?;
@@ -523,6 +535,16 @@ fn example(ty: &T, i: usize, offset: usize) -> Option<T> {
     if ty == &T::builtin("Bool") {
         return Some(Form::Bool(i.is_multiple_of(2)).into());
     }
+    if let Form::Sigma(slots) = &**ty {
+        let [x, y] = slots.as_slice() else {
+            return None;
+        };
+        let fields = vec![
+            ("0".into(), example(&x.ty, i, offset)?),
+            ("1".into(), example(&y.ty, i, offset + 1)?),
+        ];
+        return Some(Form::Record(T::named("#tuple"), fields).into());
+    }
     if !ty.is("builtin.List") || ty.args() != [T::builtin("Int")] {
         return None;
     }
@@ -579,6 +601,8 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/recursive-callback-forwarding-no-descent", WeakLoop),
     ("accept/recursive-callback-list-motive", Convert),
     ("reject/recursive-callback-list-dropped-tail", Mismatch),
+    ("accept/match-pair-motive", Convert),
+    ("reject/match-pair-fields-distinct", Mismatch),
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
@@ -604,59 +628,4 @@ import Syntax as K
     let mut file = fs::File::create_new(dir.join("ObservedPrograms.agda")).unwrap();
     std::io::Write::write_all(&mut file, out.as_bytes()).unwrap();
     eprintln!("Exported {} checked program groups", CASES.len());
-}
-
-#[test]
-fn a_nested_case_refines_only_the_scrutinized_local() {
-    let src = "fn single(xs: List[Int]) -> Int {
-        match xs {
-            List[Int].Item { value: let x, rest: List[Int].Empty {} } => x,
-            _ => 9,
-        }
-    }
-    fn proof(xs: List[Int], ys: List[Int]) -> (single(xs) ~= single(xs)) {
-        match xs {
-            List[Int].Item { value: let x, rest: List[Int].Empty {} } => refl(x),
-            _ => refl(single(xs)),
-        }
-    }";
-    let check = |s: &str| checked_module(&parse(s).unwrap());
-    assert!(check(src).is_ok());
-    for bad in [
-        src.replace("refl(x)", "refl(9)"),
-        src.replace("single(xs) ~= single(xs)", "single(xs) ~= single(ys)"),
-        src.replace(
-            "rest: List[Int].Empty {} } => refl(x)",
-            "rest: _ } => refl(x)",
-        ),
-    ] {
-        assert_eq!(check(&bad).err().unwrap().code, "type_mismatch");
-    }
-    // Failure of an unrelated declaration must never discharge a
-    // negative conversion obligation in the observer.
-    let unrelated = src.replace("=> x,", "=> false,");
-    assert!(project(&unrelated, Mismatch, 0).is_none());
-}
-
-#[test]
-fn residual_integer_facts_are_local_to_the_failed_test() {
-    let src = "fn choose(n: Int) -> Int {
-        match n { 0 => 42, 7 => 15, _ => n }
-    }
-    fn proof(x: Int, y: Int) -> (choose(x) ~= choose(x)) {
-        match x { 0 => refl(42), 7 => refl(15), _ => refl(x) }
-    }";
-    let check = |s: &str| checked_module(&parse(s).unwrap());
-    assert!(check(src).is_ok());
-    for bad in [
-        src.replace("7 => refl(15), ", ""),
-        src.replace("0 => refl(42)", "0 when false => refl(42)"),
-        src.replace(
-            "match x { 0 => refl(42), 7 => refl(15), _ => refl(x)",
-            "match y { 0 => refl(choose(x)), 7 => refl(choose(x)), _ => refl(x)",
-        ),
-        src.replace("_ => refl(x)", "_ => refl(42)"),
-    ] {
-        assert_eq!(check(&bad).err().unwrap().code, "type_mismatch");
-    }
 }

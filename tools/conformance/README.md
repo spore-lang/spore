@@ -259,6 +259,13 @@ any length. `Family.Ordered.proof` inhabits the kernel `Id` between the
 two separately computed fields. `Family.Ordered.Natural.commutes` relates
 all three fields to source executions after kernel substitution.
 
+A pair can also be a single caller parameter. In `match-pair-motive` the
+left endpoint matches the pair directly and the right one first binds
+its two components. The checker reconstructs the pair in the successful
+arm, including the instantiated inner case. In `match-pair-fields-distinct`
+two lists get the same concrete probes. The symbolic partition keeps their
+heads independent and the counterexample assigns `[1]` and `[0]` to them.
+
 In `recursive-callback-forwarding`, the checker follows the original
 targets of `f` through the exact wrapper `x => f(x)` for a captured pure
 unary input. The source lambda remains intact. `allArguments` checks the

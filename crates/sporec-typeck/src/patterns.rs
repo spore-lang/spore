@@ -27,7 +27,7 @@ pub(super) fn wildcard(p: &Pat) -> bool {
     matches!(p, Pat::Any | Pat::Bind(_))
 }
 
-// Only a local and nested cases that reconstruct it need a value.
+// Only a local and the patterns that reconstruct it need a value.
 // An erased component can bind a name but must never be inspected.
 #[derive(Clone, Copy)]
 enum Scrutiny {
@@ -45,6 +45,17 @@ impl Scrutiny {
         } else {
             Self::Test
         }
+    }
+}
+
+// A tuple component and a constructor field name the same kind of
+// evidence. Leave unobserved components as projections of the subject.
+fn matched_value(p: &Pat, nested: Option<T>) -> Option<T> {
+    match p {
+        Pat::Bind(k) => Some(T::local(k)),
+        Pat::Bool(b) => Some(Bool(*b).into()),
+        Pat::Integer(i) => Some(Integer(i.clone()).into()),
+        _ => nested,
     }
 }
 
@@ -184,25 +195,30 @@ impl Checker {
                 if slots.len() != xs.len() {
                     return Err(error(span, "pattern_arity", "wrong tuple arity"));
                 }
+                let refine = matches!(mode, Scrutiny::Refine);
                 let mut fields = vec![];
+                let mut values = vec![];
                 let mut sub = Subst::new();
                 for (i, (pat, slot)) in xs.iter().zip(slots).enumerate() {
                     let name = i.to_string();
                     let v = subject.select(&name);
-                    fields.push((
-                        name,
-                        self.pattern(
-                            env,
-                            pat,
-                            &Value::new(v.clone(), slot.ty.sub(&sub)),
-                            slot.erased,
-                            seen,
-                            span,
-                        )?,
-                    ));
+                    let (p, nested) = self.checked_pattern(
+                        env,
+                        pat,
+                        &Value::new(v.clone(), slot.ty.sub(&sub)),
+                        Scrutiny::new(slot.erased, refine),
+                        seen,
+                        span,
+                    )?;
+                    if refine {
+                        let value = matched_value(&p, nested).unwrap_or_else(|| env.subject(&v));
+                        values.push((name.clone(), value));
+                    }
+                    fields.push((name, p));
                     sub.insert(slot.key.clone(), v);
                 }
-                Ok((Pat::Record("#tuple".into(), fields), None))
+                let value = refine.then(|| Record(T::named("#tuple"), values).into());
+                Ok((Pat::Record("#tuple".into(), fields), value))
             }
             Pattern::Record(_, fields, rest) => {
                 let tag = record.unwrap();
@@ -232,7 +248,7 @@ impl Checker {
                 let mut pending = self.fields(&tag);
                 let refine =
                     matches!(mode, Scrutiny::Refine) && self.world.defs[n].item.kind == Kind::Case;
-                let mut nested = vec![];
+                let mut values = vec![];
                 for (field, pat) in fields {
                     let key = &field.node;
                     let Some(i) = pending.iter().position(|(k, _, _)| k == key) else {
@@ -259,8 +275,8 @@ impl Checker {
                         seen,
                         span,
                     )?;
-                    if let Some(value) = case {
-                        nested.push((key.clone(), value));
+                    if refine && let Some(value) = matched_value(&p, case) {
+                        values.push((key.clone(), value));
                     }
                     parts.push((key.clone(), p));
                 }
@@ -277,7 +293,7 @@ impl Checker {
                     "builtin.Unit" => (Pat::Any, None),
                     _ => {
                         let case = refine
-                            .then(|| self.case_value(env, subject, &tag, &parts, &nested, span));
+                            .then(|| self.case_value(env, subject, &tag, &parts, &values, span));
                         (Pat::Record(n.to_owned(), parts), case)
                     }
                 })
@@ -290,24 +306,15 @@ impl Checker {
         subject: &T,
         view: &T,
         fields: &[(String, Pat)],
-        nested: &[(String, T)],
+        values: &[(String, T)],
         span: Span,
     ) -> T {
         let mut parts = vec![];
         for (key, _, _) in self.fields(view) {
-            let value = match fields
+            let value = values
                 .iter()
-                .find(|(field, _)| field == &key)
-                .map(|(_, p)| p)
-            {
-                Some(Pat::Bind(k)) => T::local(k),
-                Some(Pat::Bool(b)) => Bool(*b).into(),
-                Some(Pat::Integer(i)) => Integer(i.clone()).into(),
-                _ => nested
-                    .iter()
-                    .find(|(k, _)| k == &key)
-                    .map_or_else(|| subject.select(&key), |(_, v)| v.clone()),
-            };
+                .find(|(k, _)| k == &key)
+                .map_or_else(|| subject.select(&key), |(_, v)| v.clone());
             parts.push((key, value));
         }
         for (key, pat) in fields {

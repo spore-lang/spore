@@ -199,6 +199,7 @@ impl Types {
             Shape::Named("Nat") => "(list unit)".into(),
             Shape::Named(n) => self.0.iter().find(|f| f.name == *n)?.ty(),
             Shape::List(a) => format!("(list {})", self.encode(a)?),
+            Shape::Pair(a, b) => format!("(product {} {})", self.encode(a)?, self.encode(b)?),
             Shape::Arrow(a, b) => format!("({} ⇒ {})", self.encode(a)?, self.encode(b)?),
         })
     }
@@ -210,6 +211,7 @@ impl Types {
 enum Shape<'a> {
     Named(&'a str),
     List(Box<Self>),
+    Pair(Box<Self>, Box<Self>),
     Arrow(Box<Self>, Box<Self>),
 }
 
@@ -223,6 +225,13 @@ impl<'a> Shape<'a> {
         match &e.node {
             Term::Name(..) => Some(Self::Named(bare(e)?)),
             Term::Specialize(..) => Some(Self::List(Box::new(Self::source(list(e)?)?))),
+            Term::TupleType(xs) => {
+                let [a, b] = xs.as_slice() else { return None };
+                Some(Self::Pair(
+                    Box::new(Self::source(plain(a)?)?),
+                    Box::new(Self::source(plain(b)?)?),
+                ))
+            }
             Term::Arrow {
                 implicit: false,
                 params,
@@ -249,6 +258,14 @@ impl<'a> Shape<'a> {
             Form::Nominal(n, xs) if n == "builtin.List" => {
                 let [x] = xs.as_slice() else { return None };
                 Some(Self::List(Box::new(Self::core(x)?)))
+            }
+            Form::Sigma(xs) => {
+                let [x, y] = xs.as_slice() else { return None };
+                (!x.upper && !x.erased && !y.upper && !y.erased).then_some(())?;
+                Some(Self::Pair(
+                    Box::new(Self::core(&x.ty)?),
+                    Box::new(Self::core(&y.ty)?),
+                ))
             }
             Form::Pi(xs, p, r) if p.is_pure() => {
                 let [x] = xs.as_slice() else { return None };
