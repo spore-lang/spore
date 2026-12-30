@@ -90,19 +90,19 @@ struct PackageFiles {
 
 type Graph = BTreeMap<String, PackageFiles>;
 
-fn identifier(s: &str) -> bool {
+pub(super) fn identifier(s: &str) -> bool {
     s.as_bytes()
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn canonical(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn canonical(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize()
         .map_err(|e| format!("cannot resolve '{}': {e}", path.display()))
 }
 
-fn read(path: &Path) -> Result<String, String> {
+pub(super) fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))
 }
 
@@ -549,6 +549,7 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
     let _ = pins;
     let mut snapshot = Snapshot {
         name,
+        provider: None,
         #[cfg(feature = "native")]
         manifest_key,
         origin: Origin {

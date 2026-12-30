@@ -119,6 +119,8 @@ This checkout ships three [standard library](stdlib/) modules. `builtin` is prel
 
 **All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. The new toolchain starts at `0.0.1-alpha.1` (`0.0.1a1` in Python packages). [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) is an older implementation despite the higher version number.
 
+Use `spore audit PATH` to inspect assumptions, external declarations and their dependencies without executing a program. See the [Spore stdout provider](examples/write-cli/README.md) for a complete `extern fn` and `--host` example.
+
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
 For large suites, `spore test --native [PATH]` compiles the same tests into one native executable. Each test gets a fresh runtime without platform bindings. Compilation counts toward total time and the usual native program size limit applies. Omit `--native` to use the interpreter.

@@ -36,6 +36,22 @@ pub(crate) fn resolve(file: &str, inline: bool) -> Result<ResolvedScript, CheckF
     }
 }
 
+pub(crate) fn resolve_with_host(
+    file: &str,
+    inline: bool,
+    host: Option<&Path>,
+) -> Result<ResolvedScript, CheckFailure> {
+    match (resolve(file, inline)?, host) {
+        (target, None) => Ok(target),
+        (ResolvedScript::Application(s), Some(path)) => {
+            s.with_host(path).map(ResolvedScript::Application)
+        }
+        (_, Some(_)) => Err(CheckFailure::Message(
+            "--host requires a platform project".into(),
+        )),
+    }
+}
+
 pub(crate) fn checked(file: &str, script: bool) -> Result<CheckedScript, CheckFailure> {
     resolve(file, script_mode(file, script))?.check()
 }

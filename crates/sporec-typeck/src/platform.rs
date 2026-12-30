@@ -81,7 +81,7 @@ pub(super) fn check_host_module(module: &ast::Module) -> Result<()> {
             continue;
         }
         if d.kind != Kind::Fn
-            || d.source != Source::Ordinary
+            || !matches!(d.source, Source::Ordinary | Source::Extern)
             || d.body.is_some()
             || d.public.as_deref() != Some("")
             || !d.levels.is_empty()

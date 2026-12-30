@@ -1,4 +1,6 @@
 //! Bidirectional checking for the opt-in edition.
+mod audit;
+pub use audit::primitive_names;
 mod bindings;
 pub mod core;
 mod coverage;

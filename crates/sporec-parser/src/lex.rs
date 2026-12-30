@@ -15,6 +15,7 @@ pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "cases",
     "decreases",
     "erased",
+    "extern",
     "infix",
     "infixl",
     "infixr",

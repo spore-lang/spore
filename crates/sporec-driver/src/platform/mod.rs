@@ -1,8 +1,10 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
-//! check the complete graph, then link it to an explicit Rust provider.
+//! check the complete graph, then link it to an explicit provider.
+pub mod audit;
 pub mod console;
 mod git;
 mod manifest;
+mod provider;
 mod registry;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
@@ -32,6 +34,7 @@ pub struct Snapshot {
     name: String,
     manifests: Vec<String>,
     origin: Origin,
+    provider: Option<Box<provider::Provider>>,
     pub(crate) names: Vec<String>,
     pub(crate) sources: Vec<SourceFile>,
     #[cfg(feature = "native")]
@@ -42,6 +45,7 @@ pub struct Snapshot {
 pub struct Checked {
     name: String,
     origin: Origin,
+    provider: Option<Box<provider::Provider>>,
     pub sources: Vec<SourceFile>,
     checked: CheckedImage,
     pub warnings: Vec<Diagnostic>,
@@ -133,6 +137,7 @@ impl Snapshot {
             name,
             manifests,
             origin,
+            provider,
             names,
             sources,
             assembly,
@@ -163,6 +168,7 @@ impl Snapshot {
         Ok(Checked {
             name,
             origin,
+            provider,
             sources,
             checked,
             warnings,

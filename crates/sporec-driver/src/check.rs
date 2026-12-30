@@ -32,7 +32,7 @@ impl std::fmt::Display for CheckFailure {
 /// A standalone checked batch of Spore source files. Execution always uses the
 /// checked input snapshot.
 pub struct CheckedFiles {
-    image: Image,
+    pub(crate) image: Image,
     entry_module: Option<String>,
     entry: Option<String>,
     pub sources: Vec<SourceFile>,
@@ -212,7 +212,7 @@ impl CheckedFiles {
         sporec_codegen::aot::standalone(&self.image, &self.entry(), host)
     }
 
-    fn entry(&self) -> String {
+    pub(crate) fn entry(&self) -> String {
         let prefix = self
             .entry_module
             .as_ref()

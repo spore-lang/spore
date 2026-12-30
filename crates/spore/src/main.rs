@@ -91,6 +91,7 @@ fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitC
 
 fn main() -> ExitCode {
     match cli::parse() {
+        Cmd::Audit { file, host, json } => exec::audit::run(&file, host.as_deref(), json),
         Cmd::Cache(remove) => sporec_driver::build::inspect_cache(remove),
         Cmd::Doc(options) => exec::doc::exec(options),
         Cmd::CheckFill {
@@ -101,12 +102,20 @@ fn main() -> ExitCode {
             apply,
         } => exec::check::exec_check_fill(&file, script, &hole, &expr, apply),
         Cmd::Check {
+            host,
             script,
             files,
             verbose,
             json,
             deny_warnings,
-        } => exec::check::exec_check(&files, script, verbose, json, deny_warnings),
+        } => exec::check::exec_check(
+            &files,
+            script,
+            verbose,
+            json,
+            deny_warnings,
+            host.as_deref(),
+        ),
         Cmd::Run {
             options,
             file,
@@ -114,11 +123,12 @@ fn main() -> ExitCode {
             args,
         } => exec::run::exec_run(&file, options, permissions, args),
         Cmd::Build {
+            host,
             script,
             file,
             output,
             permissions,
-        } => native::build(&file, script, output, permissions),
+        } => native::build(&file, script, output, permissions, host.as_deref()),
         Cmd::Fetch {
             script,
             file,

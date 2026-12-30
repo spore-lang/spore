@@ -59,6 +59,7 @@ pub enum Source {
     #[default]
     Ordinary,
     Axiom,
+    Extern,
     Primitive,
 }
 

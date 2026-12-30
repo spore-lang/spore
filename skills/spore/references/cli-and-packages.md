@@ -27,6 +27,8 @@ Common project commands (pass a directory or `spore.toml`, or run inside the pro
 ```bash
 spore fetch path/to/spore.toml          # restore sources; resolve registry versions if unlocked
 spore fetch --locked path/to/spore.toml # reproduce committed spore.lock offline against cached/git pins
+spore audit path/to/project --json     # inspect assumptions and externs without running code
+spore check path/to/project --host host.toml  # check a trusted Spore stdout provider
 spore check path/to/spore.toml          # validate project without linking a host
 spore test path/to/spore.toml           # run pure `fn test_*() -> Bool` without calling entry or host ops
 spore test --native path/to/project     # optional native suite, one fresh runtime per test

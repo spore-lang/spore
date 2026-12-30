@@ -1,0 +1,8 @@
+[provider]
+platform = { path = "platform" }
+target = "write-cli-v1"
+source = "provider.sp"
+factory = "provide"
+
+[provider.inputs.out]
+write_some = "stdout.write_some"
