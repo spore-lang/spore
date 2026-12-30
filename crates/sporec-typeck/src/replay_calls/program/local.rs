@@ -1,6 +1,6 @@
 //! Observe both endpoint comparisons in the lexical scope of each
 //! source refl. Only this test world records sites. It retains the
-//! input types, never the checker, bindings or branch equations.
+//! names and types, never the checker, local values or branch equations.
 use super::{Leaf, compare, global, seq, types::Types};
 use crate::{
     Checker, Env, World,
@@ -15,24 +15,47 @@ pub(crate) struct LeafChecks(Rc<RefCell<Trace>>);
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Visit {
-    pub(super) types: Vec<T>,
+    slots: Vec<(String, T)>,
     pub(super) pair: (bool, bool),
 }
 
+impl Visit {
+    // Check spelling against the actual insertion order before erasing
+    // names. Equal types alone cannot distinguish two swapped bindings.
+    // A new block goes first, with its own written order unchanged.
+    pub(super) fn telescope(&self, groups: &[Vec<String>]) -> Option<Vec<&T>> {
+        let mut slots = self.slots.as_slice();
+        let mut telescope = Vec::with_capacity(slots.len());
+        for names in groups.iter().rev() {
+            let (outer, block) = slots.split_at(slots.len().checked_sub(names.len())?);
+            names
+                .iter()
+                .eq(block.iter().map(|(n, _)| n))
+                .then_some(())?;
+            telescope.extend(block.iter().map(|(_, ty)| ty));
+            slots = outer;
+        }
+        slots.is_empty().then_some(telescope)
+    }
+}
+
 // Checker::key numbers slots at insertion. Reunite visible and shadowed
-// slots in that order, keeping types only. Never infer a binder's type
-// from the value observed after specializing the branch.
-fn context(c: &Checker, env: &Env) -> Option<Vec<T>> {
+// slots in that order. Never infer a binder's type from the value
+// observed after specializing the branch.
+fn context(c: &Checker, env: &Env) -> Option<Vec<(String, T)>> {
     let mut slots = Vec::new();
     for value in env.locals.values().chain(env.shadowed.values()) {
         let Form::Local(key) = &*value.term else {
             return None;
         };
-        let (serial, _) = key.split_once('#')?;
-        slots.push((serial.parse::<usize>().ok()?, c.resolve_levels(&value.ty)));
+        let (serial, name) = key.split_once('#')?;
+        slots.push((
+            serial.parse::<usize>().ok()?,
+            (name.to_owned(), c.resolve_levels(&value.ty)),
+        ));
     }
     slots.sort_unstable_by_key(|(i, _)| *i);
-    Some(slots.into_iter().map(|(_, ty)| ty).collect())
+    Some(slots.into_iter().map(|(_, slot)| slot).collect())
 }
 
 struct Trace {
@@ -96,7 +119,7 @@ impl LeafChecks {
             };
             target.is("builtin.Id").then_some(())?;
             Some(Visit {
-                types: context(c, env)?,
+                slots: context(c, env)?,
                 pair: (compare(c, env, x, z)?, compare(c, env, y, z)?),
             })
         })();
@@ -123,18 +146,12 @@ pub(super) fn emit(
 ) -> Option<()> {
     let paths = seq(sites.iter().map(path))?;
     let report = seq(prefix.iter().zip(sites).map(|(visit, site)| {
-        // The newest block comes first in the de Bruijn context.
-        // Keep the written field order *within* each block.
-        let mut types = visit.types.as_slice();
-        let mut telescope = Vec::with_capacity(types.len());
-        for n in site.groups.iter().rev() {
-            let (outer, group) = types.split_at(types.len().checked_sub(*n)?);
-            telescope.extend(group.iter().map(|t| schema.carrier(t)));
-            types = outer;
-        }
-        types.is_empty().then_some(())?;
+        let telescope = visit.telescope(&site.groups)?;
         let (x, y) = visit.pair;
-        Some(format!("({} , {x} , {y})", seq(telescope.into_iter())?))
+        Some(format!(
+            "({} , {x} , {y})",
+            seq(telescope.into_iter().map(|t| schema.carrier(t)))?
+        ))
     }))?;
     writeln!(
         out,
@@ -171,7 +188,7 @@ pub(super) fn emit(
 #[test]
 fn only_a_stable_checked_prefix_can_be_exported() {
     let read = |pair| Visit {
-        types: vec![T::builtin("Int")],
+        slots: vec![("x".into(), T::builtin("Int"))],
         pair,
     };
     let mut trace = Trace {
@@ -194,7 +211,7 @@ fn only_a_stable_checked_prefix_can_be_exported() {
         None,
         Some(read((true, false))),
         Some(Visit {
-            types: vec![T::builtin("Bool")],
+            slots: vec![("x".into(), T::builtin("Bool"))],
             pair: (true, true),
         }),
     ] {

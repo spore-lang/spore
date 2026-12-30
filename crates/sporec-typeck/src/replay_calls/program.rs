@@ -41,22 +41,22 @@ fn fin(i: usize) -> String {
 struct Leaf {
     span: Span,
     path: Vec<usize>,
-    groups: Vec<usize>,
+    groups: Vec<Vec<String>>,
 }
 
-fn bindings(p: &Pattern) -> usize {
+fn bindings(p: &Pattern) -> Vec<String> {
     match p {
-        Pattern::Bind(_) => 1,
-        Pattern::Tuple(ps) => ps.iter().map(bindings).sum(),
-        Pattern::Record(_, ps, _) => ps.iter().map(|(_, p)| bindings(p)).sum(),
-        Pattern::Default | Pattern::Any | Pattern::Number(_) => 0,
+        Pattern::Bind(n) => vec![n.clone()],
+        Pattern::Tuple(ps) => ps.iter().flat_map(bindings).collect(),
+        Pattern::Record(_, ps, _) => ps.iter().flat_map(|(_, p)| bindings(p)).collect(),
+        Pattern::Default | Pattern::Any | Pattern::Number(_) => vec![],
     }
 }
 
 fn witnesses(
     e: &Expr,
     path: &mut Vec<usize>,
-    groups: &mut Vec<usize>,
+    groups: &mut Vec<Vec<String>>,
     leaves: &mut Vec<Leaf>,
 ) -> Option<Expr> {
     match &e.node {
@@ -155,7 +155,7 @@ fn syntax(caller: &Item) -> Option<Source> {
     let witness = witnesses(
         body,
         &mut vec![],
-        &mut vec![caller.params.len()],
+        &mut vec![caller.params.iter().map(|p| p.name.node.clone()).collect()],
         &mut leaves,
     )?;
     Some(Source {
@@ -496,7 +496,10 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
         };
         (visit.pair == fact
             && expected != Expect::BlockedArm
-            && visit.types.iter().eq(obs.slots.iter().map(|s| &s.ty)))
+            && visit
+                .telescope(&raw.leaves.first()?.groups)?
+                .into_iter()
+                .eq(obs.slots.iter().map(|s| &s.ty)))
         .then_some(())?;
         if accept {
             if obs.slots.iter().any(|x| x.ty != T::builtin("Int")) {
@@ -707,7 +710,12 @@ impl Probe<'_> {
                     out,
                     "  module Family = BranchKernel group edges problem (Cases.checked symbolic 4096 tt localProof)
   actual : K.Tm _ Family.Ordered.target
-  actual = Family.Ordered.proof"
+  actual = Family.Ordered.proof
+  sites : ∀ {{leaf}} (i : At leaf Open.leaves) →
+    K.Tm (Family.AtSite.Δ i) (K.Id (Family.AtSite.lhs i) (Family.AtSite.rhs i))
+  sites i = Family.AtSite.proof i
+  instances : ∀ {{leaf}} (i : At leaf Open.leaves) → Family.AtSite.Assignment i
+  instances i = Family.examples tt i"
                 )
                 .ok()?;
             }

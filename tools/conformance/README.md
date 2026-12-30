@@ -288,10 +288,11 @@ each pattern and guard and removes just the outer `refl` at each leaf.
 The [test recorder](../../crates/sporec-typeck/src/replay_calls/program/local.rs)
 observes each original source span just before `Checker::expect`. It
 compares both endpoints to the elaborated argument in that very scope,
-in both directions. It also reads the types of the visible and shadowed
-slots, using checker creation order and source binder groups to recover
-the local telescope. Agda obtains that telescope from the typing
-derivation of the witness. The reader rejects exhaustion, a gap in the visited
+in both directions. It orders visible and shadowed slots by creation
+number and checks their names against each source binder group before
+erasing the names. This catches a swap even when both slots have the
+same type. Agda obtains the local telescope from the typing derivation
+of the witness. The reader rejects exhaustion, a gap in the visited
 prefix, inconsistent repeat visits or a first discrepancy outside the
 reported leaf. Only the observed test world installs the recorder.
 
@@ -333,6 +334,23 @@ it checks an exhaustive symbolic partition. The remaining tail can have
 any length. `Family.Ordered.proof` inhabits the kernel `Id` between the
 two separately computed fields. `Family.Ordered.Natural.commutes` relates
 all three fields to source executions after kernel substitution.
+
+The generated `sites` declaration requires a kernel `Id` at each position in
+`Open.leaves`. Each binding extends the local telescope at its head.
+The witness uses all local slots. Both endpoints use the original
+arguments recovered from the tail of that same typed assignment.
+`Family.AtSite.sample` checks closed data with the same environment
+checker used in counterexample search. Higher-order values can supply
+their logical relation directly through `Family.AtSite.instantiate`.
+`Family.AtSite.agrees-with` relates the local result after substitution
+to the whole witness and every exposed arm at that caller.
+
+The separate `instances` declaration requires one typed local assignment
+at every such position. Agda fills the refined input slots from the
+same representatives used in counterexample search, then checks the
+complete local telescope. An instance rules out an empty domain for
+the local theorem. It does not imply that an earlier row lets execution
+reach this position. The kernel proof never uses the chosen sample.
 
 In `recursive-guard-motive` the guard pairs a flag with the tail of
 a list. Its successful branch passes a captured item through a recursive

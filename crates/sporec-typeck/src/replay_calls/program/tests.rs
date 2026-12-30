@@ -46,6 +46,29 @@ fn tuple_refinement_preserves_field_positions() {
 }
 
 #[test]
+fn identical_types_still_require_the_source_binder_order() {
+    let src = "fn proof(x: Bool, i: Int, j: Int) -> (i ~= i) {
+        let (let x, let y) = (i, j);
+        refl(x)
+    }";
+    let module = parse(src).unwrap();
+    let source = syntax(&module.items[0]).unwrap();
+    let (checked, leaves) = LeafChecks::run(&module, &source.leaves);
+    assert!(checked.is_ok());
+    let visits = leaves.validate(None).unwrap();
+    let mut groups = source.leaves[0].groups.clone();
+    let int = T::builtin("Int");
+    let bool_ty = T::builtin("Bool");
+    assert_eq!(
+        visits[0].telescope(&groups),
+        Some(vec![&int, &int, &bool_ty, &int, &int])
+    );
+    assert!(visits[0].telescope(&groups[1..]).is_none());
+    groups[1].swap(0, 1);
+    assert!(visits[0].telescope(&groups).is_none());
+}
+
+#[test]
 fn a_destructuring_let_preserves_outer_positions_and_the_error_path() {
     let src = "fn keep(x: Int) -> Int { x }
     fn proof(x: Int, y: Int) -> (keep(x) ~= x) {
@@ -204,6 +227,9 @@ fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
     let good = project(&src, Convert, 0).unwrap();
     assert!(good.contains("Cases.checked symbolic 4096 tt localProof"));
     assert!(good.contains("Open.report localProof"));
+    assert!(good.contains("At leaf Open.leaves"));
+    assert!(good.contains("sites i = Family.AtSite.proof i"));
+    assert!(good.contains("instances i = Family.examples tt i"));
     let blocked = src.replacen(
         fields,
         "items: List[Int].Item { ... }, enabled: Bool.True {}",
@@ -223,6 +249,8 @@ fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
     )));
     assert!(trace.contains("Open.stuck (there here) tt"));
     assert!(!trace.contains("Family.Ordered.proof"));
+    assert!(!trace.contains("Family.AtSite.proof"));
+    assert!(!trace.contains("Family.examples"));
 }
 
 #[test]
