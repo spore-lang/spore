@@ -75,6 +75,9 @@ pub(crate) enum Cmd {
     Install {
         target: String,
     },
+    Uninstall {
+        target: String,
+    },
     Tool {
         fetch: bool,
         permissions: Permissions,
@@ -425,13 +428,24 @@ fn build_parser() -> OptionParser<Cmd> {
             .footer("Shows one active release per name and kind, preferring stable versions. Use --json for source pins and dependencies.")
             .command("search")
     };
+    let tool_name = || positional::<String>("NAME[@VERSION]").help("Tool name or exact version");
     let install_cmd = {
-        let target = positional::<String>("NAME[@VERSION]").help("Tool name or exact version");
+        let target = tool_name();
         construct!(Cmd::Install { target })
             .to_options()
             .descr("Prepare a registry tool for offline use with spx, without running it")
             .footer("Use spx NAME after installation. An exact version installs alongside the default; run it with spx NAME@VERSION.")
             .command("install")
+    };
+    let uninstall_cmd = {
+        let target = tool_name();
+        construct!(Cmd::Uninstall { target })
+            .to_options()
+            .descr("Remove all prepared versions of a tool or one exact version, offline")
+            .footer(
+                "Removing the default leaves no default. Shared source and build caches are kept.",
+            )
+            .command("uninstall")
     };
     let tool_cmd = {
         let fetch = long("fetch")
@@ -516,7 +530,7 @@ fn build_parser() -> OptionParser<Cmd> {
         publish_cmd
     ])
     .group_help("Packages");
-    let tools = construct!([install_cmd, tool_cmd, cache_cmd]).group_help("Tools");
+    let tools = construct!([install_cmd, uninstall_cmd, tool_cmd, cache_cmd]).group_help("Tools");
     construct!([projects, packages, tools])
     .to_options()
     .descr("Spore · projects, packages and native builds (spore or sp)")

@@ -1194,6 +1194,118 @@ fn install_builds_without_running_and_only_promotes_a_successful_default() {
 }
 
 #[test]
+fn uninstall_exact_preserves_other_versions_and_never_promotes_a_default() {
+    let p = Project::new();
+    p.reject(&["uninstall", "talk"], "no prepared tool");
+    assert!(!p.home.exists());
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    p.tool("1.0.0", &platform, echo);
+    p.tool("2.0.0-rc.1", &platform, echo);
+    commit(&p.registry);
+    p.ok(&["install", "talk"]);
+    p.ok(&["x", "--fetch", "talk@2.0.0-rc.1", "hello"]);
+    p.reject(&["uninstall", "./talk"], "invalid registry name");
+    for target in ["talk@latest", "talk@1", "talk@1.0.0+build", "talk@../talk"] {
+        p.reject(&["uninstall", target], "exact tool version");
+    }
+    p.reject(&["uninstall", "talk@0.1.0"], "no prepared tool");
+    p.ok(&["uninstall", "talk@2.0.0-rc.1"]);
+    p.reject(&["x", "talk@2.0.0-rc.1"], "no prepared tool");
+    assert_eq!(p.ok(&["x", "talk", "default"]), b"default");
+
+    p.ok(&["install", "talk@2.0.0-rc.1"]);
+    p.ok(&["uninstall", "talk@1.0.0"]);
+    p.reject(&["x", "talk"], "no prepared tool");
+    p.reject(&["x", "talk@1.0.0"], "no prepared tool");
+    assert_eq!(p.ok(&["x", "talk@2.0.0-rc.1", "kept"]), b"kept");
+    p.ok(&["install", "talk@1.0.0"]);
+    p.reject(&["x", "talk"], "no prepared tool");
+    p.ok(&["uninstall", "talk@1.0.0"]);
+    p.ok(&["uninstall", "talk"]);
+    p.reject(&["x", "talk@2.0.0-rc.1"], "no prepared tool");
+}
+
+#[test]
+fn uninstall_by_name_only_removes_tool_state_even_without_sources_or_git() {
+    let p = Project::new();
+    let platform = read(&p.console());
+    let echo = include_str!("../../../examples/platform/src/main.sp");
+    let tool = read(&p.tool("1.0.0", &platform, echo));
+    p.tool("0.9.0", &platform, echo);
+    commit(&p.registry);
+    p.ok(&["install", "talk"]);
+    p.ok(&["install", "talk@0.9.0"]);
+    let dir = p.home.join("tools/talk");
+    let note = dir.join("notes.toml");
+    fs::write(&note, "keep").unwrap();
+    let lock = p.app.join("spore.lock");
+    fs::write(&lock, "unrelated").unwrap();
+    let sources = p.home.join("registry/sha256");
+    let shared = sources
+        .join(platform["sha256"].as_str().unwrap())
+        .join("sources");
+    let before = fs::read(&shared).unwrap();
+    fs::remove_file(
+        sources
+            .join(tool["sha256"].as_str().unwrap())
+            .join("sources"),
+    )
+    .unwrap();
+    let out = p
+        .command()
+        .env("PATH", "")
+        .env("SPORE_REGISTRY", "unused")
+        .args(["uninstall", "talk"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(out.stdout, b"uninstalled talk\n");
+    for target in ["talk", "talk@0.9.0", "talk@1.0.0"] {
+        p.reject(&["x", target], "no prepared tool");
+    }
+    p.reject(&["uninstall", "talk"], "no prepared tool");
+    assert!(!dir.join("current").exists());
+    assert_eq!(fs::read(note).unwrap(), b"keep");
+    assert_eq!(fs::read(lock).unwrap(), b"unrelated");
+    assert_eq!(fs::read(shared).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn uninstall_validates_receipts_before_removing_any_files() {
+    use std::os::unix::fs::symlink;
+    let p = Project::new();
+    let platform = read(&p.console());
+    p.tool(
+        "1.0.0",
+        &platform,
+        include_str!("../../../examples/platform/src/main.sp"),
+    );
+    commit(&p.registry);
+    let tools = p.home.join("tools");
+    symlink(&p.app, &tools).unwrap();
+    p.reject(&["install", "talk"], "expected a directory");
+    assert!(!p.app.join("talk").exists());
+    fs::remove_file(&tools).unwrap();
+    p.ok(&["install", "talk"]);
+    let dir = tools.join("talk");
+    symlink(&dir, tools.join("other")).unwrap();
+    p.reject(&["uninstall", "other"], "directory");
+    let receipt = dir.join("1.0.0.toml");
+    let bad = dir.join("2.0.0.toml");
+    symlink(&receipt, &bad).unwrap();
+    p.reject(&["uninstall", "talk"], "regular file");
+    fs::remove_file(&bad).unwrap();
+    fs::write(&bad, "not a receipt").unwrap();
+    p.reject(&["uninstall", "talk"], "invalid tool receipt");
+    fs::copy(&receipt, &bad).unwrap();
+    p.reject(&["uninstall", "talk"], "invalid tool receipt");
+    assert_eq!(fs::read(&bad).unwrap(), fs::read(receipt).unwrap());
+    assert_eq!(p.ok(&["x", "talk", "kept"]), b"kept");
+}
+
+#[test]
 fn tools_without_an_active_stable_release_remember_the_newest_prerelease() {
     let p = Project::new();
     let platform = read(&p.console());
