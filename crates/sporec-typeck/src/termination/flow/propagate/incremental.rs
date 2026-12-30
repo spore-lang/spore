@@ -4,8 +4,10 @@
 //! Recursive scopes and safety checks always use the ordinary solver.
 use super::*;
 
+// The session already keeps the complete static inputs. Retain just the
+// definition boundaries and the dynamic links discovered while solving.
 pub(in super::super) struct History {
-    shape: Shape,
+    roots: Box<[Point]>,
     trace: Trace,
 }
 
@@ -35,98 +37,124 @@ impl Trace {
     }
 }
 
-// Definition ordinal and local offset identify corresponding points even
-// when an earlier definition changes size. Correspondence alone never
-// proves equality. Compare the complete incoming constraints at each point.
-struct Shape {
-    roots: Vec<Point>,
-    offsets: Vec<u32>,
-    bytes: Vec<u8>,
+// Map each old point to the corresponding offset in the new definition.
+// The correspondence is only a candidate. All incoming constraints must
+// match before any of the old solution can be used.
+struct Alignment {
+    mapped: Vec<Option<Point>>,
+    affected: Vec<bool>,
 }
 
-type Coord = (usize, usize);
-
-#[derive(serde::Serialize)]
-enum Value<'a> {
-    Plain,
-    Function(Coord),
-    Record(&'a [(&'a str, Coord)]),
-    Sign,
-}
-
-impl Shape {
-    fn data(&self, p: Point) -> &[u8] {
-        &self.bytes[self.offsets[p] as usize..self.offsets[p + 1] as usize]
-    }
-
-    fn capture(
+impl Alignment {
+    fn compare(
+        before: &Graph,
+        previous_roots: &[Point],
         graph: &Graph,
         roots: &[Point],
         inputs: &[Vec<(Point, Use<'_>)>],
         sites: &[Option<&Apply>],
     ) -> Option<Self> {
-        let mut roots = roots.to_vec();
-        roots.push(graph.points);
-        let mut coords = Vec::with_capacity(graph.points);
-        for (i, r) in roots.windows(2).enumerate() {
-            coords.extend((r[0]..r[1]).enumerate().map(|(j, _)| (i, j)));
-        }
-        let mut offsets = Vec::with_capacity(graph.points + 1);
-        let mut bytes = Vec::with_capacity(graph.points.saturating_mul(8));
-        let mut objects = graph.objects.iter().peekable();
-        let (mut params, mut fields, mut incoming, mut args) = (vec![], vec![], vec![], vec![]);
-        for p in 0..graph.points {
-            offsets.push(u32::try_from(bytes.len()).ok()?);
-            params.clear();
-            let value = match objects.next_if(|entry| *entry.0 == p).map(|(_, o)| o) {
-                Some(Object::Function {
-                    params: ps, result, ..
-                }) => {
-                    params.extend(ps.iter().map(|&q| coords[q]));
-                    Value::Function(coords[*result])
-                }
-                Some(Object::Record(fs)) => {
-                    fields.clear();
-                    fields.extend(fs.iter().map(|(k, &q)| (k.as_str(), coords[q])));
-                    Value::Record(&fields)
-                }
-                Some(Object::Sign) => Value::Sign,
-                None => Value::Plain,
-            };
-            incoming.clear();
-            for &(source, usage) in &inputs[p] {
-                let field = match usage {
-                    Use::Forward(_) => None,
-                    Use::Project(key, _) => Some(key),
-                    _ => return None,
-                };
-                incoming.push((coords[source], field));
+        let mut map = Self {
+            mapped: vec![None; before.points],
+            affected: vec![true; graph.points],
+        };
+        for (a, b) in previous_roots.windows(2).zip(roots.windows(2)) {
+            for (p, q) in (a[0]..a[1]).zip(b[0]..b[1]) {
+                map.mapped[p] = Some(q);
+                map.affected[q] = false;
             }
-            // Names and descent matrices only affect the edge, which is
-            // rebuilt from the current graph even when replaying a call.
-            let application = if let Some(site) = sites[p] {
-                args.clear();
-                args.extend(site.args.iter().map(|&q| coords[q]));
-                Some((coords[site.target], &args))
-            } else {
-                None
-            };
-            // Keep the formals first so we can withdraw writes even after
-            // the old function and its application have both disappeared.
-            bytes = postcard::to_extend(&(&params, value, &incoming, application), bytes).ok()?;
         }
-        offsets.push(u32::try_from(bytes.len()).ok()?);
-        bytes.shrink_to_fit();
-        Some(Self {
-            roots,
-            offsets,
-            bytes,
-        })
+        // A new object without a counterpart is dirty. Compare only
+        // object points rather than searching both maps at every point.
+        for &q in graph.objects.keys() {
+            map.affected[q] = true;
+        }
+        for (&p, object) in &before.objects {
+            if let Some(q) = map.mapped[p] {
+                map.affected[q] = !map.object(object, graph.objects.get(&q));
+            }
+        }
+        let old_sites = before.by_result()?;
+        for (p, &dest) in map.mapped.iter().enumerate() {
+            if let Some(q) = dest {
+                map.affected[q] |= !map.application(old_sites[p], sites[q]);
+            }
+        }
+        drop(old_sites);
+        map.mark_inputs(before, inputs);
+        Some(map)
     }
 
-    fn params(&self, tag: Point) -> Option<impl Iterator<Item = Point> + '_> {
-        let (params, _) = postcard::take_from_bytes::<Vec<Coord>>(self.data(tag)).ok()?;
-        Some(params.into_iter().map(|(i, k)| self.roots[i] + k))
+    fn points(&self, before: &[Point], after: &[Point]) -> bool {
+        before.len() == after.len()
+            && before
+                .iter()
+                .zip(after)
+                .all(|(&p, &q)| self.mapped[p] == Some(q))
+    }
+
+    fn object(&self, before: &Object, after: Option<&Object>) -> bool {
+        match (before, after) {
+            (Object::Sign, Some(Object::Sign)) => true,
+            (
+                Object::Function {
+                    params: a,
+                    result: x,
+                    ..
+                },
+                Some(Object::Function {
+                    params: b,
+                    result: y,
+                    ..
+                }),
+            ) => self.mapped[*x] == Some(*y) && self.points(a, b),
+            (Object::Record(a), Some(Object::Record(b))) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|((k, &p), (l, &q))| k == l && self.mapped[p] == Some(q))
+            }
+            _ => false,
+        }
+    }
+
+    fn application(&self, before: Option<&Apply>, after: Option<&Apply>) -> bool {
+        // Names and descent matrices are always read from the current graph.
+        match (before, after) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                self.mapped[a.target] == Some(b.target) && self.points(&a.args, &b.args)
+            }
+            _ => false,
+        }
+    }
+
+    // Visit old inputs in the order used by solve_with. A different order
+    // can only cause extra invalidation. Counts catch new and lost links.
+    fn mark_inputs(&mut self, before: &Graph, inputs: &[Vec<(Point, Use<'_>)>]) {
+        let mut seen = vec![0; inputs.len()];
+        let mut visit = |source: Point, dest: Point, key: Option<&str>| {
+            let Some(q) = self.mapped[dest] else { return };
+            let next = inputs[q].get(seen[q]);
+            seen[q] += 1;
+            self.affected[q] |= !next.is_some_and(|&(from, usage)| {
+                self.mapped[source] == Some(from)
+                    && match usage {
+                        Use::Forward(_) => key.is_none(),
+                        Use::Project(k, _) => key == Some(k),
+                        _ => false,
+                    }
+            });
+        };
+        for &(p, q) in &before.links {
+            visit(p, q, None);
+        }
+        for (p, k, q) in &before.projections {
+            visit(*p, *q, Some(k));
+        }
+        for (q, n) in seen.into_iter().enumerate() {
+            self.affected[q] |= n != inputs[q].len();
+        }
     }
 }
 
@@ -186,18 +214,22 @@ impl<'a> Changeset<'a> {
 
     fn prepare(
         graph: &Graph,
-        old: &History,
-        shape: &Shape,
+        old: (&History, &[u8]),
+        roots: &[Point],
+        inputs: &[Vec<(Point, Use<'_>)>],
         sites: &'a [Option<&'a Apply>],
     ) -> Option<(Self, Trace)> {
-        let mut mapped = vec![None; old.shape.offsets.len() - 1];
-        let mut affected = vec![true; graph.points];
-        for (before, now) in old.shape.roots.windows(2).zip(shape.roots.windows(2)) {
-            for (p, q) in (before[0]..before[1]).zip(now[0]..now[1]) {
-                mapped[p] = Some(q);
-                affected[q] = old.shape.data(p) != shape.data(q);
-            }
-        }
+        // The complete solver input already lives in the session. The
+        // graph is the first element of (graph, assumptions). Only a
+        // changed input needs this transient view of the old constraints.
+        let (old, bytes) = old;
+        let (mut before, _) = postcard::take_from_bytes::<Graph>(bytes).ok()?;
+        let Alignment {
+            mapped,
+            mut affected,
+        } = Alignment::compare(&before, &old.roots, graph, roots, inputs, sites)?;
+        let objects = std::mem::take(&mut before.objects);
+        drop(before);
 
         // On wholesale replacement, avoid even building the reverse index.
         // Count direct changes only: one shared callback can reach most
@@ -246,8 +278,10 @@ impl<'a> Changeset<'a> {
                 if let Some(y) = result {
                     affected[y] = true;
                 }
-                if !call.branch {
-                    for p in old.shape.params(call.tag as Point)? {
+                if !call.branch
+                    && let Object::Function { params, .. } = objects.get(&(call.tag as Point))?
+                {
+                    for &p in params {
                         if let Some(y) = mapped[p] {
                             affected[y] = true;
                         }
@@ -291,15 +325,26 @@ impl<'a> Changeset<'a> {
 }
 
 impl Graph {
+    fn by_result(&self) -> Option<Vec<Option<&Apply>>> {
+        let mut sites = vec![None; self.points];
+        for site in &self.sites {
+            if sites[site.result].replace(site).is_some() {
+                return None;
+            }
+        }
+        Some(sites)
+    }
+
     fn resume(
         &self,
         inputs: &[Vec<(Point, Use<'_>)>],
-        sites: &[Option<&Apply>],
-        old: &History,
-        shape: &Shape,
+        old: (&History, &[u8]),
+        roots: &[Point],
         edges: &mut BTreeSet<Edge>,
     ) -> Option<Trace> {
-        let (mut changes, prior) = Changeset::prepare(self, old, shape, sites)?;
+        let by_result = self.by_result()?;
+        let sites = &by_result;
+        let (mut changes, prior) = Changeset::prepare(self, old, roots, inputs, sites)?;
 
         // An unaffected dispatch has an old derivation independent of all
         // withdrawals. Its links remain valid even if new inputs additionally
@@ -385,23 +430,20 @@ impl Graph {
         &self,
         inputs: &[Vec<(Point, Use<'_>)>],
         roots: &[Point],
-        old: Option<&History>,
+        old: Option<(&History, &[u8])>,
         edges: &mut BTreeSet<Edge>,
     ) -> Option<History> {
         u32::try_from(self.points).ok()?;
-        let mut sites = vec![None; self.points];
-        for site in &self.sites {
-            if sites[site.result].replace(site).is_some() {
-                return None;
-            }
-        }
-        let shape = Shape::capture(self, roots, inputs, &sites)?;
+        let roots = roots
+            .iter()
+            .copied()
+            .chain([self.points])
+            .collect::<Box<[_]>>();
         let mut trace = if let Some(old) = old
-            && let Some(trace) = self.resume(inputs, &sites, old, &shape, edges)
+            && let Some(trace) = self.resume(inputs, old, &roots, edges)
         {
             trace
         } else {
-            drop(sites);
             let mut r = Resolution {
                 trace: Some(Trace::default()),
                 ..Default::default()
@@ -416,8 +458,35 @@ impl Graph {
         trace.fields.dedup();
         trace.fields.shrink_to_fit();
         trace.calls.shrink_to_fit();
-        Some(History { shape, trace })
+        Some(History { roots, trace })
     }
+}
+
+#[test]
+fn compare_incoming_links_after_a_definition_grows() {
+    let old = Graph {
+        points: 6,
+        links: [(0, 1), (0, 2)].into(),
+        projections: vec![(1, "f".into(), 3), (1, "f".into(), 4)],
+        ..Default::default()
+    };
+    // Point 1 is new. The next definition has moved by one point.
+    let graph = Graph {
+        points: 7,
+        ..Default::default()
+    };
+    let mut inputs = vec![vec![]; 7];
+    inputs[2].push((0, Use::Forward(2)));
+    // Old point 2 lost its link, point 4 changed keys and point 5 gained a link.
+    inputs[4].push((2, Use::Project("f", 4)));
+    inputs[5].push((2, Use::Project("g", 5)));
+    inputs[6].push((0, Use::Forward(6)));
+    let alignment =
+        Alignment::compare(&old, &[0, 1, 6], &graph, &[0, 2, 7], &inputs, &[None; 7]).unwrap();
+    assert_eq!(
+        alignment.affected,
+        [false, true, false, true, false, true, true]
+    );
 }
 
 #[test]
@@ -453,24 +522,34 @@ fn one_new_target_can_activate_an_entire_chain() {
         .update(&inputs, &[0], None, &mut BTreeSet::new())
         .unwrap();
     assert!(old.trace.calls.is_empty());
-    let resume = |g: &Graph, previous: &History| {
-        let mut sites = vec![None; g.points];
-        for site in &g.sites {
-            sites[site.result] = Some(site);
-        }
-        let shape = Shape::capture(g, &[0], &inputs, &sites).unwrap();
-        let trace = g.resume(&inputs, &sites, previous, &shape, &mut BTreeSet::new())?;
-        Some(History { shape, trace })
+    let resume = |g: &Graph, previous: &History, bytes: &[u8]| {
+        let roots = Box::from([0, g.points]);
+        let trace = g.resume(&inputs, (previous, bytes), &roots, &mut BTreeSet::new())?;
+        Some(History { roots, trace })
     };
+    let idle = postcard::to_allocvec(&graph).unwrap();
     graph.sites[0].target = 1;
-    let live = resume(&graph, &old).unwrap();
+    // An unreadable input must fall back before replaying any old calls.
+    assert!(resume(&graph, &old, &[]).is_none());
+    let fresh = graph
+        .update(&inputs, &[0], Some((&old, &[])), &mut BTreeSet::new())
+        .unwrap();
+    assert_eq!(fresh.trace.calls.len(), N);
+    let live = resume(&graph, &old, &idle).unwrap();
+    let bytes = postcard::to_allocvec(&graph).unwrap();
     assert_eq!(live.trace.calls.len(), N);
     graph.sites[0].target = 0;
-    assert!(resume(&graph, &live).unwrap().trace.calls.is_empty());
+    assert!(
+        resume(&graph, &live, &bytes)
+            .unwrap()
+            .trace
+            .calls
+            .is_empty()
+    );
 
     // Replacing every site's arguments merits a fresh solve up front.
     for site in &mut graph.sites {
         site.args.clear();
     }
-    assert!(resume(&graph, &live).is_none());
+    assert!(resume(&graph, &live, &bytes).is_none());
 }

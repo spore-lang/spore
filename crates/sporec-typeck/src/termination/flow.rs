@@ -13,7 +13,7 @@ type Point = usize;
 type Site = *const core::Form;
 type Fields = BTreeMap<String, Point>;
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Apply {
     caller: String,
     target: Point,
@@ -23,7 +23,7 @@ struct Apply {
     implicit: bool,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Object {
     Function {
         name: Option<String>,
@@ -36,7 +36,7 @@ enum Object {
 
 // Serialize every input to solve. Skip only construction state and
 // the source positions restored after solving.
-#[derive(Default, serde::Serialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct Graph {
     #[serde(skip)]
     layout: Option<cache::Layout>,

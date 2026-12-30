@@ -6,12 +6,16 @@ pub use flow::CheckSession;
 mod groups;
 mod measures;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 enum Change {
     Same,
     Smaller,
 }
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize,
+)]
 enum Parameter {
     Receiver,
     Fold,
@@ -35,7 +39,7 @@ struct Locals {
     origins: BTreeMap<String, Option<Origin>>,
     facts: measures::Facts,
 }
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 struct Edge {
     from: String,
     to: String,
@@ -184,7 +188,7 @@ fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals:
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 struct Calls {
     edges: BTreeSet<Edge>,
     owners: BTreeMap<String, String>,

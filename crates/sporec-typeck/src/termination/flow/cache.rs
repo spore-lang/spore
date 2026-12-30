@@ -213,7 +213,7 @@ impl CheckSession {
         {
             (Arc::clone(&old.calls), old.history.clone())
         } else {
-            let old = previous.and_then(|s| s.history.as_deref());
+            let old = previous.and_then(|s| s.history.as_deref().map(|h| (h, s.input.as_ref())));
             let (calls, history) = graph.solve_with(c, &roots, old);
             (Arc::new(calls), history.map(Arc::new))
         };
