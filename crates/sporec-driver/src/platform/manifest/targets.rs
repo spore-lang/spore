@@ -390,7 +390,7 @@ pub(super) struct Source {
 impl Source {
     pub fn parse(text: &str) -> Result<Option<Self>, String> {
         let mut roles: BTreeMap<String, Value> =
-            toml::from_str(text).map_err(|e| format!("invalid spore.toml: {e}"))?;
+            toml::from_str(text).map_err(|e| format!("invalid manifest 'spore.toml': {e}"))?;
         let Some(header) = roles.remove("package") else {
             return Ok(None);
         };
