@@ -1,6 +1,49 @@
 use spore_rt::{Next, Runtime, Value};
 
 #[test]
+fn native_constants_follow_the_program_when_reusing_a_runtime() {
+    use spore_rt::aot::{Api::*, Data, Entry, Function, Program, SERVICES, Script};
+    use std::sync::LazyLock;
+
+    fn data(n: &str, op: &str) -> Data {
+        Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec![n.into(), op.into()],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 3,
+            }],
+        }
+    }
+    static ADD: LazyLock<Data> = LazyLock::new(|| data("18446744073709551616", "builtin.Int.add"));
+    static MUL: LazyLock<Data> = LazyLock::new(|| data("9", "builtin.Int.multiply"));
+
+    let mut vm = Runtime::default();
+    for (data, expected) in [(&*ADD, "36893488147419103232"), (&*MUL, "81")] {
+        let program = Program {
+            data,
+            invoke: |_, frame| {
+                for (op, x, y) in [
+                    (Int, 0, 0),
+                    (IsInt, 0, 0),
+                    (Primitive, 1, 1),
+                    (Push, 0, 0),
+                    (Push, 0, 0),
+                    (Call, 2, 1),
+                    (Return, 2, 0),
+                ] {
+                    assert_eq!(SERVICES[op as usize](frame, x, y, 0), 1);
+                }
+            },
+            request: |_, _, _| unreachable!(),
+        };
+        assert_eq!(program.start(&mut vm).unwrap().render().unwrap(), expected);
+    }
+}
+
+#[test]
 fn host_buffers_share_the_spore_byte_list_interface() {
     let chunk = Value::bytes(vec![0, 128, 255]);
     let tail = chunk.required("rest").unwrap();
@@ -74,4 +117,60 @@ fn deep_shared_graphs_and_tail_calls_do_not_recurse_on_the_thread_stack() {
     assert_eq!(value.render().unwrap(), "7");
     drop(graph);
     assert_eq!(keep.required("tail").unwrap().tag(), Some("Cons"));
+    // Releasing the first edge makes the second edge unique. Its deep
+    // subtree must still be released iteratively.
+    drop(Value::record(
+        "Pair",
+        "Pair",
+        vec![("left", keep.clone()), ("right", keep)],
+    ));
+}
+
+#[test]
+fn byte_buffer_calls_accept_compact_host_bytes_and_preserve_earlier_snapshots()
+-> spore_rt::Result<()> {
+    let mut runtime = Runtime::default();
+    let mut call = |name: &str, args| {
+        let op = spore_rt::aot::primitive(&format!("builtin.ByteBuffer.{name}")).unwrap();
+        runtime.call(Value::primitive(op), args)
+    };
+    let failed = call("new", vec![Value::int(-1)])?;
+    assert_eq!(failed.tag(), Some("builtin.Either.Left"));
+    let b = call("new", vec![Value::int(4)])?.required("value")?;
+    assert_eq!(b.render()?, "<byte buffer>");
+    assert_eq!(call("length", vec![b.clone()])?.integer()?, &4.into());
+    let compact = Value::bytes(vec![0, 128, 255]);
+    let negative = call("write", vec![b.clone(), Value::int(-1), compact.clone()])?;
+    assert_eq!(negative.render()?, "false");
+    let written = call("write", vec![b.clone(), Value::int(1), compact.clone()])?;
+    assert_eq!(written.render()?, "true");
+    let all = vec![b.clone(), Value::int(0), Value::int(4)];
+    let first = call("snapshot", all.clone())?.required("value")?;
+    assert!(first.render()?.starts_with("List[Byte].Item"));
+    assert!(first.render()?.contains("List[Byte].Empty"));
+    let prefix = Value::record(
+        "builtin.List.Item",
+        "List[Byte].Item",
+        vec![("value", compact.required("value")?), ("rest", compact)],
+    );
+    let rejected = call("write", vec![b.clone(), Value::int(1), prefix])?;
+    assert_eq!(rejected.render()?, "false");
+    assert_eq!(
+        call("snapshot", all.clone())?
+            .required("value")?
+            .raw_bytes()?,
+        [0, 0, 128, 255]
+    );
+    let changed = call(
+        "write_u32_le",
+        vec![b, Value::int(0), Value::int(0x04030201)],
+    )?;
+    assert_eq!(changed.render()?, "true");
+    assert_eq!(
+        call("snapshot", all)?.required("value")?.raw_bytes()?,
+        [1, 2, 3, 4]
+    );
+    assert_eq!(first.raw_bytes()?, [0, 0, 128, 255]);
+    assert!(call("length", vec![Value::int(4)]).is_err());
+    Ok(())
 }

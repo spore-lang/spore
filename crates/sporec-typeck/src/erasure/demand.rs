@@ -11,6 +11,8 @@ pub struct Layout {
     pub variables: BTreeSet<String>,
     pub indices: BTreeSet<String>,
     pub assumptions: BTreeSet<String>,
+    /// Dynamic field reads, keyed by field name and concrete receiver.
+    pub projections: Targets,
     fields: BTreeSet<(String, String)>,
     uncalled: BTreeSet<T>,
 }
@@ -55,31 +57,59 @@ impl Image {
         }
     }
 
-    pub fn layout(&self, entry: &str, native: fn(&str) -> bool) -> Layout {
-        let mut graph = Graph::new(self, native);
+    /// Run the same demand solver as the backends, without collecting a
+    /// second set of global names on every ordinary build.
+    pub fn runtime_globals(&self, entry: &str) -> BTreeSet<String> {
+        let mut graph = Graph::new(self, |_| false);
         let root = graph.global(entry);
-        graph.solve([root])
+        graph.propagate([root]);
+        graph
+            .globals
+            .into_iter()
+            .filter_map(|(name, i)| (!graph.nodes[i].uses.is_empty()).then_some(name))
+            .collect()
+    }
+
+    pub fn layout(&self, entry: &str, native: fn(&str) -> bool) -> Layout {
+        self.layout_for(&[entry], native)
+    }
+
+    /// Multiple entry points in one executable must agree on the calling
+    /// convention and record layout of every shared definition.
+    pub fn layout_for(&self, entries: &[&str], native: fn(&str) -> bool) -> Layout {
+        let mut graph = Graph::new(self, native);
+        let roots = entries
+            .iter()
+            .map(|name| graph.global(name))
+            .collect::<Vec<_>>();
+        graph.solve(roots)
     }
 }
 
 pub(super) fn exports(image: &Image) -> Layout {
-    let graph = Graph::new(image, |_| false);
-    let roots = graph.globals.values().copied().collect::<Vec<_>>();
+    let mut graph = Graph::new(image, |_| false);
+    let roots = image
+        .definitions
+        .keys()
+        .map(|name| graph.global(name))
+        .collect::<Vec<_>>();
     graph.solve(roots)
 }
 
+type Targets = BTreeMap<String, BTreeMap<String, String>>;
 type Point = usize;
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Need {
     Execute,
     Tag,
     Whole,
-    Read(String, Point),
+    Read(usize),
     Apply(Point),
 }
 
 enum OnUse {
+    Define(T),
     Require(Point, Need),
     Connect(Point, Point),
 }
@@ -88,7 +118,9 @@ enum OnUse {
 enum Producer {
     #[default]
     Other,
-    Closure(Point),
+    Closure(Point, Vec<Point>),
+    Opaque,
+    Refinements(String),
     Record(String, BTreeMap<String, Point>),
 }
 
@@ -104,6 +136,7 @@ struct Graph<'a> {
     image: &'a Image,
     native: fn(&str) -> bool,
     nodes: Vec<Node>,
+    opaque: Point,
     locals: BTreeMap<String, Point>,
     globals: BTreeMap<String, Point>,
     // Compiler-generated structural maps have a known input and body
@@ -112,31 +145,29 @@ struct Graph<'a> {
     closures: Vec<(T, Point, Point)>,
     fields: BTreeMap<(String, String), Point>,
     indices: BTreeMap<String, Point>,
+    reads: Vec<(core::Projection, Point)>,
     queue: VecDeque<(Point, Need)>,
 }
 
 impl<'a> Graph<'a> {
     fn new(image: &'a Image, native: fn(&str) -> bool) -> Self {
-        let mut g = Self {
+        Self {
             image,
             native,
-            nodes: vec![],
+            nodes: vec![Node {
+                producer: Producer::Opaque,
+                ..Node::default()
+            }],
+            opaque: 0,
             locals: BTreeMap::new(),
             globals: BTreeMap::new(),
             mappers: BTreeMap::new(),
             closures: vec![],
             fields: BTreeMap::new(),
             indices: BTreeMap::new(),
+            reads: vec![],
             queue: VecDeque::new(),
-        };
-        for (name, d) in &image.definitions {
-            if !native(name) {
-                let root = g.global(name);
-                let body = g.term(&d.body);
-                g.forward(root, body);
-            }
         }
-        g
     }
 
     fn point(&mut self) -> Point {
@@ -151,6 +182,13 @@ impl<'a> Graph<'a> {
         }
         let i = self.point();
         self.globals.insert(k.to_owned(), i);
+        // The first demand on a global opens its body exactly once. Record
+        // the point before expansion so a recursive reference reuses it.
+        if let Some(def) = self.image.definitions.get(k)
+            && !(self.native)(k)
+        {
+            self.nodes[i].activate.push(OnUse::Define(def.body.clone()));
+        }
         i
     }
 
@@ -181,6 +219,14 @@ impl<'a> Graph<'a> {
         i
     }
 
+    // A projection has a single result and field name, even if its
+    // demand reaches many producers through recursive calls.
+    fn read(&mut self, source: Point, field: core::Projection, result: Point) {
+        let id = self.reads.len();
+        self.reads.push((field, result));
+        self.require(result, source, Need::Read(id));
+    }
+
     fn require(&mut self, when: Point, at: Point, need: Need) {
         self.nodes[when].activate.push(OnUse::Require(at, need));
     }
@@ -196,47 +242,114 @@ impl<'a> Graph<'a> {
     fn link(&mut self, from: Point, to: Point) {
         if self.nodes[from].edges.insert(to) {
             self.queue
-                .extend(self.nodes[from].uses.iter().cloned().map(|u| (to, u)));
+                .extend(self.nodes[from].uses.iter().copied().map(|u| (to, u)));
         }
     }
 
-    fn solve(mut self, roots: impl IntoIterator<Item = Point>) -> Layout {
+    // A whole record can cross an indirect call without an edge
+    // between the argument and a particular formal. Only expose the
+    // tag when it can actually replace an inherited field.
+    fn expose(&mut self, tag: &str, parents: &[String]) {
+        let replaces_field = parents
+            .iter()
+            .filter_map(|p| self.image.field_types.get(p))
+            .flat_map(|fields| fields.keys())
+            .any(|key| self.image.method(tag, key).is_some());
+        if replaces_field {
+            let receiver = self.point();
+            self.nodes[receiver].producer = Producer::Refinements(tag.into());
+            self.link(self.opaque, receiver);
+        }
+    }
+
+    fn project(&mut self, at: Point, id: usize, targets: &mut Targets) {
+        let (key, result) = &self.reads[id];
+        let result = *result;
+        let tag = match &self.nodes[at].producer {
+            Producer::Record(tag, fields) => {
+                if let Some(&field) = fields.get(&key.name) {
+                    self.link(result, field);
+                    return;
+                }
+                tag
+            }
+            Producer::Opaque => {
+                // A second projection of an indirect result is indirect too.
+                self.link(result, self.opaque);
+                return;
+            }
+            Producer::Refinements(tag) => {
+                let Some(owner) = key.owner.as_deref() else {
+                    return;
+                };
+                if !self.image.parents[tag].iter().any(|p| p == owner) {
+                    return;
+                }
+                tag
+            }
+            _ => return,
+        };
+        if let Some(name) = self.image.method(tag, &key.name) {
+            targets
+                .entry(key.name.clone())
+                .or_default()
+                .insert(tag.clone(), name.into());
+            let method = self.global(name);
+            self.queue
+                .extend([(method, Need::Whole), (at, Need::Whole)]);
+            self.link(result, self.opaque);
+        }
+    }
+
+    fn propagate(&mut self, roots: impl IntoIterator<Item = Point>) -> Targets {
+        let mut projections = Targets::new();
+        let mut exposed = BTreeSet::new();
         self.queue
             .extend(roots.into_iter().map(|i| (i, Need::Whole)));
         while let Some((at, need)) = self.queue.pop_front() {
             let node = &mut self.nodes[at];
-            if !node.uses.insert(need.clone()) {
+            if !node.uses.insert(need) {
                 continue;
             }
-            self.queue
-                .extend(node.edges.iter().map(|i| (*i, need.clone())));
+            self.queue.extend(node.edges.iter().map(|i| (*i, need)));
             let rules = std::mem::take(&mut node.activate);
             match (&self.nodes[at].producer, need) {
-                (Producer::Closure(body), Need::Apply(result)) => self.link(result, *body),
-                (Producer::Closure(body), Need::Whole) => {
-                    self.queue.push_back((*body, Need::Whole))
-                }
-                (Producer::Record(_, fields), Need::Whole) => self
-                    .queue
-                    .extend(fields.values().map(|i| (*i, Need::Whole))),
-                (Producer::Record(tag, fields), Need::Read(k, result)) => {
-                    if let Some(&field) = fields.get(&k) {
-                        self.link(result, field);
-                    } else if let Some(name) = self.image.method(tag, &k) {
-                        let method = self.global(name);
-                        self.queue
-                            .extend([(method, Need::Whole), (at, Need::Whole)]);
+                (Producer::Closure(body, _), Need::Apply(result)) => self.link(result, *body),
+                (Producer::Closure(body, formals), Need::Whole) => {
+                    self.queue.push_back((*body, Need::Whole));
+                    for formal in formals.clone() {
+                        self.link(formal, self.opaque);
                     }
                 }
+                (Producer::Record(tag, fields), Need::Whole) => {
+                    self.queue
+                        .extend(fields.values().map(|i| (*i, Need::Whole)));
+                    if let Some((name, parents)) = self.image.parents.get_key_value(tag)
+                        && !parents.is_empty()
+                        && exposed.insert(name)
+                    {
+                        self.expose(name, parents);
+                    }
+                }
+                (_, Need::Read(id)) => self.project(at, id, &mut projections),
                 _ => {}
             }
             for rule in rules {
                 match rule {
+                    OnUse::Define(t) => {
+                        let body = self.term(&t);
+                        self.link(at, body);
+                    }
                     OnUse::Require(i, u) => self.queue.push_back((i, u)),
                     OnUse::Connect(i, j) => self.link(i, j),
                 }
             }
         }
+        projections
+    }
+
+    fn solve(mut self, roots: impl IntoIterator<Item = Point>) -> Layout {
+        let projections = self.propagate(roots);
         let needed = |i: &Point| !self.nodes[*i].uses.is_empty();
         let mut uncalled = self
             .closures
@@ -253,6 +366,7 @@ impl<'a> Graph<'a> {
             }
         }
         Layout {
+            projections,
             uncalled,
             variables: self
                 .locals
@@ -302,7 +416,7 @@ impl Graph<'_> {
                         let slot = self.slot("", k);
                         self.connect(at, field, slot);
                     } else {
-                        self.require(field, source, Need::Read(k.clone(), field));
+                        self.read(source, k.as_str().into(), field);
                     }
                 }
             }
@@ -336,6 +450,9 @@ impl Graph<'_> {
             return;
         }
         let slots = self.image.direct_parameters(f, self.native);
+        if slots.is_none() {
+            self.forward(at, self.opaque);
+        }
         self.require(
             at,
             target,
@@ -456,15 +573,19 @@ impl Graph<'_> {
                         self.require(at, actual, Need::Execute);
                     }
                 }
-                Lambda(_, b) => {
+                Lambda(ps, b) => {
                     let body = self.term(b);
+                    let formals = ps
+                        .iter()
+                        .filter_map(|p| self.locals.get(&p.key).copied())
+                        .collect();
                     self.closures.push((t.clone(), at, body));
-                    self.nodes[at].producer = Producer::Closure(body);
+                    self.nodes[at].producer = Producer::Closure(body, formals);
                 }
                 Call(f, args) | Instantiate(f, args) => self.call(at, f, args),
                 Select(x, k) => {
                     let source = self.term(x);
-                    self.require(at, source, Need::Read(k.clone(), at));
+                    self.read(source, k.clone(), at);
                 }
                 Rebuild {
                     recur,
@@ -476,12 +597,13 @@ impl Graph<'_> {
                     let formal = self.local(input);
                     self.mappers.insert(recur.clone(), formal);
                     let result = self.term(body);
-                    self.nodes[target].producer = Producer::Closure(result);
+                    self.nodes[target].producer = Producer::Closure(result, vec![]);
                     self.map_call(at, target, formal, value);
                 }
                 Match(x, arms) => self.branches(at, x, arms),
                 Record(tag, fields) => self.record(at, tag, fields),
                 At(p, coords, _) => {
+                    self.forward(at, self.opaque);
                     let f = self.term(p);
                     self.require(at, f, Need::Whole);
                     for n in coords.iter().filter(|i| !matches!(i.as_str(), "0" | "1")) {
@@ -493,5 +615,86 @@ impl Graph<'_> {
             }
             at
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn define(image: &mut Image, name: &str, body: impl Into<T>) {
+        image.definitions.insert(
+            name.into(),
+            core::Definition {
+                body: body.into(),
+                ty: T::builtin("Bool"),
+                levels: vec![],
+            },
+        );
+    }
+
+    #[test]
+    fn a_discarded_field_does_not_open_its_dependency() {
+        let mut image = Image::default();
+        let record = Record(
+            T::named("Pair"),
+            vec![
+                ("keep".into(), T::global("yes")),
+                ("skip".into(), T::global("unused")),
+            ],
+        );
+        define(&mut image, "entry", Select(record.into(), "keep".into()));
+        define(&mut image, "yes", T::global("proof"));
+        define(&mut image, "unused", T::global("unreachable").call(vec![]));
+        image
+            .assumptions
+            .extend(["proof".into(), "unreachable".into()]);
+
+        let layout = image.layout("entry", |name| {
+            assert_ne!(name, "unreachable", "visited an unused definition body");
+            false
+        });
+        assert_eq!(layout.assumptions, BTreeSet::from(["proof".into()]));
+        assert_eq!(exports(&image).assumptions, image.assumptions);
+    }
+
+    #[test]
+    fn method_demands_open_once_even_through_a_back_edge() {
+        let mut image = Image::default();
+        image
+            .methods
+            .insert(("Item".into(), "read".into()), "reader".into());
+        define(
+            &mut image,
+            "entry",
+            Select(Record(T::named("Item"), vec![]).into(), "read".into()),
+        );
+        define(
+            &mut image,
+            "reader",
+            Lambda(
+                vec![],
+                Record(
+                    T::named("Result"),
+                    vec![
+                        ("again".into(), T::global("entry")),
+                        ("data".into(), T::global("axiom")),
+                    ],
+                )
+                .into(),
+            ),
+        );
+        image.assumptions.insert("axiom".into());
+
+        assert_eq!(
+            image.layout("entry", |_| false).assumptions,
+            image.assumptions
+        );
+        assert!(
+            image
+                .layout("entry", |s| s == "reader")
+                .assumptions
+                .is_empty()
+        );
     }
 }

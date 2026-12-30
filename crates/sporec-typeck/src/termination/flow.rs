@@ -4,12 +4,16 @@
 //! so a callback can flow through several functions before its first use.
 use super::*;
 use crate::library::CallablePrimitive;
+mod cache;
+pub use cache::CheckSession;
+mod propagate;
 mod safety;
 
 type Point = usize;
 type Site = *const core::Form;
 type Fields = BTreeMap<String, Point>;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Apply {
     caller: String,
     target: Point,
@@ -19,6 +23,7 @@ struct Apply {
     implicit: bool,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Object {
     Function {
         name: Option<String>,
@@ -29,19 +34,35 @@ enum Object {
     Sign,
 }
 
-#[derive(Default)]
+// Serialize every input to solve. Skip only construction state and
+// the source positions restored after solving.
+#[derive(Default, serde::Serialize)]
 struct Graph {
-    globals: BTreeMap<String, Point>,
-    contextual: BTreeSet<String>,
-    context: Option<Site>,
-    instances: BTreeMap<(Option<Site>, Site), Point>,
-    active: BTreeMap<String, Point>,
-    locals: BTreeMap<String, Point>,
-    links: BTreeSet<(Point, Point)>,
-    values: Vec<BTreeSet<Point>>,
+    // The process-local solver key begins with these five fields. Keep
+    // this prefix in sync with Alignment::compare and the check in cache.
+    points: usize,
     objects: BTreeMap<Point, Object>,
-    projections: Vec<(Point, String, Point)>,
     sites: Vec<Apply>,
+    links: BTreeSet<(Point, Point)>,
+    projections: Vec<(Point, String, Point)>,
+    #[serde(skip)]
+    layout: Option<cache::Layout>,
+    #[serde(skip)]
+    probe: Option<cache::Probe>,
+    #[serde(skip)]
+    skipped: Vec<Point>,
+    globals: BTreeMap<String, Point>,
+    #[serde(skip)]
+    contextual: BTreeSet<String>,
+    #[serde(skip)]
+    context: Option<Site>,
+    #[serde(skip)]
+    instances: BTreeMap<(Option<Site>, Site), Point>,
+    #[serde(skip)]
+    active: BTreeMap<String, Point>,
+    #[serde(skip)]
+    locals: BTreeMap<String, Point>,
+    #[serde(skip)]
     eager: BTreeSet<String>,
     refs: BTreeMap<String, BTreeSet<String>>,
     calls: Calls,
@@ -49,7 +70,19 @@ struct Graph {
     contributes: Vec<(Point, Point)>,
 }
 
-pub(super) fn analyze(checker: &Checker) -> Calls {
+pub(super) fn analyze(checker: &Checker, session: Option<&mut CheckSession>) -> Calls {
+    let mut graph = prepare(checker);
+    if let Some(session) = session {
+        let result = session.analyze(checker, graph);
+        #[cfg(test)]
+        assert_eq!(result, analyze(checker, None));
+        return result;
+    }
+    graph.expand(checker);
+    graph.solve(checker)
+}
+
+fn prepare(checker: &Checker) -> Graph {
     let mut graph = Graph::default();
     let defs = &checker.report.image.definitions;
     for (name, d) in defs {
@@ -78,32 +111,49 @@ pub(super) fn analyze(checker: &Checker) -> Calls {
             graph.eager.insert(name.clone());
         }
     }
-    for (name, d) in defs {
-        graph.locals.clear();
-        let decl = &checker.world.defs[name];
-        let h = &checker.headers[name];
-        let named = world::callable(decl.item.kind);
-        let layers = usize::from(named)
-            + usize::from(!h.generics.is_empty())
-            + usize::from(world::instance(decl.item.kind))
-            + usize::from(checker.captures.contains_key(name));
-        let global = graph.global(name);
-        graph.calls.owners.insert(name.clone(), name.clone());
-        let mut scope = Routine {
-            checker,
-            name: name.clone(),
-            owner: name,
-        };
-        let mut term = &d.body;
-        let mut output = global;
-        let mut origins = Locals::default();
-        // An applied receiver or implicit group can produce a closure
-        // without entering its body. Only the last group enters the routine.
-        for layer in 0..layers {
-            let Lambda(params, body) = &**term else { break };
-            let enters = layer + 1 == layers;
-            if enters && named {
-                origins.origins.extend(
+    graph
+}
+
+impl Graph {
+    fn expand(&mut self, checker: &Checker) {
+        for (name, d) in &checker.report.image.definitions {
+            let start = self.points;
+            definition(self, checker, name, &d.body);
+            if let Some(layout) = &mut self.layout {
+                layout.roots.insert(name.clone(), start..self.points);
+            }
+        }
+    }
+}
+
+fn definition(graph: &mut Graph, checker: &Checker, name: &str, body: &T) {
+    graph.locals.clear();
+    let decl = &checker.world.defs[name];
+    let h = &checker.headers[name];
+    let named = world::callable(decl.item.kind);
+    let layers = usize::from(named)
+        + usize::from(!h.generics.is_empty())
+        + usize::from(world::instance(decl.item.kind))
+        + usize::from(checker.captures.contains_key(name));
+    let global = graph.global(name);
+    graph.calls.owners.insert(name.to_owned(), name.to_owned());
+    let mut scope = Routine {
+        checker,
+        name: name.to_owned(),
+        owner: name,
+    };
+    let mut term = body;
+    let mut output = global;
+    let mut origins = Locals::default();
+    // An applied receiver or implicit group can produce a closure
+    // without entering its body. Only the last group enters the routine.
+    for layer in 0..layers {
+        let Lambda(params, body) = &**term else { break };
+        let enters = layer + 1 == layers;
+        if enters && named {
+            origins
+                .origins
+                .extend(
                     params
                         .iter()
                         .enumerate()
@@ -115,40 +165,32 @@ pub(super) fn analyze(checker: &Checker) -> Calls {
                             )
                         }),
                 );
-                if decl.item.kind == Kind::Method
-                    && let Some(receiver) = &h.env.receiver
-                {
-                    origins.origins.insert(
-                        receiver.term.head().unwrap().to_owned(),
-                        Some(Origin::Value(Parameter::Receiver, Change::Same)),
-                    );
-                }
+            if decl.item.kind == Kind::Method
+                && let Some(receiver) = &h.env.receiver
+            {
+                origins.origins.insert(
+                    receiver.term.head().unwrap().to_owned(),
+                    Some(Origin::Value(Parameter::Receiver, Change::Same)),
+                );
             }
-            output = graph.function(output, enters.then(|| name.clone()), params);
-            term = body;
         }
-        let result = scope.walk(&mut graph, term, &origins);
-        graph.link(result, output);
+        output = graph.function(output, enters.then(|| name.to_owned()), params);
+        term = body;
     }
-    graph.solve(checker)
+    let result = scope.walk(graph, term, &origins);
+    graph.link(result, output);
 }
 
 pub(super) fn references(term: &T, names: &mut BTreeSet<String>) {
-    match &**term {
+    descend(|| match &**term {
         Global(q, _) => {
             names.insert(q.clone());
-            return;
         }
         Specialized(q, _, body) => {
             names.insert(q.clone());
             references(body, names);
-            return;
         }
-        _ => {}
-    }
-    term.map(&mut |t| {
-        references(t, names);
-        t.clone()
+        _ => term.for_each_child(|child| references(child, names)),
     });
 }
 
@@ -170,8 +212,8 @@ pub(super) fn dependencies(
 
 impl Graph {
     fn point(&mut self) -> Point {
-        let p = self.values.len();
-        self.values.push(BTreeSet::new());
+        let p = self.points;
+        self.points += 1;
         p
     }
     fn global(&mut self, n: &str) -> Point {
@@ -202,7 +244,6 @@ impl Graph {
     }
     fn object(&mut self, p: Point, o: Object) {
         self.objects.insert(p, o);
-        self.values[p].insert(p);
     }
     fn function(&mut self, p: Point, name: Option<String>, params: &[Slot]) -> Point {
         let params = params
@@ -300,146 +341,6 @@ impl Graph {
             _ => {}
         }
     }
-
-    fn resolve(&self, active: Option<&BTreeSet<String>>) -> Resolution {
-        let mut values = self.values.clone();
-        let mut links = self.links.clone();
-        let mut edges = BTreeSet::new();
-        // Active declarations stay fixed during this resolution. Call
-        // targets still grow with the values discovered on each pass.
-        let sites: Vec<_> = self
-            .sites
-            .iter()
-            .filter(|s| active.is_none_or(|a| a.contains(&self.calls.owners[&s.caller])))
-            .collect();
-        // Every iteration adds links or objects to finite sets. Newly
-        // discovered call targets can in turn return callable values.
-        loop {
-            for (obj, key, out) in &self.projections {
-                for tag in &values[*obj] {
-                    if let Object::Record(fields) = &self.objects[tag]
-                        && let Some(field) = fields.get(key)
-                    {
-                        links.insert((*field, *out));
-                    }
-                }
-            }
-            for site in &sites {
-                for tag in &values[site.target] {
-                    if matches!(self.objects[tag], Object::Sign) {
-                        // Only the positive or negative branch is called.
-                        // The Nat input carries no function. Its result can.
-                        for &step in site.args.iter().skip(1).take(2) {
-                            for callee in &values[step] {
-                                if let Object::Function { name, result, .. } = &self.objects[callee]
-                                {
-                                    if let Some(to) = name {
-                                        edges.insert(Edge {
-                                            from: site.caller.clone(),
-                                            to: to.clone(),
-                                            pairs: BTreeMap::new(),
-                                        });
-                                    }
-                                    links.insert((*result, site.result));
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    let Object::Function {
-                        name,
-                        params,
-                        result,
-                    } = &self.objects[tag]
-                    else {
-                        continue;
-                    };
-                    if let Some(to) = name {
-                        edges.insert(Edge {
-                            from: site.caller.clone(),
-                            to: to.clone(),
-                            pairs: site
-                                .pairs
-                                .iter()
-                                .filter(|((source, _), _)| {
-                                    *source != Parameter::Fold || *to == site.caller
-                                })
-                                .map(|(k, v)| (*k, *v))
-                                .collect(),
-                        });
-                    }
-                    links.extend(site.args.iter().copied().zip(params.iter().copied()));
-                    links.insert((*result, site.result));
-                }
-            }
-            let mut changed = false;
-            for &(from, to) in &links {
-                if from == to {
-                    continue;
-                }
-                let Some([input, output]) = values.get_disjoint_mut([from, to]).ok() else {
-                    continue;
-                };
-                let size = output.len();
-                output.extend(input.iter().copied());
-                changed |= size != output.len();
-            }
-            if !changed {
-                return Resolution {
-                    edges,
-                    values,
-                    links,
-                };
-            }
-        }
-    }
-
-    fn solve(mut self, checker: &Checker) -> Calls {
-        let immediate = std::mem::take(&mut self.calls.edges);
-        let resolved = self.resolve(None);
-        self.calls.unsafe_owner = self.check_premises(checker, &resolved);
-        self.calls.edges = resolved.edges;
-        self.calls.edges.extend(immediate.iter().cloned());
-        // Check recursive groups at their definition site. Unrelated
-        // clients may call the same helper with different callbacks.
-        // Recompute using just the declarations visible through references
-        // from this group, retaining opaque parameters at their contracts.
-        let mut scopes = BTreeMap::<_, Vec<_>>::new();
-        for group in self.calls.components().groups {
-            if group.edges.is_empty() {
-                continue;
-            }
-            let active = dependencies(
-                &self.refs,
-                group.names.iter().map(|n| self.calls.owners[n].clone()),
-            );
-            scopes.entry(active).or_default().extend(group.edges);
-        }
-        // Equal declaration sets select the same sites on this graph. Only
-        // the original intra-group edges are candidates for removal.
-        for (active, edges) in scopes {
-            if self
-                .sites
-                .iter()
-                .all(|s| active.contains(&self.calls.owners[&s.caller]))
-            {
-                continue;
-            }
-            let viable = self.resolve(Some(&active)).edges;
-            for edge in edges {
-                if !immediate.contains(&edge) && !viable.contains(&edge) {
-                    self.calls.edges.remove(&edge);
-                }
-            }
-        }
-        self.calls
-    }
-}
-
-struct Resolution {
-    edges: BTreeSet<Edge>,
-    values: Vec<BTreeSet<Point>>,
-    links: BTreeSet<(Point, Point)>,
 }
 
 struct Routine<'a> {
@@ -543,12 +444,40 @@ impl Routine<'_> {
     // active instance.
     fn instance(&self, g: &mut Graph, n: &str, site: &T) -> Point {
         let site = Rc::as_ptr(&site.0);
+        if let Some(probe) = &mut g.probe {
+            // The enclosing body sees one placeholder. A nested expansion
+            // can insert work into each of the ordered constraint lists.
+            probe.children.push((
+                site,
+                n.to_owned(),
+                [
+                    g.points,
+                    g.projections.len(),
+                    g.sites.len(),
+                    g.premises.len(),
+                    g.contributes.len(),
+                ],
+            ));
+            return g.point();
+        }
         if let Some(p) = g.instances.get(&(g.context, site)) {
             return *p;
         }
         let entry = g.point();
         g.instances.insert((g.context, site), entry);
         let context = g.context.replace(site);
+        self.expand_instance(g, n, entry);
+        if let Some(layout) = &mut g.layout {
+            layout
+                .instances
+                .entry(n.to_owned())
+                .or_default()
+                .push(entry..g.points);
+        }
+        g.context = context;
+        entry
+    }
+    fn expand_instance(&self, g: &mut Graph, n: &str, entry: Point) {
         g.active.insert(n.to_owned(), entry);
         let body = &self.checker.report.image.definitions[n].body;
         let outer = std::mem::take(&mut g.locals);
@@ -561,8 +490,6 @@ impl Routine<'_> {
         g.locals = outer;
         g.link(p, entry);
         g.active.remove(n);
-        g.context = context;
-        entry
     }
 
     fn walk(&mut self, g: &mut Graph, term: &T, env: &Locals) -> Point {
@@ -653,12 +580,24 @@ impl Routine<'_> {
                 Let(k, x, y) => {
                     let value = self.walk(g, x, env);
                     let outer = g.locals.clone();
-                    let local = g.introduce(k);
-                    g.link(value, local);
+                    // A lexical forwarding point has exactly one input.
+                    // Keep its source position for anonymous routine names.
+                    if (g.layout.is_some() || g.probe.is_some())
+                        && self.checker.report.image.assumptions.is_empty()
+                    {
+                        g.skipped.push(g.points);
+                        if k != "_" {
+                            g.locals.insert(k.clone(), value);
+                        }
+                    } else {
+                        let local = g.introduce(k);
+                        g.link(value, local);
+                    }
                     let mut scope = env.clone();
-                    scope
-                        .origins
-                        .insert(k.clone(), origin(self.checker, self.scope(), x, env));
+                    scope.origins.insert(
+                        k.clone(),
+                        origin(self.checker, self.scope(), x, env, Access::Fields),
+                    );
                     if self.checker.measures.contains_key(&self.name) {
                         scope.facts.bind(k, x);
                     }
@@ -668,7 +607,7 @@ impl Routine<'_> {
                 }
                 Call(f, args) | Instantiate(f, args) => {
                     let mut target = self.walk(g, f, env);
-                    let callee = origin(self.checker, self.scope(), f, env);
+                    let callee = origin(self.checker, self.scope(), f, env, Access::Whole);
                     let induction = match (&**term, &callee) {
                         (Call(..), Some(Origin::Inductor(n))) => Some(n),
                         _ => None,
@@ -706,9 +645,11 @@ impl Routine<'_> {
                     let mut pairs: Changes = args
                         .iter()
                         .enumerate()
-                        .filter_map(|(j, x)| match origin(self.checker, self.scope(), x, env) {
-                            Some(Origin::Value(i, c)) => Some(((i, Parameter::Input(j)), c)),
-                            _ => None,
+                        .filter_map(|(j, x)| {
+                            match origin(self.checker, self.scope(), x, env, Access::Whole) {
+                                Some(Origin::Value(i, c)) => Some(((i, Parameter::Input(j)), c)),
+                                _ => None,
+                            }
                         })
                         .collect();
                     if let Some(Origin::BoundMethod(i, c)) = callee {
@@ -772,15 +713,26 @@ impl Routine<'_> {
                 Record(tag, fields) => {
                     let p = g.point();
                     let indices = self.checker.report.image.case_arguments(tag);
-                    let fs = fields
+                    let mut fs: Fields = fields
                         .iter()
-                        .chain(&indices)
                         .map(|(k, v)| (k.clone(), self.walk(g, v, env)))
                         .collect();
+                    let before = g.probe.as_ref().map(|probe| probe.children.len());
+                    fs.extend(
+                        indices
+                            .iter()
+                            .map(|(k, v)| (k.clone(), self.walk(g, v, env))),
+                    );
+                    if let Some(probe) = &mut g.probe
+                        && before != Some(probe.children.len())
+                    {
+                        // Generated index terms need not outlive this traversal.
+                        probe.generated = true;
+                    }
                     g.object(p, Object::Record(fs));
                     p
                 }
-                Select(obj, name) => {
+                Select(obj, core::Projection { name, .. }) => {
                     let p = self.walk(g, obj, env);
                     g.project(p, name)
                 }
@@ -823,7 +775,8 @@ impl Routine<'_> {
                             .chain(arm.guards.iter().map(|(pat, t)| (pat, t, None)))
                         {
                             let source = input.unwrap_or_else(|| self.walk(g, tested, &scope));
-                            let from = origin(self.checker, self.scope(), tested, &scope);
+                            let from =
+                                origin(self.checker, self.scope(), tested, &scope, Access::Fields);
                             pattern_origins(self.checker, self.scope(), pat, from, &mut scope);
                             if self.checker.measures.contains_key(&self.name) {
                                 scope.facts.refine(self.checker, tested, pat);
@@ -842,5 +795,65 @@ impl Routine<'_> {
                 _ => g.point(),
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_a_long_field_path_preserves_its_shared_tail() {
+        let field = |child| Rc::new(FieldOrigins(BTreeMap::from([("item".into(), child)])));
+        let tail = field(Origin::Value(Parameter::Input(0), Change::Same));
+        let mut node = tail.clone();
+        for _ in 0..8192 {
+            node = field(Origin::Fields(node));
+        }
+        let head = Rc::downgrade(&node);
+        drop(node);
+        assert!(head.upgrade().is_none());
+        assert_eq!(Rc::strong_count(&tail), 1);
+        assert!(matches!(
+            tail.0["item"],
+            Origin::Value(Parameter::Input(0), Change::Same)
+        ));
+    }
+
+    #[test]
+    fn a_packed_argument_preserves_the_original_change_only_on_projection() {
+        let checker = Checker::default();
+        let mut locals = Locals::default();
+        let packed = T::from(Record(
+            T::named("Box"),
+            vec![("item".into(), T::local("x"))],
+        ));
+        let arg = T::from(Block(packed.argument(true, false)));
+        for change in [Change::Same, Change::Smaller] {
+            let input = Origin::Value(Parameter::Input(0), change);
+            locals.origins.insert("x".into(), Some(input));
+            let trace = |x| origin(&checker, "#root", x, &locals, Access::Whole);
+            assert!(trace(&arg).is_none());
+            let selected = arg.select("item");
+            assert!(matches!(trace(&selected),
+                Some(Origin::Value(Parameter::Input(0), c)) if c == change));
+        }
+    }
+
+    #[test]
+    fn references_follow_guards_and_specialized_bodies_but_skip_type_arguments() {
+        let head = ArmHead {
+            pattern: Pat::Any,
+            guards: vec![(Pat::Bool(true), T::global("guard"))],
+        };
+        let subject = Global("subject".into(), vec![T::global("level")]);
+        let result = Specialized("callee".into(), vec![T::global("type")], T::global("body"));
+        let term = Match(subject.into(), vec![(head, result.into())]);
+        let mut names = BTreeSet::new();
+        references(&term.into(), &mut names);
+        assert_eq!(
+            names,
+            BTreeSet::from(["subject", "guard", "callee", "body"].map(String::from))
+        );
     }
 }

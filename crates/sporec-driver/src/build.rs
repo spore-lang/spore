@@ -1,12 +1,13 @@
-//! Host-native output. The compiler, application runtime and provider ABI are
-//! one distribution unit. A project cannot supply a linker, library or grant.
+//! Standalone scalar modules and host-native output. The compiler, application
+//! runtime and provider ABI are one distribution unit. A project cannot supply
+//! a linker, library or grant.
 mod cache;
 use crate::{CheckedFiles, Host, cli};
 pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
-use spore_rt::aot::text::{self, CAPACITY};
-pub use sporec_codegen::aot::Program;
+use spore_rt::aot::text;
 use sporec_codegen::aot::{Object, Scalar};
+pub use sporec_codegen::aot::{Program, TestPlan, Wasm};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
@@ -15,37 +16,91 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-static RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/runtime"));
-const OFFSET: usize = include!(concat!(env!("OUT_DIR"), "/offset"));
+
+struct Template {
+    prefix: &'static [u8],
+    capacity: usize,
+    suffix: &'static [u8],
+}
+
+// Smallest first. Every template owns its linked offsets and relocations.
+static TEMPLATES: &[Template] = include!(concat!(env!("OUT_DIR"), "/templates.rs"));
+
+impl Template {
+    fn slot(&self) -> std::ops::Range<usize> {
+        let start = self.prefix.len();
+        start..start + self.capacity
+    }
+}
+
+fn slots(length: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    TEMPLATES
+        .iter()
+        .rev()
+        .map(Template::slot)
+        .filter(move |slot| slot.end <= length)
+}
+
+fn assemble(code: &[u8], data: &[u8]) -> Result<Vec<u8>> {
+    let limit = TEMPLATES.last().expect("prelinked runtime").capacity;
+    let need = text::required(code, data, limit)?;
+    let template = TEMPLATES.iter().find(|t| t.capacity >= need).unwrap();
+    let slot = template.slot();
+    let mut binary = Vec::with_capacity(slot.end + template.suffix.len());
+    binary.extend_from_slice(template.prefix);
+    binary.resize(slot.end, 0);
+    text::install(&mut binary[slot], code, data)?;
+    binary.extend_from_slice(template.suffix);
+    Ok(binary)
+}
+
 const APP: &str = if cfg!(windows) { "app.exe" } else { "app" };
 
-pub fn build(file: &str, output: &Path, object: bool, managed: bool) -> ExitCode {
+#[derive(Clone, Copy, Debug)]
+pub enum Target {
+    Executable,
+    Object,
+    Managed,
+    Wasm(Wasm),
+}
+
+pub fn build(file: &str, output: &Path, target: Target) -> ExitCode {
     let checked = match CheckedFiles::check(&[file]) {
         Ok(checked) => checked,
         Err(err) => return cli::report_failure(err, false),
     };
     cli::report_warnings(&checked.sources, &checked.warnings, false);
-    report(publish(output, false, |dir| {
-        if managed {
-            if object {
-                return Err("--object requires the scalar backend".into());
-            }
-            stage(dir, checked.native(Host::Pure)?)
-        } else {
-            scalar(dir, cache::object(&checked)?, object)
+    let result = publish(output, false, |dir| match target {
+        Target::Managed => stage(dir, checked.native(Host::Pure)?),
+        Target::Wasm(mode) => {
+            fs::write(dir.join("program.wasm"), checked.wasm_module(mode)?)?;
+            Ok("program.wasm")
         }
-    }))
+        Target::Executable | Target::Object => scalar(
+            dir,
+            cache::object(&checked)?,
+            matches!(target, Target::Object),
+        ),
+    });
+    report(
+        if matches!(target, Target::Wasm(_)) {
+            "wasm"
+        } else {
+            "native"
+        },
+        result,
+    )
 }
 
-fn report(result: Result<()>) -> ExitCode {
+fn report(kind: &str, result: Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => sporec_diagnostics::exit_with_message_error(&format!("native build: {e}"), false),
+        Err(e) => sporec_diagnostics::exit_with_message_error(&format!("{kind} build: {e}"), false),
     }
 }
 
 pub fn inspect_cache(remove: bool) -> ExitCode {
-    report(cache::inspect(remove))
+    report("native", cache::inspect(remove))
 }
 
 pub fn executable(program: impl Into<Prepared>, output: &Path) -> Result<()> {
@@ -124,19 +179,25 @@ fn publish(
 
 fn previous(path: &Path) -> Result<bool> {
     let mut file = fs::File::open(path)?;
-    if file.metadata()?.len() < (OFFSET + CAPACITY) as u64 {
-        return Ok(false);
+    let mut header = [0; text::HEADER];
+    for range in slots(file.metadata()?.len().try_into()?) {
+        file.seek(SeekFrom::Start(range.start as u64))?;
+        file.read_exact(&mut header)?;
+        if text::capacity(&header) == Some(range.len()) {
+            let mut slot = vec![0; range.len()];
+            slot[..text::HEADER].copy_from_slice(&header);
+            file.read_exact(&mut slot[text::HEADER..])?;
+            if text::metadata(&slot).is_ok() {
+                return Ok(true);
+            }
+        }
     }
-    file.seek(SeekFrom::Start(OFFSET as u64))?;
-    let mut slot = vec![0; CAPACITY];
-    file.read_exact(&mut slot)?;
-    Ok(text::metadata(&slot).is_ok())
+    Ok(false)
 }
 
 fn link(dir: &Path, program: Program) -> Result<()> {
     let (code, data) = program.compile()?;
-    let mut binary = RUNTIME.to_vec();
-    text::install(&mut binary[OFFSET..OFFSET + CAPACITY], &code, &data)?;
+    let binary = assemble(&code, &data)?;
     cache::write_app(dir, &binary)?;
     #[cfg(target_os = "macos")]
     for args in [
@@ -163,7 +224,8 @@ fn link(dir: &Path, program: Program) -> Result<()> {
 fn scalar(dir: &Path, code: Object, object: bool) -> Result<&'static str> {
     if !object && code.params != 0 {
         return Err(
-            "executable entry must take no arguments; use --object for Int parameters".into(),
+            "executable entry must take no arguments; use --object or --wasm for Int parameters"
+                .into(),
         );
     }
     fs::write(dir.join("program.o"), code.bytes)?;

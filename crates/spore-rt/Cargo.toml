@@ -7,9 +7,19 @@ description = "Runtime values and calls for ahead-of-time compiled Spore program
 repository.workspace = true
 license.workspace = true
 
+[[example]]
+crate-type = ["cdylib"]
+name = "web"
+path = "examples/web/main.rs"
+test = true
+
 [dependencies]
 blake3 = "1.8"
 num-bigint.workspace = true
 postcard = { version = "1", default-features = false, features = ["alloc"] }
+rayon-core = { version = "1.13", optional = true }
 serde.workspace = true
 stacker.workspace = true
+
+[features]
+parallel-verification = ["blake3/rayon", "dep:rayon-core"]

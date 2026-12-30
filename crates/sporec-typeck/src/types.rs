@@ -39,7 +39,7 @@ impl Checker {
                 if later.name.node != "_"
                     && !p.generics.iter().any(|g| g.name.node == later.name.node)
                 {
-                    where_env.locals.remove(&later.name.node);
+                    Rc::make_mut(&mut where_env.locals).remove(&later.name.node);
                     where_env.pending.insert(later.name.node.clone());
                 }
             }
@@ -287,6 +287,22 @@ impl Checker {
     pub(super) fn directly_compatible(&self, env: &Env, actual: &T, expected: &T) -> bool {
         self.subtype(env, actual, expected, &mut BTreeSet::new(), false)
     }
+    fn contravariant_inputs(
+        &self,
+        env: &Env,
+        xs: &[Slot],
+        ys: &[Slot],
+        seen: &mut BTreeSet<(T, T)>,
+    ) -> Option<Subst> {
+        let mut names = Subst::new();
+        for (x, y) in xs.iter().zip(ys) {
+            if !x.same_mode(y) || !self.subtype(env, &y.ty, &x.align_to(y, &mut names), seen, true)
+            {
+                return None;
+            }
+        }
+        Some(names)
+    }
     fn subtype(&self, env: &Env, a: &T, b: &T, seen: &mut BTreeSet<(T, T)>, project: bool) -> bool {
         if a == b {
             return true;
@@ -300,7 +316,6 @@ impl Checker {
             return false;
         }
         let result = match (&*a, &*b) {
-            (Pi(xs, _, _), Pi(ys, _, _)) if xs.len() != ys.len() => false,
             (Cube(..), _) | (_, Cube(..)) => self.same_cube(env, &a, &b),
             (Universe(h), Universe(k)) => {
                 let h = self.resolve_height(h);
@@ -316,32 +331,19 @@ impl Checker {
                         .any(|(_, view)| self.subtype(env, view, &b, seen, true))
             }
             (Pi(xs, e, r), Pi(ys, f, s)) => {
-                let mut names = Subst::new();
-                xs.iter().zip(ys).all(|(x, y)| {
-                    let ok = (x.erased == y.erased)
-                        && x.upper == y.upper
-                        && self.subtype(env, &y.ty, &x.ty.sub(&names), seen, true);
-                    if x.key != "_" {
-                        names.insert(x.key.clone(), y.term());
-                    }
-                    ok
-                }) && e.sub(&names).is_subset(f)
-                    && self.subtype(env, &r.sub(&names), s, seen, true)
+                xs.len() == ys.len()
+                    && self
+                        .contravariant_inputs(env, xs, ys, seen)
+                        .is_some_and(|names| {
+                            e.sub(&names).is_subset(f)
+                                && self.subtype(env, &r.sub(&names), s, seen, true)
+                        })
             }
-            (Forall(xs, r), Forall(ys, s)) if xs.len() == ys.len() => {
-                let mut names = Subst::new();
-                xs.iter().zip(ys).all(|(x, y)| {
-                    let ok = (x.erased == y.erased)
-                        && x.upper == y.upper
-                        && self.subtype(env, &y.ty, &x.ty.sub(&names), seen, true);
-                    if x.key != "_" {
-                        names.insert(x.key.clone(), y.term());
-                    }
-                    ok
-                }) && self.subtype(env, &r.sub(&names), s, seen, true)
-            }
+            (Forall(xs, r), Forall(ys, s)) if xs.len() == ys.len() => self
+                .contravariant_inputs(env, xs, ys, seen)
+                .is_some_and(|names| self.subtype(env, &r.sub(&names), s, seen, true)),
             (Sigma(xs), Sigma(ys)) if xs.len() == ys.len() => {
-                let sub = bind(xs, &ys.iter().map(Slot::term).collect::<Vec<_>>());
+                let sub = core::renaming(xs, ys);
                 xs.iter()
                     .zip(ys)
                     .all(|(x, y)| self.subtype(env, &x.ty.sub(&sub), &y.ty, seen, true))

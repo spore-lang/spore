@@ -56,6 +56,18 @@ fn string(s: &str, span: Span) -> Result<String> {
     Ok(text)
 }
 impl Checker {
+    // Conversion resolves levels before substituting local facts. Reintroducing
+    // solved holes through a binding can make identical recursive calls unfold
+    // down to the depth limit. Even an effectful tuple can contribute pure fields.
+    pub(super) fn infer_subject(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
+        let solved = self.level_solutions.len();
+        let mut v = self.infer(env, x, want)?;
+        if self.level_solutions.len() > solved {
+            v.term = self.resolve_levels(&v.term);
+        }
+        Ok(v)
+    }
+
     pub(super) fn infer(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
         descend(|| {
             if let Some(expected) = want
@@ -237,7 +249,7 @@ impl Checker {
                     s.term = s.term.argument(execute, true);
                     s
                 } else {
-                    self.infer(env, subject, None)?
+                    self.infer_subject(env, subject, None)?
                 };
                 let (arms, ty, flow) = self.branches(env, &s, branches, want, subject.span)?;
                 Ok(Value::new(Match(s.term, arms), ty).with(s.flow).with(flow))
@@ -377,7 +389,7 @@ impl Checker {
         let local_alias = parent
             .name()
             .and_then(|n| env.locals.get(n))
-            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains_key(key)));
+            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains(key)));
         if !local_alias
             && !self.path(env, parent).is_some_and(|alias| {
                 self.world
@@ -401,7 +413,7 @@ impl Checker {
             .world
             .defs
             .get(&member)
-            .filter(|d| matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload))
+            .filter(|d| d.item.kind.is_associated_value())
             .map(|_| (member, Some(view))))
     }
 

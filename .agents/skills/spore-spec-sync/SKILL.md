@@ -34,27 +34,22 @@ with normative rules owned by `spore-spec`.
 
 ## Verify conformance and Agda replay
 
-When a local `spore-spec` checkout is available, follow the exact build and
-invocation instructions in the conformance runner README under
-`tools/conformance/`:
+Match evidence to the Spore and spec revisions under review. Use
+`tools/conformance/README.md` for the commands and check the observer matrix
+in `.github/workflows/ci-conformance.yml`.
 
-1. Record the exact `spore-spec` and `spore` revisions being tested.
-2. Build and run **both** the interpreter and native conformance observers
-   against `spore-spec`, checking full verdict summaries (passes, failures,
-   unknowns, uncovered, crashes).
-3. Run the Agda observation replay runner whenever evaluation, arithmetic,
-   encoding, state machines, pattern matching, task cancellation/cleanup, or
-   platform isolation changed, and run the conformance runner unit tests in the
-   `spore-spec` Python environment.
-4. When advancing the synced `spore-spec` baseline, locate and update every
-   pinned `spore-spec` revision in conformance CI workflows and conformance
-   documentation.
-5. Never commit generated observation artifacts into either repository unless
-   explicitly requested.
+- For conformance claims, inspect the verdict summaries for both interpreter
+  and native observers, including unknowns, uncovered cases and crashes.
+  Reuse matching runs and run missing observers. The default PR job covers
+  the interpreter. Native application tests exercise a different suite.
+- For changes to modeled evaluation, arithmetic, encoding, matching, task
+  transitions or host isolation, check the relevant Agda replays separately.
+  Run the runner unit tests when changing the runner.
+- When advancing the baseline, update the pinned spec revision in CI and
+  conformance documentation together.
 
-If a local `spore-spec` checkout or Agda is unavailable in the current
-environment, state that gap explicitly in the validation summary rather than
-claiming spec alignment.
+State any missing evidence and limit claims accordingly. Keep generated
+observations out of both repositories unless explicitly requested.
 
 ## Record direction changes
 

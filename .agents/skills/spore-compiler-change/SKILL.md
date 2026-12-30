@@ -55,11 +55,10 @@ separate:
 
 ## Verify changes
 
-1. Add focused regression tests covering both accepted programs and rejected
-   programs asserting the expected diagnostic code.
-2. Run targeted crate tests during iteration (`cargo test -p <crate> --locked`),
-   then run the repository validation tasks defined in `mise.toml` (`msrv`,
-   `test`, and `check`) before handing off.
-3. If the change alters user-visible syntax, CLI flags, or diagnostic codes,
-   check whether top-level user documentation, user-facing skills under
-   `skills/`, or `spore-spec` observer output also need updating.
+Choose a regression test for the affected contract. For an acceptance-rule
+change, cover both sides of the boundary and check the rejection code.
+During iteration, narrow the run with `cargo test --locked -p <crate> <filter>`.
+Use `spore-pre-push-checks` for workspace validation at handoff.
+
+When syntax, CLI flags or diagnostics change, check the affected docs,
+user-facing skills and observer output.

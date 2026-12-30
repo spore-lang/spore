@@ -214,7 +214,7 @@ impl Checker {
             }
             let term = self.whnf(&env.subject(&t));
             match &*term {
-                Select(root, k) => {
+                Select(root, core::Projection { name: k, .. }) => {
                     used.push((root.clone(), k.clone()));
                     stack.push(root.clone());
                 }
@@ -226,10 +226,7 @@ impl Checker {
                 Lambda(..) | Record(..) | Witness(..) => {}
                 _ => {
                     let start = stack.len();
-                    term.map(&mut |x| {
-                        stack.push(x.clone());
-                        x.clone()
-                    });
+                    term.for_each_child(|child| stack.push(child.clone()));
                     stack[start..].reverse();
                 }
             }

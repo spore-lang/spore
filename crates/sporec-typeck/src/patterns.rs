@@ -473,7 +473,7 @@ impl Checker {
         want: Option<&T>,
         span: Span,
     ) -> Result<()> {
-        for (name, binding) in &inner.locals {
+        for (name, binding) in inner.locals.iter() {
             if outer
                 .locals
                 .get(name)
@@ -597,7 +597,7 @@ impl Checker {
         seen: &mut BTreeSet<String>,
         flow: &mut Purity,
     ) -> Result<Vec<(Pat, T)>> {
-        let mut value = self.infer(scope, &test.subject, None)?;
+        let mut value = self.infer_subject(scope, &test.subject, None)?;
         let action = value.term.clone();
         if !value.flow.is_pure() {
             let slot = Slot::new(self.key("#guard"), value.ty.clone());
@@ -624,7 +624,7 @@ impl Checker {
     ) -> Result<Value> {
         let mut success = env.clone();
         let mut failure = env.clone();
-        let mut value = self.infer(env, &test.subject, None)?;
+        let mut value = self.infer_subject(env, &test.subject, None)?;
         let mut flow = value.flow.clone();
         // The complete subject dominates both continuations. Neither proof
         // may refer to an action which would repeat its effects.
@@ -663,12 +663,10 @@ impl Checker {
                     "evidence name already bound",
                 ));
             }
-            success.local_order.retain(|key| key != n);
-            failure.local_order.retain(|key| key != n);
-            success.locals.insert(n.into(), Value::new(Unit, proof));
-            failure
-                .locals
-                .insert(n.into(), Value::new(refutation(), contra));
+            Rc::make_mut(&mut success.local_order).retain(|key| key != n);
+            Rc::make_mut(&mut failure.local_order).retain(|key| key != n);
+            Rc::make_mut(&mut success.locals).insert(n.into(), Value::new(Unit, proof));
+            Rc::make_mut(&mut failure.locals).insert(n.into(), Value::new(refutation(), contra));
         }
         let mut good = self.infer(&success, yes, want)?;
         self.branch_scope(env, &success, &good, want, yes.span)?;
@@ -804,7 +802,7 @@ impl Env {
                 term = body.unblock().clone();
             }
         }
-        if let Select(root, k) = &*term
+        if let Select(root, core::Projection { name: k, .. }) = &*term
             && let Record(_, fields) = &*self.subject(root)
             && let Some((_, field)) = fields.iter().find(|(name, _)| name == k)
         {

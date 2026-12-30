@@ -5,6 +5,8 @@ run a release check, validate raw input or try the verified stack compiler.
 Use `spore fetch` with Git to obtain pinned packages. After that, `spore`
 alone can build and run the examples. The executables require neither tool.
 Use `spore run --interpret` for a reference result instead of native execution.
+To package a basic-cli project as WebAssembly, see the
+[Web Worker example](web/README.md).
 
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications
@@ -30,6 +32,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 | [cancellation.sp](cancellation.sp) | `(19, 197)` | The same timeout wins twice, but only one acquisition needs cleanup |
 | [plan.sp](plan.sp) | `(125, 1253, 3)` | A first run that hands back a task after cleanup and a second run that executes it |
 | [counter.sp](counter.sp) | `1` | A structural decrease through the receiver of a method |
+| [byte_buffer.sp](byte_buffer.sp) | `(255, 256)` | A little-endian header, an immutable snapshot and a later write through an alias |
 | [projection.sp](projection.sp) | `7` | A parent view, a definitional equality and an erased proof |
 | [paths.sp](paths.sp) | `9` | A dimension lambda applied at the right endpoint |
 | [algebra.sp](algebra.sp) | `41` | Three dependent structures with checked, erased laws |

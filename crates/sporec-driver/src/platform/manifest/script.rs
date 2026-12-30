@@ -224,9 +224,19 @@ impl ResolvedScript {
     }
 
     pub fn check(self) -> Result<CheckedScript, CheckFailure> {
+        self.check_with(None)
+    }
+
+    /// Check fresh inputs with an optional process-local termination snapshot.
+    pub fn check_with(
+        self,
+        session: Option<&mut crate::CheckSession>,
+    ) -> Result<CheckedScript, CheckFailure> {
         match self {
-            Self::Standalone(files) => files.check().map(CheckedScript::Standalone),
-            Self::Application(snapshot) => snapshot.check().map(CheckedScript::Application),
+            Self::Standalone(files) => files.check_with(session).map(CheckedScript::Standalone),
+            Self::Application(snapshot) => {
+                snapshot.check_with(session).map(CheckedScript::Application)
+            }
         }
     }
 }
@@ -237,6 +247,15 @@ pub enum CheckedScript {
 }
 
 impl CheckedScript {
+    #[cfg(feature = "native")]
+    pub fn native_tests(&self) -> Result<crate::build::TestPlan, String> {
+        match self {
+            Self::Application(app) => app.suite(),
+            Self::Standalone(plain) => plain.suite(),
+        }
+        .native()
+    }
+
     pub fn load(path: &Path) -> Result<Self, CheckFailure> {
         ResolvedScript::load(path)?.check()
     }
@@ -252,16 +271,22 @@ pub fn why_script(path: &Path, name: &str) -> Result<Explanation, String> {
 }
 
 pub fn preview_script(path: &Path) -> Result<UpdatePlan, String> {
-    let script = Script::read(path)?;
-    if script.meta.platform.is_none() {
-        return Ok(UpdatePlan::default());
+    Resolution::Update.preview_script(path)
+}
+
+impl Resolution {
+    pub fn preview_script(self, path: &Path) -> Result<UpdatePlan, String> {
+        let script = Script::read(path)?;
+        if script.meta.platform.is_none() {
+            return Ok(UpdatePlan::default());
+        }
+        let (graph, path) = script.graph(false)?;
+        preview_graph(graph, APP, self, Some(&path))
     }
-    let (graph, path) = script.graph(false)?;
-    preview_graph(graph, APP, Some(&path))
 }
 
 pub fn script_packages(path: &Path, command: Packages<'_>) -> Result<(), String> {
-    if matches!(command, Packages::Add(_)) {
+    if matches!(command, Packages::Add(_) | Packages::Remove(_)) {
         return Err("edit the script's [dependencies] block directly".into());
     }
     let script = Script::read(path)?;

@@ -1,6 +1,7 @@
 //! Runtime for native functions. No source, checker, or expression tree is needed.
 #![forbid(unsafe_code)]
 pub mod aot;
+pub mod buffer;
 pub mod display;
 mod effects;
 #[cfg(unix)]
@@ -39,9 +40,13 @@ enum Node {
     Int(BigInt),
     Natural(BigInt),
     Text(String),
+    // Always points to the original Text node and a UTF-8 character
+    // boundary. Advancing a cursor never retains earlier list cells.
+    Scalars(Value, usize),
     Type(Label),
     Level(levels::Level),
-    Bytes(Rc<[u8]>, usize),
+    Bytes(Rc<Vec<u8>>, usize),
+    Buffer(buffer::ByteBuffer),
     Handle(Box<dyn std::any::Any>),
     Reference(usize),
     Ticket {
@@ -60,9 +65,16 @@ enum Node {
 
 impl Node {
     fn detach(&mut self, pending: &mut Vec<Value>) {
+        // Releasing a shared child cannot recurse. Drop that reference now
+        // instead of allocating a work list just to decrement it later.
+        let unique = |value: &Value| Rc::strong_count(&value.0) == 1;
         match self {
-            Self::Record { fields, .. } => pending.extend(fields.drain(..).map(|(_, v)| v)),
-            Self::Compiled(_, captures) | Self::Closure(_, captures) => pending.append(captures),
+            Self::Record { fields, .. } => {
+                pending.extend(fields.drain(..).map(|(_, v)| v).filter(unique))
+            }
+            Self::Compiled(_, captures) | Self::Closure(_, captures) => {
+                pending.extend(captures.drain(..).filter(unique))
+            }
             Self::Ticket { request, .. } => pending.push(std::mem::replace(request, Value::unit())),
             _ => {}
         }
@@ -83,12 +95,23 @@ impl Drop for Node {
     }
 }
 
+fn list_tag(empty: bool) -> &'static str {
+    if empty {
+        "builtin.List.Empty"
+    } else {
+        "builtin.List.Item"
+    }
+}
+
 impl Value {
     pub fn unit() -> Self {
         Self(Rc::new(Node::Unit))
     }
     pub fn boolean(b: bool) -> Self {
-        Self(Rc::new(Node::Bool(b)))
+        thread_local! {
+            static BOOLS: [Value; 2] = [false, true].map(|b| Value(Rc::new(Node::Bool(b))));
+        }
+        BOOLS.with(|values| values[usize::from(b)].clone())
     }
     pub fn is_bool(&self, b: bool) -> bool {
         matches!(&*self.0, Node::Bool(v) if *v == b)
@@ -155,11 +178,8 @@ impl Value {
             } else {
                 "builtin.Nat.Succ"
             }),
-            Node::Bytes(bytes, i) => Some(if *i == bytes.len() {
-                "builtin.List.Empty"
-            } else {
-                "builtin.List.Item"
-            }),
+            Node::Bytes(bytes, i) => Some(list_tag(*i == bytes.len())),
+            Node::Scalars(source, i) => Some(list_tag(*i == source.as_str().ok()?.len())),
             _ => None,
         }
     }
@@ -171,6 +191,17 @@ impl Value {
             Node::Bytes(bytes, i) if key == "value" => bytes.get(*i).copied().map(Self::byte),
             Node::Bytes(bytes, i) if key == "rest" && *i < bytes.len() => {
                 Some(Self(Rc::new(Node::Bytes(bytes.clone(), i + 1))))
+            }
+            Node::Scalars(source, i) => {
+                let head = source.as_str().ok()?[*i..].chars().next()?;
+                match key {
+                    "value" => Some(Self::scalar(head)),
+                    "rest" => Some(Self(Rc::new(Node::Scalars(
+                        source.clone(),
+                        i + head.len_utf8(),
+                    )))),
+                    _ => None,
+                }
             }
             Node::Record { fields, .. } => fields
                 .iter()
@@ -210,17 +241,26 @@ impl Value {
                 Node::Type(label) => text.push_str(&label.render()),
                 Node::Level(_) => return Err("unexpected standalone level".into()),
                 Node::Text(s) => text.push_str(&format!("{s:?}")),
+                Node::Scalars(source, i) => text.push_str(
+                    &Self::list(
+                        "List[Int].Empty",
+                        "List[Int].Item",
+                        source.as_str()?[*i..].chars().map(Self::scalar),
+                    )
+                    .render_with(hint, labels)?,
+                ),
                 Node::Bytes(bytes, i) => text.push_str(
                     &Self::list(
-                        "List[os.Byte].Empty",
-                        "List[os.Byte].Item",
+                        "List[Byte].Empty",
+                        "List[Byte].Item",
                         bytes[*i..].iter().copied().map(Self::byte),
                     )
-                    .render()?,
+                    .render_with(hint, labels)?,
                 ),
                 Node::Handle(_) => text.push_str("<host handle>"),
                 Node::Ticket { .. } => text.push_str("<ticket>"),
                 Node::Reference(_) => text.push_str("<ref>"),
+                Node::Buffer(_) => text.push_str("<byte buffer>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
                 Node::Compiled(..) | Node::Closure(..) | Node::Primitive(_) => {
@@ -276,9 +316,12 @@ impl Value {
 
 #[derive(Default)]
 pub struct Runtime {
+    map_workers: Option<usize>,
     host: Option<Box<dyn std::any::Any>>,
     program: Option<aot::Program>,
     closed_functions: Vec<Option<Value>>,
+    constants: aot::Constants,
+    scratch: aot::Scratch,
     heap: Vec<Value>,
     next_ticket: BigInt,
 }

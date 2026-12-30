@@ -11,24 +11,24 @@ use sporec_driver::{
 use std::{ffi::OsString, process::ExitCode};
 
 enum Selected {
-    Console(Bindings<Console>),
+    Console(Bindings<Console>, Entry),
     #[cfg(unix)]
     Basic(Bindings<spore_batch::Host>),
 }
 
-fn select(origin: &Origin, permissions: &Permissions) -> Result<Selected, String> {
+fn select(origin: &Origin, permissions: &Permissions, provided: bool) -> Result<Selected, String> {
+    if provided {
+        if permissions != &Permissions::default() {
+            return Err("basic-cli permissions are unavailable with --host".into());
+        }
+        return console::stdout().map(|b| Selected::Console(b, Entry::Stdout));
+    }
     match (origin.target.as_str(), origin.module.as_str()) {
         ("spore-console-v1", "native") if permissions == &Permissions::default() => {
-            console::bindings().map(Selected::Console)
+            console::bindings().map(|b| Selected::Console(b, Entry::Console))
         }
         #[cfg(unix)]
-        ("spore-basic-cli-v1", "native")
-            if origin.package == "basic-cli"
-                && matches!(
-                    origin.version.as_str(),
-                    "0.0.1-alpha.3" | "0.0.1-alpha.2" | "0.0.1-alpha.1" | "0.2.0"
-                ) =>
-        {
+        _ if spore_batch::cli::supports(origin) => {
             spore_batch::cli::operations().map(Selected::Basic)
         }
         _ => Err(format!(
@@ -42,14 +42,17 @@ pub(crate) fn compile(
     snapshot: Snapshot,
     permissions: &Permissions,
 ) -> Result<Prepared, CheckFailure> {
-    match select(snapshot.origin(), permissions).map_err(CheckFailure::Message)? {
-        Selected::Console(bindings) => Prepared::project(snapshot, &bindings, Entry::Console),
+    match select(snapshot.origin(), permissions, snapshot.has_provider())
+        .map_err(CheckFailure::Message)?
+    {
+        Selected::Console(bindings, entry) => Prepared::project(snapshot, &bindings, entry),
         #[cfg(unix)]
         Selected::Basic(bindings) => Prepared::project(
             snapshot,
             &bindings,
             Entry::Basic {
                 read: permissions.read_argv,
+                output_file: permissions.output_file,
                 terminal: permissions.terminal,
                 exec: permissions.exec_argv.clone(),
             },
@@ -65,8 +68,8 @@ pub(crate) enum Provider {
 
 pub(crate) fn link(checked: Checked, permissions: &Permissions) -> Result<Provider, String> {
     let origin = checked.origin().clone();
-    match select(&origin, permissions)? {
-        Selected::Console(bindings) => checked.link(&origin, bindings).map(Provider::Console),
+    match select(&origin, permissions, checked.has_provider())? {
+        Selected::Console(bindings, _) => checked.link(&origin, bindings).map(Provider::Console),
         #[cfg(unix)]
         Selected::Basic(bindings) => checked.link(&origin, bindings).map(Provider::Basic),
     }
@@ -106,18 +109,19 @@ impl Provider {
                     .exec_argv
                     .as_ref()
                     .map(|(n, sep)| (*n, sep.as_str()));
-                let host = spore_batch::cli::instance(
+                spore_batch::cli::launch(
                     args,
                     permissions.read_argv,
                     permissions.terminal,
                     commands,
-                );
-                program.instantiate(host).and_then(|mut instance| {
+                    permissions.output_file,
+                )
+                .and_then(|host| program.instantiate(host))
+                .and_then(|mut instance| {
                     let code = instance.run("run", vec![], spore_batch::Host::wait)?;
-                    if instance.state().outstanding() != 0 {
-                        return Err("unfinished platform work".into());
-                    }
                     instance.close()?;
+                    let success = matches!(&code, DataValue::Int(n) if *n == 0.into());
+                    spore_batch::cli::finish(instance.state_mut(), success)?;
                     Ok(code)
                 })
             }
@@ -133,5 +137,19 @@ impl Provider {
                 ExitCode::from(2)
             }
         }
+    }
+}
+
+pub(super) fn audit(checked: &Checked) -> Result<sporec_driver::platform::audit::Audit, String> {
+    match select(
+        checked.origin(),
+        &Permissions::default(),
+        checked.has_provider(),
+    ) {
+        Ok(Selected::Console(bindings, _)) => checked.audit_linked(&bindings),
+        #[cfg(unix)]
+        Ok(Selected::Basic(bindings)) => checked.audit_linked(&bindings),
+        Err(_) if !checked.has_provider() => Ok(checked.audit()),
+        Err(e) => Err(e),
     }
 }
