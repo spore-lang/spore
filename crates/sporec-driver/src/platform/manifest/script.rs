@@ -155,6 +155,7 @@ impl Script {
             .filter(|s| module_name(s))
             .unwrap_or("#entry");
         let manifest = Manifest {
+            exports: None,
             package: Package {
                 name: APP.into(),
                 kind: Kind::Application,

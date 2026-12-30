@@ -7,9 +7,20 @@ pub(in super::super) fn locked(
     pins: &Releases,
     lock: &str,
 ) -> Result<Releases, String> {
-    let mut available = Index::new();
     for (name, release) in pins {
         release.validate(name, false)?;
+    }
+    check_pins(needs, fixed, pins, lock)
+}
+
+pub(in super::super) fn check_pins(
+    needs: &Requirements,
+    fixed: &BTreeSet<&str>,
+    pins: &Releases,
+    lock: &str,
+) -> Result<Releases, String> {
+    let mut available = Index::new();
+    for (name, release) in pins {
         available.insert(name.clone(), vec![release.clone()]);
     }
     let resolved = solve(needs, fixed, &available).map_err(|e| format!("invalid {lock}: {e}"))?;
@@ -24,8 +35,17 @@ pub(in super::super) fn resolve(
     fixed: &BTreeSet<&str>,
     locked: Option<&Releases>,
     prefer_locked: bool,
+    platform: Option<&str>,
 ) -> Result<Releases, String> {
     let mut available = index(Tools::Skip)?.packages;
+    for (name, versions) in &mut available {
+        let role = if platform == Some(name.as_str()) {
+            "platform"
+        } else {
+            "library"
+        };
+        versions.retain(|r| r.supports(role));
+    }
     for (name, pin) in locked.into_iter().flatten() {
         let versions = available
             .get_mut(name)
@@ -73,8 +93,15 @@ fn next<'a>(
         if fixed.contains(name.as_str()) {
             return Err(format!("conflicting sources for '{name}'"));
         }
-        let matches =
-            |r: &Release| !r.yanked && constraints.iter().all(|req| req.matches(&r.version));
+        let counterpart = name
+            .strip_prefix("#platform-")
+            .and_then(|bare| chosen.get(bare))
+            .or_else(|| chosen.get(&format!("#platform-{name}")));
+        let matches = |r: &Release| {
+            !r.yanked
+                && counterpart.is_none_or(|other| other.version == r.version)
+                && constraints.iter().all(|req| req.matches(&r.version))
+        };
         if let Some(prior) = chosen.get(&name) {
             if matches(prior) {
                 continue;
@@ -112,7 +139,7 @@ fn next<'a>(
 
 // A module is qualified by package name, not by version. Backtrack without
 // growing the native stack with the depth of an untrusted dependency graph.
-fn solve(
+pub(in super::super) fn solve(
     needs: &Requirements,
     fixed: &BTreeSet<&str>,
     available: &Index,

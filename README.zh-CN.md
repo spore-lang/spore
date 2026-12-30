@@ -171,7 +171,7 @@ spore build hello-app
 ./target/hello-app
 ```
 
-用 `spore search` 浏览索引，或用 `spore search cli --json` 查看名称匹配的版本、来源和摘要，不下载包源码。`package` 可以作为依赖，`tool` 单独运行。
+用 `spore search` 浏览索引，或用 `spore search cli --json` 查看名称匹配的版本、来源和摘要，不下载包源码。[同名库与工具](examples/platform/README.md#one-package-with-a-library-and-tool)按发布目标显示为 `library`、`platform` 和 `tool`。旧版依赖记录仍显示为 `package`。
 
 用 `spore add 包名[@版本要求]` 添加索引中的包，用 `spore remove 包名` 移除直接依赖。如果其他依赖仍然需要这个包，锁文件会保留它。
 

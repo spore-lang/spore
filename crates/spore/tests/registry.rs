@@ -2,6 +2,10 @@
 #[path = "support/cache.rs"]
 mod cache;
 
+#[cfg(unix)]
+#[path = "registry/targets.rs"]
+mod targets;
+
 use sha2::{Digest, Sha256};
 use std::{
     fmt::Write,
@@ -1247,6 +1251,48 @@ fn uninstall_validates_receipts_before_removing_any_files() {
 }
 
 #[test]
+fn uninstall_a_target_receipt_offline_without_removing_another_version() {
+    let p = Project::new();
+    let dir = p.home.join("tools/talk");
+    fs::create_dir_all(&dir).unwrap();
+    let receipt = |version: &str| {
+        let text = format!(
+            r#"[tool]
+version = "{version}"
+git = "https://github.com/example/talk"
+rev = "{rev}"
+sha256 = "{source}"
+[tool.archive]
+name = "talk"
+role = "tool"
+sha256 = "{archive}"
+size = 100
+sibling = false
+[tool.archive.descriptor]
+entry = "cli/main.sp"
+platform = {{name="console", version="=1.0.0"}}
+[packages]
+"#,
+            rev = "a".repeat(40),
+            source = "b".repeat(64),
+            archive = "c".repeat(64)
+        );
+        let path = dir.join(format!("{version}.toml"));
+        fs::write(&path, text).unwrap();
+        path
+    };
+    let older = receipt("1.0.0");
+    let newer = receipt("1.1.0");
+    fs::write(dir.join("current"), "1.1.0").unwrap();
+    fs::remove_dir_all(&p.registry).unwrap();
+    p.ok(&["uninstall", "talk@1.0.0"]);
+    assert!(!older.exists() && newer.exists());
+    assert_eq!(fs::read_to_string(dir.join("current")).unwrap(), "1.1.0");
+    p.ok(&["uninstall", "talk"]);
+    assert!(!newer.exists() && !dir.join("current").exists());
+}
+
+#[test]
 fn tools_without_an_active_stable_release_remember_the_newest_prerelease() {
     let p = Project::new();
     let platform = read(&p.console());
@@ -1707,4 +1753,64 @@ fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
     p.reject(&["update"], "unsupported spore.lock");
     p.reject(&["sync"], "unsupported spore.lock");
     p.reject(&["remove", "extra"], "unsupported spore.lock");
+}
+
+#[test]
+fn target_tool_locks_its_own_library_and_checks_the_project_offline() {
+    let p = Project::new();
+    let pf = read(&p.console());
+    p.register(
+        "packages/talk",
+        "targets=['library','tool']",
+        &"A".repeat(40),
+    );
+    commit(&p.registry);
+    let dir = p.app.join("cmd");
+    fs::create_dir(&dir).unwrap();
+    let main = include_str!("../../../examples/platform/src/main.sp")
+        .replace("import cli;", "import cli;\nimport talk;")
+        .replace("echo(text)", "echo(talk.identity(text))");
+    fs::write(dir.join("main.sp"), main).unwrap();
+    fs::remove_file(p.app.join("src/main.sp")).unwrap();
+    fs::write(
+        p.app.join("src/talk.sp"),
+        "pub fn identity(s: Str) -> Str { s }\n",
+    )
+    .unwrap();
+    fs::write(p.app.join("spore.toml"),"[package]\nname='talk'\nversion='1.0.0'\n[library]\npath='src'\nexposes=['talk']\n[tool]\nentry='cmd/main.sp'\nplatform={name='console',version='=0.0.1-alpha.1'}\n").unwrap();
+    p.reject(&["sync", "--locked"], "missing locked tool root");
+    p.ok(&["sync"]);
+    let path = p.app.join("spore.lock");
+    let lock = read(&path);
+    assert_eq!(lock["format"].as_integer(), Some(2));
+    let pins = &lock["roots"]["tool"]["packages"];
+    assert_eq!(pins["talk"]["version"].as_str(), Some("1.0.0"));
+    assert!(
+        pins["talk"]["library"]
+            .as_str()
+            .unwrap()
+            .starts_with("sha256:")
+    );
+    assert_eq!(
+        pins["console"]["platform"].as_str().unwrap(),
+        format!("spore-package-v1:sha256:{}", pf["sha256"].as_str().unwrap())
+    );
+    p.ok(&["sync", "--locked"]);
+    git(&p.app, &["init", "--template=", "-q"]);
+    commit(&p.app);
+    let signed = p.preview(&["publish"]);
+    assert_eq!(signed["tag"], "spore/packages/talk/v1.0.0");
+    fs::rename(&p.registry, p.registry.with_file_name("offline")).unwrap();
+    p.ok(&["check", "."]);
+    assert_eq!(p.ok(&["run", ".", "--", "ok"]), b"ok");
+    fs::write(
+        p.app.join("src/talk.sp"),
+        "pub fn identity(s: Str) -> Str { s }\n# edit\n",
+    )
+    .unwrap();
+    p.reject(&["check", "."], "changed same-release target");
+    assert_eq!(read(&path), lock);
+    fs::rename(p.registry.with_file_name("offline"), &p.registry).unwrap();
+    commit(&p.app);
+    p.reject(&["publish", "--dry-run"], "stale same-release tool pin");
 }
