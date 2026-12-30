@@ -22,6 +22,7 @@ pub enum Script {
 pub enum Entry {
     Script(Script),
     Console,
+    Stdout,
     Basic {
         read: bool,
         output_file: bool,
@@ -113,7 +114,9 @@ impl Program {
             Entry::Script(Script::Function) => vm.call(root, vec![]),
             #[cfg(unix)]
             Entry::Script(Script::FileRead) => vm.call(root, vec![super::file::capability()]),
-            Entry::Console | Entry::Basic { .. } => vm.call(root.required("run")?, vec![]),
+            Entry::Console | Entry::Stdout | Entry::Basic { .. } => {
+                vm.call(root.required("run")?, vec![])
+            }
             Entry::Tests(_) => unreachable!(),
         }
     }
