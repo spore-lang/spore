@@ -65,16 +65,39 @@ fn exact(value: &str) -> Result<Version, String> {
         .ok_or_else(|| format!("expected an exact tool version (X.Y.Z), got '{value}'"))
 }
 
-fn parse_receipt(name: &str, version: &Version, text: &str) -> Result<Release, String> {
-    let pin: Release = toml::from_str(text).map_err(|e| format!("invalid tool receipt: {e}"))?;
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreparedTarget {
+    tool: Release,
+    packages: super::Index,
+}
+fn receipt_data(text: &str) -> Result<(Release, super::Index), String> {
+    if let Ok(info) = toml::from_str::<PreparedTarget>(text) {
+        if info.tool.archive.is_none() {
+            return Err("invalid v2 tool receipt".into());
+        }
+        return Ok((info.tool, info.packages));
+    }
+    toml::from_str(text)
+        .map(|r| (r, super::Index::new()))
+        .map_err(|e| format!("invalid tool receipt: {e}"))
+}
+
+fn parse_receipt(
+    name: &str,
+    version: &Version,
+    text: &str,
+) -> Result<(Release, super::Index), String> {
+    let (pin, packages) = receipt_data(text)?;
     pin.validate(name, true)?;
     if pin.version != *version || pin.yanked {
         return Err("invalid tool receipt".into());
     }
-    Ok(pin)
+    Ok((pin, packages))
 }
 
 pub struct Tool {
+    packages: super::Index,
     source: String,
     pin: Release,
     receipt: Option<PathBuf>,
@@ -85,7 +108,15 @@ impl Tool {
     /// Publish selection only after the host has built a runnable executable.
     pub fn ready(self) -> io::Result<String> {
         if let Some(path) = self.receipt {
-            let text = toml::to_string(&self.pin).map_err(io::Error::other)?;
+            let text = if self.pin.archive.is_some() {
+                toml::to_string(&PreparedTarget {
+                    tool: self.pin.clone(),
+                    packages: self.packages,
+                })
+            } else {
+                toml::to_string(&self.pin)
+            }
+            .map_err(io::Error::other)?;
             let _lock = lock(path.parent().unwrap(), true)?;
             save(&path, &text)?;
             if let Some(current) = self.current {
@@ -163,7 +194,7 @@ pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Snapshot, Too
             .and_then(|versions| select(versions, requested.as_ref()))
             .ok_or_else(|| CheckFailure::Message(format!("no active registry tool '{target}'")))?;
         if let Ok(text) = fs::read_to_string(receipt(&pin.version))
-            && let Ok(old) = toml::from_str::<Release>(&text)
+            && let Ok((old, _)) = receipt_data(&text)
             && old != pin
         {
             return Err(CheckFailure::Message(format!(
@@ -171,7 +202,7 @@ pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Snapshot, Too
                 pin.version
             )));
         }
-        (pin, Some(catalog.packages))
+        (pin, catalog.packages)
     } else {
         let version = match &requested {
             Some(version) => version.clone(),
@@ -179,12 +210,16 @@ pub(in super::super) fn load(target: &str, fetch: bool) -> Result<(Snapshot, Too
                 .map_err(CheckFailure::Message)?,
         };
         let text = fs::read_to_string(receipt(&version)).map_err(|_| missing())?;
-        let pin = parse_receipt(name, &version, &text).map_err(CheckFailure::Message)?;
-        (pin, None)
+        parse_receipt(name, &version, &text).map_err(CheckFailure::Message)?
     };
-    let snapshot = manifest::tool(name, &pin, packages.as_ref())
-        .map_err(|e| CheckFailure::Message(format!("{name}@{}: {e}", pin.version)))?;
+    let (snapshot, saved) = if pin.archive.is_some() {
+        manifest::targets::tool(name, &pin, &packages, fetch)
+    } else {
+        manifest::tool(name, &pin, fetch.then_some(&packages)).map(|s| (s, super::Index::new()))
+    }
+    .map_err(|e| CheckFailure::Message(format!("{name}@{}: {e}", pin.version)))?;
     let tool = Tool {
+        packages: saved,
         source: format!("{name}@{} ({})", pin.version, pin.source()),
         receipt: fetch.then(|| receipt(&pin.version)),
         current: requested.is_none().then_some(current),

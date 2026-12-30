@@ -195,6 +195,10 @@ fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
                     let original = ByteBuffer.snapshot(b, 0, 4);
                     let word = ByteBuffer.write_u32_le(b, 0, 67305985);
                     let snapshot = ByteBuffer.snapshot(b, 0, 4);
+                    let get = match snapshot {
+                        Either.Right { value: let bytes } => Array.from_list[Byte](bytes).get_or,
+                        _ => Array.from_list[Byte]([]).get_or,
+                    };
                     let shifted = match snapshot {
                         Either.Right { value: List.Item { rest: let tail, ... } } =>
                             ByteBuffer.write(b, 0, tail),
@@ -206,7 +210,8 @@ fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
                             ByteBuffer.write(b, 0, List[Byte].Item { value: 9, rest: tail }),
                         _ => false,
                     };
-                    let ok = if word, shifted, first == 2, replaced { true } else { false };
+                    let ok = if word, shifted, first == 2, replaced,
+                        get(0, 0).value == 1, get(huge, 7).value == 7 { true } else { false };
                     (capacity(-1), capacity(huge), capacity(0), decode(original), ok,
                      decode(snapshot), decode(ByteBuffer.snapshot(b, 0, 4)),
                      decode(ByteBuffer.snapshot(b, 1, 2)), decode(ByteBuffer.snapshot(b, 4, 0)),
@@ -323,20 +328,21 @@ fn string_scalar_tails_are_persistent_unicode_integer_lists() {
                 _ => [],
             }
         }
-        fn main() -> (: List[Int], : List[Int], : Int, : Int, : Int) {
+        fn main() -> (: List[Int], : List[Int], : Int, : Int, : Int, : Int) {
             let xs = Str.scalars("é中🤖");
             let tail = drop_first(xs);
             let last = drop_first(tail);
             let prefixed = List[Int].Item { value: 7, rest: tail };
             let sum = List.fold_left[Int, Int]((acc, c) => acc + c, 0, prefixed);
             let suffixes = List.induct[Int](_ => Int, 0, (_, suffix, n) => n + List.length[Int](suffix), xs);
-            (last, Str.scalars(""), sum, suffixes, List.length[Int](tail))
+            let get = Array.from_list[Int](prefixed).get_or;
+            (last, Str.scalars(""), sum, suffixes, List.length[Int](tail), get(2, -1))
         }
         "#,
     );
     assert_eq!(
         output,
-        "(List[Int].Item { value: 129302, rest: List[Int].Empty {} }, List[Int].Empty {}, 149322, 3, 2)\n"
+        "(List[Int].Item { value: 129302, rest: List[Int].Empty {} }, List[Int].Empty {}, 149322, 3, 2, 129302)\n"
     );
 }
 
@@ -645,6 +651,34 @@ fn native_driver_releases_before_continuing_and_builds_the_whole_product_once() 
         output,
         "(12345, 6, List[Int].Item { value: 6, rest: List[Int].Item { value: 5, rest: List[Int].Empty {} } }, 123)\n"
     );
+}
+
+#[test]
+fn list_length_preserves_strict_inputs_and_counts_compact_tails() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn mark(log: Ref[Int]) ~> Byte {
+            Ref.set(log, Ref.get(log) + 1);
+            9
+        }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let log = Ref.new(0);
+            let size = List.length[Byte];
+            let input = match ByteBuffer.new(7) {
+                Either.Left { ... } => List[Byte].Empty {},
+                Either.Right { value: let buffer } => match ByteBuffer.snapshot(buffer, 2, 5) {
+                    Either.Left { ... } => List[Byte].Empty {},
+                    Either.Right { value: let xs } => xs,
+                }
+            };
+            let n = size(List[Byte].Item { value: mark(log), rest: input });
+            (n, Ref.get(log), List.length[Int](Str.scalars("a葉🤖")), size([]))
+        }
+        "#,
+    );
+    assert_eq!(output, "(6, 1, 3, 0)\n");
 }
 
 fn compare(root: &Path, source: &str) -> String {
