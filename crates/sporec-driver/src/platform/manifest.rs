@@ -592,6 +592,13 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
     let mut snapshot = Snapshot {
         name,
         provider: None,
+        #[cfg(unix)]
+        worker: None,
+        #[cfg(unix)]
+        platform_archive: pins
+            .get(dep)
+            .and_then(|r| r.archive.as_ref())
+            .map(|a| a.sha256.clone()),
         #[cfg(feature = "native")]
         manifest_key,
         origin: Origin {

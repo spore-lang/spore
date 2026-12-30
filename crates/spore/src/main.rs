@@ -158,7 +158,17 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Cmd::Install { target } => native::install(&target),
+        #[cfg(unix)]
+        Cmd::PackHost { dir, output } => host_result(platform::worker::pack(&dir, &output)),
+        #[cfg(unix)]
+        Cmd::InstallHost { source, sha256 } => {
+            host_result(platform::worker::install(&source, &sha256))
+        }
+        #[cfg(not(unix))]
+        Cmd::PackHost { .. } | Cmd::InstallHost { .. } => {
+            util::fail_message("text workers require Unix", false)
+        }
+        Cmd::Install { target, host } => native::install(&target, host.as_deref()),
         Cmd::Uninstall { target } => match platform::Tool::uninstall(&target) {
             Ok(()) => {
                 println!("uninstalled {target}");
@@ -167,11 +177,12 @@ fn main() -> ExitCode {
             Err(err) => util::fail_message(&format!("cannot uninstall '{target}': {err}"), false),
         },
         Cmd::Tool {
+            host,
             target,
             fetch,
             permissions,
             args,
-        } => exec::run::tool(&target, fetch, permissions, args),
+        } => exec::run::tool(&target, fetch, permissions, args, host),
         Cmd::Why {
             script,
             package,
@@ -247,5 +258,16 @@ fn main() -> ExitCode {
             deny_warnings,
         } => exec::watch::exec_watch(&files, json, deny_warnings),
         Cmd::Format { check, diff, files } => exec::format::exec_format(check, diff, &files),
+    }
+}
+
+#[cfg(unix)]
+fn host_result(result: Result<String, String>) -> ExitCode {
+    match result {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => util::fail_message(&e, false),
     }
 }

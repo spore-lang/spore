@@ -30,6 +30,7 @@ pub enum Entry {
         exec: Option<(usize, String)>,
     },
     Tests(Vec<(String, Result<u32>)>),
+    Worker(Vec<u8>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -114,7 +115,7 @@ impl Program {
             Entry::Script(Script::Function) => vm.call(root, vec![]),
             #[cfg(unix)]
             Entry::Script(Script::FileRead) => vm.call(root, vec![super::file::capability()]),
-            Entry::Console | Entry::Stdout | Entry::Basic { .. } => {
+            Entry::Console | Entry::Stdout | Entry::Worker(_) | Entry::Basic { .. } => {
                 vm.call(root.required("run")?, vec![])
             }
             Entry::Tests(_) => unreachable!(),

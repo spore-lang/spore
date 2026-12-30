@@ -411,3 +411,155 @@ fn reject_invalid_target_boundaries_before_creating_a_lock() {
         assert!(!p.app.join("spore.lock").exists());
     }
 }
+
+#[test]
+fn a_worker_requires_an_explicit_digest_for_the_selected_platform_archive() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = Project::new();
+    let dir = p.app.join("pf");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("bridge.sp"),"type Exports { pub field run: () ~> Int; }\nfn connect(app: () ~> Int) -> Exports { Exports { run: app } }\n").unwrap();
+    fs::write(
+        dir.join("native.sp"),
+        "pub extern fn write(text: Str) ~> Bool;\npub extern fn greeting() ~> Str;\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("cli.sp"),
+        "import native;\npub fn hello() ~> Bool { native.write(native.greeting()) }\n",
+    )
+    .unwrap();
+    fs::write(p.app.join("src/main.sp"),"import cli;\nfn exit(ok: Bool) -> Int { if ok { 0 } else { 1 } }\nfn main() ~> Int { exit(cli.hello()) }\n").unwrap();
+    let manifest = p.app.join("spore.toml");
+    let text = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace("platform = \"console\"", "platform = \"talk\"")
+        .replace("console = { path = \"console\" }", "talk = \"=1.0.0\"");
+    // Publish the same entry as a tool, with the upstream platform pin.
+    let platform = HOST.replace("spore-console-v1", "tiny-console-v2");
+    fs::create_dir(p.app.join("cmd")).unwrap();
+    fs::copy(p.app.join("src/main.sp"), p.app.join("cmd/main.sp")).unwrap();
+    fs::write(&manifest, format!("{HEADER}{platform}{CLI}")).unwrap();
+    commit(&p.registry);
+    p.ok(&["sync"]);
+    let mut targets = toml::Table::new();
+    archive(&p, "1.0.0", CLI, &["cmd/main.sp"], &mut targets);
+    archive(
+        &p,
+        "1.0.0",
+        &platform,
+        &["pf/bridge.sp", "pf/cli.sp", "pf/native.sp"],
+        &mut targets,
+    );
+    let archive = targets["platform"]["archive-sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    release(&p, "1.0.0", targets, &"a".repeat(40), &"c".repeat(64));
+
+    // The consumer selects its own worker. No launch authority is in the tool.
+    fs::remove_file(p.app.join("spore.lock")).unwrap();
+    fs::write(manifest, text).unwrap();
+    p.ok(&["sync"]);
+
+    let worker = p.app.join("host");
+    fs::create_dir(&worker).unwrap();
+    let descriptor = |digest: &str| {
+        let data = serde_json::json!({
+            "package":"talk","version":"1.0.0","archive":digest,
+            "protocol":"tiny-console-v2","read":"greeting","write":"write",
+            "arch":std::env::consts::ARCH, "os":std::env::consts::OS,
+            "executable":"worker","args":[],"runtime":"sh","libraries":[]
+        });
+        fs::write(worker.join("worker.json"), data.to_string()).unwrap();
+    };
+    let exe = worker.join("worker");
+    // The test server accepts exactly G, Wok, Q. Print the write payload.
+    fs::write(
+        &exe,
+        r#"#!/bin/sh
+set -eu
+PATH=/usr/bin:/bin
+recv() { dd bs=1 count="$1" 2>/dev/null; }
+printf '\000\000\000\074pf-worker/1 tiny-console-v2 greeting:()->Str write:Str->Bool' >&0
+[ "$(recv 5 | tail -c 1)" = G ]
+printf '\000\000\000\002ok' >&0
+[ "$(recv 5 | tail -c 1)" = W ]
+recv 2
+printf '\000\000\000\001\001' >&0
+[ "$(recv 5 | tail -c 1)" = Q ]
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(exe, fs::Permissions::from_mode(0o700)).unwrap();
+    let install = |file: &str| {
+        let out = p.ok(&["host", "pack", "host", "-o", file]);
+        let digest = std::str::from_utf8(&out).unwrap().trim();
+        p.reject(
+            &["host", "install", file, "--sha256", &"0".repeat(64)],
+            "SHA-256 mismatch",
+        );
+        p.ok(&["host", "install", "--sha256", digest, file]);
+        format!("sha256:{digest}")
+    };
+    descriptor(&"0".repeat(64));
+    let wrong = install("wrong.tar.gz");
+    p.reject(&["run", "--host", &wrong, "."], "does not match");
+    descriptor(&archive);
+    let host = install("right.tar.gz");
+    let bin = tempfile::tempdir().unwrap();
+    shim(
+        bin.path(),
+        "curl",
+        r#"
+for url do :; done
+test "$url" = https://example.invalid/trusted.tar.gz
+exec /bin/cat right.tar.gz
+"#,
+    );
+    let installed = p
+        .command()
+        .env("PATH", bin.path())
+        .args([
+            "host",
+            "install",
+            "https://example.invalid/trusted.tar.gz",
+            "--sha256",
+            host.strip_prefix("sha256:").unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(installed.status.success(), "{installed:?}");
+    p.reject(&["run", "."], "no compatible provider");
+    let audit: serde_json::Value =
+        serde_json::from_slice(&p.ok(&["audit", "--host", &host, "--json", "."])).unwrap();
+    assert_eq!(audit["required_capabilities"][0], "process.unsandboxed");
+    assert!(audit["provider_source"].as_str().unwrap().contains(&host));
+    assert_eq!(p.ok(&["run", "--host", &host, "."]), b"ok");
+    assert_eq!(p.ok(&["run", "--interpret", "--host", &host, "."]), b"ok");
+    p.reject(
+        &["run", "--allow-terminal", "--host", &host, "."],
+        "permissions are unavailable",
+    );
+    p.reject(
+        &[
+            "run",
+            "--interpret",
+            "--allow-terminal",
+            "--host",
+            &host,
+            ".",
+        ],
+        "permissions are unavailable",
+    );
+    p.ok(&["install", "--host", &host, "talk"]);
+    fs::rename(&p.registry, p.registry.with_file_name("offline")).unwrap();
+    assert_eq!(p.ok(&["x", "--host", &host, "talk"]), b"ok");
+    p.reject(&["x", "talk", "--host", &host], "no compatible provider");
+    let cached = p
+        .home
+        .join("hosts")
+        .join(format!("{}.tar.gz", host.trim_start_matches("sha256:")));
+    fs::write(cached, b"corrupt").unwrap();
+    p.reject(&["run", "--host", &host, "."], "SHA-256 mismatch");
+}

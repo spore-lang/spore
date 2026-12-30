@@ -79,13 +79,23 @@ pub(crate) enum Cmd {
         query: String,
         json: bool,
     },
+    PackHost {
+        dir: std::path::PathBuf,
+        output: std::path::PathBuf,
+    },
+    InstallHost {
+        source: String,
+        sha256: String,
+    },
     Install {
+        host: Option<std::path::PathBuf>,
         target: String,
     },
     Uninstall {
         target: String,
     },
     Tool {
+        host: Option<std::path::PathBuf>,
         fetch: bool,
         permissions: Permissions,
         target: String,
@@ -213,7 +223,7 @@ fn build_parser() -> OptionParser<Cmd> {
     };
     let host = || {
         long("host")
-            .help("Bind a Spore provider from this trusted profile")
+            .help("Use a trusted Spore profile or installed sha256:DIGEST worker")
             .argument::<std::path::PathBuf>("PROFILE")
             .optional()
     };
@@ -462,9 +472,30 @@ fn build_parser() -> OptionParser<Cmd> {
             .command("search")
     };
     let tool_name = || positional::<String>("NAME[@VERSION]").help("Tool name or exact version");
+    let host_cmd = {
+        let dir = positional::<std::path::PathBuf>("DIR");
+        let output = long("output")
+            .short('o')
+            .argument::<std::path::PathBuf>("FILE");
+        let pack = construct!(Cmd::PackHost { output, dir })
+            .to_options()
+            .descr("Pack a dedicated text worker directory for this host")
+            .command("pack");
+        let source = positional::<String>("FILE_OR_HTTPS_URL");
+        let sha256 = long("sha256").argument::<String>("DIGEST");
+        let install = construct!(Cmd::InstallHost { sha256, source })
+            .to_options()
+            .descr("Verify and cache an explicitly trusted worker without executing it")
+            .command("install");
+        construct!([pack, install])
+            .to_options()
+            .descr("Package and verify text worker providers (Unix)")
+            .command("host")
+    };
     let install_cmd = {
+        let host = host();
         let target = tool_name();
-        construct!(Cmd::Install { target })
+        construct!(Cmd::Install { host, target })
             .to_options()
             .descr("Prepare a registry tool for offline use with spx, without running it")
             .footer("Use spx NAME after installation. An exact version installs alongside the default; run it with spx NAME@VERSION.")
@@ -489,7 +520,8 @@ fn build_parser() -> OptionParser<Cmd> {
             .non_strict()
             .help("./project, file.sp, NAME, NAME@X.Y.Z or NAME@latest");
         let args = positional::<OsString>("ARG").strict().many();
-        construct!(Cmd::Tool { fetch, permissions, target, args })
+        let host = host();
+        construct!(Cmd::Tool { host, fetch, permissions, target, args })
             .to_options()
             .descr("Run a local path or prepared registry tool (sporex, spx)")
             .usage("Usage: spore x [OPTIONS] TARGET [--] [ARG]...")
@@ -564,7 +596,8 @@ fn build_parser() -> OptionParser<Cmd> {
         publish_cmd
     ])
     .group_help("Packages");
-    let tools = construct!([install_cmd, uninstall_cmd, tool_cmd, cache_cmd]).group_help("Tools");
+    let tools =
+        construct!([install_cmd, uninstall_cmd, tool_cmd, host_cmd, cache_cmd]).group_help("Tools");
     construct!([projects, packages, tools])
     .to_options()
     .descr("Spore · projects, packages and native builds (spore or sp)")
