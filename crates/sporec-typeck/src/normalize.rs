@@ -3,7 +3,7 @@
 use super::*;
 use num_bigint::{BigInt, Sign};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     rc::Weak,
 };
 
@@ -249,35 +249,26 @@ impl Image {
                     };
                     return go(&applied);
                 }
+                let unfold = |name: &str| {
+                    self.definitions.get(name).filter(|d| {
+                        budget.can_unfold(name)
+                            && d.ty
+                                .function()
+                                .is_none_or(|(_, purity, _)| purity.is_pure())
+                    })
+                };
                 match &*target {
                     Global(n, levels) => {
-                        if let Some(d) = self.definitions.get(n)
-                            && budget.can_unfold(n)
-                        {
-                            if d.ty
-                                .function()
-                                .is_some_and(|(_, purity, _)| !purity.is_pure())
-                            {
-                                return t.clone();
-                            }
-                            target = d.at_levels(levels);
-                        }
+                        let Some(d) = unfold(n) else { return t.clone() };
+                        target = d.at_levels(levels);
                     }
                     Specialized(n, spec_args, body) => {
-                        if let Some(d) = self.definitions.get(n)
-                            && budget.can_unfold(n)
-                        {
-                            if d.ty
-                                .function()
-                                .is_some_and(|(_, purity, _)| !purity.is_pure())
-                            {
-                                return t.clone();
-                            }
-                            let Some(resolved) = self.specialize_body(n, spec_args, body) else {
-                                return t.clone();
-                            };
-                            target = resolved;
-                        }
+                        let Some(resolved) =
+                            unfold(n).and_then(|_| self.specialize_body(n, spec_args, body))
+                        else {
+                            return t.clone();
+                        };
+                        target = resolved;
                     }
                     _ => {}
                 }
@@ -628,8 +619,25 @@ pub(super) struct FactHeads {
     entries: Vec<(Weak<core::Form>, T)>,
 }
 
-// One equality check compares all its subterms in the same immutable
-// environment. Only reuse whole reductions, never the outcome of conversion.
+// The environment stays fixed for a conversion. A bare fact comparison
+// gets its own empty environment and never shares the caller's reductions.
+struct Conversion<'a> {
+    env: &'a Env,
+    locals: OnceCell<Subst>,
+    heads: Option<&'a RefCell<ConversionHeads>>,
+}
+
+impl<'a> Conversion<'a> {
+    fn new(env: &'a Env, heads: Option<&'a RefCell<ConversionHeads>>) -> Self {
+        Self {
+            env,
+            locals: OnceCell::new(),
+            heads,
+        }
+    }
+}
+
+// Only reuse whole reductions, never the outcome of conversion.
 #[derive(Default)]
 struct ConversionHeads {
     skipped: usize,
@@ -750,89 +758,83 @@ impl Checker {
     }
 
     pub(super) fn reduce(&self, env: &Env, t: &T) -> T {
-        let mut value = t.clone();
-        if !env.facts.is_empty() {
-            let subst: Subst = env
-                .facts
+        self.reduce_in(&Conversion::new(env, None), t)
+    }
+
+    fn reduce_in(&self, cx: &Conversion<'_>, t: &T) -> T {
+        let env = cx.env;
+        if env.facts.is_empty() {
+            return self.whnf_in(&env.scope, t, &Subst::new());
+        }
+        let subst = cx.locals.get_or_init(|| {
+            env.facts
                 .iter()
                 .filter_map(|(x, y)| match &**x {
                     Local(n) => Some((n.clone(), y.clone())),
                     _ => None,
                 })
-                .collect();
-            value = value.sub(&subst);
-            let bare = Env {
-                scope: env.scope.clone(),
-                ..Env::default()
-            };
-            let mut subject = None;
-            for (x, y) in env.facts.iter().rev() {
-                if &value != x {
-                    if &value == y || !matches!(&**x, Call(..) | Select(..)) {
-                        continue;
-                    }
-                    let head = subject.get_or_insert_with(|| self.reduce(&bare, &value));
-                    let fact = self.fact_head(&bare.scope, x);
-                    // The bare environment does not share the caller's facts.
-                    if !self.compare_heads(&bare, head.clone(), fact, 16, None) {
-                        continue;
-                    }
+                .collect()
+        });
+        let mut value = t.sub(subst);
+        let mut subject = None;
+        for (x, y) in env.facts.iter().rev() {
+            if &value != x {
+                if &value == y || !matches!(&**x, Call(..) | Select(..)) {
+                    continue;
                 }
-                value = y.clone();
-                break;
+                let (bare, head) = subject.get_or_insert_with(|| {
+                    let bare = Env {
+                        scope: env.scope.clone(),
+                        ..Env::default()
+                    };
+                    let head = self.reduce(&bare, &value);
+                    (bare, head)
+                });
+                let fact = self.fact_head(&env.scope, x);
+                if !self.compare_heads(&Conversion::new(bare, None), head.clone(), fact, 16) {
+                    continue;
+                }
             }
-            return self.whnf_in(&env.scope, &value, &subst);
+            value = y.clone();
+            break;
         }
-        self.whnf_in(&env.scope, &value, &Subst::new())
+        self.whnf_in(&env.scope, &value, subst)
     }
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
         // Equal recursive calls may contain different holes solved to the same
         // level. Compare their instances before unfolding either body.
         x == y
             || self.conv(
-                env,
+                &Conversion::new(env, Some(&RefCell::new(ConversionHeads::default()))),
                 &self.resolve_levels(x),
                 &self.resolve_levels(y),
                 48,
-                Some(&RefCell::new(ConversionHeads::default())),
             )
     }
-    fn conv(
-        &self,
-        env: &Env,
-        x: &T,
-        y: &T,
-        n: usize,
-        heads: Option<&RefCell<ConversionHeads>>,
-    ) -> bool {
+    fn conv(&self, cx: &Conversion<'_>, x: &T, y: &T, n: usize) -> bool {
         if x == y {
             return true;
         }
         if n == 0 {
             return false;
         }
-        let (a, b) = match heads {
-            Some(cache) => cache.borrow_mut().pair(x, y, |t| self.reduce(env, t)),
-            None => (self.reduce(env, x), self.reduce(env, y)),
+        let reduce = |t: &T| self.reduce_in(cx, t);
+        let (a, b) = match cx.heads {
+            Some(cache) => cache.borrow_mut().pair(x, y, reduce),
+            None => (reduce(x), reduce(y)),
         };
-        self.compare_heads(env, a, b, n, heads)
+        self.compare_heads(cx, a, b, n)
     }
 
-    fn compare_heads(
-        &self,
-        env: &Env,
-        a: T,
-        b: T,
-        n: usize,
-        heads: Option<&RefCell<ConversionHeads>>,
-    ) -> bool {
+    fn compare_heads(&self, cx: &Conversion<'_>, a: T, b: T, n: usize) -> bool {
+        let env = cx.env;
         fn independent(fields: &[(String, T)]) -> impl Iterator<Item = &(String, T)> {
             fields.iter().filter(|(k, _)| !core::is_index(k))
         }
         if a == b {
             return true;
         }
-        let same = |a: &T, b: &T| self.conv(env, a, b, n - 1, heads);
+        let same = |a: &T, b: &T| self.conv(cx, a, b, n - 1);
         let eta = |f: &T| {
             self.neutral_type(env, f)
                 .is_some_and(|ty| matches!(&*self.whnf(&ty), Pi(_, p, _) if p.is_pure()))
@@ -867,7 +869,7 @@ impl Checker {
                             && !coords.iter().any(|i| p.contains(i))
                             && same(p, other))
                 };
-                projects(body) || projects(&self.reduce(env, body))
+                projects(body) || projects(&self.reduce_in(cx, body))
             }
             (Lambda(ps, body), _) if matches!(&**body,Call(f,xs) if xs==&ps.iter().map(Slot::term).collect::<Vec<_>>()&&eta(f)&&same(f,&b)) => {
                 true
@@ -962,7 +964,8 @@ mod tests {
         let env = Env::default();
         let cache = RefCell::new(ConversionHeads::default());
         let wrapped = || T::from(Let("b".into(), Bool(true).into(), T::local("b")));
-        let compare = |n| checker.conv(&env, &wrapped(), &Bool(true).into(), n, Some(&cache));
+        let cx = Conversion::new(&env, Some(&cache));
+        let compare = |n| checker.conv(&cx, &wrapped(), &Bool(true).into(), n);
         for _ in 0..ConversionHeads::WARMUP {
             assert!(compare(1));
         }
