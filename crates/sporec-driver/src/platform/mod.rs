@@ -93,6 +93,7 @@ pub enum Packages<'a> {
     Sync,
     Update,
     Add(&'a str),
+    Remove(&'a str),
 }
 
 /// Only explicit package commands may consult the index or write project state.

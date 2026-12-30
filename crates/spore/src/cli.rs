@@ -102,6 +102,10 @@ pub(crate) enum Cmd {
         package: String,
         file: String,
     },
+    Remove {
+        package: String,
+        file: String,
+    },
     Publish {
         mode: sporec_driver::platform::Publish,
         file: String,
@@ -292,13 +296,25 @@ fn build_parser() -> OptionParser<Cmd> {
         .descr("Show which dependencies require a package, offline")
         .command("why")
     };
+    let project = || {
+        positional::<String>("PATH")
+            .help("Project directory or spore.toml (default: current directory)")
+    };
     let add_cmd = {
         let package = positional::<String>("NAME[@REQUIREMENT]");
-        let file = input();
+        let file = project().non_strict().fallback(".".to_owned());
         construct!(Cmd::Add { package, file })
             .to_options()
             .descr("Add a registry dependency to spore.toml and lock its sources")
             .command("add")
+    };
+    let remove_cmd = {
+        let package = positional::<String>("NAME");
+        let file = project().non_strict().fallback(".".to_owned());
+        construct!(Cmd::Remove { package, file })
+            .to_options()
+            .descr("Remove a direct dependency from spore.toml and sync the lock file")
+            .command("remove")
     };
     let publish_cmd = {
         use sporec_driver::platform::Publish;
@@ -310,9 +326,7 @@ fn build_parser() -> OptionParser<Cmd> {
             .req_flag(Publish::Status);
         let mode = construct!([preview, status]).fallback(Publish::Submit);
         let json = json_flag();
-        let file = positional::<String>("PATH")
-            .help("Project directory or spore.toml (default: current directory)")
-            .fallback(".".to_owned());
+        let file = project().fallback(".".to_owned());
         construct!(Cmd::Publish { mode, json, file })
             .to_options()
             .descr("Sign, submit and wait for the registry to index the release at HEAD")
@@ -487,6 +501,7 @@ fn build_parser() -> OptionParser<Cmd> {
         fetch_cmd,
         sync_cmd,
         add_cmd,
+        remove_cmd,
         why_cmd,
         update_cmd,
         publish_cmd

@@ -91,7 +91,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## Install and explore
 
-Install the [native release](docs/release.md#consuming-published-releases) or pin `uv tool install 'spore-lang==0.0.1a4'`. The published `0.0.1-alpha.4` CLI supports `fetch` and `update` but not `sync`. For `spore sync`, build from this checkout:
+Install the [native release](docs/release.md#consuming-published-releases) or pin `uv tool install 'spore-lang==0.0.1a4'`. The published `0.0.1-alpha.4` CLI supports `fetch` and `update` but not `sync` or `remove`. For those commands, build from this checkout:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -172,7 +172,9 @@ spore build hello-app
 
 Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. A `package` can be a dependency; a `tool` runs separately.
 
-Use `spore add NAME[@REQUIREMENT]` to add a registry dependency. After editing `spore.toml`, run `spore sync` to restore sources and bring `spore.lock` up to date, preferring versions already locked. Commit both files. In CI, `spore sync --locked` (like `spore fetch --locked`) restores the reviewed graph without changing the lock or consulting the index. Use `spore update` to look for newer compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
+Use `spore add NAME[@REQUIREMENT]` to add a registry dependency and `spore remove NAME` to remove a direct dependency. Packages still required by other dependencies stay in the lock.
+
+After editing `spore.toml` by hand, run `spore sync` to restore sources and bring `spore.lock` up to date, preferring versions already locked. Commit both files. In CI, `spore sync --locked` (like `spore fetch --locked`) restores the reviewed graph without changing the lock or consulting the index. Use `spore update` to look for newer compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
 
 Run `sp why basic-cli hello-app` to see which requirements select the platform. The template pins an exact version, so `spore update` will not change it automatically. To upgrade an older project, [migrate the source and change the requirement](examples/platform/README.md#package-sources) in `spore.toml`. Keep the old lock, run `spore update --dry-run hello-app` to preview, then `spore update hello-app` to apply. The preview reads the index without downloading sources or editing the project.
 

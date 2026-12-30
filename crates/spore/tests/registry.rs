@@ -916,12 +916,14 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
     let why_json: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
     assert_eq!(why_json["name"], "console");
     assert_eq!(why_json["version"], version);
-    let add_err = offline(&["add", "console", script]);
-    assert!(!add_err.status.success());
-    assert!(
-        String::from_utf8_lossy(&add_err.stderr).contains("[dependencies]"),
-        "{add_err:?}"
-    );
+    for cmd in ["add", "remove"] {
+        let err = offline(&[cmd, "console", script]);
+        assert!(!err.status.success());
+        assert!(
+            String::from_utf8_lossy(&err.stderr).contains("[dependencies]"),
+            "{err:?}"
+        );
+    }
     assert_eq!(
         offline(&["r", "--script", script, "--help"]).stdout,
         b"--help"
@@ -1466,6 +1468,65 @@ fn resolve_diamonds_and_reject_cycles_and_source_conflicts() {
 }
 
 #[test]
+fn remove_keeps_shared_pins_until_the_last_reference_is_gone() {
+    let p = Project::new();
+    p.publish("number", "1.0.0", "", "");
+    p.publish("answer", "1.0.0", "number='1'", "");
+    commit(&p.registry);
+    let manifest = p.app.join("spore.toml");
+    let lock = p.app.join("spore.lock");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let keep = format!("{original}\nanswer = '1' # keep this comment\n");
+    fs::write(&manifest, format!("{keep}number = '1'\n")).unwrap();
+    p.ok(&["sync"]);
+    let first = read(&lock);
+    let number = first["packages"]["number"]["sha256"].as_str().unwrap();
+    let cached = p.home.join("registry/sha256").join(number).join("sources");
+    let sources = fs::read(&cached).unwrap();
+    p.publish("number", "1.1.0", "", "");
+    commit(&p.registry);
+
+    p.ok(&["remove", "number", "spore.toml"]);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), keep);
+    let second = read(&lock);
+    assert!(second["root"].get("number").is_none());
+    assert_eq!(second["packages"], first["packages"]);
+    p.ok(&["sync", "--locked"]);
+    p.reject(&["remove", "number"], "not a direct dependency");
+    p.reject(&["remove", "console"], "platform");
+
+    let reviewed = format!("# reviewed\n{}", fs::read_to_string(&lock).unwrap());
+    fs::write(&lock, &reviewed).unwrap();
+    fs::write(&manifest, format!("{keep}stale = '1'\n")).unwrap();
+    p.ok(&["remove", "stale"]);
+    assert_eq!(fs::read_to_string(&lock).unwrap(), reviewed);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), keep);
+
+    p.ok(&["remove", "answer"]);
+    let last = read(&lock);
+    assert!(last["packages"].as_table().unwrap().is_empty());
+    assert_eq!(last["root"], read(&manifest)["dependencies"]);
+    assert_eq!(fs::read(&cached).unwrap(), sources);
+    p.ok(&["sync", "--locked"]);
+    p.ok(&["check"]);
+}
+
+#[test]
+fn remove_skips_discarded_sources_and_does_not_create_an_unneeded_lock() {
+    let p = Project::new();
+    let manifest = p.app.join("spore.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let missing = format!("{original}\n[dependencies.old]\npath = 'no-longer-here'\n");
+    fs::write(&manifest, &missing).unwrap();
+    p.reject(&["remove", "unknown"], "not a direct dependency");
+    p.reject(&["remove", "old@1"], "not a direct dependency");
+    p.ok(&["remove", "old", "."]);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+    assert!(!p.app.join("spore.lock").exists());
+    p.ok(&["check"]);
+}
+
+#[test]
 fn git_and_path_inputs_share_the_registry_graph_but_never_change_source_kind() {
     let p = Project::new();
     p.publish("item", "1.0.0", "", "pub fn value() -> Int { 7 }");
@@ -1511,6 +1572,12 @@ fn git_and_path_inputs_share_the_registry_graph_but_never_change_source_kind() {
         .insert("item".into(), toml::toml! {path = "item"}.into());
     fs::write(manifest, toml::to_string(&project).unwrap()).unwrap();
     p.reject(&["update"], "conflicting sources");
+    p.ok(&["remove", "wrapper"]);
+    let lock = read(&p.app.join("spore.lock"));
+    assert!(lock["inputs"].get("wrapper").is_none());
+    assert!(lock["packages"].as_table().unwrap().is_empty());
+    assert_eq!(lock["root"]["item"]["path"].as_str(), Some("item"));
+    p.ok(&["sync", "--locked"]);
 }
 
 #[cfg(unix)]
@@ -1561,8 +1628,11 @@ fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
     fs::write(&manifest, format!("{original}\nmath='2'\n")).unwrap();
     p.reject(&["fetch"], "invalid spore.lock");
     p.reject(&["sync"], "immutable");
+    fs::write(&manifest, format!("{original}\nmath='1'\nextra='1'\n")).unwrap();
+    p.reject(&["remove", "math"], "immutable");
     let lock = p.app.join("spore.lock");
     fs::write(&lock, "format=99\n[root]\n[packages]").unwrap();
     p.reject(&["update"], "unsupported spore.lock");
     p.reject(&["sync"], "unsupported spore.lock");
+    p.reject(&["remove", "extra"], "unsupported spore.lock");
 }
