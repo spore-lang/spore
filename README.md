@@ -86,11 +86,12 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 - **Types can depend on values.** A refinement like `Int.NonZero` uses `when` to require evidence before division. Express equality with `~=`, or use [cubical paths](examples/paths.sp) (`~~`) to describe how two endpoints are connected.
 - **Choose what proofs can unfold.** Within its module, `grow` unfolds in proofs. With `pub fn grow`, callers can use an exported law such as `grows_by_one`. With `pub open fn grow`, they can also unfold the definition. Each helper needs its own `open`; its name stays private without `pub`.
 - **Purity is visible in signatures.** `->` marks pure, total functions that can compute inside types. `~>` permits mutation, host calls and general recursion. A [higher-order function](examples/tick.sp) can inherit a callback's purity with `-[p]->`.
+- **Take immutable snapshots of mutable bytes.** A [binary header](examples/byte_buffer.sp) can be updated in place through a `ByteBuffer` alias. A snapshot exposes ordinary `List[Byte]` data that stays unchanged across later writes.
 - **Tasks describe work before it runs.** `task { ... }` and `await` build a pure task tree. At runtime, `task.run` coordinates requests, cancellation and cleanup with a [driver](examples/platform/README.md#implement-a-driver). A [Platform](examples/platform/README.md) supplies the application's I/O operations.
 
 ## Install and explore
 
-For the registry commands, use the `0.0.1-alpha.4` CLI. Once [published](docs/release.md#consuming-published-releases), install the matching native release or pin `uv tool install 'spore-lang==0.0.1a4'`. Check `spore --version`. To install from this checkout instead:
+Install the [native release](docs/release.md#consuming-published-releases) or pin `uv tool install 'spore-lang==0.0.1a4'`. The published `0.0.1-alpha.4` CLI supports `fetch` and `update` but not `sync`, `remove` or `uninstall`. For those commands, build from this checkout:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -101,6 +102,9 @@ spore doc -f html -o stdlib.html
 ```
 
 One install provides six commands. `sp` is `spore`, `spx` and `sporex` are `spore x`, and `spc` is [the compiler `sporec`](examples/applications.md#export-a-scalar-function-to-c). The shortcuts launch their installed companions, not shell aliases or programs found on `PATH`. Keep them together. To install **only** `spore`, add `--bin spore` to the install command. `spore x` works either way.
+
+The [WebAssembly target](examples/applications.md#export-a-scalar-function-to-webassembly) exports pure scalar functions from `sporec build --wasm`.
+Use [`--wasm-batch`](examples/applications.md#process-columns-of-inputs-in-webassembly) to supply columns of inputs and read a status and result for each row.
 
 ```sh
 sp c examples/grow.sp         # check
@@ -114,6 +118,8 @@ spc run examples/grow.sp      # reference evaluator
 This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
 
 **All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. The new toolchain starts at `0.0.1-alpha.1` (`0.0.1a1` in Python packages). [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) is an older implementation despite the higher version number.
+
+Use `spore audit PATH` to inspect assumptions, external declarations and their dependencies without executing a program. See the [Spore stdout provider](examples/write-cli/README.md) for a complete `extern fn` and `--host` example.
 
 `spore check`, `spore test` and `spore run` accept a project directory or default to the current project. Checking and testing do not require a host. `spore test` runs pure `fn test_*() -> Bool` functions in the application or selected file without invoking `main`. It fails if no tests are found, a signature is invalid or a test returns `false`.
 
@@ -146,9 +152,9 @@ spx examples/scripts/argc.sp --help                       # 1
 spore build examples/scripts/argc.sp -o target/argc
 ```
 
-Files with a leading `# /// script` block are recognized automatically by `check`, `test`, `run`, `build`, `fetch`, `update`, `why` and `spx`; pass `--script` explicitly in shebangs, to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret` and `--allow-*`), or to isolate a plain `.sp` file.
+Files with a leading `# /// script` block are recognized automatically by `check`, `test`, `run`, `build`, `fetch`, `sync`, `update`, `why` and `spx`; pass `--script` explicitly in shebangs, to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret` and `--allow-*`), or to isolate a plain `.sp` file.
 
-`requires-spore` checks the installed version in both `spore.toml` (`[package]`) and `# /// script`; it never installs another compiler. Inline script headers also support optional `entry` (default `main`) and `platform-packages`, matching `spore.toml` ([manifest schema](schemas/spore-manifest.schema.json), [script schema](schemas/spore-script.schema.json), [lockfile schema](schemas/spore-lock.schema.json)). A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. For a new registry dependency, run `spore fetch --script FILE.sp` and commit `FILE.sp.lock`. Edit the header and use `spore update --script FILE.sp --dry-run` before updating the lock without `--dry-run`. Checking, testing, running and building stay offline.
+`requires-spore` checks the installed version in both `spore.toml` (`[package]`) and `# /// script`; it never installs another compiler. Inline script headers also support optional `entry` (default `main`) and `platform-packages`, matching `spore.toml` ([manifest schema](schemas/spore-manifest.schema.json), [script schema](schemas/spore-script.schema.json), [lockfile schema](schemas/spore-lock.schema.json)). A platform must be a direct dependency. Local paths and imported sibling modules resolve beside the script, independently of any surrounding project. After adding or changing a registry dependency in the header, run `spore sync --script FILE.sp` and commit `FILE.sp.lock` alongside the script. Checking, testing, running and building stay offline.
 
 Put host grants **before** the script path. Metadata cannot grant permissions. Only execute a trusted shebang directly: the OS lets it choose the command and options.
 
@@ -168,7 +174,11 @@ spore build hello-app
 
 Run `spore search` to browse the registry, or `spore search cli --json` to inspect matching source pins without fetching package code. A `package` can be a dependency; a `tool` runs separately.
 
-Commit `spore.lock` with your application. Use `spore add NAME[@REQUIREMENT]` to add a registry dependency, `spore fetch --locked` to restore a reviewed graph, and `spore update` to select new compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
+Use `spore add NAME[@REQUIREMENT]` to add a registry dependency and `spore remove NAME` to remove a direct dependency. Packages still required by other dependencies stay in the lock.
+
+After editing `spore.toml` by hand, run `spore sync` to restore sources and bring `spore.lock` up to date, preferring versions already locked. Commit both files. In CI, `spore sync --locked` (like `spore fetch --locked`) restores the reviewed graph without changing the lock or consulting the index. Use `spore update` to look for newer compatible versions. [Local paths and pinned Git sources](examples/platform/README.md#package-sources) are also supported.
+
+Use `spore sync --dry-run --json` to preview lock changes without writing the project or downloading package sources. A change to a requirement alone can give `lock_changed: true` with an empty `changes` list.
 
 Run `sp why basic-cli hello-app` to see which requirements select the platform. The template pins an exact version, so `spore update` will not change it automatically. To upgrade an older project, [migrate the source and change the requirement](examples/platform/README.md#package-sources) in `spore.toml`. Keep the old lock, run `spore update --dry-run hello-app` to preview, then `spore update hello-app` to apply. The preview reads the index without downloading sources or editing the project.
 
@@ -186,6 +196,8 @@ spx semver validate 1.0.0                 # valid
 ```
 
 Repeat `spore install semver` to upgrade the offline default. It prefers the latest active stable release, falling back to prereleases. An exact install (`semver@0.0.1-alpha.2`) leaves the default alone. Neither form edits your project or `PATH`.
+
+`spore uninstall semver` removes all prepared versions of the tool. To remove just one, use `spore uninstall semver@0.0.1-alpha.2`. Removing the default leaves no default; run `spore install semver` to set one again. Uninstall works offline and keeps shared caches.
 
 `spx name` never downloads or searches for a local program. For a checkout use `spore fetch --locked examples/semver` and `spx ./examples/semver compare 1.0.0 2.0.0`. `spx --fetch name` fetches **and runs** a registry tool. Check the name and source first. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
@@ -238,6 +250,8 @@ The `spore-native-v1/` budget defaults to 512 MiB. Set `native-bytes` in `[cache
 ### Reusing successful checks
 
 `spore check`, `spore watch` and `sporec check` resolve the current inputs before looking up a warning-free success. The key includes the toolchain, ordered module names, exact sources, entry, manifests and locked dependencies. Hits use the current output format. Errors and warnings are always regenerated. Use `--verbose` or `SPORE_CACHE=off` to force a full check.
+
+With the check cache enabled, `spore watch` can also reuse higher-order termination analysis across edits. The language server keeps one such snapshot in memory until the last document closes. Both still check the current declarations and regenerate diagnostics.
 
 `spore-check-v1/` stores up to 128 fingerprints per first byte, replacing the oldest on insertion. Its payload is capped at 1 MiB independently of native GC. See `check` in `spore cache stats` for its usage.
 

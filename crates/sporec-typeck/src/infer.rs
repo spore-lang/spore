@@ -389,7 +389,7 @@ impl Checker {
         let local_alias = parent
             .name()
             .and_then(|n| env.locals.get(n))
-            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains_key(key)));
+            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains(key)));
         if !local_alias
             && !self.path(env, parent).is_some_and(|alias| {
                 self.world
@@ -413,7 +413,7 @@ impl Checker {
             .world
             .defs
             .get(&member)
-            .filter(|d| matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload))
+            .filter(|d| d.item.kind.is_associated_value())
             .map(|_| (member, Some(view))))
     }
 

@@ -10,6 +10,10 @@ members = ["builtin.Int", "builtin.Byte", "builtin.Str", "builtin.Unit", "builti
 title = "Arithmetic and equality"
 members = ["builtin.add", "builtin.multiply", "builtin.same"]
 
+[groups.buffers]
+title = "Mutable byte buffers"
+members = ["builtin.ByteBuffer"]
+
 [groups.inductive_data]
 title = "Inductive data"
 members = ["builtin.Nat", "builtin.List", "builtin.Array", "builtin.WellFoundedTree"]

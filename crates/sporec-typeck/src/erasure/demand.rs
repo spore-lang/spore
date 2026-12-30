@@ -57,6 +57,19 @@ impl Image {
         }
     }
 
+    /// Run the same demand solver as the backends, without collecting a
+    /// second set of global names on every ordinary build.
+    pub fn runtime_globals(&self, entry: &str) -> BTreeSet<String> {
+        let mut graph = Graph::new(self, |_| false);
+        let root = graph.global(entry);
+        graph.propagate([root]);
+        graph
+            .globals
+            .into_iter()
+            .filter_map(|(name, i)| (!graph.nodes[i].uses.is_empty()).then_some(name))
+            .collect()
+    }
+
     pub fn layout(&self, entry: &str, native: fn(&str) -> bool) -> Layout {
         self.layout_for(&[entry], native)
     }
@@ -288,7 +301,7 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn solve(mut self, roots: impl IntoIterator<Item = Point>) -> Layout {
+    fn propagate(&mut self, roots: impl IntoIterator<Item = Point>) -> Targets {
         let mut projections = Targets::new();
         let mut exposed = BTreeSet::new();
         self.queue
@@ -332,6 +345,11 @@ impl<'a> Graph<'a> {
                 }
             }
         }
+        projections
+    }
+
+    fn solve(mut self, roots: impl IntoIterator<Item = Point>) -> Layout {
+        let projections = self.propagate(roots);
         let needed = |i: &Point| !self.nodes[*i].uses.is_empty();
         let mut uncalled = self
             .closures

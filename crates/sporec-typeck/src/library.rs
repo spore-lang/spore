@@ -155,6 +155,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn checks_share_embedded_items_but_keep_package_declarations_local() {
+        let input = ast::parse("static value: Bool = true;").unwrap();
+        let first = World::package(&[input], &["example".into()]).unwrap();
+        let invalid = ast::parse("import missing;").unwrap();
+        assert!(matches!(World::collect(&[invalid]), Err(e) if e.code == "invalid_import"));
+
+        let next = World::collect(&[]).unwrap();
+        assert!(Rc::ptr_eq(
+            &first.defs["builtin.Bool"].item,
+            &next.defs["builtin.Bool"].item,
+        ));
+        assert!(first.defs.contains_key("#root.value"));
+        assert!(!next.defs.contains_key("#root.value"));
+        assert!(next.single.is_none() && next.files.is_empty());
+    }
+
+    #[test]
     fn short_preloaded_names_require_explicit_review() {
         let world = World::collect(&[]).unwrap();
         for key in world.children_of("builtin") {

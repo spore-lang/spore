@@ -20,6 +20,13 @@ impl<T: Into<Cow<'static, str>>> From<T> for Label {
 }
 
 impl Label {
+    pub(super) fn literal(&self) -> Option<&'static str> {
+        match self.text {
+            Cow::Borrowed(text) if self.levels.is_empty() => Some(text),
+            _ => None,
+        }
+    }
+
     pub fn new(text: &'static str, levels: Vec<Value>) -> Self {
         Self {
             text: text.into(),

@@ -2,7 +2,6 @@ use serde_json::{Value, json};
 use sporec_parser::{Item, Kind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
 use std::process::{Command, Output};
 use tempfile::tempdir;
 
@@ -36,7 +35,7 @@ fn data(args: &[&str]) -> Value {
 
 #[test]
 fn bundled_and_local_indexes_agree_on_public_sources_and_examples() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = super::repo_root();
     let index = data(&["-f", "json"]);
     assert_eq!(index["version"], 1);
     assert_eq!(

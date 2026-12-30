@@ -1,8 +1,9 @@
-//! Both native ABIs consume the same checked image as the evaluator without
+//! The native and WebAssembly backends consume the same checked image as the evaluator without
 //! running the entry point.
 mod emit;
 mod ir;
 mod managed;
+mod wasm;
 pub use cranelift_codegen::incremental_cache::CacheKvStore;
 pub use managed::{Program, TestPlan, project, standalone, tests};
 
@@ -39,4 +40,17 @@ pub fn compile_with_cache(
         params: functions[0].params,
         result: functions[0].result,
     })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Wasm {
+    Scalar,
+    Batch,
+}
+
+/// spore_main accepts signed i64 inputs and returns (i32 status, i64 value).
+/// Only batch modules also expose linear memory and spore_batch.
+pub fn compile_wasm(image: &Image, entry: &str, target: Wasm) -> Result<Vec<u8>> {
+    let functions = ir::lower(image, sporec_exec::entry_name(image, entry))?;
+    Ok(wasm::module(&functions, target))
 }

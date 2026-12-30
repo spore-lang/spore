@@ -473,7 +473,7 @@ impl Checker {
         want: Option<&T>,
         span: Span,
     ) -> Result<()> {
-        for (name, binding) in &inner.locals {
+        for (name, binding) in inner.locals.iter() {
             if outer
                 .locals
                 .get(name)
@@ -663,12 +663,10 @@ impl Checker {
                     "evidence name already bound",
                 ));
             }
-            success.local_order.retain(|key| key != n);
-            failure.local_order.retain(|key| key != n);
-            success.locals.insert(n.into(), Value::new(Unit, proof));
-            failure
-                .locals
-                .insert(n.into(), Value::new(refutation(), contra));
+            Rc::make_mut(&mut success.local_order).retain(|key| key != n);
+            Rc::make_mut(&mut failure.local_order).retain(|key| key != n);
+            Rc::make_mut(&mut success.locals).insert(n.into(), Value::new(Unit, proof));
+            Rc::make_mut(&mut failure.locals).insert(n.into(), Value::new(refutation(), contra));
         }
         let mut good = self.infer(&success, yes, want)?;
         self.branch_scope(env, &success, &good, want, yes.span)?;

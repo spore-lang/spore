@@ -18,9 +18,17 @@ impl Checker {
             }
             let mut fields = BTreeMap::new();
             for (n, k, view) in self.fields(&ty) {
-                if !self.world.defs[&k].item.erased
-                    && let Some(field) = self.headers[&k].ty(false)
-                {
+                if self.world.defs[&k].item.erased {
+                    // Keep the declaration's dependencies, never a runtime slot.
+                    if let Some(field) = self.headers[&k].ty(false) {
+                        self.report
+                            .image
+                            .erased_field_types
+                            .entry(q.clone())
+                            .or_default()
+                            .push(field);
+                    }
+                } else if let Some(field) = self.headers[&k].ty(false) {
                     let owner = world::outer(&k);
                     let mut sub = self.member_subst(owner, &view);
                     sub.insert(format!("{owner}#Self"), ty.clone());
@@ -93,14 +101,7 @@ impl Checker {
             } => false,
             Record(_, fields) => fields.iter().any(|(_, x)| self.reads_erased(env, x)),
             Lambda(_, b) => self.reads_erased(env, b),
-            _ => {
-                let mut read = false;
-                t.map(&mut |v| {
-                    read |= self.reads_erased(env, v);
-                    v.clone()
-                });
-                read
-            }
+            _ => t.any_child(|child| self.reads_erased(env, child)),
         }
     }
 }

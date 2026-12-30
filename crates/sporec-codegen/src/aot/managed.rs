@@ -30,7 +30,10 @@ impl Program {
         aot::encode(self)
     }
     pub fn is_project(&self) -> bool {
-        matches!(self.data.entry, Entry::Console | Entry::Basic { .. })
+        matches!(
+            self.data.entry,
+            Entry::Console | Entry::Stdout | Entry::Basic { .. }
+        )
     }
     pub fn compile(mut self) -> Result<(Vec<u8>, Vec<u8>)> {
         let code = emit::compile(&mut self).map_err(|e| e.to_string())?;
@@ -117,7 +120,7 @@ struct Lower<'a> {
     host: Option<&'a str>,
     globals: BTreeMap<String, GlobalSlot>,
     strings: Scope,
-    records: BTreeSet<T>,
+    records: BTreeMap<T, labels::Origin>,
     pending: Vec<String>,
     program: Program,
 }
@@ -159,7 +162,7 @@ pub fn tests(image: &Image, cases: &[(&str, &str)]) -> Result<TestPlan> {
 }
 
 pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
-    if !matches!(entry, Entry::Console | Entry::Basic { .. })
+    if !matches!(entry, Entry::Console | Entry::Stdout | Entry::Basic { .. })
         || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
     {
         return Err("expected a CLI run export".into());
@@ -175,7 +178,7 @@ impl<'a> Lower<'a> {
             host,
             globals: BTreeMap::new(),
             strings: Scope::new(),
-            records: BTreeSet::new(),
+            records: BTreeMap::new(),
             pending: vec![],
             program: Program {
                 data: Data {
@@ -339,6 +342,26 @@ impl<'a> Lower<'a> {
         Ok(result)
     }
 
+    fn import<'n>(&self, name: &'n str) -> Option<&'n str> {
+        name.strip_prefix(self.host?)?.strip_prefix('.')
+    }
+
+    fn primitive(&self, name: &str) -> bool {
+        // Let the source definitions determine demands on closures
+        // and elements before replacing the list traversals.
+        accelerated(name)
+            || matches!(name, "builtin.List.fold_left" | "builtin.Array.index")
+            || !self.image.definitions.contains_key(name)
+    }
+
+    fn binary_int(&self, f: &T) -> Option<Api> {
+        let Global(name, levels) = &**f else {
+            return None;
+        };
+        let (op, _) = aot::binary_int(name)?;
+        (levels.is_empty() && self.import(name).is_none() && self.primitive(name)).then_some(op)
+    }
+
     fn value(&mut self, t: &T, scope: &mut Scope, out: &mut Function) -> Result<u32> {
         if let Local(k) = &**t {
             return scope
@@ -349,6 +372,23 @@ impl<'a> Lower<'a> {
         let reg = out.slot();
         self.term(t, scope, out, Some(reg))?;
         Ok(reg)
+    }
+
+    // Inspect the two checked type arguments before erasure. The source
+    // definition still determines demand and remains callable as a fallback.
+    fn maps_bytes(&self, f: &T) -> bool {
+        let Instantiate(target, types) = &**f else {
+            return false;
+        };
+        if !matches!(&**target, Global(name, _) if name == "builtin.List.parallel_map") {
+            return false;
+        }
+        let byte = self.image.whnf(&T::global("builtin.Byte"));
+        types.len() == 2
+            && types.iter().all(|t| {
+                matches!(&*self.image.whnf(t), Nominal(n, args)
+                if n == "builtin.List" && args.len() == 1 && self.image.whnf(&args[0]) == byte)
+            })
     }
 
     // No destination means the expression is in tail position. Every branch
@@ -390,27 +430,16 @@ impl<'a> Lower<'a> {
                 out.call(Api::Copy, d, i, 0);
             }
             Global(name, levels) => {
-                // Let the source definitions determine demands on closures
-                // and elements before replacing the list traversals.
-                if let Some(op) = self
-                    .host
-                    .and_then(|host| name.strip_prefix(host))
-                    .and_then(|s| s.strip_prefix('.'))
-                {
+                if let Some(op) = self.import(name) {
                     out.call(Api::Import, d, self.string(op), 0);
-                } else if accelerated(name)
-                    || matches!(
-                        name.as_str(),
-                        "builtin.List.fold_left" | "builtin.Array.index"
-                    )
-                    || !self.image.definitions.contains_key(name)
-                {
+                } else if self.primitive(name) {
                     if aot::primitive(name).is_none() {
                         return Err(format!(
                             "unsupported native primitive '{}'",
                             sporec_typeck::core::show(name)
                         ));
                     }
+                    self.primitive_records(name);
                     out.call(Api::Primitive, d, self.string(name), 0);
                 } else {
                     let mut args = vec![];
@@ -475,6 +504,16 @@ impl<'a> Lower<'a> {
                     dest,
                 );
             }
+            Call(f, args)
+                if let [left, right] = args.as_slice()
+                    && let Some(op) = self.binary_int(f) =>
+            {
+                // Only the primitive handle is elided. Evaluate each strict
+                // operand once in source order before borrowing either slot.
+                let x = self.value(left, scope, out)?;
+                let y = self.value(right, scope, out)?;
+                out.call(op, d, x, y);
+            }
             Call(f, args) | Instantiate(f, args) => {
                 let callee = self.value(f, scope, out)?;
                 let slots = self.image.direct_parameters(f, accelerated);
@@ -494,17 +533,20 @@ impl<'a> Lower<'a> {
                     });
                 }
                 out.inputs(&inputs);
-                if dest.is_none() && !mode.implicit {
+                if !mode.implicit && self.maps_bytes(f) {
+                    out.call(Api::MapBytes, d, callee, 0);
+                } else if dest.is_none() && !mode.implicit {
                     out.call(Api::Tail, callee, 0, 0);
                     return Ok(());
+                } else {
+                    out.call(Api::Call, d, callee, u32::from(mode.implicit));
                 }
-                out.call(Api::Call, d, callee, u32::from(mode.implicit));
             }
             Record(tag, fields) => {
                 let name = tag.head().ok_or("expected a concrete record type")?;
                 let (ty, levels) = self.specialize(tag, scope, out);
                 let label = constructor(self.image, &ty, None).0;
-                self.records.insert(ty);
+                self.records.entry(ty).or_insert(labels::Origin::Source);
                 let mut keys = vec![self.string(name), self.string(&label)];
                 let mut values = vec![];
                 for (key, x) in fields.iter().chain(&self.image.case_arguments(tag)) {
@@ -518,9 +560,10 @@ impl<'a> Lower<'a> {
                         }
                     }
                 }
-                out.inputs(&levels);
-                out.inputs(&values);
-                out.call(Api::Record, d, self.keys(keys), levels.len() as u32);
+                // The field names determine the number of field slots. The
+                // remaining slots supply the level arguments of the label.
+                values.extend(levels);
+                out.call(Api::Record, d, self.keys(keys), self.keys(values));
             }
             Select(x, key) => {
                 let receiver = self.value(x, scope, out)?;
@@ -630,4 +673,27 @@ fn level_keys(t: &T, keys: &mut BTreeSet<String>) {
 
 fn strict(t: &T) -> bool {
     matches!(&**t, Argument { execute: true, .. })
+}
+
+#[test]
+fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
+    use sporec_typeck::core::Definition;
+    let mut image = Image::default();
+    let op = Global("builtin.Int.subtract".into(), vec![]).into();
+    let args = vec![Integer(7.into()).into(), Integer(3.into()).into()];
+    image.definitions.insert(
+        "main".into(),
+        Definition {
+            body: Call(op, args).into(),
+            ty: Nominal("builtin.Int".into(), vec![]).into(),
+            levels: vec![],
+        },
+    );
+    let program = Lower::new(&image, "main", Entry::Script(aot::Script::Value), None)
+        .unwrap()
+        .program;
+    assert!(!program.functions[0].body.iter().any(|ins| matches!(
+        ins,
+        Inst::Call(Api::Primitive | Api::Push | Api::Call | Api::Tail, ..)
+    )));
 }

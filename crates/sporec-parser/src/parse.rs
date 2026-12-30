@@ -344,6 +344,7 @@ impl<'s> Parser<'s> {
     }
     fn source_modifier(&self, i: usize) -> Source {
         match (self.at(i), self.at(i + 1)) {
+            ("extern", "fn") => Source::Extern,
             ("axiom", "fn" | "static") => Source::Axiom,
             ("primitive", "type" | "fn" | "static") => Source::Primitive,
             _ => Source::Ordinary,

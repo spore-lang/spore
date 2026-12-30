@@ -324,18 +324,13 @@ impl Checker {
         let mut ty = ty;
         if upper != view && ty.contains(&receiver_key) {
             let mut names = BTreeSet::new();
-            fn projections(t: &T, receiver: &str, names: &mut BTreeSet<String>) {
-                if let Select(x, core::Projection { name: n, .. }) = &**t
-                    && matches!(&**x,Local(k) if k==receiver)
+            ty.for_each(|node| {
+                if let Select(x, core::Projection { name: n, .. }) = node
+                    && matches!(&**x,Local(k) if k == &receiver_key)
                 {
                     names.insert(n.clone());
                 }
-                t.map(&mut |x| {
-                    projections(x, receiver, names);
-                    x.clone()
-                });
-            }
-            projections(&ty, &receiver_key, &mut names);
+            });
             let mut replacements = Subst::new();
             let span = self.world.defs[key].span();
             for name in names {

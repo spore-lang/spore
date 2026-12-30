@@ -31,6 +31,25 @@ fn branch_names_belong_to_their_immediate_owner() {
 }
 
 #[test]
+fn branch_bindings_do_not_leak_into_siblings_or_later_captures() {
+    assert_eq!(
+        run(r#"
+            fn choose(flag: Bool, x: Int) -> Int {
+                let offset = if x: flag { let _ = x; 1 } else { let _ = x; 2 };
+                fn read() -> Int { x }
+                read() + offset
+            }
+            static main = choose(true, 3) + choose(false, 4);
+            "#,),
+        "10"
+    );
+    reject(
+        "fn leak(flag: Bool, x: Int) -> Bool { if flag { let x = true; x } else { x } }",
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn local_declarations_share_header_formation_recursion_and_static_reduction() {
     let files = check(
         r#"
@@ -106,6 +125,37 @@ fn closures_use_the_definition_scope_including_nested_receivers() {
     reject(
         "fn f(erased n:Int)->Int{fn leak()->Int{n}leak()}",
         "erased_read",
+    );
+}
+
+#[test]
+fn forward_calls_distinguish_shadowed_lets_across_declarations() {
+    assert_eq!(
+        run(r#"
+        fn previous(x: Int) -> Int { let y = x + 100; y }
+        fn f(x: Int) -> Int {
+            let y = x;
+            fn early() -> Int { late() }
+            fn late() -> Int { y }
+            let y = x + 1;
+            early() + y
+        }
+        static main = f(3);
+    "#),
+        "7"
+    );
+    reject(
+        r#"
+        fn previous(x: Int) -> Int { let y = x + 100; y }
+        fn f(x: Int) -> Int {
+            let y = x;
+            fn early() -> Int { late() }
+            let y = x + 1;
+            fn late() -> Int { y }
+            early()
+        }
+    "#,
+        "uninitialized_capture",
     );
 }
 

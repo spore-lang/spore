@@ -67,24 +67,42 @@ Run these commands inside an application or pass its directory or manifest last:
   requirement it writes the chosen stable version as a compatible range.
   It prefers existing pins, preserves manifest comments and does not choose
   a platform for you. Edit existing requirements in `spore.toml` instead.
+- `spore remove NAME` (build from this checkout) removes a direct registry,
+  path or Git dependency from `spore.toml` and syncs the remaining graph.
+  It prefers compatible pins, keeps packages still needed transitively and
+  leaves shared sources alone. It cannot remove the selected platform.
+  For scripts, edit the header directly and run `spore sync --script FILE.sp`.
 - `spore fetch` resolves the graph if the application needs a registry
-  package and has no lock. Review and commit [spore.lock](../../crates/spore/src/exec/template/spore.lock).
+  package and has no lock. Otherwise it restores the locked sources without
+  reading the index and rejects a stale lock. Review and commit
+  [spore.lock](../../crates/spore/src/exec/template/spore.lock).
   A lock records the direct requirements, dependency edges of local and Git
   inputs, and each registry version, source commit, SHA-256 and dependencies.
-- `spore fetch --locked` requires that lock for registry dependencies. With
-  an existing lock, both forms restore the same graph without reading the
-  index. A stale lock fails rather than upgrading implicitly.
+- `spore sync` (build from this checkout) works like `fetch` when the lock
+  is missing or up to date. If the application, a local package or a Git
+  package changes its dependencies, `sync` resolves the new graph, preferring
+  compatible pins and dropping unused ones from the lock. It does not edit
+  the manifest or prune shared sources.
+- `spore sync --locked` and `spore fetch --locked` require a matching lock
+  for registry dependencies. Neither writes the lock nor reads the index.
+  Both can still download missing sources. For an inline script, use
+  `spore sync --locked --script FILE.sp` with its own `FILE.sp.lock`.
 - `spore why NAME` explains a locked selection offline. It shows the selected
   version and each reverse dependency edge once, including the requirement,
   Git pin or path. Local and Git inputs must be available; registry source
   snapshots are not needed. Use `--json` for `name`, `version` and `edges`.
-- `spore update --dry-run` previews resolution without installing sources or
-  writing a lock. It can fetch the Git index; fixed Git inputs must already
-  be available. `--json` prints `lock_changed` and `changes` to stdout. Each
-  change has `name`, `from` and `to` (null for an addition or removal).
-  A preview is not a source-integrity or build check.
-- `spore update` re-resolves after manifest changes or to adopt new releases.
-  Yanked versions remain usable by locked applications, but not new resolutions.
+- `spore sync --dry-run` previews the lock changes `sync` would make. A
+  matching lock needs no index. Add `--locked` to reject a missing required
+  lock or a stale one. Use `spore update --dry-run` to preview upgrades instead.
+  Both previews can read the Git index when resolving, but neither writes
+  project files nor downloads package sources. Fixed Git inputs must already
+  be available. A preview does not verify source integrity or build the project.
+  `--json` prints `lock_changed` and `changes` to stdout. Each change has
+  `name`, `from` and `to` (null for an addition or removal). If only the
+  requirements change, `lock_changed` can be true with no version changes.
+- `spore update` looks for newer compatible releases even if the lock
+  matches. It skips yanked versions. `sync`, `add` and `remove` may keep a
+  yanked version already pinned, but never select one for the first time.
   A changed or missing published pin is an error, not a replacement release.
 
 Projects locked to `basic-cli` 0.2.0 can still use `spore fetch --locked`.
@@ -103,11 +121,11 @@ other fields match, replace just `rev` with the record's commit. Run
 `spore fetch --locked` and review the one-line diff before migrating.
 
 Spore chooses one version per name across the graph. It tries package names in
-lexical order and compatible versions newest first, backtracking on conflicts
-and cycles. Resolution stops after 10,000 decisions. No solution, a source
-mismatch or a failed download leaves the previous lock intact. Review the
-manifest and lock as trusted inputs. They cannot grant access to files or
-processes, load a native library or change the installed provider.
+lexical order and, after any preferred pin, compatible versions newest first,
+backtracking on conflicts and cycles. Resolution stops after 10,000 decisions.
+If resolution, source verification or a download fails, the previous lock stays
+intact. Review the manifest and lock as trusted inputs. They cannot grant access
+to files or processes, load a native library or change the installed provider.
 
 Use `{ path = "../library" }` for joint development or `{ git = "https://github.com/OWNER/REPO", rev = "FULL_COMMIT_ID" }`
 for an unpublished pin (40 lowercase hex digits). A local path stays live;
@@ -116,7 +134,7 @@ Registry packages can only depend on registry versions. Git and path projects
 without registry dependencies need no lock. Keep pinned commits reachable;
 there is no fallback to a branch, tag or different source.
 
-Project dependency resolution may use Git during `add`, `fetch` and `update`.
+Project dependency resolution may use Git during `add`, `remove`, `fetch`, `sync` and `update`.
 [Publication](#signed-publication) also uses Git. Spore reads regular Git blobs
 for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
 or build scripts. It verifies the registry digest and the source manifest's
@@ -153,6 +171,14 @@ installation on `PATH`. It takes no application arguments or host grants.
 `spx NAME@X.Y.Z`. Neither form edits the calling project. A failed install
 does not change the default. Repeat `spore install NAME` to upgrade it;
 `spore update` changes a project's lock, not installed tools.
+
+`spore uninstall NAME` removes all local versions prepared by `install` or
+`spx --fetch`. Use `spore uninstall NAME@X.Y.Z` for just one exact version,
+not a range or `@latest`. Removing the default clears the selection: run a
+remaining version by its exact name or use `spore install NAME` to select a
+new default. Uninstall works offline, even if sources are missing. It only
+removes tool receipts and the corresponding default, never project files,
+shared sources or build caches. A missing tool or version is an error.
 
 With CLI 0.0.1-alpha.4 and the compatible SemVer release in the index:
 
@@ -197,6 +223,13 @@ root. Register each tool separately, including its directory (empty for the
 root). Use only registry dependencies. Tools need a single default entry and
 a committed `spore.lock` with active pins. Test first: publication checks
 metadata, not compilation, host compatibility or runtime permissions.
+
+For a package that needs a particular compiler, set `requires-spore` in
+`[package]`, for example `requires-spore = ">=0.0.1-alpha.3"`. Use the same
+requirement syntax as registry dependencies. Preview and submission check
+the installed compiler. The signed source includes the original requirement.
+Consumers check it when loading the package, including from a lockfile.
+`--status` can still inspect a release from a different compiler version.
 
 ```sh
 spore publish --dry-run              # inspect HEAD, no signature or push
@@ -320,11 +353,14 @@ The launcher binds a fixed native interface to the selected Spore sources.
 Review those sources and the application before opting in: the permissions
 apply to the entire instance. There is no dynamic plugin loading. Console
 output, argv and cancellable monotonic delays are available by default.
-File input, terminal prompts and process execution are not.
+File input, file output, terminal prompts and process execution are off by default.
 
 - `spore run --allow-argv-read APP -- file1 file2` permits stdin (`-`) and
   the literal path arguments. This is not a directory sandbox: ordinary OS
   path resolution, including symlinks, still applies.
+- `--allow-output-file` lets the caller save stdout to one new file using
+  the [output prefix](#save-stdout-on-success). The application cannot select
+  the destination.
 - `--allow-terminal` permits reading a submitted line from `/dev/tty`, not a
   redirected stdin. EOF before a newline is not confirmation.
 - `--allow-argv-exec '1,:::'` skips one argument after the program name and
@@ -338,6 +374,32 @@ handles, reads at most 4096 bytes at a time and flushes each write. It shares
 nine worker slots between timers and captured processes. Losing a race wakes
 a parked timer without spawning a subprocess. The [batch limits](../batch/README.md)
 on capture and direct-child cancellation apply here too.
+
+### Save stdout on success
+
+Use a fresh filename for each run. The first `--` in the project command
+ends options for `spore run`. A standalone executable takes the prefix directly.
+
+```sh
+spore run --allow-output-file examples/semver -- --output-file first.txt -- validate 1.0.0
+spore build --allow-output-file examples/semver -o target/validator
+target/validator --output-file second.txt -- validate 1.0.0
+```
+
+With the grant, the launcher consumes only a leading `--output-file PATH --`
+before forming application argv and deriving read or command permissions.
+Supply a UTF-8 path in an existing trusted directory. Without the prefix,
+output goes to stdout. To pass a literal prefix as data, put an extra `--`
+before it. Without the grant, all these arguments go to the application
+unchanged. The executable and its cache key contain the grant alone.
+
+Text, integers and raw bytes share the same staged output. Stderr stays
+separate. The launcher publishes the file, even if empty, only after all
+output writes succeed and the application finishes with exit code zero.
+It follows parent symlinks once and keeps that directory open. The filesystem
+must support hard links. An existing destination, including a dangling symlink,
+causes failure even if it appears during execution. Ordinary failures discard
+the temporary file. Abrupt termination may leave it in the directory.
 
 ## Supply an event-driven host
 
@@ -362,11 +424,14 @@ Both instances can suspend before the host starts draining the queue.
   `native`. On Unix it also implements `spore-basic-cli-v1` for
   `basic-cli` 0.0.1-alpha.3. The provider also recognizes 0.0.1-alpha.2,
   0.0.1-alpha.1 and 0.2.0, but their sources must still parse and type-check.
-  Other targets use the Rust embedding API.
+  For a CLI exporting `run: () ~> Int`, an explicit [Spore provider
+  profile](../write-cli/README.md) can bind the operations to a single
+  stdout capability. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
   `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
-  are monomorphic `pub fn` runtime signatures without bodies. An export record
+  are monomorphic `pub extern fn` runtime signatures without bodies. Legacy
+  `pub fn` signatures here count as implicit externals. An export record
   exposes public callable fields. Spore callbacks, records and proofs
   stay on the Spore side. A checked signature cannot guarantee that a
   host wrote the promised bytes or observed its cancellation contract.

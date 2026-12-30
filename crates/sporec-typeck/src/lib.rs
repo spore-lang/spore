@@ -1,4 +1,6 @@
 //! Bidirectional checking for the opt-in edition.
+mod audit;
+pub use audit::primitive_names;
 mod bindings;
 pub mod core;
 mod coverage;
@@ -27,9 +29,12 @@ mod patterns;
 pub mod platform;
 mod positivity;
 mod projections;
+#[cfg(test)]
+mod replay_calls;
 mod solve;
 mod task;
 mod termination;
+pub use termination::CheckSession;
 mod types;
 mod universe;
 mod variance;
@@ -46,7 +51,7 @@ use std::{
 };
 use world::{Decl, World};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Problem {
     pub file: Option<usize>,
     pub span: Span,
@@ -55,7 +60,7 @@ pub struct Problem {
     pub hole: Option<Box<HoleContext>>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HoleContext {
     pub expected: Option<Type>,
     pub equality_candidate: Option<String>,
@@ -140,8 +145,9 @@ struct Choice {
 struct Env {
     scope: String,
     owner: Option<String>,
-    locals: BTreeMap<String, Value>,
-    local_order: Vec<String>,
+    // Most argument, branch and header environments only read bindings.
+    locals: Rc<BTreeMap<String, Value>>,
+    local_order: Rc<Vec<String>>,
     shadowed: BTreeMap<String, Value>,
     pending: BTreeSet<String>,
     local_levels: BTreeMap<String, Vec<String>>,
@@ -242,10 +248,11 @@ impl Env {
             self.facts.push((p.term(), Unit.into()));
         }
         if !n.contains('#') {
-            self.local_order.retain(|name| name != n);
-            self.local_order.push(n.to_owned());
+            let order = Rc::make_mut(&mut self.local_order);
+            order.retain(|name| name != n);
+            order.push(n.to_owned());
         }
-        if let Some(old) = self.locals.insert(n.into(), Value::new(p.term(), ty))
+        if let Some(old) = Rc::make_mut(&mut self.locals).insert(n.into(), Value::new(p.term(), ty))
             && let Local(k) = &*old.term
         {
             self.shadowed.insert(k.clone(), old);
@@ -297,7 +304,7 @@ struct Checker {
     frames: BTreeMap<String, Env>,
     captures: BTreeMap<String, Vec<Slot>>,
     fixed_captures: BTreeSet<String>,
-    let_bindings: Subst,
+    let_bindings: BTreeSet<String>,
     report: Report,
     fact_heads: Option<std::cell::RefCell<normalize::FactHeads>>,
     headers: BTreeMap<String, Header>,
@@ -359,6 +366,28 @@ pub fn check(modules: &[ast::Module]) -> Result<Report> {
     check_world(World::collect(modules)?)
 }
 pub fn check_package(names: &[String], modules: &[ast::Module]) -> Result<Report> {
+    package(names, modules, None)
+}
+
+impl CheckSession {
+    // A failed edit or an intermediate recursive purity pass must not
+    // displace the last complete check.
+    fn commit<A>(&mut self, check: impl FnOnce(&mut Self) -> Result<A>) -> Result<A> {
+        let mut next = self.clone();
+        let out = check(&mut next)?;
+        *self = next;
+        Ok(out)
+    }
+    /// Check a new complete set of modules, reusing termination work when possible.
+    pub fn check_package(&mut self, names: &[String], modules: &[ast::Module]) -> Result<Report> {
+        self.commit(|next| package(names, modules, Some(next)))
+    }
+}
+fn package(
+    names: &[String],
+    modules: &[ast::Module],
+    session: Option<&mut CheckSession>,
+) -> Result<Report> {
     if names.len() != modules.len() {
         return Err(error(
             Span::new(0, 0),
@@ -366,12 +395,15 @@ pub fn check_package(names: &[String], modules: &[ast::Module]) -> Result<Report
             "each file needs a module identity",
         ));
     }
-    check_world(World::package(modules, names)?)
+    Ok(elaborate_with(World::package(modules, names)?, session)?.report)
 }
 fn check_world(world: World) -> Result<Report> {
     Ok(elaborate(world)?.report)
 }
 fn elaborate(world: World) -> Result<Checker> {
+    elaborate_with(world, None)
+}
+fn elaborate_with(world: World, mut session: Option<&mut CheckSession>) -> Result<Checker> {
     let mut checker = Checker {
         world: world.clone(),
         ..Checker::default()
@@ -379,7 +411,7 @@ fn elaborate(world: World) -> Result<Checker> {
     // A newly inferred recursive contract invalidates earlier uses,
     // including uses in types, callbacks, constants and implicit arguments.
     for _ in 0..=checker.world.defs.len() {
-        let report = checker.finish()?;
+        let report = checker.finish(session.as_deref_mut())?;
         if !checker.recheck {
             let mut report = report;
             if world.files.contains("#root") {

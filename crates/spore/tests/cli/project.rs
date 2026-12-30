@@ -1,36 +1,5 @@
-#[path = "support/cache.rs"]
-mod cache;
-
-use std::{
-    fs,
-    path::Path,
-    process::{Command, Output},
-};
-
-fn invoke(dir: &Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_spore"))
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap()
-}
-
-fn copy_platform(root: &Path) {
-    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    for dir in ["src", "console/src"] {
-        fs::create_dir_all(root.join(dir)).unwrap();
-    }
-    for file in [
-        "spore.toml",
-        "src/main.sp",
-        "console/spore.toml",
-        "console/src/bridge.sp",
-        "console/src/cli.sp",
-        "console/src/native.sp",
-    ] {
-        fs::copy(examples.join("platform").join(file), root.join(file)).unwrap();
-    }
-}
+use super::{cache, copy_console, copy_platform, invoke, spore};
+use std::fs;
 
 #[cfg(unix)]
 #[test]
@@ -39,8 +8,7 @@ fn cached_project_checks_still_validate_private_files_and_platform_selection() {
     let root = temp.path();
     copy_platform(root);
     let check = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_spore"))
-            .current_dir(root)
+        spore(root)
             .env("SPORE_HOME", root.join("home"))
             .envs(cache::env(root, "report = true"))
             .arg("check")
@@ -175,11 +143,7 @@ fn script_mode_accepts_plain_sources_but_rejects_invalid_metadata_before_running
 fn manifest_requires_spore_and_script_platform_packages_with_custom_entry() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let console = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/platform/console");
-    fs::create_dir_all(root.join("console/src")).unwrap();
-    for file in ["spore.toml", "src/bridge.sp", "src/cli.sp", "src/native.sp"] {
-        fs::copy(console.join(file), root.join("console").join(file)).unwrap();
-    }
+    copy_console(&root.join("console"));
     fs::create_dir_all(root.join("helper/src")).unwrap();
     fs::write(
         root.join("helper/spore.toml"),
@@ -253,11 +217,7 @@ fn start(args: List[Str]) ~> cli.Exit {
 fn inline_platform_loads_only_reachable_siblings_relative_to_the_script() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
-    let console = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/platform/console");
-    fs::create_dir_all(root.join("scripts/console/src")).unwrap();
-    for file in ["spore.toml", "src/bridge.sp", "src/cli.sp", "src/native.sp"] {
-        fs::copy(console.join(file), root.join("scripts/console").join(file)).unwrap();
-    }
+    copy_console(&root.join("scripts/console"));
     let script = "scripts/console.sp";
     fs::write(
         root.join(script),
@@ -296,8 +256,7 @@ fn main(args: List[Str]) ~> cli.Exit {
         assert!(out.status.success(), "{out:?}");
     }
     let run = || {
-        Command::new(env!("CARGO_BIN_EXE_spore"))
-            .current_dir(root)
+        spore(root)
             .env_clear()
             .envs(cache::env(root, "report = true"))
             .args(["run", "--script", script])
