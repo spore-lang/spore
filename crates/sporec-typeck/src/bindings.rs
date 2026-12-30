@@ -2,7 +2,7 @@ use super::*;
 use world::{callable, container, instance};
 
 impl Checker {
-    pub(super) fn finish(&mut self) -> Result<Report> {
+    pub(super) fn finish(&mut self, session: Option<&mut CheckSession>) -> Result<Report> {
         let keys = self.world.defs.keys().cloned().collect::<Vec<_>>();
         self.declarations(keys)?;
         for (q, h) in &self.headers {
@@ -24,7 +24,7 @@ impl Checker {
             self.in_scope(&d.scope, |c| c.assertion(&d))
                 .map_err(|e| e.at(d.file))?;
         }
-        self.analyze()?;
+        self.analyze(session)?;
         self.check_carriers()?;
         self.quantities()?;
         self.implicit_warnings();

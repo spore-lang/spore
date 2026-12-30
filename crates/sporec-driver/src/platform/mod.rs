@@ -64,6 +64,22 @@ pub use manifest::{
 };
 pub use registry::{SearchResult, Tool, search};
 
+#[derive(Debug, Clone, Copy)]
+pub enum Resolution {
+    Sync { locked: bool },
+    Update,
+}
+
+impl Resolution {
+    pub fn command(self) -> Packages<'static> {
+        match self {
+            Self::Sync { locked: false } => Packages::Sync,
+            Self::Sync { locked: true } => Packages::Fetch { locked: true },
+            Self::Update => Packages::Update,
+        }
+    }
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct UpdatePlan {
     pub lock_changed: bool,
@@ -91,10 +107,13 @@ pub struct DependencyEdge {
     pub requirement: String,
 }
 
+#[derive(Debug, Clone)]
 pub enum Packages<'a> {
     Fetch { locked: bool },
+    Sync,
     Update,
     Add(&'a str),
+    Remove(&'a str),
 }
 
 /// Only explicit package commands may consult the index or write project state.
@@ -133,6 +152,12 @@ impl Snapshot {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn check(self) -> Result<Checked, CheckFailure> {
+        self.check_with(None)
+    }
+    pub(crate) fn check_with(
+        self,
+        session: Option<&mut crate::CheckSession>,
+    ) -> Result<Checked, CheckFailure> {
         let Snapshot {
             name,
             manifests,
@@ -157,7 +182,11 @@ impl Snapshot {
                 diagnostics,
             });
         }
-        let (checked, warnings) = match platform::check(&names, &modules, *assembly) {
+        let result = match session {
+            Some(cache) => cache.check_platform(&names, &modules, *assembly),
+            None => platform::check(&names, &modules, *assembly),
+        };
+        let (checked, warnings) = match result {
             Ok(result) => result,
             Err(problem) => return Err(crate::holes::type_failure(sources, &manifests, problem)),
         };

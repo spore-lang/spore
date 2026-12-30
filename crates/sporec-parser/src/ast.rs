@@ -46,6 +46,11 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// These items need a qualifier when declared in a type or case.
+    pub fn is_associated_value(self) -> bool {
+        matches!(self, Self::Fn | Self::Static | Self::Overload)
+    }
+
     pub fn is_instance(self) -> bool {
         matches!(
             self,

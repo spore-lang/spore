@@ -1,11 +1,9 @@
-#[path = "support/cache.rs"]
-mod cache;
-
+use super::{cache, copy_platform};
 use std::{env::consts::EXE_SUFFIX, fs, path::Path, process::Command};
 
 fn spore(root: &Path) -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_spore"));
-    cmd.current_dir(root).arg("build");
+    let mut cmd = super::spore(root);
+    cmd.arg("build");
     cmd
 }
 
@@ -16,20 +14,7 @@ fn native_project_runs_after_all_sources_are_gone() {
     {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
-        let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/platform");
-        for dir in ["src", "console/src"] {
-            fs::create_dir_all(root.join(dir)).unwrap();
-        }
-        for file in [
-            "spore.toml",
-            "src/main.sp",
-            "console/spore.toml",
-            "console/src/bridge.sp",
-            "console/src/cli.sp",
-            "console/src/native.sp",
-        ] {
-            fs::copy(example.join(file), root.join(file)).unwrap();
-        }
+        copy_platform(root);
         let out = spore(root).output().unwrap();
         assert!(out.status.success(), "{out:?}");
         fs::copy(root.join(format!("target/echo{EXE_SUFFIX}")), &app).unwrap();

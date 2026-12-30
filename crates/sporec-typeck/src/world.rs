@@ -342,7 +342,7 @@ impl World {
             let candidate = join(path, n);
             if let Some(d) = self.defs.get(&candidate)
                 && !instance(d.item.kind)
-                && !(matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload)
+                && !(d.item.kind.is_associated_value()
                     && self
                         .defs
                         .get(path)

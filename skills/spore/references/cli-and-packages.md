@@ -25,8 +25,9 @@ console = { path = "console" }
 Common project commands (pass a directory or `spore.toml`, or run inside the project):
 
 ```bash
-spore fetch path/to/spore.toml          # restore sources; resolve registry versions if unlocked
-spore fetch --locked path/to/spore.toml # reproduce committed spore.lock offline against cached/git pins
+spore fetch path/to/spore.toml          # resolve if unlocked; reject a stale lock
+spore sync path/to/spore.toml           # reconcile edited requirements, preferring existing pins
+spore sync --locked path/to/spore.toml  # like fetch --locked: restore without changing the lock or reading the index
 spore audit path/to/project --json     # inspect assumptions and externs without running code
 spore check path/to/project --host host.toml  # check a trusted Spore stdout provider
 spore check path/to/spore.toml          # validate project without linking a host
@@ -36,10 +37,12 @@ spore run path/to/spore.toml -- arg1    # compile natively and execute with appl
 spore build path/to/spore.toml -o target/app
 ```
 
-- Review and commit the application's `spore.lock`.
+- The published Alpha.4 CLI lacks `sync` and `remove`; check availability with `--help`. Use `fetch --locked` for a matching lock. Do not substitute `update` for `sync` after edits: it may upgrade unrelated dependencies.
+- `spore remove NAME` removes a direct dependency from `spore.toml` unless it is the selected platform. It keeps transitive dependencies that are still needed. For scripts, edit the header directly.
+- Review and commit the application's `spore.lock`. Restoring missing sources can require network access even with `--locked`.
 - Use `spore add NAME[@REQUIREMENT]` for a new direct registry dependency, and `spore update` only to re-resolve versions deliberately.
-- Inspect pins with `spore why NAME --json` and preview updates with `spore update --dry-run --json` (reads the index without installing sources or modifying files).
-- Keep `SPORE_HOME` (default `$HOME/.spore`) consistent between `spore fetch --locked` and later `check`/`test`/`run`/`build` calls.
+- Inspect pins with `spore why NAME --json`. Use `spore sync --dry-run --json` to preview reconciliation or `spore update --dry-run --json` to preview upgrades. Neither installs sources or edits the project. Check `lock_changed` even if `changes` is empty.
+- Keep `SPORE_HOME` (default `$HOME/.spore`) consistent between `sync` or `fetch` and later `check`/`test`/`run`/`build` calls.
 
 ## Inline Scripts (`# /// script`)
 
@@ -57,9 +60,9 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 ```
 
 - Inline headers share `requires-spore`, `platform`, `entry` (default `main`), `platform-packages`, and `[dependencies]` with `spore.toml`. `requires-spore` checks the installed CLI version and never downloads another compiler.
-- Leading `# /// script` headers are auto-detected by `fetch`, `check`, `test`, `run`, `build`, `update`, `why`, and `spx`.
+- Leading `# /// script` headers are auto-detected by `fetch`, `sync`, `check`, `test`, `run`, `build`, `update`, `why`, and `spx`.
 - Pass `--script` explicitly in shebangs, to isolate a plain `.sp` file from any surrounding project, or to forward every argument after `FILE.sp` (including `--`, `--fetch`, `--interpret`, and `--allow-*`).
-- Commit the sidecar `FILE.sp.lock` next to `FILE.sp` for registry dependencies.
+- After editing registry dependencies, run `spore sync --script FILE.sp` and commit the sidecar `FILE.sp.lock` next to `FILE.sp`.
 - Put host grants (`--allow-*`) **before** the script path; metadata cannot grant permissions.
 
 ## Shortcuts, Registry Tools (`spx`), and Signed Publishing

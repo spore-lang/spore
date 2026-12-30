@@ -67,24 +67,42 @@ Run these commands inside an application or pass its directory or manifest last:
   requirement it writes the chosen stable version as a compatible range.
   It prefers existing pins, preserves manifest comments and does not choose
   a platform for you. Edit existing requirements in `spore.toml` instead.
+- `spore remove NAME` (build from this checkout) removes a direct registry,
+  path or Git dependency from `spore.toml` and syncs the remaining graph.
+  It prefers compatible pins, keeps packages still needed transitively and
+  leaves shared sources alone. It cannot remove the selected platform.
+  For scripts, edit the header directly and run `spore sync --script FILE.sp`.
 - `spore fetch` resolves the graph if the application needs a registry
-  package and has no lock. Review and commit [spore.lock](../../crates/spore/src/exec/template/spore.lock).
+  package and has no lock. Otherwise it restores the locked sources without
+  reading the index and rejects a stale lock. Review and commit
+  [spore.lock](../../crates/spore/src/exec/template/spore.lock).
   A lock records the direct requirements, dependency edges of local and Git
   inputs, and each registry version, source commit, SHA-256 and dependencies.
-- `spore fetch --locked` requires that lock for registry dependencies. With
-  an existing lock, both forms restore the same graph without reading the
-  index. A stale lock fails rather than upgrading implicitly.
+- `spore sync` (build from this checkout) works like `fetch` when the lock
+  is missing or up to date. If the application, a local package or a Git
+  package changes its dependencies, `sync` resolves the new graph, preferring
+  compatible pins and dropping unused ones from the lock. It does not edit
+  the manifest or prune shared sources.
+- `spore sync --locked` and `spore fetch --locked` require a matching lock
+  for registry dependencies. Neither writes the lock nor reads the index.
+  Both can still download missing sources. For an inline script, use
+  `spore sync --locked --script FILE.sp` with its own `FILE.sp.lock`.
 - `spore why NAME` explains a locked selection offline. It shows the selected
   version and each reverse dependency edge once, including the requirement,
   Git pin or path. Local and Git inputs must be available; registry source
   snapshots are not needed. Use `--json` for `name`, `version` and `edges`.
-- `spore update --dry-run` previews resolution without installing sources or
-  writing a lock. It can fetch the Git index; fixed Git inputs must already
-  be available. `--json` prints `lock_changed` and `changes` to stdout. Each
-  change has `name`, `from` and `to` (null for an addition or removal).
-  A preview is not a source-integrity or build check.
-- `spore update` re-resolves after manifest changes or to adopt new releases.
-  Yanked versions remain usable by locked applications, but not new resolutions.
+- `spore sync --dry-run` previews the lock changes `sync` would make. A
+  matching lock needs no index. Add `--locked` to reject a missing required
+  lock or a stale one. Use `spore update --dry-run` to preview upgrades instead.
+  Both previews can read the Git index when resolving, but neither writes
+  project files nor downloads package sources. Fixed Git inputs must already
+  be available. A preview does not verify source integrity or build the project.
+  `--json` prints `lock_changed` and `changes` to stdout. Each change has
+  `name`, `from` and `to` (null for an addition or removal). If only the
+  requirements change, `lock_changed` can be true with no version changes.
+- `spore update` looks for newer compatible releases even if the lock
+  matches. It skips yanked versions. `sync`, `add` and `remove` may keep a
+  yanked version already pinned, but never select one for the first time.
   A changed or missing published pin is an error, not a replacement release.
 
 Projects locked to `basic-cli` 0.2.0 can still use `spore fetch --locked`.
@@ -103,11 +121,11 @@ other fields match, replace just `rev` with the record's commit. Run
 `spore fetch --locked` and review the one-line diff before migrating.
 
 Spore chooses one version per name across the graph. It tries package names in
-lexical order and compatible versions newest first, backtracking on conflicts
-and cycles. Resolution stops after 10,000 decisions. No solution, a source
-mismatch or a failed download leaves the previous lock intact. Review the
-manifest and lock as trusted inputs. They cannot grant access to files or
-processes, load a native library or change the installed provider.
+lexical order and, after any preferred pin, compatible versions newest first,
+backtracking on conflicts and cycles. Resolution stops after 10,000 decisions.
+If resolution, source verification or a download fails, the previous lock stays
+intact. Review the manifest and lock as trusted inputs. They cannot grant access
+to files or processes, load a native library or change the installed provider.
 
 Use `{ path = "../library" }` for joint development or `{ git = "https://github.com/OWNER/REPO", rev = "FULL_COMMIT_ID" }`
 for an unpublished pin (40 lowercase hex digits). A local path stays live;
@@ -116,7 +134,7 @@ Registry packages can only depend on registry versions. Git and path projects
 without registry dependencies need no lock. Keep pinned commits reachable;
 there is no fallback to a branch, tag or different source.
 
-Project dependency resolution may use Git during `add`, `fetch` and `update`.
+Project dependency resolution may use Git during `add`, `remove`, `fetch`, `sync` and `update`.
 [Publication](#signed-publication) also uses Git. Spore reads regular Git blobs
 for `spore.toml` and flat `src/*.sp` files, never a mutable checkout, submodules
 or build scripts. It verifies the registry digest and the source manifest's

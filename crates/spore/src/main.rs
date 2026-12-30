@@ -7,7 +7,7 @@ mod target;
 mod util;
 
 use cli::Cmd;
-use sporec_driver::platform::{self, Packages};
+use sporec_driver::platform::{self, Packages, Resolution};
 use std::process::ExitCode;
 
 fn packages(file: &str, script: bool, command: Packages<'_>) -> ExitCode {
@@ -24,7 +24,12 @@ fn packages(file: &str, script: bool, command: Packages<'_>) -> ExitCode {
     }
 }
 
-fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitCode {
+enum Inspection<'a> {
+    Why(&'a str),
+    Preview(Resolution),
+}
+
+fn inspect(file: &str, script: bool, query: Inspection<'_>, json: bool) -> ExitCode {
     let inline = target::script_mode(file, script);
     let root = if inline {
         file.as_ref()
@@ -33,56 +38,59 @@ fn inspect(file: &str, script: bool, package: Option<&str>, json: bool) -> ExitC
     } else {
         return util::fail_message("expected a project directory or spore.toml", json);
     };
-    if let Some(name) = package {
-        let explain = if inline {
-            platform::why_script
-        } else {
-            platform::why
-        };
-        let report = match explain(root, name) {
-            Ok(report) => report,
-            Err(e) => return util::fail_message(&e, json),
-        };
-        if json {
-            sporec_diagnostics::print_json(&report);
-        } else {
-            println!("{}@{}", report.name, report.version);
-            for edge in report.edges {
-                println!("  {} -> {} ({})", edge.from, edge.to, edge.requirement);
+    match query {
+        Inspection::Why(name) => {
+            let explain = if inline {
+                platform::why_script
+            } else {
+                platform::why
+            };
+            let report = match explain(root, name) {
+                Ok(report) => report,
+                Err(e) => return util::fail_message(&e, json),
+            };
+            if json {
+                sporec_diagnostics::print_json(&report);
+            } else {
+                println!("{}@{}", report.name, report.version);
+                for edge in report.edges {
+                    println!("  {} -> {} ({})", edge.from, edge.to, edge.requirement);
+                }
             }
         }
-    } else {
-        let preview = if inline {
-            platform::preview_script
-        } else {
-            platform::preview
-        };
-        let plan = match preview(root) {
-            Ok(plan) => plan,
-            Err(e) => return util::fail_message(&e, json),
-        };
-        if json {
-            sporec_diagnostics::print_json(&plan);
-        } else if !plan.lock_changed {
-            println!("No dependency changes");
-        } else {
-            let lock = if inline {
-                format!("{file}.lock")
+        Inspection::Preview(mode) => {
+            let preview = if inline {
+                mode.preview_script(root)
             } else {
-                "spore.lock".to_owned()
+                mode.preview(root)
             };
-            if plan.changes.is_empty() {
-                println!("Would update {lock} without changing registry versions");
-                return ExitCode::SUCCESS;
-            }
-            println!("Would update {lock}:");
-            for change in plan.changes {
-                println!(
-                    "  {}: {} -> {}",
-                    change.name,
-                    change.from.as_deref().unwrap_or("-"),
-                    change.to.as_deref().unwrap_or("-")
-                );
+            let plan = match preview {
+                Ok(plan) => plan,
+                Err(e) => return util::fail_message(&e, json),
+            };
+            if json {
+                sporec_diagnostics::print_json(&plan);
+            } else if !plan.lock_changed {
+                println!("No dependency changes");
+            } else {
+                let lock = if inline {
+                    format!("{file}.lock")
+                } else {
+                    "spore.lock".to_owned()
+                };
+                if plan.changes.is_empty() {
+                    println!("Would update {lock} without changing registry versions");
+                    return ExitCode::SUCCESS;
+                }
+                println!("Would update {lock}:");
+                for change in plan.changes {
+                    println!(
+                        "  {}: {} -> {}",
+                        change.name,
+                        change.from.as_deref().unwrap_or("-"),
+                        change.to.as_deref().unwrap_or("-")
+                    );
+                }
             }
         }
     }
@@ -162,18 +170,28 @@ fn main() -> ExitCode {
             package,
             file,
             json,
-        } => inspect(&file, script, Some(&package), json),
-        Cmd::Update {
+        } => inspect(&file, script, Inspection::Why(&package), json),
+        Cmd::Resolve {
             script,
             file,
+            mode,
             dry_run: true,
             json,
-        } => inspect(&file, script, None, json),
-        Cmd::Update { json: true, .. } => {
-            util::fail_message("--json requires --dry-run for update", true)
+        } => inspect(&file, script, Inspection::Preview(mode), json),
+        Cmd::Resolve {
+            mode, json: true, ..
+        } => {
+            let name = match mode {
+                Resolution::Update => "update",
+                Resolution::Sync { .. } => "sync",
+            };
+            util::fail_message(&format!("--json requires --dry-run for {name}"), true)
         }
-        Cmd::Update { file, script, .. } => packages(&file, script, Packages::Update),
+        Cmd::Resolve {
+            file, script, mode, ..
+        } => packages(&file, script, mode.command()),
         Cmd::Add { package, file } => packages(&file, false, Packages::Add(&package)),
+        Cmd::Remove { package, file } => packages(&file, false, Packages::Remove(&package)),
         Cmd::Publish { mode, file, json } => {
             let Some(root) = target::project(&file) else {
                 return util::fail_message("expected a project directory or spore.toml", json);

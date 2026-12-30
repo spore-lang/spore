@@ -90,7 +90,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 安装与使用
 
-下文的包管理命令使用 `0.0.1-alpha.4` 版 CLI。[发行后](docs/release.md#consuming-published-releases)可安装对应的原生版本，或用 `uv tool install 'spore-lang==0.0.1a4'` 指定版本。用 `spore --version` 确认。也可以直接在仓库根目录从源码安装：
+可安装[原生发行版](docs/release.md#consuming-published-releases)，或用 `uv tool install 'spore-lang==0.0.1a4'` 指定版本。已发布的 `0.0.1-alpha.4` 版 CLI 支持 `fetch` 和 `update`，还没有 `sync` 和 `remove`。要使用这两个命令，请在仓库根目录从源码安装：
 
 ```sh
 cargo install --path crates/spore --locked
@@ -151,9 +151,9 @@ spx examples/scripts/argc.sp --help                       # 输出 1
 spore build examples/scripts/argc.sp -o target/argc
 ```
 
-带有前导 `# /// script` 块的单文件会被 `check`、`test`、`run`、`build`、`fetch`、`update`、`why` 和 `spx` 自动识别；在 shebang 中、需要把路径后的全部参数（含 `--`、`--fetch`、`--interpret` 和 `--allow-*`）原样交给应用时，或需要脱离外围项目运行普通 `.sp` 文件时，显式传入 `--script`。
+带有前导 `# /// script` 块的单文件会被 `check`、`test`、`run`、`build`、`fetch`、`sync`、`update`、`why` 和 `spx` 自动识别；在 shebang 中、需要把路径后的全部参数（含 `--`、`--fetch`、`--interpret` 和 `--allow-*`）原样交给应用时，或需要脱离外围项目运行普通 `.sp` 文件时，显式传入 `--script`。
 
-`requires-spore` 在 `spore.toml`（`[package]`）和 `# /// script` 中都只检查当前版本，不自动安装编译器。脚本头也支持可选的 `entry`（默认 `main`）和 `platform-packages`，与 `spore.toml` 保持一致（见[清单 Schema](schemas/spore-manifest.schema.json)、[脚本元数据 Schema](schemas/spore-script.schema.json) 与[锁文件 Schema](schemas/spore-lock.schema.json)）。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。首次使用索引依赖时，运行 `spore fetch --script FILE.sp` 并提交 `FILE.sp.lock`。修改脚本头后，用 `spore update --script FILE.sp --dry-run` 预览，确认后去掉 `--dry-run` 更新锁。检查、测试、运行和构建都保持离线。
+`requires-spore` 在 `spore.toml`（`[package]`）和 `# /// script` 中都只检查当前版本，不自动安装编译器。脚本头也支持可选的 `entry`（默认 `main`）和 `platform-packages`，与 `spore.toml` 保持一致（见[清单 Schema](schemas/spore-manifest.schema.json)、[脚本元数据 Schema](schemas/spore-script.schema.json) 与[锁文件 Schema](schemas/spore-lock.schema.json)）。平台必须列为直接依赖。相对路径和同目录模块从脚本所在目录解析，不读取外围项目的清单和锁。在脚本头中添加或修改索引依赖后，运行 `spore sync --script FILE.sp`，把 `FILE.sp.lock` 和脚本一起提交。检查、测试、运行和构建都保持离线。
 
 宿主授权写在脚本路径**之前**。内联清单不能授权。只有信任脚本首行时才用 `./` 直接执行，因为操作系统允许它指定命令和选项。
 
@@ -173,7 +173,11 @@ spore build hello-app
 
 用 `spore search` 浏览索引，或用 `spore search cli --json` 查看名称匹配的版本、来源和摘要，不下载包源码。`package` 可以作为依赖，`tool` 单独运行。
 
-把 `spore.lock` 和应用一起提交。用 `spore add 包名[@版本要求]` 添加索引中的包，`spore fetch --locked` 恢复已审核的依赖图，`spore update` 重新选择兼容版本。也可以继续使用[本地路径和固定 Git 提交](examples/platform/README.md#package-sources)。
+用 `spore add 包名[@版本要求]` 添加索引中的包，用 `spore remove 包名` 移除直接依赖。如果其他依赖仍然需要这个包，锁文件会保留它。
+
+手动修改 `spore.toml` 后，运行 `spore sync` 补齐源码并同步 `spore.lock`，优先保留已锁定的版本。两个文件一起提交。CI 中用 `spore sync --locked`（等同于 `spore fetch --locked`）恢复已审核的依赖图，不改锁、不查索引。要主动升级到较新的兼容版本，用 `spore update`。也可以使用[本地路径和固定 Git 提交](examples/platform/README.md#package-sources)。
+
+用 `spore sync --dry-run --json` 预览锁文件变化，不改项目文件，也不下载包源码。如果只改了版本要求，选中的版本不变，结果可能是 `lock_changed: true`，但 `changes` 为空。
 
 用 `sp why basic-cli hello-app` 查看哪些依赖约束选中了这个平台。模板指定了精确版本，`spore update` 不会自动改动它。升级旧项目时，先[迁移源码并修改 `spore.toml` 里的版本要求](examples/platform/README.md#package-sources)，保留旧锁，用 `spore update --dry-run hello-app` 预览，再用 `spore update hello-app` 应用。预览会查询索引，但不下载包源码，也不改项目文件。
 
@@ -243,6 +247,8 @@ SPORE_CACHE=check SPORE_CACHE_DIR="$HOME/.cache/spore-ci" spore check examples/e
 ### 复用成功的检查
 
 `spore check`、`spore watch` 和 `sporec check` 每次都重新确定输入。工具链、有序模块名、源码字节、入口、清单和锁定依赖全部匹配时，可以复用上次无警告的成功结果。命中后按当前格式输出。错误和警告都不会写入缓存。使用 `--verbose` 或 `SPORE_CACHE=off` 可强制完整检查。
+
+启用检查缓存时，`spore watch` 还可以在编辑后复用高阶函数的终止性分析。语言服务器在内存中保留一份同类快照，关闭最后一个文档时释放。两者仍会检查当前声明并重新生成诊断。
 
 `spore-check-v1/` 按首字节分组，每组最多保存 128 个指纹，组满时替换最早写入的记录。指纹总计最多 1 MiB，独立于原生缓存的回收机制。用量见 `spore cache stats` 的 `check` 字段。
 

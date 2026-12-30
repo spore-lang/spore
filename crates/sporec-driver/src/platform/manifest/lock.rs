@@ -142,15 +142,38 @@ fn tool_pins(
     Ok(pins)
 }
 
+fn edit_dependency(
+    app: &mut PackageFiles,
+    name: &str,
+    requirement: Option<String>,
+) -> Result<(String, String), String> {
+    let source = app.inputs.first().ok_or("missing spore.toml")?;
+    let mut doc: DocumentMut = source
+        .parse()
+        .map_err(|e| format!("invalid spore.toml: {e}"))?;
+    if !doc.contains_key("dependencies") {
+        doc["dependencies"] = Item::Table(Table::new());
+    }
+    let table = doc["dependencies"]
+        .as_table_like_mut()
+        .ok_or("expected a dependencies table")?;
+    match requirement {
+        Some(req) => table.insert(name, value(req)),
+        None => table.remove(name),
+    };
+    let updated = doc.to_string();
+    app.manifest = parse(&app.root, &updated, None)?;
+    Ok((source.clone(), updated))
+}
+
 pub(super) fn plan(
     graph: &mut Graph,
     app: &str,
     command: Option<Packages<'_>>,
     script: Option<&Path>,
 ) -> Result<(registry::Releases, Option<Edit>), String> {
-    let root = graph[app].root.clone();
     let lock_path = script.map_or_else(
-        || root.join("spore.lock"),
+        || graph[app].root.join("spore.lock"),
         |path| path.with_added_extension("lock"),
     );
     let lock_name = lock_path.file_name().unwrap().to_string_lossy();
@@ -195,14 +218,21 @@ pub(super) fn plan(
     } else {
         None
     };
-    if needs.is_empty() && prior.is_none() {
+    let needs_lock = !needs.is_empty() || prior.is_some();
+    if !needs_lock && !matches!(command, Some(Packages::Remove(_))) {
         return Ok((registry::Releases::new(), None));
     }
+    // A broken pin in an unchanged graph is an error, not permission to re-resolve.
+    let inputs_match = prior
+        .as_ref()
+        .is_some_and(|lock| lock.root == graph[app].manifest.dependencies && lock.inputs == inputs);
     let locked = match command {
         None => true,
         Some(Packages::Fetch { locked }) => locked || prior.is_some(),
+        Some(Packages::Sync | Packages::Remove(_)) => inputs_match,
         Some(Packages::Update | Packages::Add(_)) => false,
     };
+    let repair = if inputs_match { "update" } else { "sync" };
     let fixed = graph.keys().map(String::as_str).collect();
     let pins = prior.as_ref().map(|lock| &lock.packages);
     let packages = if needs.is_empty() {
@@ -210,51 +240,43 @@ pub(super) fn plan(
     } else if locked {
         let pins = pins.ok_or_else(|| format!("missing {lock_name}; run `spore fetch{suffix}`"))?;
         registry::locked(&needs, &fixed, pins, &lock_name)
-            .map_err(|e| format!("{e}; run `spore update{suffix}`"))?
+            .map_err(|e| format!("{e}; run `spore {repair}{suffix}`"))?
     } else {
-        registry::resolve(&needs, &fixed, pins, add.is_some())?
+        let prefer_locked = matches!(
+            command,
+            Some(Packages::Sync | Packages::Add(_) | Packages::Remove(_))
+        );
+        registry::resolve(&needs, &fixed, pins, prefer_locked)?
     };
+    let application = graph.get_mut(app).unwrap();
     let manifest = if let Some((name, req)) = add {
         let req = req.map_or_else(|| packages[name].version.to_string(), str::to_owned);
-        let path = root.join("spore.toml");
-        let source = existing(&path)?.ok_or("missing spore.toml")?;
-        if parse(&root, &source, None)?.dependencies != graph[app].manifest.dependencies {
-            return Err("spore.toml changed during resolution".into());
-        }
-        let mut doc: DocumentMut = source
-            .parse()
-            .map_err(|e| format!("invalid spore.toml: {e}"))?;
-        if !doc.contains_key("dependencies") {
-            doc["dependencies"] = Item::Table(Table::new());
-        }
-        let table = doc["dependencies"]
-            .as_table_like_mut()
-            .ok_or("expected a dependencies table")?;
-        if table.insert(name, value(req)).is_some() {
-            return Err("spore.toml changed during resolution".into());
-        }
-        let updated = doc.to_string();
-        graph.get_mut(app).unwrap().manifest = parse(&root, &updated, None)?;
-        Some((source, updated))
+        Some(edit_dependency(application, name, Some(req))?)
+    } else if let Some(Packages::Remove(name)) = command {
+        Some(edit_dependency(application, name, None)?)
     } else {
         None
     };
     let lock = Lock {
         format: 1,
-        root: graph[app].manifest.dependencies.clone(),
+        root: application.manifest.dependencies.clone(),
         inputs,
         packages,
     };
-    if locked && prior.as_ref() != Some(&lock) {
+    let changed = needs_lock && prior.as_ref() != Some(&lock);
+    if locked && changed {
         return Err(format!(
-            "{lock_name} does not match dependencies; run `spore update{suffix}`"
+            "{lock_name} does not match dependencies; run `spore {repair}{suffix}`"
         ));
     }
-    if manifest.is_none() && prior.as_ref() == Some(&lock) {
-        graph.get_mut(app).unwrap().inputs.extend(original);
+    if manifest.is_none() && !changed {
+        application.inputs.extend(original);
         return Ok((lock.packages, None));
     }
-    let text = toml::to_string(&lock).map_err(|e| e.to_string())?;
+    let text = changed
+        .then(|| toml::to_string(&lock))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     let before = prior.map(|p| p.packages).unwrap_or_default();
     Ok((
         lock.packages,
@@ -272,17 +294,22 @@ pub(super) struct Edit {
     pub before: registry::Releases,
     lock_path: PathBuf,
     original: Option<String>,
-    text: String,
+    text: Option<String>,
     manifest: Option<(String, String)>,
 }
 
-fn stage(path: &Path, original: Option<&str>, text: &str) -> io::Result<NamedTempFile> {
+fn check_original(path: &Path, original: Option<&str>) -> io::Result<()> {
     if existing(path).map_err(io::Error::other)?.as_deref() != original {
         return Err(io::Error::other(format!(
             "{} changed during resolution",
             path.display()
         )));
     }
+    Ok(())
+}
+
+fn stage(path: &Path, original: Option<&str>, text: &str) -> io::Result<NamedTempFile> {
+    check_original(path, original)?;
     let mut file = NamedTempFile::new_in(path.parent().unwrap())?;
     file.write_all(text.as_bytes())?;
     if original.is_some() {
@@ -300,8 +327,14 @@ impl Edit {
 
     fn write(self) -> io::Result<()> {
         let path = self.lock_path;
-        let lock = stage(&path, self.original.as_deref(), &self.text)?;
         let manifest = path.with_file_name("spore.toml");
+        let Some(text) = self.text else {
+            check_original(&path, self.original.as_deref())?;
+            let (before, after) = self.manifest.unwrap();
+            stage(&manifest, Some(&before), &after)?.persist(manifest)?;
+            return Ok(());
+        };
+        let lock = stage(&path, self.original.as_deref(), &text)?;
         let mut rollback = None;
         if let Some((before, after)) = self.manifest {
             let updated = stage(&manifest, Some(&before), &after)?;

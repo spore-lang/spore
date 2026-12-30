@@ -77,7 +77,20 @@ impl ParsedFiles {
     }
 
     pub fn check(self) -> Result<CheckedFiles, CheckFailure> {
-        CheckedFiles::elaborate(&self.names, &self.modules, self.sources, self.entry)
+        self.check_with(None)
+    }
+
+    pub(crate) fn check_with(
+        self,
+        session: Option<&mut crate::CheckSession>,
+    ) -> Result<CheckedFiles, CheckFailure> {
+        CheckedFiles::elaborate(
+            &self.names,
+            &self.modules,
+            self.sources,
+            self.entry,
+            session,
+        )
     }
 
     fn parse(
@@ -135,12 +148,21 @@ impl CheckedFiles {
         source: SourceFile,
         overlay: impl Fn(&Path) -> Option<SourceFile>,
     ) -> (Option<Module>, Result<Self, CheckFailure>) {
+        Self::check_document_with(source, overlay, None)
+    }
+
+    /// Use a single editor-owned snapshot across successive full reparses.
+    pub fn check_document_with(
+        source: SourceFile,
+        overlay: impl Fn(&Path) -> Option<SourceFile>,
+        session: Option<&mut crate::CheckSession>,
+    ) -> (Option<Module>, Result<Self, CheckFailure>) {
         let mut modules = Vec::new();
         let result = ParsedFiles::parse(vec![source], &mut modules, |path| match overlay(path) {
             Some(source) => Ok(Some(source)),
             None => sibling(path),
         })
-        .and_then(|(names, sources)| Self::elaborate(&names, &modules, sources, None));
+        .and_then(|(names, sources)| Self::elaborate(&names, &modules, sources, None, session));
         (modules.into_iter().next(), result)
     }
 
@@ -155,8 +177,13 @@ impl CheckedFiles {
         modules: &[Module],
         sources: Vec<SourceFile>,
         entry: Option<String>,
+        session: Option<&mut crate::CheckSession>,
     ) -> Result<Self, CheckFailure> {
-        match sporec_typeck::check_package(names, modules) {
+        let report = match session {
+            Some(cache) => cache.check_package(names, modules),
+            None => sporec_typeck::check_package(names, modules),
+        };
+        match report {
             Err(problem) => Err(crate::holes::type_failure(sources, &[], problem)),
             Ok(report) => {
                 let warnings = report

@@ -211,9 +211,15 @@ impl Project {
         command
     }
 
-    fn ok(&self, args: &[&str]) {
+    fn ok(&self, args: &[&str]) -> Vec<u8> {
         let out = self.command().args(args).output().unwrap();
         assert!(out.status.success(), "{args:?}: {out:?}");
+        out.stdout
+    }
+
+    fn preview(&self, args: &[&str]) -> serde_json::Value {
+        let args = [args, &["--dry-run", "--json"]].concat();
+        serde_json::from_slice(&self.ok(&args)).unwrap()
     }
 
     fn reject(&self, args: &[&str], reason: &str) {
@@ -862,16 +868,16 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
     p.reject(&["run", "--script", script, "hello"], "echo.sp.lock");
     p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
     assert!(!lock.exists());
-    let preview = || {
-        let out = p
-            .command()
-            .args(["update", "--script", script, "--dry-run", "--json"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
-    };
-    assert_eq!(preview()["changes"][0]["to"], version);
+    assert_eq!(
+        p.ok(&["sync", "--dry-run", script]),
+        format!("Would update {script}.lock:\n  console: - -> {version}\n").as_bytes()
+    );
+    for cmd in ["sync", "update"] {
+        assert_eq!(
+            p.preview(&[cmd, "--script", script])["changes"][0]["to"],
+            version
+        );
+    }
     assert!(!lock.exists());
     assert!(!p.home.join("registry").exists());
     p.ok(&["fetch", "--script", script]);
@@ -916,12 +922,14 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
     let why_json: serde_json::Value = serde_json::from_slice(&why.stdout).unwrap();
     assert_eq!(why_json["name"], "console");
     assert_eq!(why_json["version"], version);
-    let add_err = offline(&["add", "console", script]);
-    assert!(!add_err.status.success());
-    assert!(
-        String::from_utf8_lossy(&add_err.stderr).contains("[dependencies]"),
-        "{add_err:?}"
-    );
+    for cmd in ["add", "remove"] {
+        let err = offline(&[cmd, "console", script]);
+        assert!(!err.status.success());
+        assert!(
+            String::from_utf8_lossy(&err.stderr).contains("[dependencies]"),
+            "{err:?}"
+        );
+    }
     assert_eq!(
         offline(&["r", "--script", script, "--help"]).stdout,
         b"--help"
@@ -963,18 +971,27 @@ fn inline_scripts_lock_separately_and_forward_every_flag_after_the_file() {
         source.replace("console = '=", "console = '>="),
     )
     .unwrap();
-    p.reject(
-        &["run", "--script", script, "hello"],
-        "spore update --script",
-    );
+    p.reject(&["run", "--script", script, "hello"], "spore sync --script");
     p.reject(&["fetch", "--locked", "--script", script], "echo.sp.lock");
-    assert_eq!(preview()["lock_changed"], true);
-    assert_eq!(fs::read(&lock).unwrap(), pins);
-    p.ok(&["update", "--script", script]);
+    p.reject(&["sync", "--locked", "--script", script], "echo.sp.lock");
     assert_eq!(
-        read(&lock)["root"]["console"].as_str().unwrap(),
-        format!(">={version}")
+        p.ok(&["sync", "--dry-run", script]),
+        format!("Would update {script}.lock without changing registry versions\n").as_bytes()
     );
+    assert_eq!(fs::read(&lock).unwrap(), pins);
+    for args in [&["sync", script][..], &["update", "--script", script]] {
+        fs::write(&lock, &pins).unwrap();
+        assert_eq!(
+            p.preview(args),
+            serde_json::json!({"lock_changed":true,"changes":[]})
+        );
+        assert_eq!(fs::read(&lock).unwrap(), pins);
+        p.ok(args);
+        assert_eq!(
+            read(&lock)["root"]["console"].as_str().unwrap(),
+            format!(">={version}")
+        );
+    }
     assert_eq!(
         offline(&["run", "--script", script, "hello"]).stdout,
         b"hello"
@@ -1273,14 +1290,8 @@ fn add_locks_transitive_sources_and_only_update_moves_them() {
     commit(&p.registry);
     let store = p.home.join("registry");
     fs::rename(&store, p.home.join("old-store")).unwrap();
-    let preview = p
-        .command()
-        .args(["update", "--dry-run", "--json"])
-        .output()
-        .unwrap();
-    assert!(preview.status.success(), "{preview:?}");
     assert_eq!(
-        serde_json::from_slice::<serde_json::Value>(&preview.stdout).unwrap(),
+        p.preview(&["update"]),
         serde_json::json!({"lock_changed": true,"changes":[{"name":"number", "from":"0.1.0", "to":"0.1.10"}]})
     );
     assert_eq!(fs::read(&file).unwrap(), lock);
@@ -1329,6 +1340,134 @@ fn add_locks_transitive_sources_and_only_update_moves_them() {
 }
 
 #[test]
+fn sync_reconciles_project_and_path_requirements_without_upgrading_other_pins() {
+    let p = Project::new();
+    p.publish("number", "1.0.0", "", "");
+    p.publish("extra", "1.0.0", "", "");
+    p.publish("answer", "1.0.0", "number='1'\nextra='1'", "");
+    commit(&p.registry);
+    let manifest = p.app.join("spore.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let lock = p.app.join("spore.lock");
+    p.ok(&["sync", "--locked"]);
+    assert!(!lock.exists());
+    fs::write(&manifest, format!("{original}\nanswer='1'\n")).unwrap();
+    p.reject(&["sync", "--locked"], "missing spore.lock");
+    p.reject(&["sync", "--locked", "--dry-run"], "missing spore.lock");
+    for cmd in ["sync", "update"] {
+        let invalid = p.command().args([cmd, "--json"]).output().unwrap();
+        assert!(!invalid.status.success());
+        let error: serde_json::Value = serde_json::from_slice(&invalid.stdout).unwrap();
+        assert_eq!(error["status"], "error");
+        assert_eq!(
+            error["message"],
+            format!("--json requires --dry-run for {cmd}")
+        );
+    }
+    assert!(!lock.exists());
+    assert!(!p.home.join("registry").exists());
+    p.ok(&["sync", "spore.toml"]);
+    let first = read(&lock);
+    assert!(first["packages"].get("extra").is_some());
+
+    p.publish("number", "1.1.0", "", "");
+    p.publish("answer", "2.0.0", "number='1'", "");
+    commit(&p.registry);
+    let edited = format!("{original}\nanswer='2'\n");
+    fs::write(&manifest, &edited).unwrap();
+    p.reject(&["fetch"], "spore.lock");
+    p.reject(&["sync", "--locked"], "spore.lock");
+    let before = fs::read(&lock).unwrap();
+    let store = p.home.join("registry");
+    fs::rename(&store, p.home.join("old-store")).unwrap();
+    assert_eq!(
+        p.ok(&["sync", "--dry-run"]),
+        b"Would update spore.lock:\n  answer: 1.0.0 -> 2.0.0\n  extra: 1.0.0 -> -\n"
+    );
+    assert_eq!(
+        p.preview(&["sync", "spore.toml"]),
+        serde_json::json!({"lock_changed":true,"changes":[
+            {"name":"answer", "from":"1.0.0", "to":"2.0.0"},
+            {"name":"extra", "from":"1.0.0", "to":null}
+        ]})
+    );
+    assert_eq!(fs::read(&lock).unwrap(), before);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), edited);
+    assert!(!store.exists());
+    p.ok(&["sync"]);
+    let second = read(&lock);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), edited);
+    assert_eq!(
+        second["packages"]["answer"]["version"].as_str(),
+        Some("2.0.0")
+    );
+    assert_eq!(second["packages"]["number"], first["packages"]["number"]);
+    assert!(second["packages"].get("extra").is_none());
+    assert_eq!(
+        p.ok(&["why", "number"]),
+        b"number@1.0.0\n  answer -> number (1)\n  echo -> answer (2)\n"
+    );
+
+    let local = p.app.join("console/spore.toml");
+    let console = fs::read_to_string(&local).unwrap();
+    let require = |req| {
+        fs::write(
+            &local,
+            format!("{console}\n[dependencies]\nnumber='{req}'\n"),
+        )
+        .unwrap();
+    };
+    require("2");
+    p.reject(&["sync"], "no compatible");
+    require("1.1");
+    p.ok(&["sync"]);
+    let third = read(&lock);
+    assert_eq!(third["inputs"]["console"]["number"].as_str(), Some("1.1"));
+    assert_eq!(
+        third["packages"]["number"]["version"].as_str(),
+        Some("1.1.0")
+    );
+    p.ok(&["check"]);
+
+    fs::write(&local, console).unwrap();
+    fs::write(&manifest, original).unwrap();
+    p.reject(&["sync", "--locked"], "spore.lock");
+    p.ok(&["sync"]);
+    assert!(read(&lock)["packages"].as_table().unwrap().is_empty());
+    p.ok(&["sync", "--locked"]);
+}
+
+#[test]
+fn sync_restores_a_matching_lock_without_reading_the_index_or_rewriting_it() {
+    let mut p = Project::new();
+    p.publish("number", "1.0.0", "", "");
+    commit(&p.registry);
+    p.ok(&["add", "number@1"]);
+    let file = p.app.join("spore.lock");
+    let lock = format!("# reviewed\n{}", fs::read_to_string(&file).unwrap());
+    fs::write(&file, &lock).unwrap();
+    p.registry = "must-not-read-index".into();
+    assert_eq!(p.ok(&["sync", "--dry-run"]), b"No dependency changes\n");
+    let store = p.home.join("registry");
+    for args in [&["sync"][..], &["sync", "--locked"]] {
+        fs::remove_dir_all(&store).unwrap();
+        assert_eq!(
+            p.preview(args),
+            serde_json::json!({"lock_changed":false,"changes":[]})
+        );
+        assert!(!store.exists());
+        p.ok(args);
+        assert_eq!(fs::read_to_string(&file).unwrap(), lock);
+        p.ok(&["check"]);
+    }
+    let mut broken = read(&file);
+    broken["packages"] = toml::Table::new().into();
+    fs::write(&file, toml::to_string(&broken).unwrap()).unwrap();
+    p.reject(&["sync", "--dry-run"], "invalid spore.lock");
+    p.reject(&["sync"], "invalid spore.lock");
+}
+
+#[test]
 fn resolve_diamonds_and_reject_cycles_and_source_conflicts() {
     let p = Project::new();
     for v in ["1.0.0", "1.1.0"] {
@@ -1371,6 +1510,65 @@ fn resolve_diamonds_and_reject_cycles_and_source_conflicts() {
         );
     }
     p.reject(&["why", "left"], "not a dependency");
+}
+
+#[test]
+fn remove_keeps_shared_pins_until_the_last_reference_is_gone() {
+    let p = Project::new();
+    p.publish("number", "1.0.0", "", "");
+    p.publish("answer", "1.0.0", "number='1'", "");
+    commit(&p.registry);
+    let manifest = p.app.join("spore.toml");
+    let lock = p.app.join("spore.lock");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let keep = format!("{original}\nanswer = '1' # keep this comment\n");
+    fs::write(&manifest, format!("{keep}number = '1'\n")).unwrap();
+    p.ok(&["sync"]);
+    let first = read(&lock);
+    let number = first["packages"]["number"]["sha256"].as_str().unwrap();
+    let cached = p.home.join("registry/sha256").join(number).join("sources");
+    let sources = fs::read(&cached).unwrap();
+    p.publish("number", "1.1.0", "", "");
+    commit(&p.registry);
+
+    p.ok(&["remove", "number", "spore.toml"]);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), keep);
+    let second = read(&lock);
+    assert!(second["root"].get("number").is_none());
+    assert_eq!(second["packages"], first["packages"]);
+    p.ok(&["sync", "--locked"]);
+    p.reject(&["remove", "number"], "not a direct dependency");
+    p.reject(&["remove", "console"], "platform");
+
+    let reviewed = format!("# reviewed\n{}", fs::read_to_string(&lock).unwrap());
+    fs::write(&lock, &reviewed).unwrap();
+    fs::write(&manifest, format!("{keep}stale = '1'\n")).unwrap();
+    p.ok(&["remove", "stale"]);
+    assert_eq!(fs::read_to_string(&lock).unwrap(), reviewed);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), keep);
+
+    p.ok(&["remove", "answer"]);
+    let last = read(&lock);
+    assert!(last["packages"].as_table().unwrap().is_empty());
+    assert_eq!(last["root"], read(&manifest)["dependencies"]);
+    assert_eq!(fs::read(&cached).unwrap(), sources);
+    p.ok(&["sync", "--locked"]);
+    p.ok(&["check"]);
+}
+
+#[test]
+fn remove_skips_discarded_sources_and_does_not_create_an_unneeded_lock() {
+    let p = Project::new();
+    let manifest = p.app.join("spore.toml");
+    let original = fs::read_to_string(&manifest).unwrap();
+    let missing = format!("{original}\n[dependencies.old]\npath = 'no-longer-here'\n");
+    fs::write(&manifest, &missing).unwrap();
+    p.reject(&["remove", "unknown"], "not a direct dependency");
+    p.reject(&["remove", "old@1"], "not a direct dependency");
+    p.ok(&["remove", "old", "."]);
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), original);
+    assert!(!p.app.join("spore.lock").exists());
+    p.ok(&["check"]);
 }
 
 #[test]
@@ -1419,6 +1617,12 @@ fn git_and_path_inputs_share_the_registry_graph_but_never_change_source_kind() {
         .insert("item".into(), toml::toml! {path = "item"}.into());
     fs::write(manifest, toml::to_string(&project).unwrap()).unwrap();
     p.reject(&["update"], "conflicting sources");
+    p.ok(&["remove", "wrapper"]);
+    let lock = read(&p.app.join("spore.lock"));
+    assert!(lock["inputs"].get("wrapper").is_none());
+    assert!(lock["packages"].as_table().unwrap().is_empty());
+    assert_eq!(lock["root"]["item"]["path"].as_str(), Some("item"));
+    p.ok(&["sync", "--locked"]);
 }
 
 #[cfg(unix)]
@@ -1468,7 +1672,12 @@ fn reject_inconsistent_sources_and_locks_without_rewriting_project_files() {
     p.reject(&["update"], "immutable");
     fs::write(&manifest, format!("{original}\nmath='2'\n")).unwrap();
     p.reject(&["fetch"], "invalid spore.lock");
+    p.reject(&["sync"], "immutable");
+    fs::write(&manifest, format!("{original}\nmath='1'\nextra='1'\n")).unwrap();
+    p.reject(&["remove", "math"], "immutable");
     let lock = p.app.join("spore.lock");
     fs::write(&lock, "format=99\n[root]\n[packages]").unwrap();
     p.reject(&["update"], "unsupported spore.lock");
+    p.reject(&["sync"], "unsupported spore.lock");
+    p.reject(&["remove", "extra"], "unsupported spore.lock");
 }
