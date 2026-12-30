@@ -413,7 +413,7 @@ impl Checker {
             .world
             .defs
             .get(&member)
-            .filter(|d| matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload))
+            .filter(|d| d.item.kind.is_associated_value())
             .map(|_| (member, Some(view))))
     }
 
