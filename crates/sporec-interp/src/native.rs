@@ -3,7 +3,7 @@
 use super::*;
 use num_bigint::{BigInt, Sign};
 use spore_rt::{float, machine_int as rt_mi, rational as rt_rat};
-use sporec_typeck::numeric::{FloatBits as CkFloat, MachineInt as CkMi, Rational as CkRat};
+use spore_rt::{float::FloatBits, machine_int::MachineInt as Fixed};
 
 fn atom(t: impl Into<T>) -> Value {
     Data::Atom(t.into()).into()
@@ -21,9 +21,7 @@ pub(super) fn integer(value: &Value) -> Result<BigInt> {
 
 fn rational(value: &Value) -> Result<rt_rat::Rational> {
     match &**value {
-        Data::Atom(t) if let Rational(r) = &**t => {
-            Ok(rt_rat::Rational::from_parts(r.num.clone(), r.den.clone()))
-        }
+        Data::Atom(t) if let Rational(r) = &**t => Ok(r.clone()),
         Data::Record(ty, _) if ty.is("builtin.Refined") => {
             rational(&value.field("value").ok_or("missing refinement input")?)
         }
@@ -38,7 +36,7 @@ fn scalar_char(value: &Value) -> Result<char> {
     }
 }
 
-pub(super) fn machine_int(value: &Value) -> Result<CkMi> {
+pub(super) fn machine_int(value: &Value) -> Result<Fixed> {
     match &**value {
         Data::Atom(t) if let MachineInt(m) = &**t => Ok(*m),
         Data::Record(ty, _) if ty.is("builtin.Refined") => {
@@ -48,56 +46,13 @@ pub(super) fn machine_int(value: &Value) -> Result<CkMi> {
     }
 }
 
-fn float_val(value: &Value) -> Result<float::FloatBits> {
+fn float_val(value: &Value) -> Result<FloatBits> {
     match &**value {
-        Data::Atom(t) if let Float(f) = &**t => Ok(match *f {
-            CkFloat::F32(b) => float::FloatBits::F32(b),
-            CkFloat::F64(b) => float::FloatBits::F64(b),
-        }),
+        Data::Atom(t) if let Float(f) = &**t => Ok(*f),
         Data::Record(ty, _) if ty.is("builtin.Refined") => {
             float_val(&value.field("value").ok_or("missing refinement input")?)
         }
         _ => Err("not a float".into()),
-    }
-}
-
-fn to_rt_mi(m: CkMi) -> rt_mi::MachineInt {
-    match m {
-        CkMi::U8(v) => rt_mi::MachineInt::U8(v),
-        CkMi::U16(v) => rt_mi::MachineInt::U16(v),
-        CkMi::U32(v) => rt_mi::MachineInt::U32(v),
-        CkMi::U64(v) => rt_mi::MachineInt::U64(v),
-        CkMi::I8(v) => rt_mi::MachineInt::I8(v),
-        CkMi::I16(v) => rt_mi::MachineInt::I16(v),
-        CkMi::I32(v) => rt_mi::MachineInt::I32(v),
-        CkMi::I64(v) => rt_mi::MachineInt::I64(v),
-    }
-}
-
-fn to_ck_mi(m: rt_mi::MachineInt) -> CkMi {
-    match m {
-        rt_mi::MachineInt::U8(v) => CkMi::U8(v),
-        rt_mi::MachineInt::U16(v) => CkMi::U16(v),
-        rt_mi::MachineInt::U32(v) => CkMi::U32(v),
-        rt_mi::MachineInt::U64(v) => CkMi::U64(v),
-        rt_mi::MachineInt::I8(v) => CkMi::I8(v),
-        rt_mi::MachineInt::I16(v) => CkMi::I16(v),
-        rt_mi::MachineInt::I32(v) => CkMi::I32(v),
-        rt_mi::MachineInt::I64(v) => CkMi::I64(v),
-    }
-}
-
-fn ck_rat(r: rt_rat::Rational) -> CkRat {
-    CkRat {
-        num: r.num,
-        den: r.den,
-    }
-}
-
-fn ck_float(f: float::FloatBits) -> CkFloat {
-    match f {
-        float::FloatBits::F32(b) => CkFloat::F32(b),
-        float::FloatBits::F64(b) => CkFloat::F64(b),
     }
 }
 
@@ -140,7 +95,7 @@ impl ByteList for Value {
         match self.tag() {
             Some("builtin.List.Empty") => Ok(None),
             Some("builtin.List.Item") => {
-                let CkMi::U8(byte) = machine_int(&self.field("value").ok_or("missing byte")?)?
+                let Fixed::U8(byte) = machine_int(&self.field("value").ok_or("missing byte")?)?
                 else {
                     return Err("not a byte".into());
                 };
@@ -159,7 +114,7 @@ pub(super) fn path(bytes: &[u8]) -> Value {
     )
 }
 pub(super) fn byte(b: u8) -> Value {
-    atom(MachineInt(CkMi::U8(b)))
+    atom(MachineInt(Fixed::U8(b)))
 }
 pub(super) fn byte_list(bytes: &[u8]) -> Value {
     Value::list(T::global("builtin.Byte"), bytes.iter().copied().map(byte))
@@ -202,52 +157,52 @@ fn buffer_read(method: &str, buf: &ByteBuffer, offset: &BigInt) -> Result<Value>
         ),
         "read_u16_le" => Value::option(
             buf.read_bytes::<2>(offset)
-                .map(|b| atom(MachineInt(CkMi::U16(u16::from_le_bytes(b))))),
+                .map(|b| atom(MachineInt(Fixed::U16(u16::from_le_bytes(b))))),
             T::named("numeric.U16"),
         ),
         "read_u16_be" => Value::option(
             buf.read_bytes::<2>(offset)
-                .map(|b| atom(MachineInt(CkMi::U16(u16::from_be_bytes(b))))),
+                .map(|b| atom(MachineInt(Fixed::U16(u16::from_be_bytes(b))))),
             T::named("numeric.U16"),
         ),
         "read_u32_le" => Value::option(
             buf.read_bytes::<4>(offset)
-                .map(|b| atom(MachineInt(CkMi::U32(u32::from_le_bytes(b))))),
+                .map(|b| atom(MachineInt(Fixed::U32(u32::from_le_bytes(b))))),
             T::named("numeric.U32"),
         ),
         "read_u32_be" => Value::option(
             buf.read_bytes::<4>(offset)
-                .map(|b| atom(MachineInt(CkMi::U32(u32::from_be_bytes(b))))),
+                .map(|b| atom(MachineInt(Fixed::U32(u32::from_be_bytes(b))))),
             T::named("numeric.U32"),
         ),
         "read_u64_le" => Value::option(
             buf.read_bytes::<8>(offset)
-                .map(|b| atom(MachineInt(CkMi::U64(u64::from_le_bytes(b))))),
+                .map(|b| atom(MachineInt(Fixed::U64(u64::from_le_bytes(b))))),
             T::named("numeric.U64"),
         ),
         "read_u64_be" => Value::option(
             buf.read_bytes::<8>(offset)
-                .map(|b| atom(MachineInt(CkMi::U64(u64::from_be_bytes(b))))),
+                .map(|b| atom(MachineInt(Fixed::U64(u64::from_be_bytes(b))))),
             T::named("numeric.U64"),
         ),
         "read_f32_le" => Value::option(
             buf.read_bytes::<4>(offset)
-                .map(|b| atom(Float(CkFloat::F32(u32::from_le_bytes(b))))),
+                .map(|b| atom(Float(FloatBits::F32(u32::from_le_bytes(b))))),
             T::named("numeric.F32"),
         ),
         "read_f32_be" => Value::option(
             buf.read_bytes::<4>(offset)
-                .map(|b| atom(Float(CkFloat::F32(u32::from_be_bytes(b))))),
+                .map(|b| atom(Float(FloatBits::F32(u32::from_be_bytes(b))))),
             T::named("numeric.F32"),
         ),
         "read_f64_le" => Value::option(
             buf.read_bytes::<8>(offset)
-                .map(|b| atom(Float(CkFloat::F64(u64::from_le_bytes(b))))),
+                .map(|b| atom(Float(FloatBits::F64(u64::from_le_bytes(b))))),
             T::named("numeric.F64"),
         ),
         "read_f64_be" => Value::option(
             buf.read_bytes::<8>(offset)
-                .map(|b| atom(Float(CkFloat::F64(u64::from_be_bytes(b))))),
+                .map(|b| atom(Float(FloatBits::F64(u64::from_be_bytes(b))))),
             T::named("numeric.F64"),
         ),
         _ => return Err(format!("unknown ByteBuffer read '{method}'")),
@@ -257,67 +212,67 @@ fn buffer_read(method: &str, buf: &ByteBuffer, offset: &BigInt) -> Result<Value>
 fn buffer_write(method: &str, buf: &ByteBuffer, offset: &BigInt, value: &Value) -> Result<Value> {
     let ok = match method {
         "write_u8" => {
-            let CkMi::U8(v) = machine_int(value)? else {
+            let Fixed::U8(v) = machine_int(value)? else {
                 return Err("expected Byte".into());
             };
             buf.write_bytes(offset, &[v])
         }
         "write_u16_le" => {
-            let CkMi::U16(v) = machine_int(value)? else {
+            let Fixed::U16(v) = machine_int(value)? else {
                 return Err("expected U16".into());
             };
             buf.write_bytes(offset, &v.to_le_bytes())
         }
         "write_u16_be" => {
-            let CkMi::U16(v) = machine_int(value)? else {
+            let Fixed::U16(v) = machine_int(value)? else {
                 return Err("expected U16".into());
             };
             buf.write_bytes(offset, &v.to_be_bytes())
         }
         "write_u32_le" => {
-            let CkMi::U32(v) = machine_int(value)? else {
+            let Fixed::U32(v) = machine_int(value)? else {
                 return Err("expected U32".into());
             };
             buf.write_bytes(offset, &v.to_le_bytes())
         }
         "write_u32_be" => {
-            let CkMi::U32(v) = machine_int(value)? else {
+            let Fixed::U32(v) = machine_int(value)? else {
                 return Err("expected U32".into());
             };
             buf.write_bytes(offset, &v.to_be_bytes())
         }
         "write_u64_le" => {
-            let CkMi::U64(v) = machine_int(value)? else {
+            let Fixed::U64(v) = machine_int(value)? else {
                 return Err("expected U64".into());
             };
             buf.write_bytes(offset, &v.to_le_bytes())
         }
         "write_u64_be" => {
-            let CkMi::U64(v) = machine_int(value)? else {
+            let Fixed::U64(v) = machine_int(value)? else {
                 return Err("expected U64".into());
             };
             buf.write_bytes(offset, &v.to_be_bytes())
         }
         "write_f32_le" => {
-            let float::FloatBits::F32(v) = float_val(value)? else {
+            let FloatBits::F32(v) = float_val(value)? else {
                 return Err("expected F32".into());
             };
             buf.write_bytes(offset, &v.to_le_bytes())
         }
         "write_f32_be" => {
-            let float::FloatBits::F32(v) = float_val(value)? else {
+            let FloatBits::F32(v) = float_val(value)? else {
                 return Err("expected F32".into());
             };
             buf.write_bytes(offset, &v.to_be_bytes())
         }
         "write_f64_le" => {
-            let float::FloatBits::F64(v) = float_val(value)? else {
+            let FloatBits::F64(v) = float_val(value)? else {
                 return Err("expected F64".into());
             };
             buf.write_bytes(offset, &v.to_le_bytes())
         }
         "write_f64_be" => {
-            let float::FloatBits::F64(v) = float_val(value)? else {
+            let FloatBits::F64(v) = float_val(value)? else {
                 return Err("expected F64".into());
             };
             buf.write_bytes(offset, &v.to_be_bytes())
@@ -364,7 +319,7 @@ fn rat_native(method: &str, args: &[Value]) -> Result<Value> {
         _ => return Err(format!("bad arguments for builtin.Rat.{method}")),
     };
     Ok(match out {
-        rt_rat::RatOut::Rat(r) => atom(Rational(ck_rat(r))),
+        rt_rat::RatOut::Rat(r) => atom(Rational(r)),
         rt_rat::RatOut::Int(n) => atom(Integer(n)),
         rt_rat::RatOut::Bool(b) => atom(Bool(b)),
     })
@@ -380,7 +335,7 @@ fn scalar_native(method: &str, args: &[Value]) -> Result<Value> {
             rt_rat::eval_scalar(method, &[rt_rat::ScalarArg::Int(&n)])?
         }
         ("try_from_u32", [a]) => {
-            let CkMi::U32(n) = machine_int(a)? else {
+            let Fixed::U32(n) = machine_int(a)? else {
                 return Err("expected U32".into());
             };
             rt_rat::eval_scalar(method, &[rt_rat::ScalarArg::U32(n)])?
@@ -396,7 +351,7 @@ fn scalar_native(method: &str, args: &[Value]) -> Result<Value> {
     };
     Ok(match out {
         rt_rat::ScalarOut::Int(n) => atom(Integer(n)),
-        rt_rat::ScalarOut::U32(n) => atom(MachineInt(CkMi::U32(n))),
+        rt_rat::ScalarOut::U32(n) => atom(MachineInt(Fixed::U32(n))),
         rt_rat::ScalarOut::Opt(c) => {
             Value::option(c.map(|ch| atom(Scalar(ch))), T::builtin("Scalar"))
         }
@@ -415,12 +370,12 @@ fn machine_native(ty_name: &str, method: &str, args: &[Value]) -> Result<Value> 
             rt_mi::eval_op(ty_name, method, &[rt_mi::MachineArg::Bytes(&bytes)])?
         }
         (m, [a]) => {
-            let x = to_rt_mi(machine_int(a)?);
+            let x = machine_int(a)?;
             rt_mi::eval_op(ty_name, m, &[rt_mi::MachineArg::Val(x)])?
         }
         (m, [a, b]) => {
-            let x = to_rt_mi(machine_int(a)?);
-            let y = to_rt_mi(machine_int(b)?);
+            let x = machine_int(a)?;
+            let y = machine_int(b)?;
             rt_mi::eval_op(
                 ty_name,
                 m,
@@ -432,11 +387,10 @@ fn machine_native(ty_name: &str, method: &str, args: &[Value]) -> Result<Value> 
     Ok(match out {
         rt_mi::MachineOut::Int(n) => atom(Integer(n)),
         rt_mi::MachineOut::Bool(b) => atom(Bool(b)),
-        rt_mi::MachineOut::Val(m) => atom(MachineInt(to_ck_mi(m))),
-        rt_mi::MachineOut::Opt(opt) => Value::option(
-            opt.map(|m| atom(MachineInt(to_ck_mi(m)))),
-            T::named(ty_name),
-        ),
+        rt_mi::MachineOut::Val(m) => atom(MachineInt(m)),
+        rt_mi::MachineOut::Opt(opt) => {
+            Value::option(opt.map(|m| atom(MachineInt(m))), T::named(ty_name))
+        }
         rt_mi::MachineOut::Bytes(bytes) => {
             Value::list(T::named("numeric.U8"), bytes.into_iter().map(byte))
         }
@@ -446,13 +400,13 @@ fn machine_native(ty_name: &str, method: &str, args: &[Value]) -> Result<Value> 
 fn float_native(f64_mode: bool, method: &str, args: &[Value]) -> Result<Value> {
     let out = match (f64_mode, method, args) {
         (false, "from_bits", [a]) => {
-            let CkMi::U32(b) = machine_int(a)? else {
+            let Fixed::U32(b) = machine_int(a)? else {
                 return Err("expected U32".into());
             };
             float::eval_f32(method, &[float::FloatArg::Bits32(b)])?
         }
         (true, "from_bits", [a]) => {
-            let CkMi::U64(b) = machine_int(a)? else {
+            let Fixed::U64(b) = machine_int(a)? else {
                 return Err("expected U64".into());
             };
             float::eval_f64(method, &[float::FloatArg::Bits64(b)])?
@@ -492,12 +446,12 @@ fn float_native(f64_mode: bool, method: &str, args: &[Value]) -> Result<Value> {
         _ => return Err(format!("bad arguments for float primitive '{method}'")),
     };
     Ok(match out {
-        float::FloatOut::Float(f) => atom(Float(ck_float(f))),
-        float::FloatOut::Bits32(b) => atom(MachineInt(CkMi::U32(b))),
-        float::FloatOut::Bits64(b) => atom(MachineInt(CkMi::U64(b))),
+        float::FloatOut::Float(f) => atom(Float(f)),
+        float::FloatOut::Bits32(b) => atom(MachineInt(Fixed::U32(b))),
+        float::FloatOut::Bits64(b) => atom(MachineInt(Fixed::U64(b))),
         float::FloatOut::Bool(b) => atom(Bool(b)),
         float::FloatOut::OptRat(opt) => {
-            Value::option(opt.map(|r| atom(Rational(ck_rat(r)))), T::builtin("Rat"))
+            Value::option(opt.map(|r| atom(Rational(r))), T::builtin("Rat"))
         }
         float::FloatOut::OptInt(opt) => {
             Value::option(opt.map(|n| atom(Integer(n))), T::builtin("Int"))

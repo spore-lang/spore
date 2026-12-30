@@ -423,8 +423,8 @@ impl<'a> Lower<'a> {
             Rational(r) => out.call(
                 Api::Rational,
                 d,
-                self.string(&r.num.to_string()),
-                self.string(&r.den.to_string()),
+                self.string(&r.numerator().to_string()),
+                self.string(&r.denominator().to_string()),
             ),
             Scalar(c) => out.call(Api::Scalar, d, u32::from(*c), 0),
             MachineInt(m) => {

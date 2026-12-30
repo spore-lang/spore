@@ -413,7 +413,8 @@ services! {
     Rational(s,d,num,den) {
         let n = s.text(num).parse().map_err(|_| "invalid rational numerator")?;
         let d_val = s.text(den).parse().map_err(|_| "invalid rational denominator")?;
-        s.put(d, Value::rational_val(super::rational::Rational::from_parts(n, d_val)))
+        let r = super::rational::Rational::from_parts(n, d_val).ok_or("invalid rational denominator")?;
+        s.put(d, Value::rational_val(r))
     }
     Scalar(s,d,code,_z) {
         let c = char::from_u32(code).ok_or("invalid scalar")?;

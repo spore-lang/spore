@@ -4,32 +4,11 @@ use crate::machine_int::MachineInt;
 use crate::rational::Rational;
 use crate::{Node, Result, Value};
 use num_bigint::{BigInt, BigUint, Sign};
-use std::{cmp::Ordering, fmt, rc::Rc};
+pub use spore_numeric::float::{FloatBits, RoundMode, round_ratio_to_float};
+use std::rc::Rc;
 
 pub const F32_QNAN: u32 = 0x7fc0_0000;
 pub const F64_QNAN: u64 = 0x7ff8_0000_0000_0000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum FloatBits {
-    F32(u32),
-    F64(u64),
-}
-
-impl fmt::Display for FloatBits {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::F32(bits) => write!(f, "numeric.F32.from_bits({bits}u32)"),
-            Self::F64(bits) => write!(f, "numeric.F64.from_bits({bits}u64)"),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum RoundMode {
-    NearestEven,
-    Down,
-    Up,
-}
 
 fn is_nan_f32(b: u32) -> bool {
     (b & 0x7fff_ffff) > 0x7f80_0000
@@ -188,171 +167,24 @@ fn next_down_f64(b: u64) -> u64 {
     }
 }
 
-fn cmp_pow2(a: &BigUint, b: &BigUint, exp: i64) -> Ordering {
-    if exp >= 0 {
-        a.cmp(&(b << (exp as usize)))
-    } else {
-        (a << ((-exp) as usize)).cmp(b)
-    }
-}
-
-pub fn round_ratio_to_float(
-    neg: bool,
-    mag_num: &BigUint,
-    den: &BigUint,
-    p: u32,
-    e_bits: u32,
-    mode: RoundMode,
-) -> u64 {
-    let sign_bit = u64::from(neg) << (e_bits + p - 1);
-    if mag_num.bits() == 0 {
-        return sign_bit;
-    }
-    let bias = i64::from((1u32 << (e_bits - 1)) - 1);
-    let max_exp = bias;
-    let min_normal_exp = 1 - bias;
-    let min_sub_exp = min_normal_exp - i64::from(p - 1);
-    let inf_bits = sign_bit | (((1u64 << e_bits) - 1) << (p - 1));
-    let overflow = || match mode {
-        RoundMode::NearestEven => inf_bits,
-        RoundMode::Down => {
-            if neg {
-                inf_bits
-            } else {
-                inf_bits - 1
-            }
-        }
-        RoundMode::Up => {
-            if neg {
-                inf_bits - 1
-            } else {
-                inf_bits
-            }
-        }
-    };
-    let underflow = || match mode {
-        RoundMode::NearestEven => sign_bit,
-        RoundMode::Down => {
-            if neg {
-                sign_bit | 1
-            } else {
-                sign_bit
-            }
-        }
-        RoundMode::Up => {
-            if neg {
-                sign_bit
-            } else {
-                sign_bit | 1
-            }
-        }
-    };
-    let approx_k = (mag_num.bits() as i64) - (den.bits() as i64);
-    if approx_k > max_exp + 2 {
-        return overflow();
-    }
-    if approx_k < min_sub_exp - 2 {
-        return underflow();
-    }
-    let mut k = approx_k;
-    while cmp_pow2(mag_num, den, k) == Ordering::Less {
-        k -= 1;
-    }
-    while cmp_pow2(mag_num, den, k + 1) != Ordering::Less {
-        k += 1;
-    }
-    if k > max_exp {
-        return overflow();
-    }
-    if k < min_sub_exp - 1 {
-        return underflow();
-    }
-    let e_sig = k.max(min_normal_exp) - i64::from(p - 1);
-    let (s_num, s_den) = if e_sig <= 0 {
-        (mag_num << ((-e_sig) as usize), den.clone())
-    } else {
-        (mag_num.clone(), den << (e_sig as usize))
-    };
-    let q_big = &s_num / &s_den;
-    let rem = &s_num % &s_den;
-    let mut q = u64::try_from(&q_big).unwrap_or(u64::MAX);
-    let inc = match mode {
-        RoundMode::NearestEven => {
-            let twice: BigUint = &rem << 1u32;
-            match twice.cmp(&s_den) {
-                Ordering::Greater => true,
-                Ordering::Equal => q & 1 == 1,
-                Ordering::Less => false,
-            }
-        }
-        RoundMode::Down => neg && rem.bits() > 0,
-        RoundMode::Up => !neg && rem.bits() > 0,
-    };
-    if inc {
-        q += 1;
-    }
-    if k < min_normal_exp {
-        sign_bit | q
-    } else {
-        let mut unbiased_exp = k;
-        if q >= (1u64 << p) {
-            q >>= 1;
-            unbiased_exp += 1;
-        }
-        let exp_field = unbiased_exp + bias;
-        if exp_field >= (1i64 << e_bits) - 1 {
-            overflow()
-        } else {
-            let frac = q & ((1u64 << (p - 1)) - 1);
-            sign_bit | ((exp_field as u64) << (p - 1)) | frac
-        }
-    }
+fn round_signed(n: &BigInt, den: &BigUint, p: u32, e_bits: u32, mode: RoundMode) -> u64 {
+    round_ratio_to_float(n.sign() == Sign::Minus, n.magnitude(), den, p, e_bits, mode)
 }
 
 pub fn f32_from_rat(r: &Rational, mode: RoundMode) -> u32 {
-    if r.num.sign() == Sign::NoSign {
-        return 0;
-    }
-    let (sign, mag) = r.num.clone().into_parts();
-    round_ratio_to_float(sign == Sign::Minus, &mag, &r.den, 24, 8, mode) as u32
+    round_signed(r.numerator(), r.denominator(), 24, 8, mode) as u32
 }
 
 pub fn f64_from_rat(r: &Rational, mode: RoundMode) -> u64 {
-    if r.num.sign() == Sign::NoSign {
-        return 0;
-    }
-    let (sign, mag) = r.num.clone().into_parts();
-    round_ratio_to_float(sign == Sign::Minus, &mag, &r.den, 53, 11, mode)
+    round_signed(r.numerator(), r.denominator(), 53, 11, mode)
 }
 
 pub fn f32_from_int(n: &BigInt) -> u32 {
-    if n.sign() == Sign::NoSign {
-        return 0;
-    }
-    let (sign, mag) = n.clone().into_parts();
-    round_ratio_to_float(
-        sign == Sign::Minus,
-        &mag,
-        &BigUint::from(1u8),
-        24,
-        8,
-        RoundMode::NearestEven,
-    ) as u32
+    round_signed(n, &BigUint::from(1u8), 24, 8, RoundMode::NearestEven) as u32
 }
 
 pub fn f64_from_int(n: &BigInt) -> u64 {
-    if n.sign() == Sign::NoSign {
-        return 0;
-    }
-    let (sign, mag) = n.clone().into_parts();
-    round_ratio_to_float(
-        sign == Sign::Minus,
-        &mag,
-        &BigUint::from(1u8),
-        53,
-        11,
-        RoundMode::NearestEven,
-    )
+    round_signed(n, &BigUint::from(1u8), 53, 11, RoundMode::NearestEven)
 }
 
 fn bits_to_rat(neg: bool, exp: u32, frac: u64, p: u32, bias: i32) -> Option<Rational> {
@@ -384,7 +216,7 @@ fn bits_to_rat(neg: bool, exp: u32, frac: u64, p: u32, bias: i32) -> Option<Rati
     } else {
         BigInt::from(num)
     };
-    Some(Rational::from_parts(num, den))
+    Rational::from_parts(num, den)
 }
 
 pub fn f32_to_rat(b: u32) -> Option<Rational> {

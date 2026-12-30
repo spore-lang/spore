@@ -1225,6 +1225,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "spore-numeric"
+version = "0.0.1-alpha.5"
+dependencies = [
+ "num-bigint",
+ "num-integer",
+]
+
+[[package]]
 name = "spore-rt"
 version = "0.0.1-alpha.5"
 dependencies = [
@@ -1233,6 +1241,7 @@ dependencies = [
  "postcard",
  "rayon-core",
  "serde",
+ "spore-numeric",
  "stacker",
 ]
 
@@ -1330,6 +1339,7 @@ dependencies = [
  "num-bigint",
  "postcard",
  "serde",
+ "spore-numeric",
  "sporec-parser",
  "sporec-stdlib",
  "stacker",

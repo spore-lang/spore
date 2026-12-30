@@ -11,6 +11,7 @@ license.workspace = true
 num-bigint.workspace = true
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde.workspace = true
+spore-numeric = { path = "../spore-numeric" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-stdlib = { path = "../sporec-stdlib" }
 stacker.workspace = true

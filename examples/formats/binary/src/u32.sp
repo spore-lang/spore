@@ -1,4 +1,5 @@
 import binary;
+import numeric;
 
 ## Accept exactly the unsigned 32-bit range.
 pub fn checked(n: Int) -> Either[binary.Error, binary.U32] {
@@ -9,21 +10,15 @@ pub fn checked(n: Int) -> Either[binary.Error, binary.U32] {
 
 ## Keep the low 32 bits, including for negative inputs.
 # The Euclidean remainder is in range. Recheck that bound at the refinement
-# boundary just as for a Byte. This does not reject a signed input.
+# boundary, including for negative inputs.
 pub fn wrapping(n: Int) -> binary.U32 {
     let r = n % 4294967296;
     if 0 <= r, r < 4294967296 { r } else { 0 }
 }
 
-fn byte(n: Int) -> Byte {
-    let r = n % 256;
-    if 0 <= r, r < 256 { r } else { 0 }
-}
-
 ## Encode the least significant byte first.
 pub fn write_le(x: binary.U32) -> List[Byte] {
-    let n = x.value;
-    [byte(n), byte(n / 256), byte(n / 65536), byte(n / 16777216)]
+    numeric.U32.to_le_bytes(numeric.U32.from_int_wrap(x.value))
 }
 
 ## Consume four bytes without traversing the rest of the input.
@@ -39,7 +34,8 @@ pub fn read_le(bytes: List[Byte]) -> Either[binary.Error, binary.Read[binary.U32
                 },
             },
         } => {
-            let n = a.value + 256 * (b.value + 256 * (c.value + 256 * d.value));
+            let byte = numeric.U8.to_int;
+            let n = byte(a) + 256 * (byte(b) + 256 * (byte(c) + 256 * byte(d)));
             Either[binary.Error, binary.Read[binary.U32]].Right {
                 value: binary.Read[binary.U32] { value: wrapping(n), rest: rest }
             }

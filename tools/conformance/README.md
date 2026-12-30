@@ -14,8 +14,11 @@ An empty catalog or any failed or uncovered claim fails the job. Download
 the `conformance-<observer>` artifact for individual observations. These jobs
 are separate from workspace tests and the selected Agda replays below.
 
-During `v0`, pin the `spore-lang/spore-spec` checkout's `ref` to a fixed tag
-such as `refs/tags/v0.1`. Upgrade it explicitly, not via the moving `v0` tag.
+During `v0`, pin the `spore-lang/spore-spec` checkout to a fixed release tag
+or an exact commit while implementing changes ahead of a release. CI uses
+[`80d1c7d`](https://github.com/spore-lang/spore-spec/commit/80d1c7dd767590e3a64455ea576c0b8be919c923)
+for the numeric and scalar contracts and the expanded type of `Rat.NonZero`.
+The earlier `v0.1` catalog predates these contracts. Upgrade the pin explicitly.
 Starting with `v1`, track the selected major tag (for example, `refs/tags/v1`)
 to pick up compatible correctness fixes automatically. Switching majors
 requires an explicit change. To reproduce a run, use the commit in the

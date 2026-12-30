@@ -114,9 +114,9 @@ spx ./examples/platform --help  # 应用原样输出 --help
 spc run examples/grow.sp        # 参考解释器
 ```
 
-当前版本随编译器提供三个[标准库](stdlib/)模块。`builtin` 自动加载。用 `import os;` 处理字节路径和目录，用 `import task;` 组合任务和清理操作。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。`basic-cli` 是独立的平台包。
+[标准库](stdlib/)自动加载的 `builtin` 提供精确有理数 `Rat`、Unicode 标量 `Scalar` 和可选值 `Option`。用 `import numeric;` 进行定宽整数和浮点运算，用 `import os;` 处理字节路径和目录，用 `import task;` 组合任务和清理操作。Unix 下的[目录读取示例](examples/README.md#read-directory-metadata)需要通过 `--allow-file-read` 显式授权。`basic-cli` 是独立的平台包。
 
-**三个模块都处于实验阶段。** 公开名称和签名可能改变，不保证先经过弃用期。请把编译器和随附的标准库固定在同一提交。`spore doc -f json` 离线列出公开 API 和已有的弃用说明，添加 `-l zh-Hans` 可查阅简体中文手册。新工具链从 `0.0.1-alpha.1` 开始，Python 包版本写作 `0.0.1a1`。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 虽然版本号更高，却是旧实现。
+**随附模块都处于实验阶段。** 公开名称和签名可能改变，不保证先经过弃用期。请把编译器和随附的标准库固定在同一提交。`spore doc -f json` 离线列出公开 API 和已有的弃用说明，添加 `-l zh-Hans` 可查阅简体中文手册。新工具链从 `0.0.1-alpha.1` 开始，Python 包版本写作 `0.0.1a1`。[PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) 虽然版本号更高，却是旧实现。
 
 用 `spore audit PATH` 检查公理、外部声明及其依赖，无需执行程序。[用 Spore 实现标准输出](examples/write-cli/README.md) 演示了如何声明 `extern fn`，以及如何用 `--host` 绑定实现。
 
@@ -158,6 +158,8 @@ spore build examples/scripts/argc.sp -o target/argc
 宿主授权写在脚本路径**之前**。内联清单不能授权。只有信任脚本首行时才用 `./` 直接执行，因为操作系统允许它指定命令和选项。
 
 ### 创建 Unix 项目
+
+迁移旧项目时请同时更新编译器和平台。`Str.scalars` 现在返回 `List[Scalar]`，可以用 `Scalar.to_int` 取得码点。`Byte` 是 `numeric.U8` 的别名。字节字面量写作 `255u8`，用 `numeric.U8.to_int` 转为整数。缓冲区分配和读取返回 `Option`。
 
 项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.4`，并附带 `spore.lock`。首次 `fetch` 需要 Git 和网络来获取锁定的源码，但不查询 [Spore 包索引](https://github.com/spore-lang/spore-registry)。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 

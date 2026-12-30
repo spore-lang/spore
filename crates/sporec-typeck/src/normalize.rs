@@ -7,23 +7,8 @@ use std::{
     rc::Weak,
 };
 
-pub fn divide(a: &BigInt, b: &BigInt) -> Option<(BigInt, BigInt)> {
-    if b.sign() == Sign::NoSign {
-        return None;
-    }
-    let mut q = a / b;
-    let mut r = a % b;
-    if r.sign() == Sign::Minus {
-        if b.sign() == Sign::Minus {
-            q += 1;
-            r -= b
-        } else {
-            q -= 1;
-            r += b
-        }
-    }
-    Some((q, r))
-}
+pub use spore_numeric::divide;
+
 pub(super) fn nat_spine(t: &T) -> Option<T> {
     if let Natural(k) = &**t {
         if k.sign() == Sign::NoSign {
