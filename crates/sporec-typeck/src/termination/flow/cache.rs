@@ -293,6 +293,39 @@ mod tests {
     }
 
     #[test]
+    fn forwarding_an_input_preserves_its_targets_at_every_instance() {
+        let mut session = CheckSession::default();
+        let down = "fn down(n: Nat, use: Bool -> Bool) -> Bool {
+            match n {
+                Nat.Zero {} => use(true),
+                Nat.Succ { previous: let k } => down(k, x => use(x)),
+            }
+        }
+        static main = down(Nat.Succ { previous: Nat.Zero {} }, x => x);";
+        check(&mut session, down).unwrap();
+        check(&mut session, &down.replace("x => use(x)", "use")).unwrap();
+
+        // Never lose a real cycle through a forwarded callback, nor
+        // contract a lambda that drops, transforms or duplicates x.
+        for bad in [
+            down.replace("down(k,", "down(n,"),
+            down.replace("use: Bool -> Bool", "use: Bool ~> Bool"),
+            down.replace("use(x)", "use(false)"),
+            down.replace("use(x)", "use(use(x))"),
+            "fn relay(f: Bool -> Bool, x: Bool) -> Bool { run(y => f(y), x) }
+             fn run(g: Bool -> Bool, x: Bool) -> Bool { g(x) }
+             fn cycle(x: Bool) -> Bool { relay(cycle, x) }"
+                .to_owned(),
+        ] {
+            assert_eq!(
+                check(&mut session, &bad).err().unwrap().code,
+                "purity_mismatch"
+            );
+            check(&mut session, down).unwrap();
+        }
+    }
+
+    #[test]
     fn nested_callbacks_restore_both_ends_and_recheck_the_middle() {
         let mut session = CheckSession::default();
         let program = |body: &str| {

@@ -27,6 +27,27 @@ pub(super) fn wildcard(p: &Pat) -> bool {
     matches!(p, Pat::Any | Pat::Bind(_))
 }
 
+// Only a local and nested cases that reconstruct it need a value.
+// An erased component can bind a name but must never be inspected.
+#[derive(Clone, Copy)]
+enum Scrutiny {
+    Erased,
+    Test,
+    Refine,
+}
+
+impl Scrutiny {
+    fn new(erased: bool, refine: bool) -> Self {
+        if erased {
+            Self::Erased
+        } else if refine {
+            Self::Refine
+        } else {
+            Self::Test
+        }
+    }
+}
+
 impl Checker {
     pub(super) fn default_pattern(
         &mut self,
@@ -65,6 +86,27 @@ impl Checker {
         seen: &mut BTreeSet<String>,
         span: Span,
     ) -> Result<Pat> {
+        let mode = Scrutiny::new(erased, matches!(&*input.term, Local(_)));
+        let (pat, case) = self.checked_pattern(env, p, input, mode, seen, span)?;
+        if let Some(concrete) = case {
+            env.refine_subject(&input.term, concrete);
+        }
+        Ok(pat)
+    }
+
+    // A nested case has a projection as subject. Keep its fully
+    // instantiated constructor until the parent is assembled. The tag
+    // in Pat alone loses the type arguments and hidden index evidence.
+    fn checked_pattern(
+        &mut self,
+        env: &mut Env,
+        p: &Pattern,
+        input: &Value,
+        mode: Scrutiny,
+        seen: &mut BTreeSet<String>,
+        span: Span,
+    ) -> Result<(Pat, Option<T>)> {
+        let erased = matches!(mode, Scrutiny::Erased);
         let Value {
             ty, term: subject, ..
         } = input;
@@ -81,10 +123,10 @@ impl Checker {
             slot.erased = erased;
             env.insert(n, &slot);
             env.facts.push((slot.term(), subject.clone()));
-            return Ok(Pat::Bind(slot.key));
+            return Ok((Pat::Bind(slot.key), None));
         }
         if matches!(p, Pattern::Any) {
-            return Ok(Pat::Any);
+            return Ok((Pat::Any, None));
         }
         if erased {
             return Err(error(
@@ -95,7 +137,7 @@ impl Checker {
         }
         let ty = env.pattern_view(&self.reduce(env, ty)).clone();
         if matches!(p, Pattern::Default) {
-            return self.default_test(env, input, seen, span);
+            return self.default_test(env, input, seen, span).map(|p| (p, None));
         }
         let mut parts = vec![];
         let mut record = None;
@@ -116,13 +158,16 @@ impl Checker {
                 seen,
                 span,
             )?;
-            return Ok(Pat::Record(ty.head().unwrap().into(), vec![(name, pat)]));
+            return Ok((
+                Pat::Record(ty.head().unwrap().into(), vec![(name, pat)]),
+                None,
+            ));
         }
         match p {
             Pattern::Any | Pattern::Bind(_) => unreachable!(),
             Pattern::Default => unreachable!(),
             Pattern::Number(n) if ty.is("builtin.Int") => {
-                Ok(Pat::Integer(infer::integer(n, span)?))
+                Ok((Pat::Integer(infer::integer(n, span)?), None))
             }
             Pattern::Number(_) => Err(error(
                 span,
@@ -131,7 +176,7 @@ impl Checker {
             )),
             Pattern::Tuple(xs) => {
                 if xs.is_empty() && ty.is("builtin.Unit") {
-                    return Ok(Pat::Any);
+                    return Ok((Pat::Any, None));
                 }
                 let Sigma(slots) = &*ty else {
                     return Err(error(span, "pattern_type", "tuple pattern expects a tuple"));
@@ -157,7 +202,7 @@ impl Checker {
                     ));
                     sub.insert(slot.key.clone(), v);
                 }
-                Ok(Pat::Record("#tuple".into(), fields))
+                Ok((Pat::Record("#tuple".into(), fields), None))
             }
             Pattern::Record(_, fields, rest) => {
                 let tag = record.unwrap();
@@ -185,6 +230,9 @@ impl Checker {
                     ));
                 }
                 let mut pending = self.fields(&tag);
+                let refine =
+                    matches!(mode, Scrutiny::Refine) && self.world.defs[n].item.kind == Kind::Case;
+                let mut nested = vec![];
                 for (field, pat) in fields {
                     let key = &field.node;
                     let Some(i) = pending.iter().position(|(k, _, _)| k == key) else {
@@ -203,14 +251,17 @@ impl Checker {
                     }
                     let expected = self.member_type(env, &q, &view, subject)?;
                     let erased = self.world.defs[&q].item.erased;
-                    let p = self.pattern(
+                    let (p, case) = self.checked_pattern(
                         env,
                         pat,
                         &Value::new(subject.select(key), expected),
-                        erased,
+                        Scrutiny::new(erased, refine),
                         seen,
                         span,
                     )?;
+                    if let Some(value) = case {
+                        nested.push((key.clone(), value));
+                    }
                     parts.push((key.clone(), p));
                 }
                 if !*rest && !pending.is_empty() {
@@ -221,29 +272,27 @@ impl Checker {
                     ));
                 }
                 Ok(match n {
-                    "builtin.Bool.True" => Pat::Bool(true),
-                    "builtin.Bool.False" => Pat::Bool(false),
-                    "builtin.Unit" => Pat::Any,
+                    "builtin.Bool.True" => (Pat::Bool(true), None),
+                    "builtin.Bool.False" => (Pat::Bool(false), None),
+                    "builtin.Unit" => (Pat::Any, None),
                     _ => {
-                        if matches!(&**subject, Local(_))
-                            && self.world.defs[n].item.kind == Kind::Case
-                        {
-                            self.refine_subject(env, subject, &tag, &parts, span);
-                        }
-                        Pat::Record(n.to_owned(), parts)
+                        let case = refine
+                            .then(|| self.case_value(env, subject, &tag, &parts, &nested, span));
+                        (Pat::Record(n.to_owned(), parts), case)
                     }
                 })
             }
         }
     }
-    fn refine_subject(
+    fn case_value(
         &mut self,
         env: &mut Env,
         subject: &T,
         view: &T,
         fields: &[(String, Pat)],
+        nested: &[(String, T)],
         span: Span,
-    ) {
+    ) -> T {
         let mut parts = vec![];
         for (key, _, _) in self.fields(view) {
             let value = match fields
@@ -254,7 +303,10 @@ impl Checker {
                 Some(Pat::Bind(k)) => T::local(k),
                 Some(Pat::Bool(b)) => Bool(*b).into(),
                 Some(Pat::Integer(i)) => Integer(i.clone()).into(),
-                _ => subject.select(&key),
+                _ => nested
+                    .iter()
+                    .find(|(k, _)| k == &key)
+                    .map_or_else(|| subject.select(&key), |(_, v)| v.clone()),
             };
             parts.push((key, value));
         }
@@ -279,22 +331,7 @@ impl Checker {
                 }
             }
         }
-        let key = subject.head().unwrap();
-        let concrete = T::from(data::constructor(view, parts));
-        let sub = Subst::from([(key.to_owned(), concrete.clone())]);
-        // A further match on a bound field refines its parent's constructor.
-        // Keep that equation for dependent siblings such as next : P(request) -> ….
-        env.facts.retain_mut(|(lhs, rhs)| {
-            if !rhs.contains(key) {
-                return true;
-            }
-            if matches!(&**rhs, Record(..)) && lhs != subject {
-                *rhs = rhs.sub(&sub);
-                return true;
-            }
-            false
-        });
-        env.facts.push((subject.clone(), concrete));
+        T::from(data::constructor(view, parts))
     }
     fn pattern_head(
         &mut self,
@@ -774,6 +811,24 @@ fn refutation() -> T {
     T::from(Match(var.term().argument(false, true), vec![])).lambda(&[var])
 }
 impl Env {
+    fn refine_subject(&mut self, subject: &T, concrete: T) {
+        let Local(key) = &**subject else { return };
+        let sub = Subst::from([(key.to_owned(), concrete.clone())]);
+        // A further match on a bound field refines its parent's constructor.
+        // Keep that equation for dependent siblings such as next : P(request) -> ….
+        self.facts.retain_mut(|(lhs, rhs)| {
+            if !rhs.contains(key) {
+                return true;
+            }
+            if matches!(&**rhs, Record(..)) && lhs != subject {
+                *rhs = rhs.sub(&sub);
+                return true;
+            }
+            false
+        });
+        self.facts.push((subject.clone(), concrete));
+    }
+
     // Keep each successful test before specialization turns its subject
     // into `true`. A failed product has only the refutation of the whole.
     fn positive(&mut self, pattern: &Pat, subject: T) -> T {

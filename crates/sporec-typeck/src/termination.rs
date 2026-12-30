@@ -3,6 +3,8 @@
 use super::*;
 mod flow;
 pub use flow::CheckSession;
+#[cfg(test)]
+pub(super) use flow::structural_inputs;
 mod groups;
 mod measures;
 

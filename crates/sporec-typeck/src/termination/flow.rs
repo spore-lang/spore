@@ -80,6 +80,48 @@ pub(super) fn analyze(checker: &Checker, session: Option<&mut CheckSession>) -> 
     graph.solve(checker)
 }
 
+// Project the first input of each direct call in the replayed group.
+// A higher-order instance has a synthetic entry routine. Only the
+// function linked into its entry by expand_instance stands for the
+// declaration. Nested closures also have owners but different inputs.
+#[cfg(test)]
+pub(crate) fn structural_inputs(
+    checker: &Checker,
+    names: &[String],
+) -> BTreeSet<(usize, usize, Option<bool>)> {
+    let mut graph = prepare(checker);
+    graph.expand(checker);
+    let entries: BTreeSet<_> = graph.instances.values().copied().collect();
+    let mut positions: BTreeMap<_, _> = names.iter().cloned().zip(0..).collect();
+    for &(point, entry) in &graph.links {
+        if entries.contains(&entry)
+            && let Some(Object::Function {
+                name: Some(name), ..
+            }) = graph.objects.get(&point)
+            && let Some(&i) = positions.get(&graph.calls.owners[name])
+        {
+            positions.insert(name.clone(), i);
+        }
+    }
+    let input = Parameter::Input(0);
+    graph
+        .solve(checker)
+        .edges
+        .into_iter()
+        .filter_map(|edge| {
+            let strict = edge
+                .pairs
+                .get(&(input, input))
+                .map(|c| *c == Change::Smaller);
+            Some((
+                *positions.get(&edge.from)?,
+                *positions.get(&edge.to)?,
+                strict,
+            ))
+        })
+        .collect()
+}
+
 fn prepare(checker: &Checker) -> Graph {
     let mut graph = Graph::default();
     let defs = &checker.report.image.definitions;
@@ -490,6 +532,47 @@ impl Routine<'_> {
         g.active.remove(n);
     }
 
+    // Only the exact forwarding of a captured pure input has the
+    // input's flow point. Keeping a separate point for x => f(x)
+    // can give it a spurious self-edge when passed around a loop.
+    // Do not rewrite the lambda, change purity, or drop the application
+    // at the eventual caller: it must still reach every target of f.
+    fn forwarded(&self, g: &Graph, params: &[Slot], body: &T) -> Option<Point> {
+        let [x] = params else { return None };
+        let Call(f, args) = &**body.unblock() else {
+            return None;
+        };
+        let (Local(k), [arg]) = (&**f, args.as_slice()) else {
+            return None;
+        };
+        if x.erased
+            || x.upper
+            || x.key == "_"
+            || k == &x.key
+            || !matches!(&**arg, Local(a) if *a == x.key)
+        {
+            return None;
+        }
+        // An instance may enter the declaration through a synthetic
+        // lambda. The owner still has the original parameter keys.
+        let slot = self
+            .checker
+            .headers
+            .get(self.owner)?
+            .params
+            .iter()
+            .find(|p| &p.key == k)?;
+        let Pi(inputs, purity, _) = &*slot.ty else {
+            return None;
+        };
+        let [input] = inputs.as_slice() else {
+            return None;
+        };
+        (!slot.erased && !slot.upper && !input.erased && !input.upper && purity.is_pure())
+            .then_some(())?;
+        g.locals.get(k).copied()
+    }
+
     fn walk(&mut self, g: &mut Graph, term: &T, env: &Locals) -> Point {
         descend(|| {
             match &**term {
@@ -516,10 +599,14 @@ impl Routine<'_> {
                     g.global(n)
                 }
                 Lambda(params, body) => {
+                    let partial = self.checker.partial_lambdas.contains(term);
+                    if !partial && let Some(target) = self.forwarded(g, params, body) {
+                        return target;
+                    }
                     let p = g.point();
                     let name = format!("#lambda:{p}");
                     g.calls.owners.insert(name.clone(), self.owner.to_owned());
-                    if self.checker.partial_lambdas.contains(term) {
+                    if partial {
                         g.calls.partial.insert(name.clone());
                     }
                     // Specialization can embed the same method body at several

@@ -1,0 +1,662 @@
+//! Read a group of pure definitions and a caller proving an Id. The
+//! observers below use the real elaborator, termination graph, match
+//! reducer and comparison. Agda reconstructs the derivations separately.
+mod project;
+mod types;
+
+use super::{
+    checked_module,
+    readback::{empty_type, global, list_item, recursive::function, scope},
+    seq,
+    source::bare,
+};
+use crate::{
+    Checker, Env,
+    core::{Form, Pat, Slot, Subst, T},
+    normalize::Comparison,
+    termination,
+};
+use num_bigint::{BigInt, Sign};
+use sporec_parser::{Expr, Item, Module, Span, Term, parse};
+use std::{cell::RefCell, fmt::Write};
+
+fn integer(i: &BigInt) -> String {
+    if i.sign() == Sign::Minus {
+        format!("(neg {})", -i - 1)
+    } else {
+        format!("(pos {i})")
+    }
+}
+
+fn fin(i: usize) -> String {
+    format!("{}first{}", "(more ".repeat(i), ")".repeat(i))
+}
+
+// Erase only a terminal refl, preserving every scrutinee, ordered
+// pattern and guard. The image projection below independently checks
+// the head, level and implicit carrier for each accepted leaf.
+struct Leaf {
+    span: Span,
+    path: Vec<usize>,
+}
+
+fn witnesses(e: &Expr, path: &mut Vec<usize>, leaves: &mut Vec<Leaf>) -> Option<Expr> {
+    match &e.node {
+        Term::Match(x, bs) => {
+            let mut arms = bs.clone();
+            for (i, arm) in arms.iter_mut().enumerate() {
+                path.push(i);
+                arm.body = witnesses(&arm.body, path, leaves)?;
+                path.pop();
+            }
+            Some(sporec_parser::expr(Term::Match(x.clone(), arms), e.span))
+        }
+        Term::Apply(f, xs) if bare(f)? == "refl" => {
+            let [x] = xs.as_slice() else { return None };
+            leaves.push(Leaf {
+                span: e.span,
+                path: path.clone(),
+            });
+            Some(x.clone())
+        }
+        _ => None,
+    }
+}
+
+fn checked_witness(body: &T, ty: &T) -> Option<T> {
+    match &**body {
+        Form::Match(x, bs) => {
+            let mut arms = bs.clone();
+            for (_, b) in &mut arms {
+                *b = checked_witness(b, ty)?;
+            }
+            Some(Form::Match(x.clone(), arms).into())
+        }
+        Form::Call(f, args) => {
+            let [z] = args.as_slice() else { return None };
+            let ("builtin.refl", [_], [u]) = global(f, 0)? else {
+                return None;
+            };
+            (u == ty).then(|| z.clone())
+        }
+        _ => None,
+    }
+}
+
+struct Source {
+    terms: [Expr; 3],
+    leaves: Vec<Leaf>,
+    dependent: bool,
+}
+
+fn syntax(caller: &Item) -> Option<Source> {
+    let Term::Operator(op, ends) = &caller.annotation.as_ref()?.node else {
+        return None;
+    };
+    let [left, right] = ends.as_slice() else {
+        return None;
+    };
+    let Term::Block(ss, Some(proof)) = &caller.body.as_ref()?.node else {
+        return None;
+    };
+    (op == "~=" && ss.is_empty()).then_some(())?;
+    let mut leaves = vec![];
+    let witness = witnesses(proof, &mut vec![], &mut leaves)?;
+    Some(Source {
+        terms: [left.clone(), right.clone(), witness],
+        leaves,
+        dependent: matches!(proof.node, Term::Match(..)),
+    })
+}
+
+struct Endpoints {
+    checker: Checker,
+    slots: Vec<Slot>,
+    ty: T,
+    terms: [T; 3],
+}
+
+fn accepted(c: Checker, name: &str) -> Option<Endpoints> {
+    let (slots, body, goal) = function(c.report.image.definitions.get(name)?)?;
+    let [ty, x, y] = goal.args() else { return None };
+    goal.is("builtin.Id").then_some(())?;
+    let z = checked_witness(body, ty)?;
+    Some(Endpoints {
+        slots: slots.to_vec(),
+        ty: ty.clone(),
+        terms: [x.clone(), y.clone(), z],
+        checker: c,
+    })
+}
+
+// A rejected witness has no checked declaration. Elaborate the same
+// three expressions as ordinary bodies in copies of its telescope,
+// then rename their fresh keys into the first telescope for comparison.
+fn rejected(module: &Module, ends: &[Expr; 3]) -> Option<Endpoints> {
+    let mut isolated = module.clone();
+    let caller = isolated.items.pop()?;
+    for (i, term) in ends.iter().enumerate() {
+        let mut item = caller.clone();
+        if i != 0 {
+            item.name.node = format!("{}Endpoint{i}", caller.name.node)
+        }
+        item.annotation = None;
+        item.body = Some(sporec_parser::expr(
+            Term::Block(vec![], Some(term.clone())),
+            term.span,
+        ));
+        isolated.items.push(item);
+    }
+    let c = checked_module(&isolated).ok()?;
+    let read = |item: &Item| {
+        function(
+            c.report
+                .image
+                .definitions
+                .get(&format!("#root.{}", item.name.node))?,
+        )
+    };
+    let group = isolated.items.last_chunk::<3>()?;
+    let (slots, _, ty) = read(&group[0])?;
+    let mut terms = vec![];
+    for item in group {
+        let (actual, term, a) = read(item)?;
+        (actual.len() == slots.len() && ty == a).then_some(())?;
+        let mut rename = Subst::new();
+        for (from, to) in actual.iter().zip(slots) {
+            (from.ty == to.ty).then_some(())?;
+            rename.insert(from.key.clone(), to.term());
+        }
+        terms.push(term.sub(&rename));
+    }
+    Some(Endpoints {
+        slots: slots.to_vec(),
+        ty: ty.clone(),
+        terms: terms.try_into().ok()?,
+        checker: c,
+    })
+}
+
+impl Endpoints {
+    fn observation(&self, env: &Env, t: &T) -> Option<String> {
+        let selected = RefCell::new(vec![]);
+        let value = self.value(env, t, &selected)?;
+        let indices = seq(selected
+            .into_inner()
+            .into_iter()
+            .map(|i| Some(i.to_string())))?;
+        Some(format!("({indices} , {value})"))
+    }
+
+    fn value(&self, env: &Env, t: &T, rows: &RefCell<Vec<usize>>) -> Option<String> {
+        let head = self.checker.observe_head(env, t, rows)?;
+        match &*head {
+            Form::Local(k) => Some(format!(
+                "(neutral {})",
+                self.slots.iter().position(|s| s.key == *k)?
+            )),
+            Form::Integer(i) => Some(format!("(lit {})", integer(i))),
+            Form::Bool(b) => Some(format!("(flag {b})")),
+            _ if empty_type(&head).is_some() => Some("none".to_owned()),
+            _ => {
+                let (_, x, xs) = list_item(&head)?;
+                Some(format!(
+                    "(pack item {} {})",
+                    self.value(env, x, rows)?,
+                    self.value(env, xs, rows)?
+                ))
+            }
+        }
+    }
+
+    fn compare(&self, env: &Env, a: &T, b: &T) -> Option<bool> {
+        let forward = self.checker.compare(env, a, b);
+        (self.checker.compare(env, b, a) == forward).then_some(())?;
+        match forward {
+            Comparison::Equal => Some(true),
+            Comparison::Mismatch => Some(false),
+            Comparison::Exhausted => None,
+        }
+    }
+}
+
+fn program(
+    declarations: &[Item],
+    c: &Checker,
+    index: usize,
+) -> Option<(String, Vec<String>, types::Types)> {
+    let (data, defs) = declarations.split_at(
+        declarations
+            .iter()
+            .take_while(|d| d.kind == sporec_parser::Kind::Type)
+            .count(),
+    );
+    if defs.is_empty() || !defs.iter().all(project::plain_fn) {
+        return None;
+    }
+    let schema = types::Types::read(data, c)?;
+    let names: Vec<_> = defs
+        .iter()
+        .map(|f| format!("#root.{}", f.name.node))
+        .collect();
+    let mut out = format!(
+        "\nmodule Example{index} where\n  open Program {}\n\n  group : Program\n",
+        defs.len()
+    );
+    for (i, (def, q)) in defs.iter().zip(&names).enumerate() {
+        let body = project::definition(&schema, &names, def, c.report.image.definitions.get(q)?)?;
+        writeln!(out, "  group {} = {body}", fin(i)).ok()?;
+    }
+    let edges = termination::structural_inputs(c, &names);
+    writeln!(out, "\n  edges : Table {}", defs.len()).ok()?;
+    for i in 0..names.len() {
+        for j in 0..names.len() {
+            let grades =
+                seq(edges
+                    .iter()
+                    .filter(|(a, b, _)| (*a, *b) == (i, j))
+                    .map(|(_, _, strict)| {
+                        Some(format!(
+                            "cell {}",
+                            match strict {
+                                None => "unknown",
+                                Some(false) => "weak",
+                                Some(true) => "strong",
+                            }
+                        ))
+                    }))?;
+            writeln!(out, "  edges {} {} = {grades}", fin(i), fin(j)).ok()?;
+        }
+    }
+
+    Some((out, names, schema))
+}
+
+// A failed check normally returns no image. Retain the very same
+// state at the failing termination pass, and require the same diagnostic
+// from the public check. Never run or register a rejected definition.
+fn stalled(text: &str, index: usize) -> Option<String> {
+    let module = parse(text).ok()?;
+    let error = checked_module(&module).err()?;
+    let mut checker = Checker {
+        world: crate::World::package(std::slice::from_ref(&module), &["input".into()]).ok()?,
+        ..Default::default()
+    };
+    let rejected = checker.finish(None).err()?;
+    (error.code == "purity_mismatch"
+        && rejected.code == error.code
+        && rejected.span == error.span
+        && rejected.message == error.message
+        && error.span == module.items.last()?.name.span)
+        .then_some(())?;
+    let (mut out, names, _) = program(&module.items, &checker, index)?;
+    (names.len() == 1
+        && termination::structural_inputs(&checker, &names).contains(&(0, 0, Some(false))))
+    .then_some(())?;
+    writeln!(
+        out,
+        "  module Refusal = Loop group edges first
+  typedBodies = Refusal.bodies tt
+  impossibleOrder = Refusal.fails here
+  stalledCall = Refusal.stalled here"
+    )
+    .ok()?;
+    Some(out)
+}
+
+// Expose exactly the arm named by the diagnostic, including every
+// enclosing match. The generated proof constructs the same path from
+// the unmodified syntax. An ordered run might never enter that arm.
+fn expose(body: &T, path: &[usize]) -> Option<(T, String)> {
+    let Some((&i, rest)) = path.split_first() else {
+        return Some((body.clone(), "Cases.original".into()));
+    };
+    let Form::Match(x, arms) = &**body else {
+        return None;
+    };
+    let (head, b) = arms.get(i)?;
+    let (new, inner) = expose(b, rest)?;
+    let mut rows = vec![];
+    if head.pattern == Pat::Any {
+        rows.extend(
+            arms[..i]
+                .iter()
+                .filter(|(h, _)| {
+                    h.guards.is_empty() && matches!(h.pattern, Pat::Integer(_) | Pat::Bool(_))
+                })
+                .cloned(),
+        );
+    }
+    rows.push((head.clone(), new));
+    rows.extend_from_slice(arms);
+    let path = format!(
+        "(Cases.nested {}(Cases.this {inner}){})",
+        "(Cases.later ".repeat(i),
+        ")".repeat(i)
+    );
+    Some((Form::Match(x.clone(), rows).into(), path))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Expect {
+    Convert,
+    Forward,
+    Mismatch,
+    Blocked,
+    WeakLoop,
+}
+
+fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
+    if expected == Expect::WeakLoop {
+        return stalled(text, index);
+    }
+    let accept = matches!(expected, Expect::Convert | Expect::Forward);
+    let module = parse(text).ok()?;
+    let (caller, declarations) = module.items.split_last()?;
+    project::plain_fn(caller).then_some(())?;
+    let name = format!("#root.{}", caller.name.node);
+    let raw = syntax(caller)?;
+    let (obs, failure) = match checked_module(&module) {
+        Ok(c) if accept => (accepted(c, &name)?, None),
+        Err(e) if !accept && e.code == "type_mismatch" && e.file.is_none_or(|f| f == 0) => {
+            let leaf = raw
+                .leaves
+                .iter()
+                .find(|l| l.span.start <= e.span.start && e.span.end <= l.span.end)?;
+            (rejected(&module, &raw.terms)?, Some(leaf.path.as_slice()))
+        }
+        _ => return None,
+    };
+    let c = &obs.checker;
+    let (mut out, names, schema) = program(declarations, c, index)?;
+    let env = scope(c, &name, obs.slots.iter())?;
+    let locals = project::Scope::caller(&schema, caller, &obs.slots)?;
+    let types = seq(obs.slots.iter().map(|s| schema.carrier(&s.ty)))?;
+    let ty = schema.carrier(&obs.ty)?;
+    writeln!(out, "\n  problem : Query\n  problem = query {types} {ty}").ok()?;
+    for (expr, t) in raw.terms.iter().zip(&obs.terms) {
+        writeln!(out, "    {}", locals.term(&names, expr, t)?).ok()?;
+    }
+    if expected == Expect::Blocked {
+        let rows = RefCell::default();
+        let [x, _, z] = &obs.terms;
+        let head = c.observe_head(&env, x, &rows)?;
+        if !matches!(&*head, Form::Match(..))
+            || !rows.borrow().is_empty()
+            || obs.compare(&env, x, z)?
+        {
+            return None;
+        }
+        writeln!(
+            out,
+            "  module Test = Review group edges problem\n  stuck = Test.blocked-left 4096 tt"
+        )
+        .ok()?;
+        obs.dependent(&mut out, &env, failure)?;
+    } else if raw.dependent {
+        obs.dependent(&mut out, &env, failure)?;
+    } else {
+        writeln!(out, "  module Test = Review group edges problem").ok()?;
+        let fact = obs.trial(&mut out, &env, &obs.terms, 0, "Test")?;
+        if fact != accept {
+            return None;
+        }
+        if accept {
+            if obs.slots.iter().any(|x| x.ty != T::builtin("Int")) {
+                return None;
+            }
+            writeln!(
+                out,
+                "  module Verified = Kernel.Verified group edges problem evidence0 verdict0 {} refl
+  module Realized = Verified.Realize tt tt tt using (goal; proof-term; proof; module Natural)
+  actual : K.Tm _ Realized.goal
+  actual = Realized.proof-term
+  headProof = Test.Head.sound evidence0 verdict0",
+                obs.slots.len()
+            )
+            .ok()?;
+        } else {
+            writeln!(out,"  headRefutation : ¬ Test.Head.holds\n  headRefutation h = verdict0 (Test.Head.complete evidence0 h)").ok()?;
+        }
+    }
+    if expected == Expect::Forward {
+        (names.len() == 2).then_some(())?;
+        out.push_str(PAIRED);
+    }
+    Some(out)
+}
+
+impl Endpoints {
+    fn trial(
+        &self,
+        out: &mut String,
+        env: &Env,
+        terms: &[T; 3],
+        i: usize,
+        scope: &str,
+    ) -> Option<bool> {
+        let [x, y, z] = terms;
+        let xy = self.compare(env, x, y)?;
+        let xz = self.compare(env, x, z)?;
+        let yz = self.compare(env, y, z)?;
+        let proof = if xz && yz { "accept" } else { "reject" };
+        let (l, r, w) = (
+            self.observation(env, x)?,
+            self.observation(env, y)?,
+            self.observation(env, z)?,
+        );
+        writeln!(
+            out,
+            "  evidence{i} = {scope}.verify 4096 tt
+  observed{i} : {scope}.report evidence{i} ≡ ({l} , {r} , {w} , {xy} , {xz} , {yz})
+  observed{i} = refl
+  verdict{i} = {scope}.{proof} evidence{i} refl"
+        )
+        .ok()?;
+        Some(xz && yz)
+    }
+
+    // These closed probes exercise the real reducer. They cannot
+    // establish a universal result: that requires Cases.verify.
+    fn dependent(&self, out: &mut String, env: &Env, failure: Option<&[usize]>) -> Option<()> {
+        writeln!(out, "  module Cases = Arms group edges problem").ok()?;
+        let mut observed = self.terms.clone();
+        let (witness, path) = expose(&observed[2], failure.unwrap_or_default())?;
+        observed[2] = witness;
+        writeln!(out, "  module Motive = Cases.Branch {path}").ok()?;
+        for i in 0..4 {
+            let mut sub = Subst::new();
+            let args = seq(self.slots.iter().enumerate().map(|(j, s)| {
+                let x = example(&s.ty, i, j)?;
+                let literal = self.value(env, &x, &RefCell::default())?;
+                sub.insert(s.key.clone(), x);
+                Some(literal)
+            }))?;
+            let scope = format!("Test{i}");
+            writeln!(
+                out,
+                "  module {scope} = Motive.Sample {args}\n  arguments{i} = {scope}.assigned tt"
+            )
+            .ok()?;
+            let terms = observed.each_ref().map(|t| t.sub(&sub));
+            if !self.trial(out, env, &terms, i, &scope)? && failure.is_none() {
+                return None;
+            }
+        }
+        if failure.is_some() {
+            // Even if every concrete probe agreed, require Agda to
+            // construct a well-typed input that refutes this exact arm.
+            writeln!(
+                out,
+                "  counter = Motive.find 2 4096 tt
+  rejectedInput = Motive.Counterexample.input-values counter
+  refused : ∀ d → ¬ Cases.Proof d
+  refused d = Motive.refute (Motive.Counterexample.invalid counter)"
+            )
+            .ok()?;
+        } else {
+            writeln!(
+                out,
+                "  symbolic = Cases.verify 2 4096 tt
+  module General = Cases.Sound symbolic using (all-inputs; related; branch-body; head-result)
+  module Family = BranchKernel group edges problem symbolic
+  actual : K.Tm _ Family.Ordered.target
+  actual = Family.Ordered.proof"
+            )
+            .ok()?;
+        }
+        Some(())
+    }
+}
+
+fn example(ty: &T, i: usize, offset: usize) -> Option<T> {
+    if ty == &T::builtin("Int") {
+        return Some(
+            Form::Integer(if i.is_multiple_of(2) {
+                BigInt::from(offset + i)
+            } else {
+                -BigInt::from(offset + i)
+            })
+            .into(),
+        );
+    }
+    if ty == &T::builtin("Bool") {
+        return Some(Form::Bool(i.is_multiple_of(2)).into());
+    }
+    if !ty.is("builtin.List") || ty.args() != [T::builtin("Int")] {
+        return None;
+    }
+    let tag = |name: &str| {
+        T::from(Form::Nominal(
+            format!("builtin.List.{name}"),
+            ty.args().to_vec(),
+        ))
+    };
+    let mut tail = T::from(Form::Record(tag("Empty"), vec![]));
+    for x in (0..i).rev() {
+        let head = T::from(Form::Integer(x.into()));
+        tail = Form::Record(
+            tag("Item"),
+            vec![("value".into(), head), ("rest".into(), tail)],
+        )
+        .into()
+    }
+    Some(tail)
+}
+
+const PAIRED: &str = "
+  module Transfer = Test.Redirect evidence0 (λ _ → more first)
+  correspondence : Transfer.Required
+  correspondence first = refl
+  correspondence (more first) = refl
+  correspondence (more (more ()))
+  module AllCalls = Transfer.Verified correspondence
+    using (functions; compatible; weak-head; preserves)
+  allArguments = AllCalls.functions first
+";
+
+use Expect::*;
+
+const CASES: &[(&str, Expect)] = &[
+    ("accept/match-residual-literal-motive", Convert),
+    ("reject/match-guarded-literal-residual", Mismatch),
+    ("accept/match-nested-motive", Convert),
+    ("reject/match-nested-motive-constant-second", Mismatch),
+    ("accept/match-tuple-nested-motive", Convert),
+    ("reject/match-tuple-nested-motive-wrong-arm", Mismatch),
+    ("reject/match-shadowed-wrong-witness", Mismatch),
+    ("accept/match-guard-ordered-conversion", Convert),
+    ("reject/match-guard-wrong-witness", Mismatch),
+    ("reject/match-blocked-before-default", Blocked),
+    ("accept/match-multi-case-fields", Convert),
+    ("accept/recursive-returned-callback", Convert),
+    ("reject/recursive-returned-callback-distinct", Mismatch),
+    ("accept/recursive-mutual-captured-callback", Convert),
+    ("accept/recursive-list-of-functions", Convert),
+    ("accept/recursive-tree-branch-result", Convert),
+    ("reject/recursive-tree-same-input", WeakLoop),
+    ("accept/recursive-callback-forwarding", Forward),
+    ("reject/recursive-callback-forwarding-no-descent", WeakLoop),
+    ("accept/recursive-callback-list-motive", Convert),
+    ("reject/recursive-callback-list-dropped-tail", Mismatch),
+];
+
+pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
+    use std::fs;
+    let mut out = String::from(
+        "{-# OPTIONS --safe --without-K --two-level #-}
+module ObservedPrograms where
+import Inference.Program.Replay as Program
+import Cartesian.ProgramData
+import Cartesian.ProgramKernel as Kernel
+import Cartesian.ProgramMotive as BranchKernel
+import Inference.Program.Arms as Arms
+import Syntax as K
+",
+    );
+    for (i, &(case, expected)) in CASES.iter().enumerate() {
+        let src = fs::read_to_string(root.join(case).with_extension("sp"))
+            .unwrap_or_else(|e| panic!("reading {case}: {e}"));
+        let replay = project(&src, expected, i)
+            .unwrap_or_else(|| panic!("unsupported or divergent program in {case}"));
+        out.push_str(&replay);
+    }
+    let mut file = fs::File::create_new(dir.join("ObservedPrograms.agda")).unwrap();
+    std::io::Write::write_all(&mut file, out.as_bytes()).unwrap();
+    eprintln!("Exported {} checked program groups", CASES.len());
+}
+
+#[test]
+fn a_nested_case_refines_only_the_scrutinized_local() {
+    let src = "fn single(xs: List[Int]) -> Int {
+        match xs {
+            List[Int].Item { value: let x, rest: List[Int].Empty {} } => x,
+            _ => 9,
+        }
+    }
+    fn proof(xs: List[Int], ys: List[Int]) -> (single(xs) ~= single(xs)) {
+        match xs {
+            List[Int].Item { value: let x, rest: List[Int].Empty {} } => refl(x),
+            _ => refl(single(xs)),
+        }
+    }";
+    let check = |s: &str| checked_module(&parse(s).unwrap());
+    assert!(check(src).is_ok());
+    for bad in [
+        src.replace("refl(x)", "refl(9)"),
+        src.replace("single(xs) ~= single(xs)", "single(xs) ~= single(ys)"),
+        src.replace(
+            "rest: List[Int].Empty {} } => refl(x)",
+            "rest: _ } => refl(x)",
+        ),
+    ] {
+        assert_eq!(check(&bad).err().unwrap().code, "type_mismatch");
+    }
+    // Failure of an unrelated declaration must never discharge a
+    // negative conversion obligation in the observer.
+    let unrelated = src.replace("=> x,", "=> false,");
+    assert!(project(&unrelated, Mismatch, 0).is_none());
+}
+
+#[test]
+fn residual_integer_facts_are_local_to_the_failed_test() {
+    let src = "fn choose(n: Int) -> Int {
+        match n { 0 => 42, 7 => 15, _ => n }
+    }
+    fn proof(x: Int, y: Int) -> (choose(x) ~= choose(x)) {
+        match x { 0 => refl(42), 7 => refl(15), _ => refl(x) }
+    }";
+    let check = |s: &str| checked_module(&parse(s).unwrap());
+    assert!(check(src).is_ok());
+    for bad in [
+        src.replace("7 => refl(15), ", ""),
+        src.replace("0 => refl(42)", "0 when false => refl(42)"),
+        src.replace(
+            "match x { 0 => refl(42), 7 => refl(15), _ => refl(x)",
+            "match y { 0 => refl(choose(x)), 7 => refl(choose(x)), _ => refl(x)",
+        ),
+        src.replace("_ => refl(x)", "_ => refl(42)"),
+    ] {
+        assert_eq!(check(&bad).err().unwrap().code, "type_mismatch");
+    }
+}
