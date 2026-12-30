@@ -213,7 +213,8 @@ fn wall<'a>(locals: &mut &'a [Param], expr: &'a Expr) -> Option<(&'a Expr, Strin
 }
 
 pub struct Query {
-    pub command: String,
+    pub rule: &'static str,
+    pub inputs: Vec<(&'static str, String)>,
     term: Span,
     annotation: Option<Span>,
 }
@@ -362,10 +363,11 @@ pub fn project(
         None
     };
     let mut span = expr.span;
-    let command = match (boundary, site, &expr.node) {
+    let (rule, inputs) = match (boundary, site, &expr.node) {
         (Some((rhs, ends)), _, _) => {
             span = rhs.span;
-            format!("Side (boundary {context} {} {ends})", source.tree(rhs)?)
+            let side = format!("(boundary {context} {} {ends})", source.tree(rhs)?);
+            ("Side", vec![("side", side)])
         }
         (None, Site::Refl, Term::Apply(head, values)) if bare(head)? == "refl" => {
             let [z] = values.as_slice() else { return None };
@@ -378,32 +380,41 @@ pub fn project(
             if op != "~=" {
                 return None;
             }
-            format!(
-                "Compare {context} {} {} {}",
-                source.tree(lhs)?,
-                source.tree(rhs)?,
-                source.tree(z)?
+            (
+                "Compare",
+                vec![
+                    ("caller", context),
+                    ("lhs", source.tree(lhs)?),
+                    ("rhs", source.tree(rhs)?),
+                    ("witness", source.tree(z)?),
+                ],
             )
         }
-        (None, Site::Pair(i, j), Term::Apply(_, args)) => {
-            format!(
-                "Pair {context} {} {}",
-                source.tree(args.get(i)?)?,
-                source.tree(args.get(j)?)?
-            )
-        }
-        (None, Site::Parameter(_), _) => {
-            format!("Direct {context} {} small-universe", source.tree(expr)?)
-        }
-        (None, Site::Body, _) => format!(
-            "Direct {context} {} {}",
-            source.tree(expr)?,
-            source.goal(caller.annotation.as_ref())?
+        (None, Site::Pair(i, j), Term::Apply(_, args)) => (
+            "Pair",
+            vec![
+                ("caller", context),
+                ("lhs", source.tree(args.get(i)?)?),
+                ("rhs", source.tree(args.get(j)?)?),
+            ],
         ),
+        (None, Site::Parameter(_) | Site::Body, _) => {
+            let input = source.tree(expr)?;
+            let goal = if matches!(site, Site::Parameter(_)) {
+                "small-universe".to_owned()
+            } else {
+                source.goal(caller.annotation.as_ref())?
+            };
+            (
+                "Direct",
+                vec![("caller", context), ("input", input), ("goal", goal)],
+            )
+        }
         _ => return None,
     };
     Some(Query {
-        command,
+        rule,
+        inputs,
         term: span,
         annotation,
     })

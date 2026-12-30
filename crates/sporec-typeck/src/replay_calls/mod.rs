@@ -163,7 +163,15 @@ impl Replay {
             // Applying the equality constructor here checks the exact
             // observation once. Re-comparing expanded types of two
             // aliases of the same large derivation is expensive.
-            let cmd = query.command;
+            // Give the source arguments names so a client can apply
+            // the selected kernel theorem without copying the tree.
+            // Opening every Kernel submodule eagerly is expensive.
+            let mut cmd = query.rule.to_owned();
+            self.examples.push('\n');
+            for (name, value) in query.inputs {
+                writeln!(self.examples, "{name}{n} = {value}").unwrap();
+                write!(cmd, " {name}{n}").unwrap();
+            }
             let context = if checked.is_ok() {
                 format!(" context{n}")
             } else {
@@ -171,7 +179,7 @@ impl Replay {
             };
             writeln!(
                 self.examples,
-                "\nmodule Case{n} = {cmd} using (locals; {proof})
+                "module Case{n} = {cmd} using (locals; {proof})
 context{n} = Case{n}.locals tt
 evidence{n} = Case{n}.{proof}{observation} refl{context}"
             )
@@ -253,15 +261,9 @@ module Uses{lib}At{pos} = A.Audit.Links params{n} lib{lib} refl using (unfold-at
     }
 }
 
-#[test]
-#[ignore = "requires a trusted spec checkout and scratch directory via mise run replay:calls"]
-fn emit() {
+const CASES: &[(&str, &[(&str, Site)])] = {
     use Site::*;
-    let root = PathBuf::from(env::var_os("SPORE_SPEC").expect("missing spec checkout"))
-        .join("spec/conformance/cases/static");
-    let dir = PathBuf::from(env::var_os("SPORE_REPLAY_DIR").expect("missing scratch directory"));
-    let mut output = Replay::default();
-    let cases: &[(&str, &[(&str, Site)])] = &[
+    &[
         (
             "accept/implicit-result-source",
             &[("xs", Body), ("ys", Body)],
@@ -477,8 +479,17 @@ fn emit() {
             "reject/dependent-implicit-definition-conversion",
             &[("wrong", Refl)],
         ),
-    ];
-    for &(case, callers) in cases {
+    ]
+};
+
+#[test]
+#[ignore = "requires a trusted spec checkout and scratch directory via mise run replay:calls"]
+fn emit() {
+    let root = PathBuf::from(env::var_os("SPORE_SPEC").expect("missing spec checkout"))
+        .join("spec/conformance/cases/static");
+    let dir = PathBuf::from(env::var_os("SPORE_REPLAY_DIR").expect("missing scratch directory"));
+    let mut output = Replay::default();
+    for &(case, callers) in CASES {
         let text = fs::read_to_string(root.join(case).with_extension("sp")).expect("missing case");
         output.record(case, &text, callers);
     }
@@ -486,7 +497,7 @@ fn emit() {
     output.record(
         "accept/depth",
         &depth_probe(COMPARISON_DEPTH, "keep(x)"),
-        &[("probe", Body)],
+        &[("probe", Site::Body)],
     );
     // The second argument is compared with the first and with the
     // enclosing application, which exposes the first argument.
@@ -643,4 +654,70 @@ fn contextual_literals_and_ordinary_calls_use_different_hints() {
     run("accept/literal", "keep([])");
     run("accept/supplied", "keep[List[Int]](empty())");
     run("reject/ambiguous", "keep(empty())");
+}
+
+#[test]
+fn side_reuses_the_body_with_each_endpoint_type() {
+    let mut replay = Replay::default();
+    let src = "fn empty[A: Type@<0>]() -> List[A] { [] }
+        fn blank[A: Type@<0>]() -> List[A] { empty[A]() }
+        fn f(p: Path[Type@<0>, List[Int], List[Bool]],
+            t: @(i, j) -> p@i @[(i = 1 & j = 0) | i = 0 => blank()]) { t }";
+    replay.record("accept/wall", src, &[("f", Site::Parameter(1))]);
+    let image = replay.agda();
+    let rows = image
+        .lines()
+        .find(|s| s.starts_with("evidence1 ="))
+        .unwrap();
+    assert_eq!(rows.matches("invoke 1 ").count(), 2);
+    let (first, second) = rows.split_once("((0 , false) ∷ [])").unwrap();
+    assert!(first.contains("(0 , true) ∷ (1 , false)"));
+    assert!(first.contains("(hit (nil bool))"));
+    assert!(second.contains("(hit (nil int))"));
+    assert!(image.contains("Side side1 using"));
+}
+
+#[test]
+fn comparison_reads_the_witness_before_reduction() {
+    let read = |witness: &str| {
+        let mut replay = Replay::default();
+        let text = format!(
+            "fn keep[A: Type@<0>](x: A) -> A {{ x }}
+            fn law(x: Int) -> (keep([x]) ~= [keep(x)]) {{ refl({witness}) }}"
+        );
+        replay.record("accept/law", &text, &[("law", Site::Refl)]);
+        replay.agda()
+    };
+    let direct = read("[x]");
+    let expanded = read("keep[_]([x])");
+    let observation = |s: &str| {
+        s.lines()
+            .find(|l| l.starts_with("evidence1 ="))
+            .unwrap()
+            .to_owned()
+    };
+    assert!(expanded.contains("Compare caller1 lhs1 rhs1 witness1"));
+    assert!(expanded.contains("witness1 = (apply 0 schema1 (hole omitted)"));
+    assert_ne!(observation(&direct), observation(&expanded));
+    assert_eq!(observation(&expanded).matches("invoke 0 ").count(), 3);
+}
+
+#[test]
+fn proof_values_and_type_indices_keep_their_slots() {
+    let mut replay = Replay::default();
+    let src = "fn keep[A: Type@<0>](x: A) -> A { x }
+        fn id(x: Int) -> Type@<0> { keep(x) ~= x }
+        fn both(x: Int) -> Id[Int, x, keep(x)] { keep[Id[Int, x, x]](refl(x)) }
+        fn empty[A: Type@<0>]() -> List[A] { [] }
+        static xs: List[Int] = empty();";
+    replay.record(
+        "accept/indices",
+        src,
+        &[("id", Site::Body), ("both", Site::Body), ("xs", Site::Body)],
+    );
+    let image = replay.agda();
+    assert!(image.contains("goal1 = small-universe"));
+    assert!(image.contains("input1 = (equation "));
+    assert!(image.contains("(self int (local 0))"));
+    assert!(image.contains("(hit (nil int))"));
 }

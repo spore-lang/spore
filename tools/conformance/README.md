@@ -111,6 +111,15 @@ module with Agda in safe mode, then removes its temporary directory.
 SPORE_SPEC="$(cd ../spore-spec && pwd)" mise run replay:calls
 ```
 
+Add `--keep` to retain the verified module and its proof dependencies
+under the printed `.artifacts/calls.*` directory. In `ObservedCalls.agda`
+each query names its source inputs. For example, `Side.Kernel side45`
+takes the caller frame and `evidence45` for the original wall. The
+analogous entry point for a reflexivity check is
+`Compare.Kernel caller37 lhs37 rhs37 witness37`. These ordinals refer
+to the current catalog order. The names let clients instantiate just the
+theorem they need without pasting the source tree into a second proof.
+
 The [test harness](../../crates/sporec-typeck/src/replay_calls/mod.rs)
 parses each file once and produces two inputs. It runs in the unit test
 build so it can keep the `Checker` returned by `World::package` followed by
