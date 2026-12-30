@@ -55,6 +55,82 @@ fn audit_follows_bindings_without_executing_them() {
 }
 
 #[test]
+fn text_audit_shows_the_binding_and_the_underlying_effect() {
+    let out = invoke(&["audit", "app", "--host", "host.toml"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    for expected in [
+        "Entry  connect(app)",
+        "write-cli::native.write : Str ~> Bool",
+        "native.sp:1",
+        "bound to provider.provide.write",
+        "write-cli::native.write -> provider instance -> stdout.write_some",
+        "Required capabilities  stdout.write",
+        "Unresolved bindings  0",
+    ] {
+        assert!(text.contains(expected), "{text}");
+    }
+    assert!(
+        !text.contains("Hi, 孢子!") && !text.contains("#provider"),
+        "{text}"
+    );
+
+    let bare = invoke(&["audit", "app"]);
+    assert!(bare.status.success(), "{bare:?}");
+    let text = String::from_utf8(bare.stdout).unwrap();
+    assert!(text.contains("Unresolved bindings  1"), "{text}");
+    assert!(
+        !text.contains("bound to") && !text.contains("Host I/O"),
+        "{text}"
+    );
+}
+
+#[test]
+fn text_audit_identifies_implicit_operations_bound_by_the_launcher() {
+    let out = invoke(&["audit", "../platform"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    for op in ["argv", "stdout_write"] {
+        assert!(
+            text.contains(&format!("console::native.{op} (implicit extern)")),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("bound to spore-console-v1.{op}")),
+            "{text}"
+        );
+    }
+    assert!(text.contains("Unresolved bindings  0"), "{text}");
+}
+
+#[test]
+fn a_library_without_an_entry_has_unknown_reachability_and_cannot_bind_a_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("library.sp");
+    std::fs::write(&file, "axiom static premise: (1 ~= 1);").unwrap();
+    let path = file.to_str().unwrap();
+    let out = invoke(&["audit", path]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        text.lines()
+            .any(|line| line.split_whitespace().eq(["Axioms", "1", "unknown"])),
+        "{text}"
+    );
+    assert!(
+        text.contains("premise") && !text.contains("runtime false"),
+        "{text}"
+    );
+
+    let rejected = invoke(&["audit", path, "--host", "host.toml"]);
+    assert!(!rejected.status.success(), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("--host requires a platform project"),
+        "{rejected:?}"
+    );
+}
+
+#[test]
 fn audit_includes_unused_and_erased_assumptions() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("proof.sp");
@@ -139,6 +215,18 @@ fn the_application_cannot_select_or_import_its_own_provider() {
     let profile = std::fs::read_to_string(d.join("host.toml")).unwrap();
     let check = ["check", "app", "--host", "host.toml"];
     assert!(in_project(d, &check).status.success());
+    let denied = in_project(
+        d,
+        &["run", "app", "--host", "host.toml", "--allow-argv-read"],
+    );
+    assert!(
+        !denied.status.success() && denied.stdout.is_empty(),
+        "{denied:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("basic-cli permissions"),
+        "{denied:?}"
+    );
     for (old, new) in [
         ("write-cli-v1", "other"),
         ("\"platform\"", "\"app\""),
