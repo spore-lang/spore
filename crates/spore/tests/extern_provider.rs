@@ -35,6 +35,9 @@ fn extern_write_runs_through_a_spore_provider() {
 fn audit_follows_bindings_without_executing_them() {
     let output = invoke(&["audit", "app", "--host", "host.toml", "--json"]);
     assert!(output.status.success(), "{output:?}");
+    let flags_first = invoke(&["audit", "--json", "--host", "host.toml", "app"]);
+    assert!(flags_first.status.success(), "{flags_first:?}");
+    assert_eq!(flags_first.stdout, output.stdout);
     let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["externs"][0]["name"], "write-cli::native.write");
     assert_eq!(report["externs"][0]["runtime"], true);

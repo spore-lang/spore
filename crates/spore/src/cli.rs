@@ -250,7 +250,7 @@ fn build_parser() -> OptionParser<Cmd> {
         let file = input();
         let host = host();
         let json = json_flag();
-        construct!(Cmd::Audit { file, host, json })
+        construct!(Cmd::Audit { host, json, file })
             .to_options()
             .descr("List assumptions, external operations and their checked dependencies")
             .command("audit")
