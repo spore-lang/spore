@@ -421,6 +421,10 @@ impl Checker {
         match (&*a, &*b) {
             (Bool(_), Bool(_))
             | (Integer(_), Integer(_))
+            | (Rational(_), Rational(_))
+            | (Scalar(_), Scalar(_))
+            | (MachineInt(_), MachineInt(_))
+            | (Float(_), Float(_))
             | (Natural(_), Natural(_))
             | (Text(_), Text(_)) => a != b,
             (Nominal(x, xs), Nominal(y, ys)) => {

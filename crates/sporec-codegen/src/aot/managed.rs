@@ -364,6 +364,24 @@ impl<'a> Lower<'a> {
                 ..
             } => out.call(Api::Unit, d, 0, 0),
             Integer(n) => out.call(Api::Int, d, self.string(&n.to_string()), 0),
+            Rational(r) => out.call(
+                Api::Rational,
+                d,
+                self.string(&r.num.to_string()),
+                self.string(&r.den.to_string()),
+            ),
+            Scalar(c) => out.call(Api::Scalar, d, u32::from(*c), 0),
+            MachineInt(m) => {
+                let bits = self.string(&m.bits_u64().to_string());
+                out.call(Api::MachineInt, d, width_tag(m.width()), bits);
+            }
+            Float(f) => {
+                let (is_f64, bits) = match *f {
+                    sporec_typeck::numeric::FloatBits::F32(b) => (0u32, u64::from(b)),
+                    sporec_typeck::numeric::FloatBits::F64(b) => (1u32, b),
+                };
+                out.call(Api::Float, d, is_f64, self.string(&bits.to_string()));
+            }
             Natural(n) => out.call(Api::Nat, d, self.string(&n.to_string()), 0),
             Impossible(_) => out.call(
                 Api::Fail,
@@ -386,6 +404,11 @@ impl<'a> Lower<'a> {
             Global(name, levels) => {
                 if let Some(op) = self.import(name) {
                     out.call(Api::Import, d, self.string(op), 0);
+                } else if levels.is_empty()
+                    && let Some(m) = sporec_typeck::numeric::static_machine_constant(name)
+                {
+                    let bits = self.string(&m.bits_u64().to_string());
+                    out.call(Api::MachineInt, d, width_tag(m.width()), bits);
                 } else if self.primitive(name) {
                     if aot::primitive(name).is_none() {
                         return Err(format!(
@@ -596,6 +619,10 @@ impl<'a> Lower<'a> {
             }
             Pat::Bool(b) => out.test(Api::IsBool, [reg, u32::from(*b), 0], fail),
             Pat::Integer(n) => out.test(Api::IsInt, [reg, self.string(&n.to_string()), 0], fail),
+            Pat::MachineInt(m) => {
+                let bits = self.string(&m.bits_u64().to_string());
+                out.test(Api::IsMachineInt, [reg, width_tag(m.width()), bits], fail);
+            }
             Pat::Record(name, fields) => {
                 let mut tags = vec![self.string(name)];
                 for (tag, parents) in &self.image.parents {
@@ -616,6 +643,20 @@ impl<'a> Lower<'a> {
                 }
             }
         }
+    }
+}
+
+fn width_tag(w: sporec_typeck::numeric::Width) -> u32 {
+    use sporec_typeck::numeric::Width;
+    match w {
+        Width::U8 => 0,
+        Width::U16 => 1,
+        Width::U32 => 2,
+        Width::U64 => 3,
+        Width::I8 => 4,
+        Width::I16 => 5,
+        Width::I32 => 6,
+        Width::I64 => 7,
     }
 }
 

@@ -175,6 +175,10 @@ impl<'a> Machine<'a> {
             Global(n, levels) => {
                 if accelerated(n) {
                     Return(Data::Native(n.clone(), vec![]).into())
+                } else if levels.is_empty()
+                    && let Some(m) = sporec_typeck::numeric::static_machine_constant(n)
+                {
+                    Return(Data::Atom(MachineInt(m).into()).into())
                 } else if let Some(body) = self.global_body(n, levels) {
                     Eval(body, Context::default())
                 } else if self.image.assumptions.contains(n) {

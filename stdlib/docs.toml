@@ -4,11 +4,19 @@ translations = ["zh-Hans"]
 
 [groups.basic]
 title = "Basic types"
-members = ["builtin.Int", "builtin.Byte", "builtin.Str", "builtin.Unit", "builtin.Empty", "builtin.Refined", "builtin.Either", "builtin.Bool", "builtin.false", "builtin.true", "builtin.Ref", "builtin.HostHandle", "builtin.HandleResult"]
+members = ["builtin.Int", "builtin.Rat", "builtin.Scalar", "builtin.Byte", "builtin.Str", "builtin.Unit", "builtin.Empty", "builtin.Refined", "builtin.Either", "builtin.Option", "builtin.Bool", "builtin.false", "builtin.true", "builtin.Ref", "builtin.HostHandle", "builtin.HandleResult"]
 
 [groups.operations]
 title = "Arithmetic and equality"
 members = ["builtin.add", "builtin.multiply", "builtin.same"]
+
+[groups.machine_ints]
+title = "Fixed-width integers"
+members = ["numeric.U8", "numeric.U16", "numeric.U32", "numeric.U64", "numeric.I8", "numeric.I16", "numeric.I32", "numeric.I64"]
+
+[groups.floats]
+title = "IEEE 754 floats"
+members = ["numeric.F32", "numeric.F64"]
 
 [groups.buffers]
 title = "Mutable byte buffers"

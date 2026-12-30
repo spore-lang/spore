@@ -437,3 +437,26 @@ fn a_host_that_breaks_its_return_contract_cannot_restart_the_failed_stack() {
     );
     assert_eq!(instance.state().buffer, "!");
 }
+
+#[test]
+fn explicit_extern_fn_is_accepted_only_in_the_selected_host_module() {
+    let p = Project::new();
+    p.write(
+        "third-party/src/native.sp",
+        "pub extern fn write(s: Str) ~> Int;",
+    );
+    let program = p.link(bindings()).unwrap();
+    let mut instance = program.instantiate(Output::default()).unwrap();
+    assert_eq!(
+        instance.start("send", vec![text("ok")]).unwrap(),
+        Progress::Returned(number(0))
+    );
+    assert_eq!(instance.state().buffer, "ok");
+
+    let bad = Project::new();
+    bad.write(
+        "third-party/src/api.sp",
+        &format!("{API}\npub extern fn extra(s: Str) ~> Int;"),
+    );
+    bad.reject("extern fn is only allowed");
+}

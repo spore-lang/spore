@@ -36,7 +36,7 @@ import toml;
 import json;
 
 fn convert(source: Str) -> text.Result[text.Text] {
-    match toml.parse(Str.scalars(source)) {
+    match toml.parse(text.of_str(source)) {
         text.Result.Err { error: let e } => text.err[text.Text](e),
         text.Result.Ok { value: let v } => text.ok[text.Text](json.render(v)),
     }

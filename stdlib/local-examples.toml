@@ -3,11 +3,11 @@ file = "stdlib/local-examples.toml"
 stop = "dynamic/ok"
 rules = []
 source = '''
-fn size(text: Str) -> Int { List.length[Int](Str.scalars(text)) }
+fn size(text: Str) -> Int { List.length[Scalar](Str.scalars(text)) }
 static sizes = List.map[Str, Int](size, ["ab", "", "葉"]);
 static empty = List.map[Str, Int](size, []);
 fn duplicate(xs: List[Byte]) -> List[Byte] { List.append[Byte](xs, xs) }
-static chunks = List.parallel_map[List[Byte], List[Byte]](duplicate, [[7, 8], [9]]);
+static chunks = List.parallel_map[List[Byte], List[Byte]](duplicate, [[7u8, 8u8], [9u8]]);
 static lengths = List.map[List[Byte], Int](List.length[Byte], chunks);
 '''
 bindings.sizes = { type = "List[Int]", value = "List[Int].Item { value: 2, rest: List[Int].Item { value: 0, rest: List[Int].Item { value: 1, rest: List[Int].Empty {} } } }" }
@@ -19,23 +19,24 @@ file = "stdlib/local-examples.toml"
 stop = "dynamic/ok"
 rules = []
 source = '''
+import numeric;
 import os;
 
 fn path(bytes: List[Byte]) -> os.Path { os.Path { bytes: bytes } }
 fn joined(base: os.Path, relative: os.Path) -> List[Int] {
     List.induct[Byte](
-        xs => List[Int], [], (byte, tail, ints) => List[Int].Item { value: byte.value, rest: ints },
+        xs => List[Int], [], (byte, tail, ints) => List[Int].Item { value: numeric.U8.to_int(byte), rest: ints },
         os.Path.join(base, relative).bytes
     )
 }
 
-static root = joined(path([47]), path([97]));
-static missing_slash = joined(path([47, 97]), path([98]));
-static empty_relative = joined(path([47, 97]), path([]));
-static raw = joined(path([47, 255, 47, 47]), path([46, 46, 47, 0]));
+static root = joined(path([47u8]), path([97u8]));
+static missing_slash = joined(path([47u8, 97u8]), path([98u8]));
+static empty_relative = joined(path([47u8, 97u8]), path([]));
+static raw = joined(path([47u8, 255u8, 47u8, 47u8]), path([46u8, 46u8, 47u8, 0u8]));
 static empty_absolute: Bool = path([]).is_absolute();
-static slash_absolute: Bool = path([47, 255]).is_absolute();
-static byte_relative: Bool = path([255]).is_absolute();
+static slash_absolute: Bool = path([47u8, 255u8]).is_absolute();
+static byte_relative: Bool = path([255u8]).is_absolute();
 '''
 bindings.byte_relative = { type = "Bool", value = "false" }
 bindings.empty_absolute = { type = "Bool", value = "false" }

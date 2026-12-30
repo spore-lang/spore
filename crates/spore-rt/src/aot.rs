@@ -400,6 +400,35 @@ services! {
         let result = parallel::map(s.vm, f, args)?;
         s.put(d, result)
     }
+    Rational(s,d,num,den) {
+        let n = s.text(num).parse().map_err(|_| "invalid rational numerator")?;
+        let d_val = s.text(den).parse().map_err(|_| "invalid rational denominator")?;
+        s.put(d, Value::rational_val(super::rational::Rational::from_parts(n, d_val)))
+    }
+    Scalar(s,d,code,_z) {
+        let c = char::from_u32(code).ok_or("invalid scalar")?;
+        s.put(d, Value::scalar(c))
+    }
+    MachineInt(s,d,tag,bits) {
+        let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
+        let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
+        s.put(d, Value::machine_int_val(width.from_bits(raw)))
+    }
+    Float(s,d,is_f64,bits) {
+        let val = if is_f64 == 0 {
+            let b: u32 = s.text(bits).parse().map_err(|_| "invalid f32 bits")?;
+            super::float::FloatBits::F32(b)
+        } else {
+            let b: u64 = s.text(bits).parse().map_err(|_| "invalid f64 bits")?;
+            super::float::FloatBits::F64(b)
+        };
+        s.put(d, Value::float_val(val))
+    }
+    IsMachineInt(s,i,tag,bits) {
+        let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
+        let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
+        Ok(s.get(i).machine_int()? == width.from_bits(raw))
+    }
 }
 
 #[cfg(test)]

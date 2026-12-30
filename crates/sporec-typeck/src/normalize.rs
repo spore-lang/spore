@@ -165,6 +165,11 @@ impl Image {
                     if n == "builtin.true" || n == "builtin.false" {
                         return Bool(n == "builtin.true").into();
                     }
+                    if levels.is_empty()
+                        && let Some(m) = numeric::static_machine_constant(n)
+                    {
+                        return MachineInt(m).into();
+                    }
                     let Some(d) = self.definitions.get(n).filter(|_| budget.can_unfold(n)) else {
                         return t.clone();
                     };
@@ -243,7 +248,7 @@ impl Image {
                 }
                 let base = if let Instantiate(x, _) = &**f { x } else { f };
                 if let Global(n, _) | Specialized(n, _, _) = &**base
-                    && n.starts_with("builtin.")
+                    && (n.starts_with("builtin.") || n.starts_with("numeric."))
                 {
                     if matches!(&**t, Call(..))
                         && let Some(v) = self.intrinsic(n, f, args, budget)
@@ -412,7 +417,7 @@ impl Image {
         if &next == t { next } else { go(&next) }
     }
     fn intrinsic(&self, n: &str, operator: &T, args: &[T], budget: &Reduction<'_>) -> Option<T> {
-        if !n.starts_with("builtin.") {
+        if !n.starts_with("builtin.") && !n.starts_with("numeric.") {
             return None;
         }
         let go = |x: &T| self.head_step(x, budget);
@@ -443,7 +448,7 @@ impl Image {
                     let branch = |name: &str| {
                         T::from(Nominal(
                             format!("builtin.List.{name}"),
-                            vec![T::builtin("Int")],
+                            vec![T::builtin("Scalar")],
                         ))
                     };
                     // Only expose the requested constructor. The shared
@@ -456,13 +461,30 @@ impl Image {
                     return Some(
                         Record(
                             branch("Item"),
-                            vec![
-                                ("value".into(), Integer(u32::from(c).into()).into()),
-                                ("rest".into(), rest),
-                            ],
+                            vec![("value".into(), Scalar(c).into()), ("rest".into(), rest)],
                         )
                         .into(),
                     );
+                }
+            }
+            ("builtin.Str.from_scalars", [xs]) => {
+                let mut cur = go(xs);
+                let mut out = String::new();
+                loop {
+                    match &*cur {
+                        Record(tag, fs) if tag.is("builtin.List.Item") => {
+                            let head = go(&fs.iter().find(|(k, _)| k == "value")?.1);
+                            let Scalar(c) = &*head else {
+                                return None;
+                            };
+                            out.push(*c);
+                            cur = go(&fs.iter().find(|(k, _)| k == "rest")?.1);
+                        }
+                        Record(tag, _) if tag.is("builtin.List.Empty") => {
+                            return Some(Text(out).into());
+                        }
+                        _ => return None,
+                    }
                 }
             }
             ("builtin.Str.same", [a, b]) => {
@@ -550,6 +572,18 @@ impl Image {
                     return Some(step.call(vec![label, children, ih]));
                 }
             }
+            ("builtin.Option.induct", [_, none, some, x]) => {
+                if let Record(tag, fs) = &*go(x) {
+                    if tag.is("builtin.Option.None") {
+                        return Some(none.clone());
+                    }
+                    if tag.is("builtin.Option.Some") {
+                        return Some(
+                            some.call(vec![fs.iter().find(|(k, _)| k == "value")?.1.clone()]),
+                        );
+                    }
+                }
+            }
             ("builtin.Either.induct", [_, l, r, x]) => {
                 if let Record(tag, fs) = &*go(x) {
                     return Some(
@@ -571,6 +605,15 @@ impl Image {
                     return nat_arithmetic(n, x, y);
                 }
             }
+            _ if n.starts_with("builtin.Rat.") => {
+                return numeric::rational_primitive(n, args, &mut |t| go(t));
+            }
+            _ if n.starts_with("builtin.Scalar.") => {
+                return numeric::scalar_primitive(n, args, &mut |t| go(t));
+            }
+            _ if n.starts_with("numeric.") => {
+                return numeric::machine_primitive(n, args, &mut |t| go(t));
+            }
             _ => {}
         }
         None
@@ -588,6 +631,10 @@ impl Image {
             }
             Pat::Integer(x) => match &**t {
                 Integer(y) => x == y,
+                _ => return None,
+            },
+            Pat::MachineInt(x) => match &**t {
+                MachineInt(y) => x == y,
                 _ => return None,
             },
             Pat::Bool(x) => match &**t {

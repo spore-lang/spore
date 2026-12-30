@@ -29,7 +29,7 @@ fn link(item: impl Into<Label>, x: Value, tail: Value) -> Value {
 #[test]
 fn packets_preserve_expanded_labels_and_compact_suffixes() {
     let empty = Value::record("builtin.List.Empty", "Chunk.Empty", vec![]);
-    let x = Value::record("builtin.Refined", "Octet", vec![("value", Value::int(255))]);
+    let x = Value::byte(255);
     let suffix = Value::bytes(vec![9, 1, 0]).required("rest").unwrap();
     for tail in [empty, suffix] {
         let row = link("Chunk.Item", x.clone(), link("Chunk.Item", x.clone(), tail));
@@ -61,11 +61,7 @@ fn unsupported_layouts_and_exhausted_budgets_do_not_cross_threads() {
         link("Item", Value::int(0), tail.clone()),
         link(
             "Item",
-            Value::record(
-                "builtin.Refined",
-                "Byte",
-                vec![("value", Value::boolean(true))],
-            ),
+            Value::machine_int_val(crate::machine_int::MachineInt::U16(0)),
             tail,
         ),
         Value::record("builtin.List.Item", "Item", vec![]),

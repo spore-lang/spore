@@ -156,24 +156,16 @@ fn tree_induction_exposes_one_hypothesis_for_each_child() {
 }
 
 #[test]
-fn bytes_need_both_bounds_without_importing_os() {
+fn bytes_are_machine_u8_values_without_refinement_fields() {
     assert_eq!(
-        run("fn inc(b: Byte, h: when (b.value < 255)) -> Byte {
-                 let lo = Int.succ_nonneg(b.value, _);
-                 let hi = Int.succ_lt_succ(b.value, 255, h);
-                 b.value + 1
-             }
-             static main = (inc(0, ()).value, inc(254, ()).value);"),
-        "(1, 255)"
+        run("import numeric;
+             fn inc(b: Byte) -> Byte { numeric.U8.add_sat(b, 1u8) }
+             static main = (numeric.U8.to_int(inc(0u8)), numeric.U8.to_int(inc(254u8)), numeric.U8.to_int(inc(255u8)));"),
+        "(1, 255, 255)"
     );
-    for src in [
-        "static bad: Byte = -1;",
-        "static bad: Byte = 256;",
-        "fn bad(n:Int, lo:when (n >= 0)) -> Byte { n }",
-        "fn bad(n:Int, hi:when (n < 256)) -> Byte { n }",
-    ] {
-        reject(src, "missing_evidence");
-    }
+    reject("static bad: Byte = 1;", "type_mismatch");
+    reject("static bad = 256u8;", "unsupported_literal");
+    reject("fn bad(b: Byte) -> Int { b.value }", "unknown_member");
 }
 
 #[test]
@@ -196,14 +188,15 @@ fn scalar_encoding_rejects_the_first_invalid_index_not_the_byte_offset() {
 #[test]
 fn scalar_reduction_is_public_but_the_utf8_encoder_is_not_a_primitive() {
     check(
-        r#"static codes: Str.scalars("A\0中🪴") ~= [65,0,20013,129716] = refl([65,0,20013,129716]);"#,
+        r#"static codes: List.map[Scalar, Int](Scalar.to_int, Str.scalars("A\0中🪴")) ~= [65,0,20013,129716] = refl([65,0,20013,129716]);"#,
     );
+    check(r#"static rt: Str.from_scalars(Str.scalars("A\0中🪴")) ~= "A\0中🪴" = refl("A\0中🪴");"#);
     reject(
-        r#"import os; static bytes: os.Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);"#,
+        r#"import os; static bytes: os.Path.from_text("中").bytes ~= [228u8,184u8,173u8] = refl([228u8,184u8,173u8]);"#,
         "type_mismatch",
     );
     reject(
-        "fn bad(s:Str) -> (Str.scalars(s) ~= [65]) {refl([65])}",
+        "fn bad(s:Str) -> (Str.scalars(s) ~= []) {refl([])}",
         "type_mismatch",
     );
 }

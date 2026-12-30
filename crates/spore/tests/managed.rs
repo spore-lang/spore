@@ -13,6 +13,7 @@ fn byte_maps_preserve_aliases_captures_and_strict_arguments() {
     let output = compare(
         dir.path(),
         r#"
+        import numeric;
         import os;
         open static Chunk = List[os.Byte];
         fn expand(xs: List[Byte]) -> List[Byte] {
@@ -23,13 +24,13 @@ fn byte_maps_preserve_aliases_captures_and_strict_arguments() {
         }
         fn first(xs: List[Byte]) -> List[Byte] {
             match xs {
-                List.Item { value: let x, ... } => [x, 2],
+                List.Item { value: let x, ... } => [x, 2u8],
                 List.Empty {} => [],
             }
         }
         fn inputs(log: Ref[Int]) ~> List[Chunk] {
             Ref.set(log, Ref.get(log) + 1);
-            let big = expand(expand(expand([1, 2, 3, 4])));
+            let big = expand(expand(expand([1u8, 2u8, 3u8, 4u8])));
             [big, big, big, big]
         }
         fn main() ~> (: List[Chunk], : List[Chunk], : Int) {
@@ -79,7 +80,7 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
             let x = eval(e);
             let square = Square { side: 3 };
             let text = "a🤖中";
-            let n = List.induct[Int](_ => Int, 0, (c, _, rest) => c + 2 * rest, Str.scalars(text));
+            let n = List.induct[Scalar](_ => Int, 0, (c, _, rest) => Scalar.to_int(c) + 2 * rest, Str.scalars(text));
             (x, [f(x), x % -3], square.area, text == "a🤖中", n)
         }
     "#;
@@ -171,39 +172,40 @@ fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
     let output = compare(
         tempfile::tempdir().unwrap().path(),
         r#"
+        import numeric;
         static huge = 18446744073709551616;
 
         fn capacity(n: Int) ~> Int {
             match ByteBuffer.new(n) {
-                Either.Left { ... } => -1,
-                Either.Right { value: let b } => ByteBuffer.length(b),
+                Option.None {} => -1,
+                Option.Some { value: let b } => ByteBuffer.length(b),
             }
         }
 
-        fn decode(result: Either[Unit, List[Byte]]) -> Int {
+        fn decode(result: Option[List[Byte]]) -> Int {
             match result {
-                Either.Left { ... } => -1,
-                Either.Right { value: let bytes } =>
-                    List.fold_left[Byte, Int]((n, b) => 256 * n + b.value, 0, bytes),
+                Option.None {} => -1,
+                Option.Some { value: let bytes } =>
+                    List.fold_left[Byte, Int]((n, b) => 256 * n + numeric.U8.to_int(b), 0, bytes),
             }
         }
 
         fn main() ~> (: Int, : Int, : Int, : Int, : Bool, : Int, : Int, : Int, : Int, : Int) {
             match ByteBuffer.new(4) {
-                Either.Left { ... } => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
-                Either.Right { value: let b } => {
+                Option.None {} => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
+                Option.Some { value: let b } => {
                     let original = ByteBuffer.snapshot(b, 0, 4);
-                    let word = ByteBuffer.write_u32_le(b, 0, 67305985);
+                    let word = ByteBuffer.write_u32_le(b, 0, 67305985u32);
                     let snapshot = ByteBuffer.snapshot(b, 0, 4);
                     let shifted = match snapshot {
-                        Either.Right { value: List.Item { rest: let tail, ... } } =>
+                        Option.Some { value: List.Item { rest: let tail, ... } } =>
                             ByteBuffer.write(b, 0, tail),
                         _ => false,
                     };
                     let first = decode(ByteBuffer.snapshot(b, 0, 1));
                     let replaced = match snapshot {
-                        Either.Right { value: List.Item { rest: let tail, ... } } =>
-                            ByteBuffer.write(b, 0, List[Byte].Item { value: 9, rest: tail }),
+                        Option.Some { value: List.Item { rest: let tail, ... } } =>
+                            ByteBuffer.write(b, 0, List[Byte].Item { value: 9u8, rest: tail }),
                         _ => false,
                     };
                     let ok = if word, shifted, first == 2, replaced { true } else { false };
@@ -228,15 +230,15 @@ fn byte_buffer_snapshots_render_with_the_callers_byte_alias() {
         tempfile::tempdir().unwrap().path(),
         r#"
         import os;
-        fn main() ~> Either[Unit, List[os.Byte]] {
+        fn main() ~> Option[List[os.Byte]] {
             match ByteBuffer.new(1) {
-                Either.Left { ... } => Either[Unit, List[os.Byte]].Left { value: () },
-                Either.Right { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+                Option.None {} => Option[List[os.Byte]].None {},
+                Option.Some { value: let b } => ByteBuffer.snapshot(b, 0, 1),
             }
         }
         "#,
     );
-    assert!(output.starts_with("Either[Unit, List[os.Byte]].Right { value: List[os.Byte].Item"));
+    assert!(output.starts_with("Option[List[os.Byte]].Some { value: List[os.Byte].Item"));
 }
 
 #[test]
@@ -245,21 +247,21 @@ fn runtime_and_source_byte_lists_share_the_callers_alias_in_one_result() {
         tempfile::tempdir().unwrap().path(),
         r#"
         import os;
-        fn main() ~> (: Either[Unit, List[os.Byte]], : Either[Unit, List[os.Byte]]) {
+        fn main() ~> (: Option[List[os.Byte]], : Option[List[os.Byte]]) {
             let actual = match ByteBuffer.new(1) {
-                Either.Left { ... } => Either[Unit, List[Byte]].Left { value: () },
-                Either.Right { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+                Option.None {} => Option[List[Byte]].None {},
+                Option.Some { value: let b } => ByteBuffer.snapshot(b, 0, 1),
             };
             let rebuilt = match actual {
-                Either.Right { value: List.Item { value: let byte, ... } } =>
-                    Either[Unit, List[Byte]].Right { value: [byte] },
-                _ => Either[Unit, List[Byte]].Right { value: [] },
+                Option.Some { value: List.Item { value: let byte, ... } } =>
+                    Option[List[Byte]].Some { value: [byte] },
+                _ => Option[List[Byte]].Some { value: [] },
             };
             (actual, rebuilt)
         }
         "#,
     );
-    let item = "Either[Unit, List[os.Byte]].Right { value: List[os.Byte].Item { value: Refined { value: 0 }, rest: List[os.Byte].Empty {} } }";
+    let item = "Option[List[os.Byte]].Some { value: List[os.Byte].Item { value: 0u8, rest: List[os.Byte].Empty {} } }";
     assert_eq!(output, format!("({item}, {item})\n"));
 }
 
@@ -268,18 +270,16 @@ fn byte_buffer_range_and_word_failures_are_atomic() {
     let output = compare(
         tempfile::tempdir().unwrap().path(),
         r#"
-        fn main() ~> (: Bool, : Bool, : Bool, : Bool, : Bool, : Bool, : Bool, : Either[Unit, List[Byte]]) {
+        fn main() ~> (: Bool, : Bool, : Bool, : Bool, : Bool, : Option[List[Byte]]) {
             match ByteBuffer.new(4) {
-                Either.Left { ... } =>
-                    (false, false, false, false, false, false, false, Either[Unit, List[Byte]].Left { value: () }),
-                Either.Right { value: let b } => (
-                    ByteBuffer.write_u32_le(b, 0, 4294967295),
-                    ByteBuffer.write(b, 3, [0, 1]),
+                Option.None {} =>
+                    (false, false, false, false, false, Option[List[Byte]].None {}),
+                Option.Some { value: let b } => (
+                    ByteBuffer.write_u32_le(b, 0, 4294967295u32),
+                    ByteBuffer.write(b, 3, [0u8, 1u8]),
                     ByteBuffer.write(b, 4, []),
                     ByteBuffer.write(b, 5, []),
-                    ByteBuffer.write_u32_le(b, 1, 0),
-                    ByteBuffer.write_u32_le(b, 0, -2),
-                    ByteBuffer.write_u32_le(b, 0, 4294967296),
+                    ByteBuffer.write_u32_le(b, 1, 0u32),
                     ByteBuffer.snapshot(b, 3, 1)
                 ),
             }
@@ -288,7 +288,7 @@ fn byte_buffer_range_and_word_failures_are_atomic() {
     );
     assert_eq!(
         output,
-        "(true, false, true, false, false, false, false, Either[Unit, List[Byte]].Right { value: List[Byte].Item { value: Refined { value: 255 }, rest: List[Byte].Empty {} } })\n"
+        "(true, false, true, false, false, Option[List[Byte]].Some { value: List[Byte].Item { value: 255u8, rest: List[Byte].Empty {} } })\n"
     );
 }
 
@@ -317,26 +317,26 @@ fn string_scalar_tails_are_persistent_unicode_integer_lists() {
     let output = compare(
         dir.path(),
         r#"
-        fn drop_first(xs: List[Int]) -> List[Int] {
+        fn drop_first(xs: List[Scalar]) -> List[Scalar] {
             match xs {
                 List.Item { rest: let tail, ... } => tail,
                 _ => [],
             }
         }
-        fn main() -> (: List[Int], : List[Int], : Int, : Int, : Int) {
+        fn main() -> (: List[Scalar], : List[Scalar], : List[Int], : Int, : Int, : Int) {
             let xs = Str.scalars("é中🤖");
             let tail = drop_first(xs);
             let last = drop_first(tail);
-            let prefixed = List[Int].Item { value: 7, rest: tail };
+            let prefixed = List[Int].Item { value: 7, rest: List.map[Scalar, Int](Scalar.to_int, tail) };
             let sum = List.fold_left[Int, Int]((acc, c) => acc + c, 0, prefixed);
-            let suffixes = List.induct[Int](_ => Int, 0, (_, suffix, n) => n + List.length[Int](suffix), xs);
-            (last, Str.scalars(""), sum, suffixes, List.length[Int](tail))
+            let suffixes = List.induct[Scalar](_ => Int, 0, (_, suffix, n) => n + List.length[Scalar](suffix), xs);
+            (last, Str.scalars(""), prefixed, sum, suffixes, List.length[Scalar](tail))
         }
         "#,
     );
     assert_eq!(
         output,
-        "(List[Int].Item { value: 129302, rest: List[Int].Empty {} }, List[Int].Empty {}, 149322, 3, 2)\n"
+        "(List[Scalar].Item { value: Scalar(129302), rest: List[Scalar].Empty {} }, List[Scalar].Empty {}, List[Int].Item { value: 7, rest: List[Int].Item { value: 20013, rest: List[Int].Item { value: 129302, rest: List[Int].Empty {} } } }, 149322, 3, 2)\n"
     );
 }
 

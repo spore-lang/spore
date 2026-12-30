@@ -1,25 +1,6 @@
 use super::*;
-use num_bigint::BigInt;
 use world::{instance, join, outer};
 
-pub(super) fn integer(s: &str, span: Span) -> Result<BigInt> {
-    let (radix, digits) = if let Some(rest) = s.strip_prefix("0x") {
-        (16, rest)
-    } else if let Some(rest) = s.strip_prefix("0o") {
-        (8, rest)
-    } else if let Some(rest) = s.strip_prefix("0b") {
-        (2, rest)
-    } else {
-        (10, s)
-    };
-    BigInt::parse_bytes(digits.replace('_', "").as_bytes(), radix).ok_or_else(|| {
-        error(
-            span,
-            "unsupported_literal",
-            "expected an unsuffixed integer",
-        )
-    })
-}
 fn string(s: &str, span: Span) -> Result<String> {
     if !s.starts_with('"') {
         return Err(error(
@@ -120,7 +101,14 @@ impl Checker {
     }
     pub(super) fn synth(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
         match &x.node {
-            Term::Number(n) => Ok(Value::new(Integer(integer(n, x.span)?), T::builtin("Int"))),
+            Term::Number(n) => Ok(match numeric::parse_number_literal(n, false, x.span)? {
+                numeric::ParsedLiteral::Int(k) => Value::new(Integer(k), T::builtin("Int")),
+                numeric::ParsedLiteral::Rat(r) => Value::new(Rational(r), T::builtin("Rat")),
+                numeric::ParsedLiteral::MachineInt(m) => {
+                    Value::new(MachineInt(m), T::named(m.ty_name()))
+                }
+                numeric::ParsedLiteral::Float(f) => Value::new(Float(f), T::named(f.ty_name())),
+            }),
             Term::Str(s) => Ok(Value::new(Text(string(s, x.span)?), T::builtin("Str"))),
             Term::Hole(false) if want.is_some() => {
                 let ty = want.unwrap();

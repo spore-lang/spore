@@ -282,6 +282,9 @@ impl Value {
                 true
             }
             Pat::Integer(k) => matches!(&**self,Data::Atom(t) if matches!(&**t,Integer(v) if v==k)),
+            Pat::MachineInt(m) => {
+                matches!(&**self, Data::Atom(t) if matches!(&**t, MachineInt(v) if v == m))
+            }
             Pat::Bool(b) => matches!(&**self,Data::Atom(t) if matches!(&**t,Bool(v) if v==b)),
             Pat::Record(name, fields) => {
                 let Some(tag) = self.tag() else { return false };
@@ -447,13 +450,16 @@ mod tests {
         assert!(Rc::ptr_eq(&index.tail.0, &tail.0));
         assert_eq!(index.items.len(), 1);
         assert_eq!(getter.reflect().unwrap(), closure.reflect().unwrap());
-        for (i, want) in [7, 41, 255, 99].into_iter().enumerate() {
+        for (i, want) in [7u8, 41, 255, 99].into_iter().enumerate() {
             let args = vec![
                 Data::Atom(Integer(i.into()).into()).into(),
                 native::byte(99),
             ];
             let value = eval(Apply(getter.clone(), args, Convention::default()));
-            assert_eq!(native::integer(&value).unwrap(), BigInt::from(want));
+            assert_eq!(
+                native::machine_int(&value).unwrap(),
+                sporec_typeck::numeric::MachineInt::U8(want)
+            );
         }
     }
 }

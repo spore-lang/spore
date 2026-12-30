@@ -34,6 +34,8 @@ pub fn width(c: Int) -> Int {
 
 pub fn push(c: Int, tail: Text) -> Text { List[Int].Item { value: c, rest: tail } }
 
+pub fn of_str(s: Str) -> Text { List.map[Scalar, Int](Scalar.to_int, Str.scalars(s)) }
+
 pub fn reverse[A: Type](xs: List[A]) -> List[A] {
     List.fold_left[A, List[A]]((tail, x) => List[A].Item { value: x, rest: tail }, [], xs)
 }

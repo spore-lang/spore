@@ -346,6 +346,7 @@ impl<'s> Parser<'s> {
         match (self.at(i), self.at(i + 1)) {
             ("axiom", "fn" | "static") => Source::Axiom,
             ("primitive", "type" | "fn" | "static") => Source::Primitive,
+            ("extern", "fn") => Source::Extern,
             _ => Source::Ordinary,
         }
     }

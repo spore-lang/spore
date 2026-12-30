@@ -122,7 +122,27 @@ impl Checker {
             Pattern::Any | Pattern::Bind(_) => unreachable!(),
             Pattern::Default => unreachable!(),
             Pattern::Number(n) if ty.is("builtin.Int") => {
-                Ok(Pat::Integer(infer::integer(n, span)?))
+                match numeric::parse_number_literal(n, false, span)? {
+                    numeric::ParsedLiteral::Int(k) => Ok(Pat::Integer(k)),
+                    _ => Err(error(
+                        span,
+                        "pattern_type",
+                        format!("integer pattern against {ty}"),
+                    )),
+                }
+            }
+            Pattern::Number(n) if ty.head().and_then(numeric::Width::from_type_name).is_some() => {
+                let width = numeric::Width::from_type_name(ty.head().unwrap()).unwrap();
+                match numeric::parse_number_literal(n, false, span)? {
+                    numeric::ParsedLiteral::MachineInt(m) if m.width() == width => {
+                        Ok(Pat::MachineInt(m))
+                    }
+                    _ => Err(error(
+                        span,
+                        "pattern_type",
+                        format!("integer pattern against {ty}"),
+                    )),
+                }
             }
             Pattern::Number(_) => Err(error(
                 span,
@@ -254,6 +274,7 @@ impl Checker {
                 Some(Pat::Bind(k)) => T::local(k),
                 Some(Pat::Bool(b)) => Bool(*b).into(),
                 Some(Pat::Integer(i)) => Integer(i.clone()).into(),
+                Some(Pat::MachineInt(m)) => MachineInt(*m).into(),
                 _ => subject.select(&key),
             };
             parts.push((key, value));
@@ -824,6 +845,14 @@ fn assume(env: &mut Env, t: &T, p: &Pat, success: bool) {
             ));
             return;
         }
+        Pat::MachineInt(m) if success => MachineInt(*m).into(),
+        Pat::MachineInt(_) => {
+            env.facts.push((
+                Predicate(vec![(p.clone(), subject)]).into(),
+                T::builtin("Empty"),
+            ));
+            return;
+        }
         Pat::Record(_, fields) if success => {
             for (key, p) in fields {
                 let field = match &*subject {
@@ -839,7 +868,7 @@ fn assume(env: &mut Env, t: &T, p: &Pat, success: bool) {
         }
         _ => return,
     };
-    if subject != *t && !matches!(&*subject, Bool(_) | Integer(_)) {
+    if subject != *t && !matches!(&*subject, Bool(_) | Integer(_) | MachineInt(_)) {
         env.facts.push((subject, value.clone()));
     }
     env.facts.push((t.clone(), value));
