@@ -117,6 +117,13 @@ fn deep_shared_graphs_and_tail_calls_do_not_recurse_on_the_thread_stack() {
     assert_eq!(value.render().unwrap(), "7");
     drop(graph);
     assert_eq!(keep.required("tail").unwrap().tag(), Some("Cons"));
+    // Releasing the first edge makes the second edge unique. Its deep
+    // subtree must still be released iteratively.
+    drop(Value::record(
+        "Pair",
+        "Pair",
+        vec![("left", keep.clone()), ("right", keep)],
+    ));
 }
 
 #[test]

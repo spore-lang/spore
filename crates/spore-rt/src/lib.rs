@@ -65,9 +65,16 @@ enum Node {
 
 impl Node {
     fn detach(&mut self, pending: &mut Vec<Value>) {
+        // Releasing a shared child cannot recurse. Drop that reference now
+        // instead of allocating a work list just to decrement it later.
+        let unique = |value: &Value| Rc::strong_count(&value.0) == 1;
         match self {
-            Self::Record { fields, .. } => pending.extend(fields.drain(..).map(|(_, v)| v)),
-            Self::Compiled(_, captures) | Self::Closure(_, captures) => pending.append(captures),
+            Self::Record { fields, .. } => {
+                pending.extend(fields.drain(..).map(|(_, v)| v).filter(unique))
+            }
+            Self::Compiled(_, captures) | Self::Closure(_, captures) => {
+                pending.extend(captures.drain(..).filter(unique))
+            }
             Self::Ticket { request, .. } => pending.push(std::mem::replace(request, Value::unit())),
             _ => {}
         }
@@ -101,7 +108,10 @@ impl Value {
         Self(Rc::new(Node::Unit))
     }
     pub fn boolean(b: bool) -> Self {
-        Self(Rc::new(Node::Bool(b)))
+        thread_local! {
+            static BOOLS: [Value; 2] = [false, true].map(|b| Value(Rc::new(Node::Bool(b))));
+        }
+        BOOLS.with(|values| values[usize::from(b)].clone())
     }
     pub fn is_bool(&self, b: bool) -> bool {
         matches!(&*self.0, Node::Bool(v) if *v == b)
@@ -311,6 +321,7 @@ pub struct Runtime {
     program: Option<aot::Program>,
     closed_functions: Vec<Option<Value>>,
     constants: aot::Constants,
+    scratch: aot::Scratch,
     heap: Vec<Value>,
     next_ticket: BigInt,
 }
