@@ -217,11 +217,8 @@ fn app(
     let dep: String = decode(&pf["name"])?;
     let req: String = decode(&pf["version"])?;
     registry::requirement(&dep, &req)?;
-    let platform = if manifest.dependencies.contains_key(&dep) {
-        format!("#platform-{dep}")
-    } else {
-        dep
-    };
+    // A transitive library may share this name even if the tool never imports it.
+    let platform = format!("#platform-{dep}");
     manifest
         .dependencies
         .insert(platform.clone(), Dependency::Registry(req));
@@ -659,24 +656,30 @@ impl Source {
             prior.ok_or("missing locked tool root")?
         } else {
             let needs = requirements(&app, &siblings)?;
-            if pf_name != platform {
-                let versions = index.get(pf_name).cloned().unwrap_or_default();
-                index.insert(platform.clone(), versions);
+            if let Some(versions) = index.get(pf_name) {
+                index.insert(platform.clone(), versions.clone());
             }
             for (key, versions) in &mut index {
                 let pf = key == platform;
                 versions.retain(|r| r.supports(if pf { "platform" } else { "library" }));
-                if !matches!(command, Some(Packages::Update))
-                    && let Some(pin) = prior.as_ref().and_then(|r| r.packages.get(key))
-                {
+                if siblings.contains_key(key) {
+                    continue;
+                }
+                // Graph keys distinguish roles. The lock has one pin per package.
+                let package = if pf { pf_name } else { key };
+                let Some(pin) = prior.as_ref().and_then(|r| r.packages.get(package)) else {
+                    continue;
+                };
+                if !matches!(command, Some(Packages::Update)) {
                     versions.sort_by_key(|r| r.version != pin.version);
-                    for r in versions.iter().filter(|r| r.version == pin.version) {
-                        if let Some(digest) = if pf { &pin.platform } else { &pin.library }
-                            && r.role_digest() != *digest
-                        {
-                            return Err(format!("registry changed immutable target {key}"));
-                        }
-                    }
+                }
+                let digest = if pf { &pin.platform } else { &pin.library };
+                if let Some(digest) = digest
+                    && versions
+                        .iter()
+                        .any(|r| r.version == pin.version && r.role_digest() != *digest)
+                {
+                    return Err(format!("registry changed immutable target {package}"));
                 }
             }
             let mut chosen = Root::default();
@@ -693,9 +696,7 @@ impl Source {
                     r.role_digest(),
                 )?;
             }
-            if pf_name != platform
-                && let Some(versions) = index.remove(platform)
-            {
+            if let Some(versions) = index.remove(platform) {
                 index.entry(pf_name.into()).or_default().extend(versions);
             }
             chosen

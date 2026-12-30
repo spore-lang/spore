@@ -16,10 +16,16 @@ const CLI: &str = "[tool]\nentry='cmd/main.sp'\nplatform={name='talk',version='=
 
 // The manifest is projected onto one target. Its digest covers logical source
 // bytes and canonical JSON, independently of the system tar implementation.
-fn archive(p: &Project, manifest: &str, sources: &[&str], targets: &mut toml::Table) -> PathBuf {
+fn archive(
+    p: &Project,
+    version: &str,
+    manifest: &str,
+    sources: &[&str],
+    targets: &mut toml::Table,
+) -> PathBuf {
     let mut data: toml::Table = manifest.parse().unwrap();
     let (role, descriptor) = data.iter_mut().next().unwrap();
-    let stem = format!("talk-1.0.0-{role}");
+    let stem = format!("talk-{version}-{role}");
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path().join(&stem);
     fs::create_dir(&dir).unwrap();
@@ -30,7 +36,11 @@ fn archive(p: &Project, manifest: &str, sources: &[&str], targets: &mut toml::Ta
         data.to_string()
     };
     files.insert("target.json", canonical(descriptor));
-    fs::write(dir.join("spore.toml"), format!("{HEADER}{manifest}")).unwrap();
+    fs::write(
+        dir.join("spore.toml"),
+        format!("[package]\nname='talk'\nversion='{version}'\n{manifest}"),
+    )
+    .unwrap();
     let out = scratch.path().join("target.tar.gz");
     let mut tar = Command::new("tar");
     tar.current_dir(scratch.path())
@@ -84,18 +94,22 @@ fn archive(p: &Project, manifest: &str, sources: &[&str], targets: &mut toml::Ta
     path
 }
 
-fn release(p: &Project, targets: toml::Table, rev: &str, checksum: &str) {
+fn release(p: &Project, version: &str, targets: toml::Table, rev: &str, checksum: &str) {
     let dir = p.registry.join("releases/talk");
     fs::create_dir_all(&dir).unwrap();
     let record = toml::toml! {
         format = 2
-        version = "1.0.0"
+        version = (version)
         git = "https://github.com/example/console"
         rev = (rev)
         sha256 = (checksum)
         targets = (targets)
     };
-    fs::write(dir.join("1.0.0.toml"), toml::to_string(&record).unwrap()).unwrap();
+    fs::write(
+        dir.join(format!("{version}.toml")),
+        toml::to_string(&record).unwrap(),
+    )
+    .unwrap();
     commit(&p.registry);
 }
 
@@ -134,16 +148,18 @@ fn one_release_serves_a_library_platform_and_tool_without_cross_installing() {
     commit(&p.app);
     let preview = p.preview(&["publish"]);
     let mut targets = toml::Table::new();
-    let library = archive(&p, LIB, &["src/talk.sp"], &mut targets);
+    let library = archive(&p, "1.0.0", LIB, &["src/talk.sp"], &mut targets);
     let platform = archive(
         &p,
+        "1.0.0",
         HOST,
         &["pf/bridge.sp", "pf/cli.sp", "pf/native.sp"],
         &mut targets,
     );
-    let tool = archive(&p, CLI, &["cmd/main.sp"], &mut targets);
+    let tool = archive(&p, "1.0.0", CLI, &["cmd/main.sp"], &mut targets);
     release(
         &p,
+        "1.0.0",
         targets,
         preview["rev"].as_str().unwrap(),
         preview["sha256"].as_str().unwrap(),
@@ -232,6 +248,134 @@ exec /bin/cat "$BODY"
     p.ok(&["uninstall", "talk@1.0.0"]);
     p.reject(&["x", "talk"], "no prepared tool");
     assert_eq!(p.ok(&["run", project, "--", "retained"]), b"retained");
+}
+
+// Only sources in the target archive are visible to this unrelated tool.
+// The registry contains both roles even when the tool requests one indirectly.
+fn consumer(dep: &str) -> Project {
+    let p = Project::new();
+    let app = fs::read_to_string(p.app.join("src/main.sp")).unwrap();
+    fs::create_dir(p.app.join("cmd")).unwrap();
+    fs::write(
+        p.app.join("cmd/main.sp"),
+        app.replace("import cli;", &format!("import cli;\nimport {dep};"))
+            .replace("echo(text)", &format!("echo({dep}.identity(text))")),
+    )
+    .unwrap();
+    fs::write(
+        p.app.join("spore.toml"),
+        format!("[package]\nname='client'\nversion='1.0.0'\n[tool]\nentry='cmd/main.sp'\nplatform={{name='talk',version='1'}}\ndependencies={{{dep}='1'}}\n")
+    ).unwrap();
+    fs::rename(p.app.join("console/src"), p.app.join("pf")).unwrap();
+    fs::write(
+        p.app.join("src/talk.sp"),
+        "pub fn identity(text: Str) -> Str { text }\n",
+    )
+    .unwrap();
+    p
+}
+
+fn publish_pair(p: &Project, version: &str) {
+    let mut targets = toml::Table::new();
+    archive(p, version, LIB, &["src/talk.sp"], &mut targets);
+    archive(
+        p,
+        version,
+        HOST,
+        &["pf/bridge.sp", "pf/cli.sp", "pf/native.sp"],
+        &mut targets,
+    );
+    release(p, version, targets, &"a".repeat(40), &"c".repeat(64));
+}
+
+#[test]
+fn sync_keeps_both_roles_of_an_external_package_until_update() {
+    let p = consumer("talk");
+    publish_pair(&p, "1.0.0");
+    p.ok(&["sync"]);
+    let path = p.app.join("spore.lock");
+    let original = fs::read(&path).unwrap();
+    let lock = read(&path);
+    let pins = lock["roots"]["tool"]["packages"].as_table().unwrap();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins["talk"]["version"].as_str(), Some("1.0.0"));
+    assert_ne!(pins["talk"]["library"], pins["talk"]["platform"]);
+    publish_pair(&p, "1.1.0");
+    p.ok(&["sync"]);
+    assert_eq!(
+        read(&path)["roots"]["tool"]["packages"]["talk"]["version"].as_str(),
+        Some("1.0.0")
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    p.ok(&["update"]);
+    assert_eq!(
+        read(&path)["roots"]["tool"]["packages"]["talk"]["version"].as_str(),
+        Some("1.1.0")
+    );
+    p.ok(&["sync", "--locked"]);
+    assert_eq!(p.ok(&["run", ".", "--", "new"]), b"new");
+}
+
+#[test]
+fn reject_same_version_drift_in_either_role_without_changing_the_lock() {
+    for (role, file) in [("platform", "pf/native.sp"), ("library", "src/talk.sp")] {
+        let p = consumer("talk");
+        publish_pair(&p, "1.0.0");
+        p.ok(&["sync"]);
+        let path = p.app.join("spore.lock");
+        let lock = fs::read(&path).unwrap();
+        let src = p.app.join(file);
+        let original = fs::read_to_string(&src).unwrap();
+        fs::write(&src, format!("{original}\n# changed {role}\n")).unwrap();
+        publish_pair(&p, "1.0.0");
+        p.reject(
+            &["sync", "--locked"],
+            &format!("missing or invalid pin talk@1.0.0/{role}"),
+        );
+        for cmd in ["sync", "update"] {
+            p.reject(&[cmd], "registry changed immutable target talk");
+        }
+        assert_eq!(fs::read(&path).unwrap(), lock);
+        assert_eq!(p.ok(&["run", ".", "--", "cached"]), b"cached");
+    }
+}
+
+#[test]
+fn a_transitive_library_cannot_be_replaced_by_the_platform_with_its_name() {
+    let p = consumer("via");
+    p.publish(
+        "via",
+        "1.0.0",
+        "talk='1'",
+        "import talk;\npub fn identity(text: Str) -> Str { talk.identity(text) }\n",
+    );
+    publish_pair(&p, "1.0.0");
+    p.ok(&["sync"]);
+    let lock = read(&p.app.join("spore.lock"));
+    let pins = &lock["roots"]["tool"]["packages"]["talk"];
+    assert_ne!(pins["library"], pins["platform"]);
+    p.ok(&["sync", "--locked"]);
+    assert_eq!(p.ok(&["run", ".", "--", "indirect"]), b"indirect");
+}
+
+#[test]
+fn sync_takes_local_siblings_from_the_worktree_even_if_the_catalog_has_that_version() {
+    let p = consumer("talk");
+    publish_pair(&p, "1.0.0");
+    fs::remove_file(p.app.join("src/main.sp")).unwrap();
+    fs::write(
+        p.app.join("spore.toml"),
+        format!("{HEADER}{LIB}{HOST}{CLI}"),
+    )
+    .unwrap();
+    fs::write(
+        p.app.join("src/talk.sp"),
+        "pub fn identity(text: Str) -> Str { \"local\" }\n",
+    )
+    .unwrap();
+    p.ok(&["sync"]);
+    p.ok(&["sync"]);
+    assert_eq!(p.ok(&["run", ".", "--", "registry"]), b"local");
 }
 
 #[test]

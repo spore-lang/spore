@@ -174,6 +174,10 @@ Run `spore sync` in the tool project. It pins the sibling library and selected
 platform under `roots.tool.packages` in a format 2 lock. Edit requirements in
 the appropriate target's `dependencies` table and repeat `spore sync` after
 changing the sibling sources. Commit the manifest, lock and sources together.
+If a tool uses one external package as both platform and library, even
+through a transitive library dependency, the lock records one version
+and both target digests. `spore sync` prefers that version. Use `spore update`
+to move both targets to a newer compatible version.
 `spore sync --locked` restores a tool project against one registry snapshot
 without updating its pins. Subsequent `spore check .` and `spore run .` use
 only local data. A package containing only a library or platform needs a
