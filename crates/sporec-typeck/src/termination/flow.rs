@@ -4,6 +4,8 @@
 //! so a callback can flow through several functions before its first use.
 use super::*;
 use crate::library::CallablePrimitive;
+mod cache;
+pub use cache::CheckSession;
 mod propagate;
 mod safety;
 
@@ -11,6 +13,7 @@ type Point = usize;
 type Site = *const core::Form;
 type Fields = BTreeMap<String, Point>;
 
+#[derive(serde::Serialize)]
 struct Apply {
     caller: String,
     target: Point,
@@ -20,6 +23,7 @@ struct Apply {
     implicit: bool,
 }
 
+#[derive(serde::Serialize)]
 enum Object {
     Function {
         name: Option<String>,
@@ -30,19 +34,33 @@ enum Object {
     Sign,
 }
 
-#[derive(Default)]
+// Serialize every input to solve. Skip only construction state and
+// the source positions restored after solving.
+#[derive(Default, serde::Serialize)]
 struct Graph {
+    #[serde(skip)]
+    layout: Option<cache::Layout>,
+    #[serde(skip)]
+    probe: Option<cache::Probe>,
+    #[serde(skip)]
+    skipped: Vec<Point>,
     globals: BTreeMap<String, Point>,
+    #[serde(skip)]
     contextual: BTreeSet<String>,
+    #[serde(skip)]
     context: Option<Site>,
+    #[serde(skip)]
     instances: BTreeMap<(Option<Site>, Site), Point>,
+    #[serde(skip)]
     active: BTreeMap<String, Point>,
+    #[serde(skip)]
     locals: BTreeMap<String, Point>,
     links: BTreeSet<(Point, Point)>,
     points: usize,
     objects: BTreeMap<Point, Object>,
     projections: Vec<(Point, String, Point)>,
     sites: Vec<Apply>,
+    #[serde(skip)]
     eager: BTreeSet<String>,
     refs: BTreeMap<String, BTreeSet<String>>,
     calls: Calls,
@@ -50,7 +68,19 @@ struct Graph {
     contributes: Vec<(Point, Point)>,
 }
 
-pub(super) fn analyze(checker: &Checker) -> Calls {
+pub(super) fn analyze(checker: &Checker, session: Option<&mut CheckSession>) -> Calls {
+    let mut graph = prepare(checker);
+    if let Some(session) = session {
+        let result = session.analyze(checker, graph);
+        #[cfg(test)]
+        assert_eq!(result, analyze(checker, None));
+        return result;
+    }
+    graph.expand(checker);
+    graph.solve(checker)
+}
+
+fn prepare(checker: &Checker) -> Graph {
     let mut graph = Graph::default();
     let defs = &checker.report.image.definitions;
     for (name, d) in defs {
@@ -79,32 +109,49 @@ pub(super) fn analyze(checker: &Checker) -> Calls {
             graph.eager.insert(name.clone());
         }
     }
-    for (name, d) in defs {
-        graph.locals.clear();
-        let decl = &checker.world.defs[name];
-        let h = &checker.headers[name];
-        let named = world::callable(decl.item.kind);
-        let layers = usize::from(named)
-            + usize::from(!h.generics.is_empty())
-            + usize::from(world::instance(decl.item.kind))
-            + usize::from(checker.captures.contains_key(name));
-        let global = graph.global(name);
-        graph.calls.owners.insert(name.clone(), name.clone());
-        let mut scope = Routine {
-            checker,
-            name: name.clone(),
-            owner: name,
-        };
-        let mut term = &d.body;
-        let mut output = global;
-        let mut origins = Locals::default();
-        // An applied receiver or implicit group can produce a closure
-        // without entering its body. Only the last group enters the routine.
-        for layer in 0..layers {
-            let Lambda(params, body) = &**term else { break };
-            let enters = layer + 1 == layers;
-            if enters && named {
-                origins.origins.extend(
+    graph
+}
+
+impl Graph {
+    fn expand(&mut self, checker: &Checker) {
+        for (name, d) in &checker.report.image.definitions {
+            let start = self.points;
+            definition(self, checker, name, &d.body);
+            if let Some(layout) = &mut self.layout {
+                layout.roots.insert(name.clone(), start..self.points);
+            }
+        }
+    }
+}
+
+fn definition(graph: &mut Graph, checker: &Checker, name: &str, body: &T) {
+    graph.locals.clear();
+    let decl = &checker.world.defs[name];
+    let h = &checker.headers[name];
+    let named = world::callable(decl.item.kind);
+    let layers = usize::from(named)
+        + usize::from(!h.generics.is_empty())
+        + usize::from(world::instance(decl.item.kind))
+        + usize::from(checker.captures.contains_key(name));
+    let global = graph.global(name);
+    graph.calls.owners.insert(name.to_owned(), name.to_owned());
+    let mut scope = Routine {
+        checker,
+        name: name.to_owned(),
+        owner: name,
+    };
+    let mut term = body;
+    let mut output = global;
+    let mut origins = Locals::default();
+    // An applied receiver or implicit group can produce a closure
+    // without entering its body. Only the last group enters the routine.
+    for layer in 0..layers {
+        let Lambda(params, body) = &**term else { break };
+        let enters = layer + 1 == layers;
+        if enters && named {
+            origins
+                .origins
+                .extend(
                     params
                         .iter()
                         .enumerate()
@@ -116,22 +163,20 @@ pub(super) fn analyze(checker: &Checker) -> Calls {
                             )
                         }),
                 );
-                if decl.item.kind == Kind::Method
-                    && let Some(receiver) = &h.env.receiver
-                {
-                    origins.origins.insert(
-                        receiver.term.head().unwrap().to_owned(),
-                        Some(Origin::Value(Parameter::Receiver, Change::Same)),
-                    );
-                }
+            if decl.item.kind == Kind::Method
+                && let Some(receiver) = &h.env.receiver
+            {
+                origins.origins.insert(
+                    receiver.term.head().unwrap().to_owned(),
+                    Some(Origin::Value(Parameter::Receiver, Change::Same)),
+                );
             }
-            output = graph.function(output, enters.then(|| name.clone()), params);
-            term = body;
         }
-        let result = scope.walk(&mut graph, term, &origins);
-        graph.link(result, output);
+        output = graph.function(output, enters.then(|| name.to_owned()), params);
+        term = body;
     }
-    graph.solve(checker)
+    let result = scope.walk(graph, term, &origins);
+    graph.link(result, output);
 }
 
 pub(super) fn references(term: &T, names: &mut BTreeSet<String>) {
@@ -400,12 +445,40 @@ impl Routine<'_> {
     // active instance.
     fn instance(&self, g: &mut Graph, n: &str, site: &T) -> Point {
         let site = Rc::as_ptr(&site.0);
+        if let Some(probe) = &mut g.probe {
+            // The enclosing body sees one placeholder. A nested expansion
+            // can insert work into each of the ordered constraint lists.
+            probe.children.push((
+                site,
+                n.to_owned(),
+                [
+                    g.points,
+                    g.projections.len(),
+                    g.sites.len(),
+                    g.premises.len(),
+                    g.contributes.len(),
+                ],
+            ));
+            return g.point();
+        }
         if let Some(p) = g.instances.get(&(g.context, site)) {
             return *p;
         }
         let entry = g.point();
         g.instances.insert((g.context, site), entry);
         let context = g.context.replace(site);
+        self.expand_instance(g, n, entry);
+        if let Some(layout) = &mut g.layout {
+            layout
+                .instances
+                .entry(n.to_owned())
+                .or_default()
+                .push(entry..g.points);
+        }
+        g.context = context;
+        entry
+    }
+    fn expand_instance(&self, g: &mut Graph, n: &str, entry: Point) {
         g.active.insert(n.to_owned(), entry);
         let body = &self.checker.report.image.definitions[n].body;
         let outer = std::mem::take(&mut g.locals);
@@ -418,8 +491,6 @@ impl Routine<'_> {
         g.locals = outer;
         g.link(p, entry);
         g.active.remove(n);
-        g.context = context;
-        entry
     }
 
     fn walk(&mut self, g: &mut Graph, term: &T, env: &Locals) -> Point {
@@ -510,8 +581,19 @@ impl Routine<'_> {
                 Let(k, x, y) => {
                     let value = self.walk(g, x, env);
                     let outer = g.locals.clone();
-                    let local = g.introduce(k);
-                    g.link(value, local);
+                    // A lexical forwarding point has exactly one input.
+                    // Keep its source position for anonymous routine names.
+                    if (g.layout.is_some() || g.probe.is_some())
+                        && self.checker.report.image.assumptions.is_empty()
+                    {
+                        g.skipped.push(g.points);
+                        if k != "_" {
+                            g.locals.insert(k.clone(), value);
+                        }
+                    } else {
+                        let local = g.introduce(k);
+                        g.link(value, local);
+                    }
                     let mut scope = env.clone();
                     scope
                         .origins
@@ -629,11 +711,22 @@ impl Routine<'_> {
                 Record(tag, fields) => {
                     let p = g.point();
                     let indices = self.checker.report.image.case_arguments(tag);
-                    let fs = fields
+                    let mut fs: Fields = fields
                         .iter()
-                        .chain(&indices)
                         .map(|(k, v)| (k.clone(), self.walk(g, v, env)))
                         .collect();
+                    let before = g.probe.as_ref().map(|probe| probe.children.len());
+                    fs.extend(
+                        indices
+                            .iter()
+                            .map(|(k, v)| (k.clone(), self.walk(g, v, env))),
+                    );
+                    if let Some(probe) = &mut g.probe
+                        && before != Some(probe.children.len())
+                    {
+                        // Generated index terms need not outlive this traversal.
+                        probe.generated = true;
+                    }
                     g.object(p, Object::Record(fs));
                     p
                 }

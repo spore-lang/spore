@@ -12,6 +12,13 @@ pub(crate) fn exec_check(
     json: bool,
     deny: bool,
 ) -> ExitCode {
+    cli::check_target(check_input(files, script), verbose, json, deny)
+}
+
+pub(super) fn check_input(
+    files: &[String],
+    script: bool,
+) -> Result<sporec_driver::platform::ResolvedScript, CheckFailure> {
     let single = match files {
         [] => Some("."),
         [file] => Some(file.as_str()),
@@ -20,21 +27,19 @@ pub(crate) fn exec_check(
     let inline = single.is_some_and(|file| script_mode(file, script));
     if script || inline || single.and_then(project).is_some() {
         let Some(file) = single else {
-            return fail_message("expected one script path", json);
+            return Err(CheckFailure::Message("expected one script path".into()));
         };
-        return cli::check_target(resolve(file, inline), verbose, json, deny);
+        return resolve(file, inline);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-    let paths = match resolve_sp_targets(files, &cwd) {
-        Ok(paths) => paths,
-        Err(message) => return fail_message(&message, json),
-    };
+    let paths = resolve_sp_targets(files, &cwd).map_err(CheckFailure::Message)?;
     let path_strings: Vec<String> = paths
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     let path_refs: Vec<&str> = path_strings.iter().map(String::as_str).collect();
-    cli::check(&path_refs, verbose, json, deny)
+    sporec_driver::check::ParsedFiles::read(&path_refs)
+        .map(sporec_driver::platform::ResolvedScript::Standalone)
 }
 
 fn apply_fill(

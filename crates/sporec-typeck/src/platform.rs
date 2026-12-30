@@ -103,6 +103,27 @@ pub fn check(
     modules: &[ast::Module],
     assembly: Assembly,
 ) -> Result<(CheckedImage, Vec<Problem>)> {
+    check_with(names, modules, assembly, None)
+}
+
+impl CheckSession {
+    /// Check the next application snapshot, including its platform contracts.
+    pub fn check_platform(
+        &mut self,
+        names: &[String],
+        modules: &[ast::Module],
+        assembly: Assembly,
+    ) -> Result<(CheckedImage, Vec<Problem>)> {
+        self.commit(|next| check_with(names, modules, assembly, Some(next)))
+    }
+}
+
+fn check_with(
+    names: &[String],
+    modules: &[ast::Module],
+    assembly: Assembly,
+    session: Option<&mut CheckSession>,
+) -> Result<(CheckedImage, Vec<Problem>)> {
     let invalid = |message: &str| error(Span::new(0, 0), "platform_contract", message);
     if names.len() != modules.len()
         || names.len() != assembly.imports.len()
@@ -115,7 +136,7 @@ pub fn check(
     let entry = assembly.entry.clone();
     let adapter = assembly.adapter.clone();
     let world = World::assemble(modules, names, Some(assembly))?;
-    let mut checker = elaborate(world)?;
+    let mut checker = elaborate_with(world, session)?;
     checker.module = host.clone();
     let mut operations = BTreeMap::new();
     for q in checker.world.children_of(&host) {

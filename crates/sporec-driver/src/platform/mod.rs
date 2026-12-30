@@ -131,6 +131,12 @@ impl Snapshot {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn check(self) -> Result<Checked, CheckFailure> {
+        self.check_with(None)
+    }
+    pub(crate) fn check_with(
+        self,
+        session: Option<&mut crate::CheckSession>,
+    ) -> Result<Checked, CheckFailure> {
         let Snapshot {
             name,
             manifests,
@@ -154,7 +160,11 @@ impl Snapshot {
                 diagnostics,
             });
         }
-        let (checked, warnings) = match platform::check(&names, &modules, *assembly) {
+        let result = match session {
+            Some(cache) => cache.check_platform(&names, &modules, *assembly),
+            None => platform::check(&names, &modules, *assembly),
+        };
+        let (checked, warnings) = match result {
             Ok(result) => result,
             Err(problem) => return Err(crate::holes::type_failure(sources, &manifests, problem)),
         };

@@ -242,6 +242,8 @@ SPORE_CACHE=check SPORE_CACHE_DIR="$HOME/.cache/spore-ci" spore check examples/e
 
 `spore check`、`spore watch` 和 `sporec check` 每次都重新确定输入。工具链、有序模块名、源码字节、入口、清单和锁定依赖全部匹配时，可以复用上次无警告的成功结果。命中后按当前格式输出。错误和警告都不会写入缓存。使用 `--verbose` 或 `SPORE_CACHE=off` 可强制完整检查。
 
+启用检查缓存时，`spore watch` 还可以在编辑后复用高阶函数的终止性分析。语言服务器在内存中保留一份同类快照，关闭最后一个文档时释放。两者仍会检查当前声明并重新生成诊断。
+
 `spore-check-v1/` 按首字节分组，每组最多保存 128 个指纹，组满时替换最早写入的记录。指纹总计最多 1 MiB，独立于原生缓存的回收机制。用量见 `spore cache stats` 的 `check` 字段。
 
 ## 验证边界与开放问题

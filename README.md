@@ -243,6 +243,8 @@ The `spore-native-v1/` budget defaults to 512 MiB. Set `native-bytes` in `[cache
 
 `spore check`, `spore watch` and `sporec check` resolve the current inputs before looking up a warning-free success. The key includes the toolchain, ordered module names, exact sources, entry, manifests and locked dependencies. Hits use the current output format. Errors and warnings are always regenerated. Use `--verbose` or `SPORE_CACHE=off` to force a full check.
 
+With the check cache enabled, `spore watch` can also reuse higher-order termination analysis across edits. The language server keeps one such snapshot in memory until the last document closes. Both still check the current declarations and regenerate diagnostics.
+
 `spore-check-v1/` stores up to 128 fingerprints per first byte, replacing the oldest on insertion. Its payload is capped at 1 MiB independently of native GC. See `check` in `spore cache stats` for its usage.
 
 ## Verification and open questions

@@ -43,6 +43,7 @@ struct DocumentState {
 
 #[derive(Debug, Default)]
 pub struct Server {
+    session: sporec_driver::CheckSession,
     documents: BTreeMap<String, DocumentState>,
     stdlib_index: BTreeMap<String, Vec<DeclEntry>>,
     shutdown_requested: bool,
@@ -164,6 +165,9 @@ impl Server {
             Some("textDocument/didClose") => {
                 if let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) {
                     self.documents.remove(uri);
+                    if self.documents.is_empty() {
+                        self.session = Default::default();
+                    }
                     return vec![publish_diagnostics(uri, Vec::new())];
                 }
                 Vec::new()
@@ -199,8 +203,8 @@ impl Server {
         }
     }
 
-    fn overlay(&self, path: &Path) -> Option<SourceFile> {
-        self.documents
+    fn overlay(documents: &BTreeMap<String, DocumentState>, path: &Path) -> Option<SourceFile> {
+        documents
             .values()
             .find(|doc| Path::new(doc.source.name()) == path)
             .map(|doc| doc.source.clone())
@@ -208,8 +212,11 @@ impl Server {
 
     fn update_document(&mut self, uri: String, text: String, version: Option<i64>) -> Vec<Value> {
         let source = source_file(uri_to_display_path(&uri), text);
-        let (module, checked) =
-            CheckedFiles::check_document(source.clone(), |path| self.overlay(path));
+        let (module, checked) = CheckedFiles::check_document_with(
+            source.clone(),
+            |path| Self::overlay(&self.documents, path),
+            Some(&mut self.session),
+        );
         let mut decls = Vec::new();
         if let Some(parsed) = &module {
             collect_decls(
@@ -446,7 +453,7 @@ impl Server {
         };
         let edit = CheckedFiles::check_document_fill(
             doc.source.clone(),
-            |path| self.overlay(path),
+            |path| Self::overlay(&self.documents, path),
             &hole.id,
             candidate,
         )

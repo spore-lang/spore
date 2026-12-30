@@ -224,9 +224,19 @@ impl ResolvedScript {
     }
 
     pub fn check(self) -> Result<CheckedScript, CheckFailure> {
+        self.check_with(None)
+    }
+
+    /// Check fresh inputs with an optional process-local termination snapshot.
+    pub fn check_with(
+        self,
+        session: Option<&mut crate::CheckSession>,
+    ) -> Result<CheckedScript, CheckFailure> {
         match self {
-            Self::Standalone(files) => files.check().map(CheckedScript::Standalone),
-            Self::Application(snapshot) => snapshot.check().map(CheckedScript::Application),
+            Self::Standalone(files) => files.check_with(session).map(CheckedScript::Standalone),
+            Self::Application(snapshot) => {
+                snapshot.check_with(session).map(CheckedScript::Application)
+            }
         }
     }
 }
