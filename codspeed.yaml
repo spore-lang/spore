@@ -1,0 +1,12 @@
+# The workflow disables Spore's on-disk cache for all CLI samples.
+benchmarks:
+  - name: CLI / algebra
+    exec: target/release/spore check --deny-warnings examples/algebra.sp
+  - name: CLI / semver
+    exec: target/release/spore check --deny-warnings examples/semver/src/precedence.sp
+  - name: Type checking / local edit
+    exec: target/release/examples/check_edits local
+  - name: Type checking / switch one callback
+    exec: target/release/examples/check_edits callback
+  - name: Type checking / change shared apply
+    exec: target/release/examples/check_edits shared

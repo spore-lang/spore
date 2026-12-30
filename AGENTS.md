@@ -13,6 +13,10 @@ List working notes in the [notes index](.agents/notes/README.md). They are not
 a specification; do not link to them from formal docs. Use real dates in
 [EVOLUTION.md](EVOLUTION.md) for changes in project direction, not routine edits.
 
+Use the [CodSpeed report](docs/benchmarks.md) from Manifold macOS for PR
+comparisons with main. Coordinate local performance experiments so only one
+runs at a time.
+
 ## Maintainer skills
 
 Read only the relevant skills under `.agents/skills/`:

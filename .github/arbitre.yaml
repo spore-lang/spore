@@ -1,1 +1,3 @@
 profile: default
+self-hosted-runner:
+  labels: [manifold-macos-arm64-full]
