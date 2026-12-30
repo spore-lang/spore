@@ -205,6 +205,21 @@ fn branch_hover_and_keyword_completion_use_the_group_syntax() {
     );
 }
 
+fn count_queries<'a>(
+    server: &'a mut Server,
+    uri: &'a str,
+    text: &'a str,
+) -> impl FnMut(&str, usize) -> Value + 'a {
+    move |method, line| {
+        let (prefix, _) = text.lines().nth(line).unwrap().split_once("count").unwrap();
+        let character = prefix.encode_utf16().count();
+        server.handle_message(&json!({
+            "id": 1, "method": format!("textDocument/{method}"),
+            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+        }))[0]["result"].take()
+    }
+}
+
 #[test]
 fn same_named_members_keep_their_own_docs_definitions_and_completions() {
     let mut server = Server::new();
@@ -226,13 +241,7 @@ static outside = count;";
         "params": {"textDocument": {"uri": uri, "text": text}}
     }));
     assert_eq!(opened[0]["params"]["diagnostics"], json!([]));
-    let mut query = |method: &str, line: usize| {
-        let character = text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, uri, text);
     for (line, target, ty, doc) in [
         (2, 2, "Int", "Instance count"),
         (4, 4, "() -> Int", "Container count"),
@@ -249,12 +258,20 @@ static outside = count;";
         );
         assert_eq!(query("definition", line)["range"]["start"]["line"], target);
     }
-    let completions = query("completion", 8);
-    let items = completions.as_array().unwrap();
-    assert!(!items.iter().any(|item| item["label"] == "only"));
-    let count = items.iter().find(|item| item["label"] == "count").unwrap();
-    assert_eq!(count["kind"], 3);
-    assert_eq!(count["detail"], "() -> Int");
+    for (line, kind, detail, doc) in [
+        (8, 3, "() -> Int", "Container count"),
+        (11, 21, "Bool", "File count"),
+    ] {
+        let completions = query("completion", line);
+        let items = completions.as_array().unwrap();
+        assert!(!items.iter().any(|item| item["label"] == "only"));
+        let mut counts = items.iter().filter(|item| item["label"] == "count");
+        let count = counts.next().unwrap();
+        assert_eq!(count["kind"], kind, "line {line}: {count}");
+        assert_eq!(count["detail"], detail);
+        assert_eq!(count["documentation"]["value"], doc);
+        assert!(counts.next().is_none());
+    }
 }
 
 #[test]
@@ -276,13 +293,7 @@ fn matched(t: T) -> Int { match t { T { count: let x } => x } }";
         "params": {"textDocument": {"uri": uri, "text": text}}
     }));
     assert_eq!(opened[0]["params"]["diagnostics"], json!([]));
-    let mut query = |method: &str, line: usize| {
-        let character = text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, uri, text);
     for (line, target, ty, doc) in [
         (6, 2, "Int", "Instance field count"),
         (7, 4, "() -> Int", "Container fn count"),
@@ -326,13 +337,7 @@ static broken: Bool = 1;";
         opened[0]["params"]["diagnostics"][0]["code"],
         "type_mismatch"
     );
-    let mut query = |method: &str, line: usize| {
-        let character = text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, uri, text);
     for (line, target, doc) in [
         (5, 2, "Instance field count"),
         (7, 2, "Instance field count"),
@@ -379,13 +384,7 @@ static local = count;";
         "params": {"textDocument": {"uri": main_uri, "text": main_text}}
     }));
     assert_eq!(main_opened[0]["params"]["diagnostics"], json!([]));
-    let mut query = |method: &str, line: usize| {
-        let character = main_text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": main_uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, main_uri, main_text);
     for line in [3, 4, 5, 6] {
         let hover = query("hover", line);
         let value = hover["contents"]["value"].as_str().unwrap();
@@ -635,8 +634,7 @@ fn a_changed_unsaved_import_invalidates_the_fill() {
     assert_eq!(server.handle_message(&request)[0]["result"], json!([]));
 }
 
-#[test]
-fn stdio_framing_handles_initialize_shutdown_exit() {
+fn session_frames() -> Vec<u8> {
     let mut input = Vec::new();
     for msg in [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
@@ -645,7 +643,12 @@ fn stdio_framing_handles_initialize_shutdown_exit() {
     ] {
         write_message(&mut input, &msg).unwrap();
     }
+    input
+}
 
+#[test]
+fn stdio_framing_handles_initialize_shutdown_exit() {
+    let input = session_frames();
     let mut reader = Cursor::new(input);
     let mut output = Vec::new();
     let code = run_stdio(&mut reader, &mut output).unwrap();
@@ -809,15 +812,7 @@ fn cli_help_version_and_unknown_flags_exit_without_reading_stdin() {
 
 #[test]
 fn cli_stdio_flag_speaks_lsp_over_stdio() {
-    let mut input = Vec::new();
-    for msg in [
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-        json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }),
-        json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
-    ] {
-        write_message(&mut input, &msg).unwrap();
-    }
-
+    let input = session_frames();
     let mut child = Command::new(env!("CARGO_BIN_EXE_spore-lsp"))
         .arg("--stdio")
         .stdin(Stdio::piped())

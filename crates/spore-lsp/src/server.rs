@@ -17,6 +17,7 @@ struct DeclEntry {
     name: String,
     qualified: String,
     kind: Kind,
+    needs_qualifier: bool,
     span: Span,
     doc: Option<String>,
 }
@@ -60,6 +61,7 @@ impl Server {
                 collect_decls(
                     module.source,
                     module.logical_name,
+                    Kind::Module,
                     &parsed.items,
                     true,
                     &mut decls,
@@ -222,6 +224,7 @@ impl Server {
             collect_decls(
                 source.contents(),
                 &module_stem(source.name()),
+                Kind::Module,
                 &parsed.items,
                 false,
                 &mut decls,
@@ -261,6 +264,7 @@ impl Server {
                                             collect_decls(
                                                 target_source.contents(),
                                                 &module_stem(target_source.name()),
+                                                Kind::Module,
                                                 &parsed.items,
                                                 false,
                                                 &mut collected,
@@ -502,63 +506,51 @@ impl Server {
         let mut items = Vec::new();
         let mut seen = BTreeSet::new();
 
-        if let Some(qualifier) = dot_qualifier_before(doc.source.contents(), offset) {
-            // Member completions from current document declarations.
-            for decl in &doc.decls {
-                if !decl.kind.is_instance()
-                    && let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
-                    && seen.insert(member.to_owned())
-                {
-                    items.push(completion_item(
-                        member,
-                        lsp_completion_kind(decl.kind),
-                        lookup_signature(doc, &decl.qualified)
-                            .or_else(|| Some(kind_label(decl.kind).to_owned())),
-                        decl.doc.as_deref(),
-                    ));
-                }
+        let qualifier = dot_qualifier_before(doc.source.contents(), offset);
+        let mut offer = |decl: &DeclEntry, library: bool| {
+            if decl.kind.is_instance() {
+                return;
             }
-            // Member completions from bundled stdlib modules (`builtin`, `os`, `task`).
-            for entries in self.stdlib_index.values() {
-                for decl in entries {
-                    if !decl.kind.is_instance()
-                        && let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
-                        && seen.insert(member.to_owned())
-                    {
-                        items.push(completion_item(
-                            member,
-                            lsp_completion_kind(decl.kind),
-                            Some(decl.qualified.clone()),
-                            decl.doc.as_deref(),
-                        ));
-                    }
+            let label = match qualifier {
+                Some(owner) => {
+                    let Some(member) = member_of_qualifier(&decl.qualified, owner) else {
+                        return;
+                    };
+                    member
                 }
+                None if decl.needs_qualifier => return,
+                None => &decl.name,
+            };
+            if !seen.insert(label.to_owned()) {
+                return;
+            }
+            let detail = if library {
+                Some(decl.qualified.clone())
+            } else {
+                lookup_signature(doc, &decl.qualified)
+                    .or_else(|| qualifier.map(|_| kind_label(decl.kind).to_owned()))
+            };
+            items.push(completion_item(
+                label,
+                lsp_completion_kind(decl.kind),
+                detail,
+                decl.doc.as_deref(),
+            ));
+        };
+
+        for decl in &doc.decls {
+            offer(decl, false);
+        }
+        if qualifier.is_some() {
+            for decl in self.stdlib_index.values().flatten() {
+                offer(decl, true);
             }
             return Value::Array(items);
         }
-
-        // In-file declarations.
-        for decl in &doc.decls {
-            if !decl.kind.is_instance() && !decl.name.is_empty() && seen.insert(decl.name.clone()) {
-                items.push(completion_item(
-                    &decl.name,
-                    lsp_completion_kind(decl.kind),
-                    lookup_signature(doc, &decl.qualified),
-                    decl.doc.as_deref(),
-                ));
-            }
-        }
-
-        // Preloaded builtin top-level symbols.
         if let Some(builtins) = self.stdlib_index.get("builtin") {
             for decl in builtins {
-                if decl.qualified.matches('.').count() == 1 && seen.insert(decl.name.clone()) {
-                    items.push(completion_item(
-                        &decl.name,
-                        lsp_completion_kind(decl.kind),
-                        Some(decl.qualified.clone()),
-                        decl.doc.as_deref(),
-                    ));
+                if decl.qualified.matches('.').count() == 1 {
+                    offer(decl, true);
                 }
             }
         }
@@ -656,7 +648,6 @@ impl Server {
             return Some(entry);
         }
         let stem = module_stem(doc.source.name());
-        let mut skip_owner: Option<String> = None;
 
         if !doc.checked_ok {
             let field_owner = doc
@@ -687,24 +678,17 @@ impl Server {
                 .module
                 .as_ref()
                 .and_then(|m| enclosing_receiver_owner(m, &stem, range.start))
-            {
-                if let Some(entry) = doc.decls.iter().find(|d| {
+                && let Some(entry) = doc.decls.iter().find(|d| {
                     d.kind.is_instance()
                         && member_of_qualifier(&d.qualified, &owner) == Some(symbol)
-                }) {
-                    return Some(entry);
-                }
-                skip_owner = Some(owner);
+                })
+            {
+                return Some(entry);
             }
         }
 
-        let allowed = |d: &&DeclEntry| {
-            !d.kind.is_instance()
-                && skip_owner.as_deref().is_none_or(|owner| {
-                    !(matches!(d.kind, Kind::Fn | Kind::Static | Kind::Overload)
-                        && member_of_qualifier(&d.qualified, owner) == Some(symbol))
-                })
-        };
+        let qualified = symbol.contains('.');
+        let allowed = |d: &&DeclEntry| !d.kind.is_instance() && (qualified || !d.needs_qualifier);
         let local = format!("{stem}.{symbol}");
         doc.decls
             .iter()
@@ -868,6 +852,7 @@ fn diagnostic_matches_file(diag: &sporec_diagnostics::Diagnostic, file_name: &st
 fn collect_decls(
     source: &str,
     prefix: &str,
+    owner: Kind,
     items: &[Item],
     public_only: bool,
     out: &mut Vec<DeclEntry>,
@@ -890,12 +875,21 @@ fn collect_decls(
                 name: item.name.node.clone(),
                 qualified: qualified.clone(),
                 kind: item.kind,
+                needs_qualifier: matches!(owner, Kind::Type | Kind::Case)
+                    && item.kind.is_associated_value(),
                 span: item.name.span,
                 doc,
             });
-            collect_decls(source, &qualified, &item.members, public_only, out);
+            collect_decls(
+                source,
+                &qualified,
+                item.kind,
+                &item.members,
+                public_only,
+                out,
+            );
         } else {
-            collect_decls(source, prefix, &item.members, public_only, out);
+            collect_decls(source, prefix, owner, &item.members, public_only, out);
         }
     }
 }
