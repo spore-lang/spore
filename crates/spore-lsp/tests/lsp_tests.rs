@@ -362,6 +362,16 @@ fn make() -> T { T { count: 1 } }
 static from_call = make().count;
 static from_type = T.count();
 fn matched(t: T) -> Int { match t { T { count: let x } => x } }
+type Event {
+    cases {
+        Changed {
+            ## Updated count
+            pub field count: Int;
+            pub method read() -> Int { count }
+        }
+    }
+}
+static event: Int -> Event = n => Event.Changed { count: n };
 static broken: Bool = 1;";
     let opened = server.handle_message(&json!({
         "method": "textDocument/didOpen",
@@ -379,6 +389,8 @@ static broken: Bool = 1;";
         (9, 2, "Instance field count"),
         (10, 4, "Container fn count"),
         (11, 2, "Instance field count"),
+        (17, 16, "Updated count"),
+        (21, 16, "Updated count"),
     ] {
         let hover = query("hover", line);
         let value = hover["contents"]["value"].as_str().unwrap();
@@ -590,6 +602,42 @@ fn import_diagnostics_follow_missing_broken_and_closed_overlays() {
 }
 
 #[test]
+fn closing_an_incompatible_overlay_restores_disk_member_navigation() {
+    let mut server = Server::new();
+    let dir = concat!("file://", env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let main = &format!("{dir}/main.sp");
+    let text = "import leaf;\nfn read(t: leaf.T) -> Int { t.count }";
+    let opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": main, "text": text}}
+    }));
+    assert_eq!(diagnostics_for(&opened, main), &json!([]));
+    let def = count_queries(&mut server, main, text)("definition", 1);
+    let leaf = def["uri"].as_str().unwrap();
+    assert!(leaf.ends_with("/leaf.sp"), "{def}");
+    assert_eq!(def["range"]["start"]["line"], 4);
+
+    let changed = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": leaf, "text": "pub type T { pub field count: Bool; }"}}
+    }));
+    assert_eq!(diagnostics_for(&changed, main)[0]["code"], "type_mismatch");
+
+    let closed = server.handle_message(&json!({
+        "method": "textDocument/didClose", "params": {"textDocument": {"uri": leaf}}
+    }));
+    assert_eq!(diagnostics_for(&closed, main), &json!([]));
+    let mut query = count_queries(&mut server, main, text);
+    assert_eq!(query("definition", 1), def);
+    assert!(
+        query("hover", 1)["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .ends_with("Saved count")
+    );
+}
+
+#[test]
 fn unicode_queries_and_edits_use_utf16_positions() {
     let mut server = Server::new();
     let uri = "file:///workspace/unicode.sp";
@@ -652,6 +700,13 @@ fn hole_hover_and_versioned_action_follow_the_open_utf16_document() {
             "textDocument":{"uri":uri,"version":7},"edits":[{"range":range,"newText":"(n)"}]
         }])
     );
+    let saved = server.handle_message(&json!({
+        "method": "textDocument/didSave", "params": {"textDocument": {"uri": uri}}
+    }));
+    assert_eq!(diagnostics_for(&saved, uri)[0]["data"], diagnostic["data"]);
+    let after_save = server.handle_message(&request);
+    assert_eq!(after_save[0]["result"][0]["edit"], action["edit"]);
+
     let mut outside = request.clone();
     outside["params"]["range"] =
         json!({"start":{"line":0,"character":0},"end":{"line":0,"character":start}});
