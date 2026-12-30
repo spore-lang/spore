@@ -39,7 +39,7 @@ struct Locals {
     origins: BTreeMap<String, Option<Origin>>,
     facts: measures::Facts,
 }
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 struct Edge {
     from: String,
     to: String,
@@ -188,7 +188,7 @@ fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals:
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize)]
 struct Calls {
     edges: BTreeSet<Edge>,
     owners: BTreeMap<String, String>,

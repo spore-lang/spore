@@ -37,25 +37,46 @@ impl Trace {
     }
 }
 
+// Read only the propagation prefix of the last successful solver input.
+// Postcard writes each map or sequence as a length followed by its entries.
+// Decode one entry at a time so the two expanded graphs never coexist.
+struct Reader<'a>(&'a [u8]);
+
+impl<'a> Reader<'a> {
+    fn take<T: serde::Deserialize<'a>>(&mut self) -> Option<T> {
+        let (value, rest) = postcard::take_from_bytes(self.0).ok()?;
+        self.0 = rest;
+        Some(value)
+    }
+}
+
 // Map each old point to the corresponding offset in the new definition.
 // The correspondence is only a candidate. All incoming constraints must
 // match before any of the old solution can be used.
 struct Alignment {
+    // Byte positions allow a withdrawn call to recover its old formals.
+    offsets: Vec<u32>,
     mapped: Vec<Option<Point>>,
     affected: Vec<bool>,
 }
 
 impl Alignment {
     fn compare(
-        before: &Graph,
+        bytes: &[u8],
         previous_roots: &[Point],
         graph: &Graph,
         roots: &[Point],
         inputs: &[Vec<(Point, Use<'_>)>],
         sites: &[Option<&Apply>],
     ) -> Option<Self> {
+        let mut input = Reader(bytes);
+        let n = input.take::<usize>()?;
+        if n != *previous_roots.last()? {
+            return None;
+        }
         let mut map = Self {
-            mapped: vec![None; before.points],
+            offsets: vec![0; n],
+            mapped: vec![None; n],
             affected: vec![true; graph.points],
         };
         for (a, b) in previous_roots.windows(2).zip(roots.windows(2)) {
@@ -69,19 +90,33 @@ impl Alignment {
         for &q in graph.objects.keys() {
             map.affected[q] = true;
         }
-        for (&p, object) in &before.objects {
+        for _ in 0..input.take::<usize>()? {
+            let p = input.take::<Point>()?;
+            map.offsets[p] = u32::try_from(bytes.len() - input.0.len()).ok()?;
+            let object = input.take::<Object>()?;
             if let Some(q) = map.mapped[p] {
-                map.affected[q] = !map.object(object, graph.objects.get(&q));
+                map.affected[q] = !map.object(&object, graph.objects.get(&q));
             }
         }
-        let old_sites = before.by_result()?;
+        // Names and descent matrices are always read from the current graph.
+        let mut seen = vec![false; n];
+        for _ in 0..input.take::<usize>()? {
+            let site = input.take::<Apply>()?;
+            if std::mem::replace(&mut seen[site.result], true) {
+                return None;
+            }
+            if let Some(q) = map.mapped[site.result] {
+                map.affected[q] |= !sites[q].is_some_and(|b| {
+                    map.mapped[site.target] == Some(b.target) && map.points(&site.args, &b.args)
+                });
+            }
+        }
         for (p, &dest) in map.mapped.iter().enumerate() {
             if let Some(q) = dest {
-                map.affected[q] |= !map.application(old_sites[p], sites[q]);
+                map.affected[q] |= !seen[p] && sites[q].is_some();
             }
         }
-        drop(old_sites);
-        map.mark_inputs(before, inputs);
+        map.mark_inputs(&mut input, inputs)?;
         Some(map)
     }
 
@@ -118,20 +153,13 @@ impl Alignment {
         }
     }
 
-    fn application(&self, before: Option<&Apply>, after: Option<&Apply>) -> bool {
-        // Names and descent matrices are always read from the current graph.
-        match (before, after) {
-            (None, None) => true,
-            (Some(a), Some(b)) => {
-                self.mapped[a.target] == Some(b.target) && self.points(&a.args, &b.args)
-            }
-            _ => false,
-        }
-    }
-
     // Visit old inputs in the order used by solve_with. A different order
     // can only cause extra invalidation. Counts catch new and lost links.
-    fn mark_inputs(&mut self, before: &Graph, inputs: &[Vec<(Point, Use<'_>)>]) {
+    fn mark_inputs(
+        &mut self,
+        input: &mut Reader<'_>,
+        inputs: &[Vec<(Point, Use<'_>)>],
+    ) -> Option<()> {
         let mut seen = vec![0; inputs.len()];
         let mut visit = |source: Point, dest: Point, key: Option<&str>| {
             let Some(q) = self.mapped[dest] else { return };
@@ -146,15 +174,18 @@ impl Alignment {
                     }
             });
         };
-        for &(p, q) in &before.links {
+        for _ in 0..input.take::<usize>()? {
+            let (p, q) = input.take()?;
             visit(p, q, None);
         }
-        for (p, k, q) in &before.projections {
-            visit(*p, *q, Some(k));
+        for _ in 0..input.take::<usize>()? {
+            let (p, k, q) = input.take()?;
+            visit(p, q, Some(k));
         }
         for (q, n) in seen.into_iter().enumerate() {
             self.affected[q] |= n != inputs[q].len();
         }
+        Some(())
     }
 }
 
@@ -219,17 +250,12 @@ impl<'a> Changeset<'a> {
         inputs: &[Vec<(Point, Use<'_>)>],
         sites: &'a [Option<&'a Apply>],
     ) -> Option<(Self, Trace)> {
-        // The complete solver input already lives in the session. The
-        // graph is the first element of (graph, assumptions). Only a
-        // changed input needs this transient view of the old constraints.
         let (old, bytes) = old;
-        let (mut before, _) = postcard::take_from_bytes::<Graph>(bytes).ok()?;
         let Alignment {
             mapped,
             mut affected,
-        } = Alignment::compare(&before, &old.roots, graph, roots, inputs, sites)?;
-        let objects = std::mem::take(&mut before.objects);
-        drop(before);
+            offsets,
+        } = Alignment::compare(bytes, &old.roots, graph, roots, inputs, sites)?;
 
         // On wholesale replacement, avoid even building the reverse index.
         // Count direct changes only: one shared callback can reach most
@@ -279,9 +305,10 @@ impl<'a> Changeset<'a> {
                     affected[y] = true;
                 }
                 if !call.branch
-                    && let Object::Function { params, .. } = objects.get(&(call.tag as Point))?
+                    && let Object::Function { params, .. } =
+                        Reader(&bytes[offsets[call.tag as usize] as usize..]).take::<Object>()?
                 {
-                    for &p in params {
+                    for p in params {
                         if let Some(y) = mapped[p] {
                             affected[y] = true;
                         }
@@ -481,8 +508,15 @@ fn compare_incoming_links_after_a_definition_grows() {
     inputs[4].push((2, Use::Project("f", 4)));
     inputs[5].push((2, Use::Project("g", 5)));
     inputs[6].push((0, Use::Forward(6)));
-    let alignment =
-        Alignment::compare(&old, &[0, 1, 6], &graph, &[0, 2, 7], &inputs, &[None; 7]).unwrap();
+    let alignment = Alignment::compare(
+        &postcard::to_allocvec(&old).unwrap(),
+        &[0, 1, 6],
+        &graph,
+        &[0, 2, 7],
+        &inputs,
+        &[None; 7],
+    )
+    .unwrap();
     assert_eq!(
         alignment.affected,
         [false, true, false, true, false, true, true]

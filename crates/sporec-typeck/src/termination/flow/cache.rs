@@ -208,6 +208,20 @@ impl CheckSession {
         let Ok(input) = postcard::to_allocvec(&(&graph, &c.report.image.assumptions)) else {
             return graph.solve(c).at_source_points(&skipped);
         };
+        // Guard the streaming reader against changes to the graph schema.
+        #[cfg(test)]
+        assert!(
+            input.starts_with(
+                &postcard::to_allocvec(&(
+                    graph.points,
+                    &graph.objects,
+                    &graph.sites,
+                    &graph.links,
+                    &graph.projections,
+                ))
+                .unwrap()
+            )
+        );
         let (calls, history) = if let Some(old) = previous
             && *old.input == *input
         {
