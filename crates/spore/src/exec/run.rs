@@ -18,6 +18,7 @@ pub(crate) fn tool(
     fetch: bool,
     permissions: Permissions,
     args: Vec<OsString>,
+    host: Option<std::path::PathBuf>,
 ) -> ExitCode {
     if matches!(target, "." | ".." | "spore.toml")
         || target.contains(std::path::is_separator)
@@ -29,9 +30,17 @@ pub(crate) fn tool(
                 false,
             );
         }
-        return exec_run(target, RunOptions::default(), permissions, args);
+        return exec_run(
+            target,
+            RunOptions {
+                host,
+                ..RunOptions::default()
+            },
+            permissions,
+            args,
+        );
     }
-    match Snapshot::tool(target, fetch) {
+    match crate::target::tool(target, fetch, host.as_deref()) {
         Ok((snapshot, tool)) => {
             let name = snapshot.name().to_owned();
             project(snapshot, &name, Some(tool), permissions, args)

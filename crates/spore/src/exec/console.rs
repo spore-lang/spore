@@ -10,6 +10,9 @@ use sporec_driver::{
 };
 use std::{ffi::OsString, process::ExitCode};
 
+#[cfg(unix)]
+use sporec_driver::platform::worker::Worker;
+
 enum Selected {
     Console(Bindings<Console>, Entry),
     #[cfg(unix)]
@@ -42,6 +45,17 @@ pub(crate) fn compile(
     snapshot: Snapshot,
     permissions: &Permissions,
 ) -> Result<Prepared, CheckFailure> {
+    #[cfg(unix)]
+    if let Some(worker) = snapshot.worker() {
+        if permissions != &Permissions::default() {
+            return Err(CheckFailure::Message(
+                "basic-cli permissions are unavailable with --host".into(),
+            ));
+        }
+        let bindings = worker.bindings().map_err(CheckFailure::Message)?;
+        let entry = Entry::Worker(worker.bytes().to_owned());
+        return Prepared::project(snapshot, &bindings, entry);
+    }
     match select(snapshot.origin(), permissions, snapshot.has_provider())
         .map_err(CheckFailure::Message)?
     {
@@ -61,6 +75,8 @@ pub(crate) fn compile(
 }
 
 pub(crate) enum Provider {
+    #[cfg(unix)]
+    Worker(Program<Worker>, Vec<u8>),
     Console(Program<Console>),
     #[cfg(unix)]
     Basic(Program<spore_batch::Host>),
@@ -68,6 +84,16 @@ pub(crate) enum Provider {
 
 pub(crate) fn link(checked: Checked, permissions: &Permissions) -> Result<Provider, String> {
     let origin = checked.origin().clone();
+    #[cfg(unix)]
+    if let Some(bundle) = checked.worker() {
+        if permissions != &Permissions::default() {
+            return Err("basic-cli permissions are unavailable with --host".into());
+        }
+        let table = bundle.bindings()?;
+        let bytes = bundle.bytes().to_vec();
+        let program = checked.link(&origin, table).map_err(|e| e.to_string())?;
+        return Ok(Provider::Worker(program, bytes));
+    }
     match select(&origin, permissions, checked.has_provider())? {
         Selected::Console(bindings, _) => checked.link(&origin, bindings).map(Provider::Console),
         #[cfg(unix)]
@@ -92,6 +118,17 @@ impl Provider {
             args.push(text);
         }
         let result = match self {
+            #[cfg(unix)]
+            Self::Worker(program, bytes) => Worker::start(&bytes)
+                .and_then(|(_, host)| program.instantiate(host))
+                .and_then(|mut instance| {
+                    let code = instance.run("run", vec![], |_, _| {
+                        Err("unexpected pending worker operation".into())
+                    })?;
+                    instance.close()?;
+                    instance.state_mut().close()?;
+                    Ok(code)
+                }),
             Self::Console(program) => {
                 program
                     .instantiate(Console { args })
@@ -141,6 +178,15 @@ impl Provider {
 }
 
 pub(super) fn audit(checked: &Checked) -> Result<sporec_driver::platform::audit::Audit, String> {
+    #[cfg(unix)]
+    if let Some(bundle) = checked.worker() {
+        let mut result = checked.audit_linked(&bundle.bindings()?)?;
+        result.provider_source = Some(bundle.description());
+        result
+            .required_capabilities
+            .push("process.unsandboxed".into());
+        return Ok(result);
+    }
     match select(
         checked.origin(),
         &Permissions::default(),

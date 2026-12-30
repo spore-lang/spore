@@ -353,6 +353,72 @@ checkout's committed `HEAD`. Publication requires a local scope and the
 registration and records in that snapshot. `pending` (exit 3) means a local
 tag only: no push or HTTP request. A local signature cannot authorize a public release.
 
+### Deliver a text provider on Unix
+
+A v2 platform target pins the portable interface. The launcher may separately
+choose a native process for a specific compressed platform archive. This profile
+supports exactly `run: () ~> Int`, one `() ~> Str` operation and one
+`Str ~> Bool` operation. For a Spore implementation, see the
+[write provider](../write-cli/README.md).
+
+The provider author prepares a directory for a single OS and architecture.
+Include the executable, any interpreter and libraries it needs, and a
+`worker.json`. Use the release's platform `archive-sha256` for `archive`,
+and the platform target string for `protocol`. Replace the placeholder
+with the actual lowercase digest.
+
+```json
+{
+  "package": "tiny-console",
+  "version": "1.0.0",
+  "archive": "<platform archive SHA-256>",
+  "protocol": "tiny-console-v2",
+  "os": "macos",
+  "arch": "aarch64",
+  "read": "greeting",
+  "write": "write",
+  "runtime": "native",
+  "executable": "bin/tiny-console",
+  "args": [],
+  "libraries": ["lib/libtinyio.dylib"]
+}
+```
+
+Run `spore host pack provider -o tiny.tar.gz` on the target system.
+It rejects links, special files, missing declared libraries and a missing
+or non-executable entry. Deliver the resulting archive and communicate its
+printed digest through a trusted channel. The archive is separate from
+the registry's source targets. A digest authenticates the chosen bytes
+only if the user trusts its origin.
+
+```sh
+spore host install tiny.tar.gz --sha256 "$DIGEST"
+spore sync --locked app
+spore audit --host "sha256:$DIGEST" app
+spore run --host "sha256:$DIGEST" app
+spore build --host "sha256:$DIGEST" --output hello app
+```
+
+An explicit HTTPS URL also works with `host install`. Installation verifies
+the bundle without running it. The launcher checks the cached bytes, package,
+version, target, platform archive, and operation signatures. Use `--host`
+before the name in `spore install` and `spore x`. The native executable
+embeds the selected worker and needs no installed copy.
+
+**Trust the worker as a local program.** It is unsandboxed. Audit reports
+`process.unsandboxed` and the selected digest. Spore cannot inventory system
+calls made inside an external executable. The child starts with an empty
+environment in a private directory, with a duplex socket on descriptor 0.
+Standard output and error are inherited.
+
+Each frame starts with a four-byte big-endian payload size, at most 1 MiB.
+The initial frame in this example is the exact UTF-8 string
+`pf-worker/1 tiny-console-v2 greeting:()->Str write:Str->Bool`.
+The launcher sends `G` and expects UTF-8 bytes, or `W` followed by UTF-8
+bytes and expects a single byte of value 0 or 1. On `Q` the worker must exit
+successfully without replying. The startup read timeout is 30 seconds, later
+socket operations have a 5-second timeout, and shutdown allows 3 seconds.
+
 ## Select and connect a platform
 
 1. The [application manifest](spore.toml) names one direct platform

@@ -1,7 +1,7 @@
 use sporec_driver::{
     CheckFailure,
     check::ParsedFiles,
-    platform::{CheckedScript, ResolvedScript, Snapshot},
+    platform::{CheckedScript, ResolvedScript, Snapshot, Tool},
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -50,6 +50,19 @@ pub(crate) fn resolve_with_host(
             "--host requires a platform project".into(),
         )),
     }
+}
+
+pub(crate) fn tool(
+    target: &str,
+    fetch: bool,
+    host: Option<&Path>,
+) -> Result<(Snapshot, Tool), CheckFailure> {
+    let (snapshot, tool) = Snapshot::tool(target, fetch)?;
+    let snapshot = match host {
+        Some(path) => snapshot.with_host(path)?,
+        None => snapshot,
+    };
+    Ok((snapshot, tool))
 }
 
 pub(crate) fn checked(file: &str, script: bool) -> Result<CheckedScript, CheckFailure> {

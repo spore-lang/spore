@@ -29,7 +29,7 @@ impl Program {
     pub fn is_project(&self) -> bool {
         matches!(
             self.data.entry,
-            Entry::Console | Entry::Stdout | Entry::Basic { .. }
+            Entry::Console | Entry::Stdout | Entry::Worker(_) | Entry::Basic { .. }
         )
     }
     pub fn compile(mut self) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -128,8 +128,10 @@ pub fn tests(image: &Image, cases: &[(&str, &str)]) -> Result<TestPlan> {
 }
 
 pub fn project(checked: &CheckedImage, entry: Entry) -> Result<Program> {
-    if !matches!(entry, Entry::Console | Entry::Stdout | Entry::Basic { .. })
-        || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
+    if !matches!(
+        entry,
+        Entry::Console | Entry::Stdout | Entry::Worker(_) | Entry::Basic { .. }
+    ) || checked.exports().get("run") != Some(&Signature::runtime([], Abi::Int))
     {
         return Err("expected a CLI run export".into());
     }

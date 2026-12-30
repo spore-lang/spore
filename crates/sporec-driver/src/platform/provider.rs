@@ -90,6 +90,11 @@ fn project(ops: &BTreeMap<String, Signature>) -> (String, String, String) {
 }
 
 impl Snapshot {
+    #[cfg(unix)]
+    pub fn worker(&self) -> Option<&worker::Bundle> {
+        self.worker.as_deref()
+    }
+
     pub fn has_provider(&self) -> bool {
         self.provider.is_some()
     }
@@ -109,6 +114,19 @@ impl Snapshot {
     /// opt itself in by shipping a host.toml next to its manifest.
     pub fn with_host(mut self, path: &Path) -> Result<Self, CheckFailure> {
         let fail = CheckFailure::Message;
+        #[cfg(unix)]
+        {
+            if self.has_provider() || self.worker.is_some() {
+                return Err(fail("provider already selected".into()));
+            }
+            if let Some(hash) = path.to_str().and_then(|p| p.strip_prefix("sha256:")) {
+                let bundle =
+                    worker::Bundle::select(hash, &self.origin, self.platform_archive.as_deref())
+                        .map_err(fail)?;
+                self.worker = Some(Rc::new(bundle));
+                return Ok(self);
+            }
+        }
         let base = path.parent().unwrap_or(Path::new("."));
         let text = manifest::read(path).map_err(fail)?;
         let Profile { provider: p } = toml::from_str(&text).map_err(|e| {
@@ -200,6 +218,11 @@ impl Snapshot {
 }
 
 impl Checked {
+    #[cfg(unix)]
+    pub fn worker(&self) -> Option<&worker::Bundle> {
+        self.worker.as_deref()
+    }
+
     pub fn has_provider(&self) -> bool {
         self.provider.is_some()
     }

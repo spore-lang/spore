@@ -32,7 +32,9 @@ fn run() -> Result<u8> {
     let program = linked::load(provider::request)?;
     let mut vm = Runtime::default();
     match &program.data.entry {
-        Entry::Console | Entry::Stdout | Entry::Basic { .. } => provider::launch(program, &mut vm),
+        Entry::Console | Entry::Stdout | Entry::Worker(_) | Entry::Basic { .. } => {
+            provider::launch(program, &mut vm)
+        }
         Entry::Tests(cases) => {
             let results = cases
                 .iter()
