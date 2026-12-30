@@ -173,6 +173,8 @@ spore build hello-app
 
 用 `spore add 包名[@版本要求]` 添加索引中的包。手动修改 `spore.toml` 后，运行 `spore sync` 补齐源码并同步 `spore.lock`，优先保留已锁定的版本。两个文件一起提交。CI 中用 `spore sync --locked`（等同于 `spore fetch --locked`）恢复已审核的依赖图，不改锁、不查索引。要主动升级到较新的兼容版本，用 `spore update`。也可以使用[本地路径和固定 Git 提交](examples/platform/README.md#package-sources)。
 
+用 `spore sync --dry-run --json` 预览锁文件变化，不改项目文件，也不下载包源码。如果只改了版本要求，选中的版本不变，结果可能是 `lock_changed: true`，但 `changes` 为空。
+
 用 `sp why basic-cli hello-app` 查看哪些依赖约束选中了这个平台。模板指定了精确版本，`spore update` 不会自动改动它。升级旧项目时，先[迁移源码并修改 `spore.toml` 里的版本要求](examples/platform/README.md#package-sources)，保留旧锁，用 `spore update --dry-run hello-app` 预览，再用 `spore update hello-app` 应用。预览会查询索引，但不下载包源码，也不改项目文件。
 
 索引启用[签名发布](examples/platform/README.md#signed-publication)后，已登记的包和工具可以用 `spore publish --dry-run` 预览当前提交。`spore publish` 推送签名标签，另行提交签名请求并等待验收。只有索引收录才算发布。没收到回执时，用 `spore publish --status` 查询。

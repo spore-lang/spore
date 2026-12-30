@@ -60,6 +60,22 @@ pub use manifest::{
 };
 pub use registry::{SearchResult, Tool, search};
 
+#[derive(Debug, Clone, Copy)]
+pub enum Resolution {
+    Sync { locked: bool },
+    Update,
+}
+
+impl Resolution {
+    pub fn command(self) -> Packages<'static> {
+        match self {
+            Self::Sync { locked: false } => Packages::Sync,
+            Self::Sync { locked: true } => Packages::Fetch { locked: true },
+            Self::Update => Packages::Update,
+        }
+    }
+}
+
 #[derive(Default, serde::Serialize)]
 pub struct UpdatePlan {
     pub lock_changed: bool,
