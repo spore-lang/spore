@@ -393,6 +393,30 @@ fn array_getters_preserve_aliases_and_user_defined_indexing() {
 }
 
 #[test]
+fn repeated_literal_globals_keep_fresh_references_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Key { pub field index: Int; pub field label: Str; }
+        type Row { pub field key: Key; pub field enabled: Bool; }
+        static initial = Row {
+            key: Key { index: 18446744073709551616, label: "雪" },
+            enabled: Bool.True {},
+        };
+        fn fresh() ~> Ref[Row] { Ref.new(initial) }
+        fn main() ~> (: Int, : Str, : Bool, : Bool) {
+            let a = fresh();
+            let b = fresh();
+            Ref.set(a, Row { key: initial.key, enabled: false });
+            (Ref.get(b).key.index, initial.key.label, Ref.get(a).enabled, Ref.get(b).enabled)
+        }
+        "#,
+    );
+    assert_eq!(output, "(18446744073709551616, \"雪\", false, true)\n");
+}
+
+#[test]
 fn global_functions_keep_calls_and_level_specializations_independent() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
