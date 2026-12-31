@@ -153,7 +153,7 @@ fn audit(out: &mut String, module: &str, query: &str, ctor: &str, report: &Repor
     module Audit = Compare Selected.evidence
     observed = {}
     agreement : Audit.Agrees observed
-    agreement = Audit.agrees refl refl refl refl refl refl refl",
+    agreement = Audit.certify refl",
         report.term
     )
     .ok()?;

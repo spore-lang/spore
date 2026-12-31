@@ -463,9 +463,13 @@ The test reader uses two inputs from the same source.
   diagnostic span. Repeated visits must agree.
 
 Agda runs the existing program machine up to the selected application.
-It checks the exact subject, path, declarations, captures, arguments and
-result against the report. The call solver independently derives or
-refutes the typing judgment. A successful definition also needs a
+`Compare.replay` rebuilds the report from this site alone, including the
+number and types of captured locals. `Audit.certify` checks the complete
+report and the remaining caller environment. This comparison is equivalent
+to checking the path, subject, field types, bindings, visits and decision
+individually. At most one report can agree with a given site, including
+when the call fails. The call solver independently derives or refutes
+the typing judgment. A successful definition also needs a
 certificate covering all constructor inputs and every result site.
 The certificate takes its rows directly from the matched observations.
 For readable field data, the same assignment specializes the source
