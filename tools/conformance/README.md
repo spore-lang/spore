@@ -5,10 +5,12 @@ observation replay harness against a local checkout of
 [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec).
 
 [Conformance CI](../../.github/workflows/ci-conformance.yml) runs the complete
-catalog with `observe` on pull requests, merge groups and pushes to `main`.
-Each push to `main` also runs `observe_native` (built with `--release`) against
-the same specification. Use `workflow_dispatch` to run either or both observers
-on demand.
+catalog with `observe` on pull requests and merge groups. On every push to
+`main`, [CI - Tests](../../.github/workflows/ci-tests.yml) runs `observe_native`
+(built with `--release`) against the same specification. After a queued merge
+it repeats `observe` only when Rust cache inputs change. Other pushes and
+manual runs of CI - Tests run both observers. Use the Conformance workflow
+to run either or both observers on demand.
 
 An empty catalog or any failed or uncovered claim fails the job. Download
 the `conformance-<observer>` artifact for individual observations. These jobs
