@@ -94,8 +94,11 @@ impl Checker {
                     v.ty = t.clone();
                 }
                 #[cfg(test)]
-                if let Some(checks) = &self.world.leaf_checks {
-                    checks.record(self, env, x.span, t, &v.term);
+                if let Some(checks) = &self.world.leaf_checks
+                    && !env.trusted
+                    && env.file == 0
+                {
+                    checks(self, env, x.span, t, &v);
                 }
                 self.expect(env, v, t, x)
             } else {

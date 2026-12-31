@@ -18,6 +18,166 @@ fn trace(body: &str, expected: &str) {
 }
 
 #[test]
+fn dependent_fields_see_only_prior_successful_tests_of_the_same_subject() {
+    let common = "fn F(b: Bool) -> Type@<0> { if b { Int } else { Unit } }
+        type P { pub field tag: Bool; pub field value: F(tag); }";
+    let arm = "P { tag: Bool.True {}, value: 7 }";
+    let example = |rows: &str| {
+        format!(
+            "{common}
+        fn read(p: P, other: P) -> Int {{ match p {{ {rows}, _ => 0 }} }}"
+        )
+    };
+    check(&example(&format!("{arm} => 1")));
+    // A binder does not test the head and may precede its discriminant.
+    check(&example("P { value: let v, tag: Bool.True {} } => v"));
+    check(&example("P { tag: Bool.True {}, ... } => p.value"));
+    let aliases = format!(
+        "{common}
+        fn via(p:P, other:P) -> Int {{
+            let a=p; let b=a; let c=b; let d=c; let e=d;
+            match p {{ P {{ tag:Bool.True {{}}, ... }} => e.value, _ => 0 }}
+        }}"
+    );
+    check(&aliases);
+    reject(&aliases.replace("let a=p", "let a=other"), "type_mismatch");
+    check(&format!(
+        "{common}
+        fn saved(r: Ref[P]) ~> Int {{
+            let p = Ref.get(r);
+            match p {{ P {{ tag: Bool.True {{}}, ... }} => p.value, _ => 0 }}
+        }}"
+    ));
+    reject(
+        &format!(
+            "{common}
+        fn fresh(r: Ref[P]) ~> Int {{
+            let p = Ref.get(r);
+            match p {{ P {{ tag: Bool.True {{}}, ... }} => Ref.get[P](r).value, _ => 0 }}
+        }}"
+        ),
+        "type_mismatch",
+    );
+    reject(
+        &example("P { value: 7, tag: Bool.True {} } => 1"),
+        "pattern_type",
+    );
+    reject(
+        &example("P { tag: Bool.False {}, value: 7 } => 1"),
+        "pattern_type",
+    );
+    reject(
+        &example("P { tag: Bool.True {}, ... } => other.value"),
+        "type_mismatch",
+    );
+    reject(
+        &example("P { tag: Bool.True {}, ... } when false => 0, P { value: 7, ... } => 1"),
+        "pattern_type",
+    );
+    reject(
+        &example(&format!("{arm} => 1")).replace("pub field value", "pub erased field value"),
+        "erased_read",
+    );
+}
+
+#[test]
+fn dependent_field_tests_compose_inside_products_and_cases() {
+    let src = "fn F(b: Bool) -> Type@<0> { if b { Bool } else { Unit } }
+        type Packet { cases { Put { pub field tag: Bool; pub field value: F(tag); } } }
+        fn read(p: Packet) -> Int {
+            match p {
+                Packet.Put { tag: Bool.True {}, value: Bool.True {} } => 1,
+                _ => 0,
+            }
+        }
+        fn both(p: (tag: Bool, : F(tag))) -> Int {
+            let q = p;
+            match q { (Bool.True {}, Bool.True {}) => 1, _ => 0 }
+        }
+        fn main() -> Int {
+            read(Packet.Put { tag: true, value: true }) +
+            read(Packet.Put { tag: false, value: () }) +
+            both((true, true)) + both((false, ()))
+        }";
+    assert_eq!(run(src), "2");
+    reject(
+        &src.replace("tag: Bool.True {}, value", "tag: Bool.False {}, value"),
+        "hidden_constructor",
+    );
+}
+
+#[test]
+fn dependent_fields_retain_the_subject_of_declared_and_repacked_tests() {
+    let common = "type Mode { cases { On; Off; } match Mode.On {}; }
+        fn F(s: Mode) -> Type@<0> { match s { Mode.On {} => Bool, Mode.Off {} => Unit } }
+        type P { pub field m: Mode; pub field v: F(m); match P { m: Mode.On {}, ... }; }";
+    for test in [
+        "p",
+        "p.m",
+        "(p.m, p.v)",
+        "(Mode.On {}, Bool.True {}) = (p.m, p.v)",
+    ] {
+        let src = format!(
+            "{common} fn read(p: P, q: P) -> Bool {{ if {test} {{ p.v }} else {{ false }} }}"
+        );
+        check(&src);
+        reject(&src.replace("{ p.v }", "{ q.v }"), "type_mismatch");
+    }
+    check(&format!(
+        "{common}
+        fn first(p: (s: Mode, : F(s))) -> Bool {{
+            let s=p.0; if s {{ p.1 }} else {{ false }}
+        }}
+        fn proof(p: (s: Mode, : F(s))) -> (first(p) ~= first(p)) {{
+            if p.0 {{ refl(p.1) }} else {{ refl(first(p)) }}
+        }}"
+    ));
+}
+
+#[test]
+fn dependent_field_families_reduce_on_nested_case_projections() {
+    let source = "type Step[A: Type@<0>] { cases { Take { pub field x: A; } Stop; } }
+        fn F[A: Type@<0>](m: Step[A]) -> Type@<0> {
+            match m { Step.Take { x: _ } => Int, Step.Stop {} => Unit }
+        }
+        type P { pub field s: Step[Bool]; pub field v: F(s); }
+        fn read(p: P) -> Int {
+            match p {
+                P { s: Step.Take { x: Bool.True {} }, v: 7 } => 1,
+                P { s: Step.Take { ... }, v: let x } => x,
+                P { s: Step.Stop {}, v: () } => 0,
+            }
+        }";
+    for subject in ["p.s", "s", "q.s"] {
+        check(&format!(
+            "{source}
+            fn project(p:P) -> Int {{
+                let q=p; let s=q.s;
+                match {subject} {{ Step.Take {{ ... }} => p.v, _ => 0 }}
+            }}"
+        ));
+    }
+    let nested = format!(
+        "{source}
+        type Box {{ pub field p: P; }}
+        type Wrap {{ pub field inner: Box; }}
+        fn project(w: Wrap, other: Wrap) -> Int {{
+            let a = w; let b = a.inner; let s = b.p.s;
+            match s {{ Step.Take {{ ... }} => w.inner.p.v, _ => 0 }}
+        }}"
+    );
+    check(&nested);
+    reject(
+        &nested.replace("=> w.inner", "=> other.inner"),
+        "type_mismatch",
+    );
+    reject(
+        &source.replace("Step.Take { x: Bool.True {} }", "Step.Stop {}"),
+        "pattern_type",
+    );
+}
+
+#[test]
 fn fixed_width_literals_refine_fields_and_exclude_only_failed_tests() {
     let src = "import numeric;
         type Packet { cases { Put { pub field tag: numeric.U8; } } }
