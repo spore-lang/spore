@@ -1,6 +1,9 @@
 use super::{BigInt, Node, Result, Runtime, Value};
 use num_bigint::Sign;
-use std::{cell::OnceCell, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    rc::Rc,
+};
 
 // Keep machine-sized results unboxed inside the node. The public API
 // still lends a BigInt, materialized only if a consumer needs that view.
@@ -35,17 +38,43 @@ impl Value {
             Err(_) => Self(Rc::new(Node::Int(Int::Large(n)))),
         }
     }
-    // Share only a bounded set of immutable results.
+    fn boxed_int(n: i64) -> Self {
+        Self(Rc::new(Node::Int(Int::Small(n, OnceCell::new()))))
+    }
+
     pub(super) fn small_int(n: i64) -> Self {
         thread_local! {
             static SMALL: [OnceCell<Value>; 256] = const { [const { OnceCell::new() }; 256] };
+            static POOL: RefCell<[Option<Value>; 256]> = const { RefCell::new([const { None }; 256]) };
         }
-        let build = || Self(Rc::new(Node::Int(Int::Small(n, OnceCell::new()))));
-        match u8::try_from(n) {
-            Ok(i) => SMALL.with(|values| values[usize::from(i)].get_or_init(build).clone()),
-            Err(_) => build(),
+        if let Ok(i) = u8::try_from(n) {
+            return SMALL.with(|values| {
+                values[usize::from(i)]
+                    .get_or_init(|| Self::boxed_int(n))
+                    .clone()
+            });
         }
+        // Multiplicative hashing also spreads inputs with many low zero bits.
+        // A miss probes just one cell. Never pool large integers or other nodes.
+        let i = (n as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 56;
+        POOL.with_borrow_mut(|pool| Self::reuse_int(&mut pool[i as usize], n))
     }
+
+    fn reuse_int(slot: &mut Option<Value>, n: i64) -> Self {
+        let cached = slot.get_or_insert_with(|| Self::boxed_int(n));
+        if matches!(&*cached.0, Node::Int(Int::Small(old, _)) if *old == n) {
+            return cached.clone();
+        }
+        // Only the pool owns this cell. Invalidate its borrowed BigInt view
+        // before publishing the new value. A live collision stays untouched.
+        if let Some(Node::Int(Int::Small(old, view))) = Rc::get_mut(&mut cached.0) {
+            *old = n;
+            view.take();
+            return cached.clone();
+        }
+        Self::boxed_int(n)
+    }
+
     pub fn decimal(s: &str) -> Result<Self> {
         s.parse::<BigInt>()
             .map(Self::int)
@@ -70,6 +99,27 @@ impl Value {
             _ => Err("not an integer".into()),
         }
     }
+}
+
+#[test]
+fn a_pooled_integer_changes_only_after_its_last_alias_dies() {
+    let mut slot = None;
+    let first = Value::reuse_int(&mut slot, i64::MAX);
+    let original = Rc::as_ptr(&first.0);
+    let alias = Value::reuse_int(&mut slot, i64::MAX);
+    assert!(Rc::ptr_eq(&first.0, &alias.0));
+    drop(first);
+
+    let view = alias.integer().unwrap();
+    let collision = Value::reuse_int(&mut slot, i64::MIN);
+    assert_eq!(view, &BigInt::from(i64::MAX));
+    assert_eq!(collision.integer().unwrap(), &BigInt::from(i64::MIN));
+    drop(alias);
+
+    let next = Value::reuse_int(&mut slot, -1000);
+    assert_eq!(Rc::as_ptr(&next.0), original);
+    assert_eq!(next.integer().unwrap(), &BigInt::from(-1000));
+    assert_eq!(collision.integer().unwrap(), &BigInt::from(i64::MIN));
 }
 
 impl Runtime {
