@@ -53,6 +53,8 @@ spore run grow.sp
 
 使用编程助手时，可以让它读取 [Spore 技能](skills/spore/SKILL.md)，只填洞，保留签名和证明。记得检查差异：[放宽要求](docs/verification.md#what-if-the-specification-is-wrong)也可能让检查通过。如果要用 Spore 规格对照其他语言的实现，请看 [spore-verify](skills/spore-verify/SKILL.md)。
 
+[动手学 Spore](https://docs.spore-lang.dev/zh/language/) · [配置编辑器与排错](https://docs.spore-lang.dev/zh/tooling/) · [标准库参考](https://docs.spore-lang.dev/zh/reference/stdlib/)
+
 ## 开发应用
 
 在新目录里创建一个 Unix 命令行项目。模板已锁定兼容的 [basic-cli](https://github.com/spore-lang/basic-cli) 平台，首次获取依赖需要 Git 和网络。
@@ -135,7 +137,7 @@ cargo run --locked -p spore -- check examples/grow.sp
 
 完整开发环境依次运行 `mise install`、`mise run setup`、`mise run check` 和 `mise run test`。包索引测试需要 Git 和 GnuPG，使用临时密钥，不需要个人签名密钥或索引账号。
 
-[驱动层](crates/sporec-driver)将[命令行工具](crates/spore)和[语言服务器](crates/spore-lsp)接入编译器。[原生后端](crates/sporec-codegen)和[解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。[实验性 Core 解释器](bootstrap/README.md)由 Spore 编写。
+[跟着一个程序读编译器](docs/README.md)，找到要改的模块和对应的测试。[驱动层](crates/sporec-driver)将[命令行工具](crates/spore)和[语言服务器](crates/spore-lsp)接入编译器。[原生后端](crates/sporec-codegen)和[解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。[实验性 Core 解释器](bootstrap/README.md)由 Spore 编写。
 
 ## 形式化验证
 
@@ -151,4 +153,4 @@ cargo run --locked -p spore -- check examples/grow.sp
 
 [报告问题](https://github.com/spore-lang/spore/issues)时请附上命令、版本、预期结果和最小复现。安全问题请[私下报告](SECURITY.md)。
 
-[贡献指南](AGENTS.md) · [设计演进](EVOLUTION.md) · [发布流程](docs/release.md) · [MIT 许可证](LICENSE)
+[贡献指南](docs/README.md) · [设计演进](EVOLUTION.md) · [发布流程](docs/release.md) · [MIT 许可证](LICENSE)
