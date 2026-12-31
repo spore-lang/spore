@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod files;
 mod holes;
 pub mod platform;
+pub mod self_manage;
 pub use holes::Fill;
 pub use sporec_typeck::CheckSession;
 

@@ -7,6 +7,7 @@ mod doc;
 mod holes;
 mod platform;
 mod project;
+mod self_cmd;
 
 use std::{
     fs,
