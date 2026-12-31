@@ -32,6 +32,11 @@ run = [
   "prek run --all-files",
 ]
 
+[tasks."check:skills"]
+description = "Validate user and maintainer skills via Spore mycelium"
+extends = "no-args"
+run = "cargo run --quiet --locked -p sporec-driver --example mycelium -- check-skills"
+
 [tasks.format]
 description = "Apply explicit Rust, TOML, and Spore example formatting fixes"
 extends = "no-args"

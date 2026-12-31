@@ -20,6 +20,10 @@ test = true
 name = "formats"
 test = true
 
+[[example]]
+name = "mycelium"
+test = true
+
 [dependencies]
 blake3 = "1.8"
 bpaf = { workspace = true }
