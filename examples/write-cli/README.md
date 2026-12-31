@@ -58,6 +58,12 @@ unresolved external. With it the audit lists one external, its provider field
 and one underlying stdout operation. An unresolved binding can be inspected
 but prevents execution. Add `--json` for per-declaration details.
 
+Both this provider and the built-in console report `stdout.write` when their
+output operation is reachable at runtime. If a selected launcher's ABI does
+not match the checked project, the audit fails without claiming any bindings.
+The JSON error retains `status` and `message` and includes the unbound
+inventory under `audit`.
+
 - Declaration counts include unused axioms and explicit and implicit externals
   throughout the resolved graph. The audit reports source locations and
   signatures. Local declarations retain distinct identities.

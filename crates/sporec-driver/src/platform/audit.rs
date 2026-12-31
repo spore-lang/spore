@@ -96,7 +96,9 @@ impl Audit {
             } else if profile.is_some() {
                 d.name = provider::WRITE_SOME.into();
                 if d.runtime == Some(true) {
-                    audit.required_capabilities.push("stdout.write".into());
+                    audit
+                        .required_capabilities
+                        .push(console::STDOUT_CAPABILITY.into());
                 }
                 audit.host_operations.push(d);
             } else {

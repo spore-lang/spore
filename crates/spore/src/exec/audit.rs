@@ -10,23 +10,34 @@ use sporec_driver::{
 use std::{path::Path, process::ExitCode};
 
 pub(crate) fn run(file: &str, host: Option<&Path>, json: bool) -> ExitCode {
-    let result = target::resolve_with_host(file, target::script_mode(file, false), host)
-        .and_then(|target| target.check())
-        .and_then(|checked| match checked {
-            CheckedScript::Standalone(files) => Ok(files.audit()),
-            CheckedScript::Application(app) => console::audit(&app).map_err(CheckFailure::Message),
-        });
-    match result {
-        Err(e) => cli::report_failure(e, json),
-        Ok(report) => {
-            if json {
-                sporec_diagnostics::print_json(&report);
-            } else {
-                display(&report);
+    let checked = target::resolve_with_host(file, target::script_mode(file, false), host)
+        .and_then(|target| target.check());
+    let report = match checked {
+        Err(e) => return cli::report_failure(e, json),
+        Ok(CheckedScript::Standalone(files)) => files.audit(),
+        Ok(CheckedScript::Application(app)) => match console::audit(&app) {
+            Ok(report) => report,
+            Err(message) if !app.has_provider() => {
+                // A mismatched launcher cannot vouch for any binding.
+                let audit = app.audit();
+                if json {
+                    sporec_diagnostics::print_json(&serde_json::json!({
+                        "status": "error", "message": message, "audit": audit,
+                    }));
+                    return ExitCode::FAILURE;
+                }
+                display(&audit);
+                return cli::report_failure(CheckFailure::Message(message), false);
             }
-            ExitCode::SUCCESS
-        }
+            Err(message) => return cli::report_failure(CheckFailure::Message(message), json),
+        },
+    };
+    if json {
+        sporec_diagnostics::print_json(&report);
+    } else {
+        display(&report);
     }
+    ExitCode::SUCCESS
 }
 
 fn display(report: &Audit) {

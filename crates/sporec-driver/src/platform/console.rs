@@ -5,6 +5,9 @@ use std::{
     task::Poll,
 };
 
+pub const STDOUT_WRITE: &str = "stdout_write";
+pub const STDOUT_CAPABILITY: &str = "stdout.write";
+
 pub struct Console {
     pub args: Vec<String>,
 }
@@ -18,7 +21,7 @@ pub fn bindings() -> Result<Bindings<Console>, String> {
         |state, _, _| Ok(Poll::Ready(DataValue::Strings(state.args.clone()))),
     )?;
     bindings.operation(
-        "stdout_write",
+        STDOUT_WRITE,
         Signature::runtime([Abi::Str], Abi::Int),
         |_, args, _| {
             let [DataValue::Str(text)] = args.as_slice() else {
