@@ -63,7 +63,7 @@ fn get_doc_for_file(cache: Ref[List[DocCacheEntry]], rel_path: Str) ~> Option[ma
     match lookup_doc(Ref.get(cache), rel_path) {
         Option.Some { value: let doc } => Option[markdown.Document].Some { value: doc },
         Option.None {} => match mycelium.read_file(rel_path) {
-            mycelium.ReadResult.Ok { text: let content } =>
+            mycelium.TextReply.Ok { value: let content } =>
                 Option[markdown.Document].Some {
                     value: get_doc_for_content(cache, rel_path, content),
                 },
@@ -163,13 +163,13 @@ fn check_skill_dir(
     let rel_skill = text.cat3(base_dir, "/", dir_name);
     let skill_md = text.cat2(rel_skill, "/SKILL.md");
     match mycelium.read_file(skill_md) {
-        mycelium.ReadResult.Missing {} => push_error(errors, text.cat2(rel_skill, ": missing SKILL.md")),
-        mycelium.ReadResult.Err { message: let msg } =>
+        mycelium.TextReply.Missing {} => push_error(errors, text.cat2(rel_skill, ": missing SKILL.md")),
+        mycelium.TextReply.Err { message: let msg } =>
             push_error(errors, text.cat3(skill_md, ": ", msg)),
-        mycelium.ReadResult.Ok { text: let content } => match frontmatter.parse(content) {
-            frontmatter.ParseResult.Err { reason: let reason } =>
+        mycelium.TextReply.Ok { value: let content } => match frontmatter.parse(content) {
+            text.Result.Err { reason: let reason } =>
                 push_error(errors, text.cat3(skill_md, ": ", reason)),
-            frontmatter.ParseResult.Ok { entries: let entries } => {
+            text.Result.Ok { value: let entries } => {
                 let name = frontmatter.lookup(entries, "name");
                 let desc = frontmatter.lookup(entries, "description");
                 if text.not(name == dir_name) {
@@ -225,9 +225,7 @@ fn check_skill_tree(
     errors: Ref[List[Str]]
 ) ~> Unit {
     match mycelium.list_dirs(base_dir) {
-        mycelium.DirList.Missing {} =>
-            push_error(errors, text.cat2("missing skills directory: ", base_dir)),
-        mycelium.DirList.Ok { dirs: let dirs } =>
+        mycelium.ListReply.Ok { items: let dirs } =>
             if text.is_empty[Str](dirs) {
                 push_error(errors, text.cat2("no skill directories found under ", base_dir))
             } else {
@@ -236,6 +234,7 @@ fn check_skill_tree(
                     dir_name => check_skill_dir(base_dir, dir_name, self_contained, doc_cache, errors)
                 )
             },
+        _ => push_error(errors, text.cat2("missing skills directory: ", base_dir)),
     }
 }
 
@@ -314,6 +313,52 @@ type VerifyCase {
 }
 
 fn run_verify_case(spore_bin: Str, spec: VerifyCase, errors: Ref[List[Str]]) ~> Unit {
+    let check_needles = (
+        stream_name: Str,
+        content: Str,
+        needles: List[Str],
+        must_contain: Bool
+    ) => for_each[Str](
+        needles,
+        needle => {
+            let hit = text.contains(content, needle);
+            if must_contain {
+                if text.not(hit) {
+                    push_error(
+                        errors,
+                        text.concat([
+                            "spore_check.sh [",
+                            spec.label,
+                            "]: expected '",
+                            needle,
+                            "' in ",
+                            stream_name,
+                            ", got:\n",
+                            content,
+                        ])
+                    )
+                } else {
+                    ()
+                }
+            } else if hit {
+                push_error(
+                    errors,
+                    text.concat([
+                        "spore_check.sh [",
+                        spec.label,
+                        "]: unexpected '",
+                        needle,
+                        "' in ",
+                        stream_name,
+                        ", got:\n",
+                        content,
+                    ])
+                )
+            } else {
+                ()
+            }
+        }
+    );
     match mycelium.run_verify_script(spore_bin, spec.env_mode, spec.args) {
         mycelium.ScriptRun.Err { message: let msg } =>
             push_error(errors, text.concat(["spore_check.sh [", spec.label, "]: ", msg])),
@@ -335,178 +380,95 @@ fn run_verify_case(spore_bin: Str, spec: VerifyCase, errors: Ref[List[Str]]) ~> 
                     ])
                 )
             } else {
-                for_each[Str](
-                    spec.expect_stdout,
-                    needle => if text.not(text.contains(out, needle)) {
-                        push_error(
-                            errors,
-                            text.concat([
-                                "spore_check.sh [",
-                                spec.label,
-                                "]: expected '",
-                                needle,
-                                "' in stdout, got:\n",
-                                out,
-                            ])
-                        )
-                    } else {
-                        ()
-                    }
-                );
-                for_each[Str](
-                    spec.forbid_stdout,
-                    needle => if text.contains(out, needle) {
-                        push_error(
-                            errors,
-                            text.concat([
-                                "spore_check.sh [",
-                                spec.label,
-                                "]: unexpected '",
-                                needle,
-                                "' in stdout, got:\n",
-                                out,
-                            ])
-                        )
-                    } else {
-                        ()
-                    }
-                );
-                for_each[Str](
-                    spec.expect_stderr,
-                    needle => if text.not(text.contains(err, needle)) {
-                        push_error(
-                            errors,
-                            text.concat([
-                                "spore_check.sh [",
-                                spec.label,
-                                "]: expected '",
-                                needle,
-                                "' in stderr, got:\n",
-                                err,
-                            ])
-                        )
-                    } else {
-                        ()
-                    }
-                )
+                check_needles("stdout", out, spec.expect_stdout, true);
+                check_needles("stdout", out, spec.forbid_stdout, false);
+                check_needles("stderr", err, spec.expect_stderr, true)
             },
     }
 }
 
+fn verify_case(
+    label: Str,
+    env_mode: Str,
+    args: List[Str],
+    expect_rc: Str,
+    expect_stdout: List[Str],
+    forbid_stdout: List[Str],
+    expect_stderr: List[Str]
+) -> VerifyCase {
+    VerifyCase {
+        label: label,
+        env_mode: env_mode,
+        args: args,
+        expect_rc: expect_rc,
+        expect_stdout: expect_stdout,
+        forbid_stdout: forbid_stdout,
+        expect_stderr: expect_stderr,
+    }
+}
+
+fn fail_case(label: Str, args: List[Str]) -> VerifyCase {
+    verify_case(label, "normal", args, "1", [], [], [])
+}
+
 fn verify_script_cases() -> List[VerifyCase] {
     [
-        VerifyCase {
-            label: "unavailable",
-            env_mode: "unavailable",
-            args: ["@valid_test.sp"],
-            expect_rc: "2",
-            expect_stdout: [],
-            forbid_stdout: [],
-            expect_stderr: ["CHECK spore UNAVAILABLE"],
-        },
-        VerifyCase {
-            label: "unknown-flag",
-            env_mode: "normal",
-            args: ["--unknown-flag", "@valid_test.sp"],
-            expect_rc: "1",
-            expect_stdout: [],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "missing-file",
-            env_mode: "normal",
-            args: ["@does-not-exist.sp"],
-            expect_rc: "1",
-            expect_stdout: [],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "valid-test",
-            env_mode: "normal",
-            args: ["@valid_test.sp"],
-            expect_rc: "0",
-            expect_stdout: ["CHECK spore-check exit=0", "CHECK spore-test exit=0"],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "valid-main-interpret",
-            env_mode: "normal",
-            args: ["--format", "--interpret", "@valid_main.sp"],
-            expect_rc: "0",
-            expect_stdout: [
+        verify_case("unavailable", "unavailable", ["@valid_test.sp"], "2", [], [], ["CHECK spore UNAVAILABLE"]),
+        fail_case("unknown-flag", ["--unknown-flag", "@valid_test.sp"]),
+        fail_case("missing-file", ["@does-not-exist.sp"]),
+        verify_case(
+            "valid-test",
+            "normal",
+            ["@valid_test.sp"],
+            "0",
+            ["CHECK spore-check exit=0", "CHECK spore-test exit=0"],
+            [],
+            []
+        ),
+        verify_case(
+            "valid-main-interpret",
+            "normal",
+            ["--format", "--interpret", "@valid_main.sp"],
+            "0",
+            [
                 "CHECK spore-format exit=0",
                 "CHECK spore-check exit=0",
                 "CHECK spore-interpret exit=0 run_rc=0",
             ],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "unformatted",
-            env_mode: "normal",
-            args: ["--format", "@unformatted.sp"],
-            expect_rc: "1",
-            expect_stdout: [],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "type-error",
-            env_mode: "normal",
-            args: ["@type_err.sp"],
-            expect_rc: "1",
-            expect_stdout: [],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "failing-test",
-            env_mode: "normal",
-            args: ["@fail_test.sp"],
-            expect_rc: "1",
-            expect_stdout: [],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "require-test-missing",
-            env_mode: "normal",
-            args: ["--require-test", "@no_test.sp"],
-            expect_rc: "1",
-            expect_stdout: [],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "skip-test",
-            env_mode: "normal",
-            args: ["--skip-test", "@fail_test.sp"],
-            expect_rc: "0",
-            expect_stdout: ["CHECK spore-check exit=0"],
-            forbid_stdout: ["CHECK spore-test"],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "interpret-no-main",
-            env_mode: "normal",
-            args: ["--interpret", "@no_test.sp"],
-            expect_rc: "0",
-            expect_stdout: ["CHECK spore-interpret skipped"],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
-        VerifyCase {
-            label: "interpret-cache-report",
-            env_mode: "cache_report",
-            args: ["--interpret", "@valid_main.sp"],
-            expect_rc: "0",
-            expect_stdout: ["CHECK spore-interpret exit=0 run_rc=0"],
-            forbid_stdout: [],
-            expect_stderr: [],
-        },
+            [],
+            []
+        ),
+        fail_case("unformatted", ["--format", "@unformatted.sp"]),
+        fail_case("type-error", ["@type_err.sp"]),
+        fail_case("failing-test", ["@fail_test.sp"]),
+        fail_case("require-test-missing", ["--require-test", "@no_test.sp"]),
+        verify_case(
+            "skip-test",
+            "normal",
+            ["--skip-test", "@fail_test.sp"],
+            "0",
+            ["CHECK spore-check exit=0"],
+            ["CHECK spore-test"],
+            []
+        ),
+        verify_case(
+            "interpret-no-main",
+            "normal",
+            ["--interpret", "@no_test.sp"],
+            "0",
+            ["CHECK spore-interpret skipped"],
+            [],
+            []
+        ),
+        verify_case(
+            "interpret-cache-report",
+            "cache_report",
+            ["--interpret", "@valid_main.sp"],
+            "0",
+            ["CHECK spore-interpret exit=0 run_rc=0"],
+            [],
+            []
+        ),
     ]
 }
 
@@ -531,11 +493,12 @@ pub fn run(opts: Options) ~> mycelium.Exit {
 
     if text.not(opts.metadata_only) {
         match mycelium.resolve_spore(opts.spore_bin) {
-            mycelium.SporeBinResult.Err { message: let msg } => push_error(errors, msg),
-            mycelium.SporeBinResult.Ok { path: let spore_bin } => {
+            mycelium.TextReply.Ok { value: let spore_bin } => {
                 check_spore_code_blocks(spore_bin, doc_cache, errors);
                 check_spore_verify_script(spore_bin, errors)
             },
+            mycelium.TextReply.Err { message: let msg } => push_error(errors, msg),
+            mycelium.TextReply.Missing {} => push_error(errors, "spore binary not found"),
         }
     } else {
         ()

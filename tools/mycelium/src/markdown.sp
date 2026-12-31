@@ -14,36 +14,34 @@ pub type FenceScan {
     pub field spore_blocks: List[SporeBlock];
 }
 
-fn line_has_test_fn(line: Str) -> Bool {
-    let s = text.trim_start(line);
-    let after_pub = match text.strip_prefix(s, "pub") {
+pub type Document {
+    pub field links: List[Str];
+    pub field slugs: List[Str];
+    pub field spore_blocks: List[SporeBlock];
+}
+
+fn strip_word_prefix(s: Str, word: Str) -> Option[Str] {
+    match text.strip_prefix(s, word) {
         Option.Some { value: let rest } => match Str.scalars(rest) {
             List.Item { value: let c, ... } =>
-                if text.is_space(c) { text.trim_start(rest) } else { s },
-            List.Empty {} => s,
+                if text.is_space(c) { Option[Str].Some { value: text.trim_start(rest) } }
+            else { Option[Str].None {} },
+            List.Empty {} => Option[Str].None {},
         },
-        Option.None {} => s,
-    };
-    match text.strip_prefix(after_pub, "fn") {
-        Option.Some { value: let rest } => match Str.scalars(rest) {
-            List.Item { value: let c, ... } =>
-                if text.is_space(c) {
-                    text.starts_with(text.trim_start(rest), "test_")
-                } else {
-                    false
-                },
-            List.Empty {} => false,
-        },
-        Option.None {} => false,
+        Option.None {} => Option[Str].None {},
     }
 }
 
-fn block_has_test_fn(lines: List[Str]) -> Bool {
-    List.fold_left[Str, Bool](
-        (found, line) => if found { true } else { line_has_test_fn(line) },
-        false,
-        lines
-    )
+fn line_has_test_fn(line: Str) -> Bool {
+    let s = text.trim_start(line);
+    let after_pub = match strip_word_prefix(s, "pub") {
+        Option.Some { value: let rest } => rest,
+        Option.None {} => s,
+    };
+    match strip_word_prefix(after_pub, "fn") {
+        Option.Some { value: let rest } => text.starts_with(rest, "test_"),
+        Option.None {} => false,
+    }
 }
 
 type FenceMode {
@@ -100,23 +98,26 @@ fn step_fence_line(acc: FenceAcc, line: Str) -> FenceAcc {
         } =>
             if line == "```" {
                 let next_blocks = if is_spore {
-                    let body_lines = text.reverse[Str](body_rev);
-                    let joined = text.join("\n", body_lines);
-                    let code = text.cat2(text.trim_end(joined), "\n");
-                    let block = SporeBlock {
+                    let body = text.reverse[Str](body_rev);
+                    let code = text.cat2(text.trim_end(text.join("\n", body)), "\n");
+                    let has_test = List.fold_left[Str, Bool](
+                        (found, l) => text.either(found, line_has_test_fn(l)),
+                        false,
+                        body
+                    );
+                    let blk = SporeBlock {
                         index: acc.block_count + 1,
                         line_no: start_line,
                         code: code,
-                        has_test: block_has_test_fn(body_lines),
+                        has_test: has_test,
                     };
-                    text.push[SporeBlock](block, acc.blocks_rev)
+                    text.push[SporeBlock](blk, acc.blocks_rev)
                 } else {
                     acc.blocks_rev
                 };
-                let next_count = if is_spore { acc.block_count + 1 } else { acc.block_count };
                 FenceAcc {
                     line_no: next_line,
-                    block_count: next_count,
+                    block_count: if is_spore { acc.block_count + 1 } else { acc.block_count },
                     outside_rev: text.push[Str]("", acc.outside_rev),
                     blocks_rev: next_blocks,
                     mode: FenceMode.Outside {},
@@ -139,8 +140,7 @@ fn step_fence_line(acc: FenceAcc, line: Str) -> FenceAcc {
 }
 
 pub fn scan_fences(md_text: Str) -> FenceScan {
-    let lines = text.split_lines_preserve(md_text);
-    let final_acc = List.fold_left[Str, FenceAcc](
+    let acc = List.fold_left[Str, FenceAcc](
         step_fence_line,
         FenceAcc {
             line_no: 1,
@@ -149,217 +149,152 @@ pub fn scan_fences(md_text: Str) -> FenceScan {
             blocks_rev: [],
             mode: FenceMode.Outside {},
         },
-        lines
+        text.split_lines_preserve(md_text)
     );
-    # Unclosed fence falls back to normal lines, matching regex behavior.
-    let outside_rev = match final_acc.mode {
-        FenceMode.Outside {} => final_acc.outside_rev,
+    let outside_rev = match acc.mode {
+        FenceMode.Outside {} => acc.outside_rev,
         FenceMode.Inside { opener: let opener, body_rev: let body_rev, ... } =>
             List.fold_left[Str, List[Str]](
                 (out, l) => text.push[Str](l, out),
-                text.push[Str](opener, final_acc.outside_rev),
+                text.push[Str](opener, acc.outside_rev),
                 text.reverse[Str](body_rev)
             ),
     };
     FenceScan {
         outside_lines: text.reverse[Str](outside_rev),
-        spore_blocks: text.reverse[SporeBlock](final_acc.blocks_rev),
+        spore_blocks: text.reverse[SporeBlock](acc.blocks_rev),
     }
 }
 
-## Strips inline code spans (`...`) from a single line.
-type TickAcc {
+type TickMode {
     cases {
-        Normal { pub field out_rev: List[Scalar]; }
+        Normal;
         InTick {
-            pub field out_rev: List[Scalar];
             pub field open_tick: Scalar;
             pub field buf_rev: List[Scalar];
         }
     }
 }
 
-fn step_strip_inline_code(keep_inner: Bool, acc: TickAcc, c: Scalar) -> TickAcc {
+type TickAcc {
+    pub field out_rev: List[Scalar];
+    pub field mode: TickMode;
+}
+
+fn step_tick(keep_inner: Bool, acc: TickAcc, c: Scalar) -> TickAcc {
     let is_tick = Scalar.to_int(c) == 96;
-    match acc {
-        TickAcc.Normal { out_rev: let out_rev } =>
+    match acc.mode {
+        TickMode.Normal {} =>
             if is_tick {
-                TickAcc.InTick { out_rev: out_rev, open_tick: c, buf_rev: [] }
+                TickAcc { out_rev: acc.out_rev, mode: TickMode.InTick { open_tick: c, buf_rev: [] } }
             } else {
-                TickAcc.Normal { out_rev: text.push[Scalar](c, out_rev) }
+                TickAcc { out_rev: text.push[Scalar](c, acc.out_rev), mode: TickMode.Normal {} }
             },
-        TickAcc.InTick { out_rev: let out_rev, open_tick: let open_tick, buf_rev: let buf_rev } =>
+        TickMode.InTick { open_tick: let open_tick, buf_rev: let buf_rev } =>
             if is_tick {
                 if text.is_empty[Scalar](buf_rev) {
-                    # Empty `` does not match `[^`\n]+`; emit first tick and keep second as opener.
-                    TickAcc.InTick {
-                        out_rev: text.push[Scalar](open_tick, out_rev),
-                        open_tick: c,
-                        buf_rev: [],
+                    TickAcc {
+                        out_rev: text.push[Scalar](open_tick, acc.out_rev),
+                        mode: TickMode.InTick { open_tick: c, buf_rev: [] },
                     }
-                } else if keep_inner {
-                    let next_out = List.fold_left[Scalar, List[Scalar]](
-                        (o, x) => text.push[Scalar](x, o),
-                        out_rev,
-                        text.reverse[Scalar](buf_rev)
-                    );
-                    TickAcc.Normal { out_rev: next_out }
                 } else {
-                    TickAcc.Normal { out_rev: out_rev }
+                    let next_out = if keep_inner {
+                        text.push_scalars_rev(acc.out_rev, text.reverse[Scalar](buf_rev))
+                    } else {
+                        acc.out_rev
+                    };
+                    TickAcc { out_rev: next_out, mode: TickMode.Normal {} }
                 }
             } else {
-                TickAcc.InTick {
-                    out_rev: out_rev,
-                    open_tick: open_tick,
-                    buf_rev: text.push[Scalar](c, buf_rev),
+                TickAcc {
+                    out_rev: acc.out_rev,
+                    mode: TickMode.InTick {
+                        open_tick: open_tick,
+                        buf_rev: text.push[Scalar](c, buf_rev),
+                    },
                 }
             },
     }
 }
 
 fn strip_inline_code_scalars(scalars: List[Scalar], keep_inner: Bool) -> List[Scalar] {
-    let final_acc = List.fold_left[Scalar, TickAcc](
-        (acc, c) => step_strip_inline_code(keep_inner, acc, c),
-        TickAcc.Normal { out_rev: [] },
+    let acc = List.fold_left[Scalar, TickAcc](
+        (st, c) => step_tick(keep_inner, st, c),
+        TickAcc { out_rev: [], mode: TickMode.Normal {} },
         scalars
     );
-    match final_acc {
-        TickAcc.Normal { out_rev: let out_rev } => text.reverse[Scalar](out_rev),
-        TickAcc.InTick { out_rev: let out_rev, open_tick: let open_tick, buf_rev: let buf_rev } => {
-            let flushed = List.fold_left[Scalar, List[Scalar]](
-                (o, x) => text.push[Scalar](x, o),
-                text.push[Scalar](open_tick, out_rev),
-                text.reverse[Scalar](buf_rev)
-            );
-            text.reverse[Scalar](flushed)
-        },
-    }
+    let out_rev = match acc.mode {
+        TickMode.Normal {} => acc.out_rev,
+        TickMode.InTick { open_tick: let open_tick, buf_rev: let buf_rev } =>
+            text.push_scalars_rev(text.push[Scalar](open_tick, acc.out_rev), text.reverse[Scalar](buf_rev)),
+    };
+    text.reverse[Scalar](out_rev)
 }
 
-fn strip_inline_code_line(line: Str, keep_inner: Bool) -> List[Scalar] {
-    strip_inline_code_scalars(Str.scalars(line), keep_inner)
-}
-
-## Extracts non-image Markdown link targets from one inline-code-stripped line.
-type LinkState {
+type LinkMode {
     cases {
-        Scan {
-            pub field prev_bang: Bool;
-            pub field links_rev: List[Str];
-        }
-        InLabel {
-            pub field non_empty: Bool;
-            pub field links_rev: List[Str];
-        }
-        AfterLabel { pub field links_rev: List[Str]; }
-        InTarget {
-            pub field target_rev: List[Scalar];
-            pub field links_rev: List[Str];
-        }
-        BeforeTitle {
-            pub field target_rev: List[Scalar];
-            pub field links_rev: List[Str];
-        }
-        InTitle {
-            pub field target_rev: List[Scalar];
-            pub field links_rev: List[Str];
-        }
-        AfterTitle {
-            pub field target_rev: List[Scalar];
-            pub field links_rev: List[Str];
-        }
+        Scan { pub field prev_bang: Bool; }
+        InLabel { pub field non_empty: Bool; }
+        AfterLabel;
+        InTarget { pub field target_rev: List[Scalar]; }
+        BeforeTitle { pub field target_rev: List[Scalar]; }
+        InTitle { pub field target_rev: List[Scalar]; }
+        AfterTitle { pub field target_rev: List[Scalar]; }
     }
 }
 
-fn restart_scan(c: Scalar, links_rev: List[Str]) -> LinkState {
-    let n = Scalar.to_int(c);
-    if n == 33 {
-        LinkState.Scan { prev_bang: true, links_rev: links_rev }
-    } else if n == 91 {
-        LinkState.InLabel { non_empty: false, links_rev: links_rev }
-    } else {
-        LinkState.Scan { prev_bang: false, links_rev: links_rev }
-    }
+type LinkAcc {
+    pub field mode: LinkMode;
+    pub field links_rev: List[Str];
 }
 
-fn step_link_scalar(st: LinkState, c: Scalar) -> LinkState {
+fn restart_mode(n: Int) -> LinkMode {
+    if n == 33 { LinkMode.Scan { prev_bang: true } }
+    else if n == 91 { LinkMode.InLabel { non_empty: false } }
+    else { LinkMode.Scan { prev_bang: false } }
+}
+
+fn step_link(acc: LinkAcc, c: Scalar) -> LinkAcc {
     let n = Scalar.to_int(c);
-    match st {
-        LinkState.Scan { prev_bang: let prev_bang, links_rev: let links_rev } =>
-            if n == 33 {
-                LinkState.Scan { prev_bang: true, links_rev: links_rev }
-            } else if n == 91 {
-                if prev_bang {
-                    LinkState.Scan { prev_bang: false, links_rev: links_rev }
-                } else {
-                    LinkState.InLabel { non_empty: false, links_rev: links_rev }
-                }
-            } else {
-                LinkState.Scan { prev_bang: false, links_rev: links_rev }
-            },
-        LinkState.InLabel { non_empty: let non_empty, links_rev: let links_rev } =>
+    let emit = (target_rev: List[Scalar]) => LinkAcc {
+        mode: LinkMode.Scan { prev_bang: false },
+        links_rev: text.push[Str](Str.from_scalars(text.reverse[Scalar](target_rev)), acc.links_rev),
+    };
+    let set_mode = (mode: LinkMode) => LinkAcc { mode: mode, links_rev: acc.links_rev };
+    match acc.mode {
+        LinkMode.Scan { prev_bang: let prev_bang } =>
+            if n == 33 { set_mode(LinkMode.Scan { prev_bang: true }) }
+        else if n == 91 {
+            set_mode(if prev_bang { LinkMode.Scan { prev_bang: false } } else { LinkMode.InLabel { non_empty: false } })
+        } else {
+            set_mode(LinkMode.Scan { prev_bang: false })
+        },
+        LinkMode.InLabel { non_empty: let non_empty } =>
             if n == 93 {
-                if non_empty {
-                    LinkState.AfterLabel { links_rev: links_rev }
-                } else {
-                    LinkState.Scan { prev_bang: false, links_rev: links_rev }
-                }
+                set_mode(if non_empty { LinkMode.AfterLabel {} } else { LinkMode.Scan { prev_bang: false } })
             } else {
-                LinkState.InLabel { non_empty: true, links_rev: links_rev }
+                set_mode(LinkMode.InLabel { non_empty: true })
             },
-        LinkState.AfterLabel { links_rev: let links_rev } =>
-            if n == 40 {
-                LinkState.InTarget { target_rev: [], links_rev: links_rev }
-            } else {
-                restart_scan(c, links_rev)
-            },
-        LinkState.InTarget { target_rev: let target_rev, links_rev: let links_rev } =>
+        LinkMode.AfterLabel {} =>
+            set_mode(if n == 40 { LinkMode.InTarget { target_rev: [] } } else { restart_mode(n) }),
+        LinkMode.InTarget { target_rev: let target_rev } =>
             if n == 41 {
-                if text.is_empty[Scalar](target_rev) {
-                    LinkState.Scan { prev_bang: false, links_rev: links_rev }
-                } else {
-                    let target = Str.from_scalars(text.reverse[Scalar](target_rev));
-                    LinkState.Scan {
-                        prev_bang: false,
-                        links_rev: text.push[Str](target, links_rev),
-                    }
-                }
+                if text.is_empty[Scalar](target_rev) { set_mode(LinkMode.Scan { prev_bang: false }) }
+                else { emit(target_rev) }
             } else if text.is_space_code(n) {
-                if text.is_empty[Scalar](target_rev) {
-                    LinkState.Scan { prev_bang: false, links_rev: links_rev }
-                } else {
-                    LinkState.BeforeTitle { target_rev: target_rev, links_rev: links_rev }
-                }
+                if text.is_empty[Scalar](target_rev) { set_mode(LinkMode.Scan { prev_bang: false }) }
+                else { set_mode(LinkMode.BeforeTitle { target_rev: target_rev }) }
             } else {
-                LinkState.InTarget {
-                    target_rev: text.push[Scalar](c, target_rev),
-                    links_rev: links_rev,
-                }
+                set_mode(LinkMode.InTarget { target_rev: text.push[Scalar](c, target_rev) })
             },
-        LinkState.BeforeTitle { target_rev: let target_rev, links_rev: let links_rev } =>
-            if text.is_space_code(n) {
-                st
-            } else if n == 34 {
-                LinkState.InTitle { target_rev: target_rev, links_rev: links_rev }
-            } else {
-                restart_scan(c, links_rev)
-            },
-        LinkState.InTitle { target_rev: let target_rev, links_rev: let links_rev } =>
-            if n == 34 {
-                LinkState.AfterTitle { target_rev: target_rev, links_rev: links_rev }
-            } else {
-                st
-            },
-        LinkState.AfterTitle { target_rev: let target_rev, links_rev: let links_rev } =>
-            if n == 41 {
-                let target = Str.from_scalars(text.reverse[Scalar](target_rev));
-                LinkState.Scan {
-                    prev_bang: false,
-                    links_rev: text.push[Str](target, links_rev),
-                }
-            } else {
-                restart_scan(c, links_rev)
-            },
+        LinkMode.BeforeTitle { target_rev: let target_rev } =>
+            if text.is_space_code(n) { acc }
+        else if n == 34 { set_mode(LinkMode.InTitle { target_rev: target_rev }) }
+        else { set_mode(restart_mode(n)) },
+        LinkMode.InTitle { target_rev: let target_rev } =>
+            if n == 34 { set_mode(LinkMode.AfterTitle { target_rev: target_rev }) } else { acc },
+        LinkMode.AfterTitle { target_rev: let target_rev } =>
+            if n == 41 { emit(target_rev) } else { set_mode(restart_mode(n)) },
     }
 }
 
@@ -372,221 +307,137 @@ fn has_code(xs: List[Scalar], code: Int) -> Bool {
 }
 
 fn links_in_line(line: Str) -> List[Str] {
-    let raw_scalars = Str.scalars(line);
-    if text.not(has_code(raw_scalars, 91)) {
+    let raw = Str.scalars(line);
+    if text.not(has_code(raw, 91)) {
         []
     } else {
-        let cleaned = strip_inline_code_scalars(raw_scalars, false);
-        let final_st = List.fold_left[Scalar, LinkState](
-            step_link_scalar,
-            LinkState.Scan { prev_bang: false, links_rev: [] },
-            cleaned
+        let acc = List.fold_left[Scalar, LinkAcc](
+            step_link,
+            LinkAcc { mode: LinkMode.Scan { prev_bang: false }, links_rev: [] },
+            strip_inline_code_scalars(raw, false)
         );
-        let links_rev = match final_st {
-            LinkState.Scan { links_rev: let xs, ... } => xs,
-            LinkState.InLabel { links_rev: let xs, ... } => xs,
-            LinkState.AfterLabel { links_rev: let xs } => xs,
-            LinkState.InTarget { links_rev: let xs, ... } => xs,
-            LinkState.BeforeTitle { links_rev: let xs, ... } => xs,
-            LinkState.InTitle { links_rev: let xs, ... } => xs,
-            LinkState.AfterTitle { links_rev: let xs, ... } => xs,
-        };
-        text.reverse[Str](links_rev)
+        text.reverse[Str](acc.links_rev)
     }
 }
 
 fn extract_links_from_lines(outside_lines: List[Str]) -> List[Str] {
-    let links_rev = List.fold_left[Str, List[Str]](
-        (acc, line) => List.fold_left[Str, List[Str]](
-            (inner, link) => text.push[Str](link, inner),
-            acc,
-            links_in_line(line)
-        ),
+    let rev = List.fold_left[Str, List[Str]](
+        (acc, line) => List.fold_left[Str, List[Str]]((o, l) => text.push[Str](l, o), acc, links_in_line(line)),
         [],
         outside_lines
     );
-    text.reverse[Str](links_rev)
+    text.reverse[Str](rev)
 }
 
 pub fn extract_links(md_text: Str) -> List[Str] {
     extract_links_from_lines(scan_fences(md_text).outside_lines)
 }
 
-## Strips `[label](url)` -> `label` in a heading scalar list.
-type HeadingLinkState {
+type HLinkMode {
     cases {
-        Plain { pub field out_rev: List[Scalar]; }
+        Plain;
         Label {
-            pub field out_rev: List[Scalar];
-            pub field open_bracket: Scalar;
+            pub field raw_rev: List[Scalar];
             pub field label_rev: List[Scalar];
         }
         NeedParen {
-            pub field out_rev: List[Scalar];
-            pub field open_bracket: Scalar;
+            pub field raw_rev: List[Scalar];
             pub field label_rev: List[Scalar];
-            pub field close_bracket: Scalar;
         }
         Url {
-            pub field out_rev: List[Scalar];
-            pub field open_bracket: Scalar;
+            pub field raw_rev: List[Scalar];
             pub field label_rev: List[Scalar];
-            pub field close_bracket: Scalar;
-            pub field open_paren: Scalar;
-            pub field url_rev: List[Scalar];
+            pub field non_empty: Bool;
         }
     }
 }
 
-fn push_rev_scalars(out_rev: List[Scalar], rev_chunk: List[Scalar]) -> List[Scalar] {
-    List.fold_left[Scalar, List[Scalar]](
-        (acc, x) => text.push[Scalar](x, acc),
-        out_rev,
-        text.reverse[Scalar](rev_chunk)
-    )
+type HLinkAcc {
+    pub field out_rev: List[Scalar];
+    pub field mode: HLinkMode;
 }
 
-fn step_heading_link(st: HeadingLinkState, c: Scalar) -> HeadingLinkState {
+fn step_heading_link(acc: HLinkAcc, c: Scalar) -> HLinkAcc {
     let n = Scalar.to_int(c);
-    match st {
-        HeadingLinkState.Plain { out_rev: let out_rev } =>
+    let flush = (raw_rev: List[Scalar]) =>
+        text.push_scalars_rev(acc.out_rev, text.reverse[Scalar](raw_rev));
+    match acc.mode {
+        HLinkMode.Plain {} =>
             if n == 91 {
-                HeadingLinkState.Label { out_rev: out_rev, open_bracket: c, label_rev: [] }
+                HLinkAcc { out_rev: acc.out_rev, mode: HLinkMode.Label { raw_rev: [c], label_rev: [] } }
             } else {
-                HeadingLinkState.Plain { out_rev: text.push[Scalar](c, out_rev) }
+                HLinkAcc { out_rev: text.push[Scalar](c, acc.out_rev), mode: HLinkMode.Plain {} }
             },
-        HeadingLinkState.Label {
-            out_rev: let out_rev,
-            open_bracket: let open_bracket,
-            label_rev: let label_rev,
-        } =>
+        HLinkMode.Label { raw_rev: let raw_rev, label_rev: let label_rev } => {
+            let next_raw = text.push[Scalar](c, raw_rev);
             if n == 93 {
                 if text.is_empty[Scalar](label_rev) {
-                    let flushed = text.push[Scalar](c, text.push[Scalar](open_bracket, out_rev));
-                    HeadingLinkState.Plain { out_rev: flushed }
+                    HLinkAcc { out_rev: flush(next_raw), mode: HLinkMode.Plain {} }
                 } else {
-                    HeadingLinkState.NeedParen {
-                        out_rev: out_rev,
-                        open_bracket: open_bracket,
-                        label_rev: label_rev,
-                        close_bracket: c,
+                    HLinkAcc {
+                        out_rev: acc.out_rev,
+                        mode: HLinkMode.NeedParen { raw_rev: next_raw, label_rev: label_rev },
                     }
                 }
             } else {
-                HeadingLinkState.Label {
-                    out_rev: out_rev,
-                    open_bracket: open_bracket,
-                    label_rev: text.push[Scalar](c, label_rev),
+                HLinkAcc {
+                    out_rev: acc.out_rev,
+                    mode: HLinkMode.Label { raw_rev: next_raw, label_rev: text.push[Scalar](c, label_rev) },
                 }
-            },
-        HeadingLinkState.NeedParen {
-            out_rev: let out_rev,
-            open_bracket: let open_bracket,
-            label_rev: let label_rev,
-            close_bracket: let close_bracket,
-        } =>
+            }
+        },
+        HLinkMode.NeedParen { raw_rev: let raw_rev, label_rev: let label_rev } =>
             if n == 40 {
-                HeadingLinkState.Url {
-                    out_rev: out_rev,
-                    open_bracket: open_bracket,
-                    label_rev: label_rev,
-                    close_bracket: close_bracket,
-                    open_paren: c,
-                    url_rev: [],
+                HLinkAcc {
+                    out_rev: acc.out_rev,
+                    mode: HLinkMode.Url {
+                        raw_rev: text.push[Scalar](c, raw_rev),
+                        label_rev: label_rev,
+                        non_empty: false,
+                    },
                 }
+            } else if n == 91 {
+                HLinkAcc { out_rev: flush(raw_rev), mode: HLinkMode.Label { raw_rev: [c], label_rev: [] } }
             } else {
-                let flushed = text.push[Scalar](
-                    close_bracket,
-                    push_rev_scalars(text.push[Scalar](open_bracket, out_rev), label_rev)
-                );
-                if n == 91 {
-                    HeadingLinkState.Label { out_rev: flushed, open_bracket: c, label_rev: [] }
-                } else {
-                    HeadingLinkState.Plain { out_rev: text.push[Scalar](c, flushed) }
-                }
+                HLinkAcc { out_rev: text.push[Scalar](c, flush(raw_rev)), mode: HLinkMode.Plain {} }
             },
-        HeadingLinkState.Url {
-            out_rev: let out_rev,
-            open_bracket: let open_bracket,
-            label_rev: let label_rev,
-            close_bracket: let close_bracket,
-            open_paren: let open_paren,
-            url_rev: let url_rev,
-        } =>
+        HLinkMode.Url { raw_rev: let raw_rev, label_rev: let label_rev, non_empty: let non_empty } => {
+            let next_raw = text.push[Scalar](c, raw_rev);
             if n == 41 {
-                if text.is_empty[Scalar](url_rev) {
-                    let flushed = text.push[Scalar](
-                        c,
-                        text.push[Scalar](
-                            open_paren,
-                            text.push[Scalar](
-                                close_bracket,
-                                push_rev_scalars(text.push[Scalar](open_bracket, out_rev), label_rev)
-                            )
-                        )
-                    );
-                    HeadingLinkState.Plain { out_rev: flushed }
+                if non_empty {
+                    HLinkAcc {
+                        out_rev: text.push_scalars_rev(acc.out_rev, text.reverse[Scalar](label_rev)),
+                        mode: HLinkMode.Plain {},
+                    }
                 } else {
-                    HeadingLinkState.Plain { out_rev: push_rev_scalars(out_rev, label_rev) }
+                    HLinkAcc { out_rev: flush(next_raw), mode: HLinkMode.Plain {} }
                 }
             } else {
-                HeadingLinkState.Url {
-                    out_rev: out_rev,
-                    open_bracket: open_bracket,
-                    label_rev: label_rev,
-                    close_bracket: close_bracket,
-                    open_paren: open_paren,
-                    url_rev: text.push[Scalar](c, url_rev),
+                HLinkAcc {
+                    out_rev: acc.out_rev,
+                    mode: HLinkMode.Url { raw_rev: next_raw, label_rev: label_rev, non_empty: true },
                 }
-            },
+            }
+        },
     }
 }
 
 fn strip_heading_links(xs: List[Scalar]) -> List[Scalar] {
-    let final_st = List.fold_left[Scalar, HeadingLinkState](
+    let acc = List.fold_left[Scalar, HLinkAcc](
         step_heading_link,
-        HeadingLinkState.Plain { out_rev: [] },
+        HLinkAcc { out_rev: [], mode: HLinkMode.Plain {} },
         xs
     );
-    let out_rev = match final_st {
-        HeadingLinkState.Plain { out_rev: let out_rev } => out_rev,
-        HeadingLinkState.Label {
-            out_rev: let out_rev,
-            open_bracket: let open_bracket,
-            label_rev: let label_rev,
-        } => push_rev_scalars(text.push[Scalar](open_bracket, out_rev), label_rev),
-        HeadingLinkState.NeedParen {
-            out_rev: let out_rev,
-            open_bracket: let open_bracket,
-            label_rev: let label_rev,
-            close_bracket: let close_bracket,
-        } => text.push[Scalar](
-            close_bracket,
-            push_rev_scalars(text.push[Scalar](open_bracket, out_rev), label_rev)
-        ),
-        HeadingLinkState.Url {
-            out_rev: let out_rev,
-            open_bracket: let open_bracket,
-            label_rev: let label_rev,
-            close_bracket: let close_bracket,
-            open_paren: let open_paren,
-            url_rev: let url_rev,
-        } => push_rev_scalars(
-            text.push[Scalar](
-                open_paren,
-                text.push[Scalar](
-                    close_bracket,
-                    push_rev_scalars(text.push[Scalar](open_bracket, out_rev), label_rev)
-                )
-            ),
-            url_rev
-        ),
+    let out_rev = match acc.mode {
+        HLinkMode.Plain {} => acc.out_rev,
+        HLinkMode.Label { raw_rev: let raw_rev, ... } =>
+            text.push_scalars_rev(acc.out_rev, text.reverse[Scalar](raw_rev)),
+        HLinkMode.NeedParen { raw_rev: let raw_rev, ... } =>
+            text.push_scalars_rev(acc.out_rev, text.reverse[Scalar](raw_rev)),
+        HLinkMode.Url { raw_rev: let raw_rev, ... } =>
+            text.push_scalars_rev(acc.out_rev, text.reverse[Scalar](raw_rev)),
     };
     text.reverse[Scalar](out_rev)
-}
-
-fn parse_heading_raw(line: Str) -> Option[Str] {
-    parse_hashes(Str.scalars(line), 0)
 }
 
 fn parse_hashes(xs: List[Scalar], count: Int) -> Option[Str] {
@@ -598,11 +449,8 @@ fn parse_hashes(xs: List[Scalar], count: Int) -> Option[Str] {
                 if count < 6 { parse_hashes(tail, count + 1) } else { Option[Str].None {} }
             } else if count >= 1, text.is_space_code(n) {
                 let raw = text.trim_scalars(tail);
-                if text.is_empty[Scalar](raw) {
-                    Option[Str].None {}
-                } else {
-                    Option[Str].Some { value: Str.from_scalars(raw) }
-                }
+                if text.is_empty[Scalar](raw) { Option[Str].None {} }
+                else { Option[Str].Some { value: Str.from_scalars(raw) } }
             } else {
                 Option[Str].None {}
             }
@@ -615,17 +463,8 @@ type SlugCollapseAcc {
     pub field out_rev: List[Scalar];
 }
 
-fn drop_leading_hyphens(xs: List[Scalar]) -> List[Scalar] {
-    match xs {
-        List.Empty {} => [],
-        List.Item { value: let c, rest: let tail } =>
-            if Scalar.to_int(c) == 45 { drop_leading_hyphens(tail) } else { xs },
-    }
-}
-
 fn slugify_heading(raw: Str) -> Str {
-    let no_ticks = strip_inline_code_line(raw, true);
-    let no_links = strip_heading_links(no_ticks);
+    let cleaned = strip_heading_links(strip_inline_code_scalars(Str.scalars(raw), true));
     match Scalar.try_from_int(45) {
         Option.None {} => "",
         Option.Some { value: let hyphen } => {
@@ -634,34 +473,21 @@ fn slugify_heading(raw: Str) -> Str {
                     let low = text.to_ascii_lower_scalar(c);
                     let n = Scalar.to_int(low);
                     if text.is_space_code(n) {
-                        if acc.in_space {
-                            acc
-                        } else {
-                            SlugCollapseAcc {
-                                in_space: true,
-                                out_rev: text.push[Scalar](hyphen, acc.out_rev),
-                            }
-                        }
-                    } else if n == 45 {
-                        SlugCollapseAcc {
-                            in_space: false,
-                            out_rev: text.push[Scalar](low, acc.out_rev),
-                        }
-                    } else if text.is_word_code(n) {
-                        SlugCollapseAcc {
-                            in_space: false,
-                            out_rev: text.push[Scalar](low, acc.out_rev),
-                        }
+                        if acc.in_space { acc }
+                        else { SlugCollapseAcc { in_space: true, out_rev: text.push[Scalar](hyphen, acc.out_rev) } }
+                    } else if text.either(n == 45, text.is_word_code(n)) {
+                        SlugCollapseAcc { in_space: false, out_rev: text.push[Scalar](low, acc.out_rev) }
                     } else {
-                        # Punctuation dropped without breaking a surrounding whitespace run.
                         acc
                     }
                 },
                 SlugCollapseAcc { in_space: false, out_rev: [] },
-                no_links
+                cleaned
             );
-            let forward = drop_leading_hyphens(text.reverse[Scalar](collapsed.out_rev));
-            let trimmed = text.reverse[Scalar](drop_leading_hyphens(text.reverse[Scalar](forward)));
+            let trimmed = text.trim_both_by(
+                c => Scalar.to_int(c) == 45,
+                text.reverse[Scalar](collapsed.out_rev)
+            );
             Str.from_scalars(trimmed)
         },
     }
@@ -677,38 +503,31 @@ type SlugAcc {
     pub field slugs_rev: List[Str];
 }
 
-fn find_slug_count(counts: List[SlugCount], base: Str) -> Option[Int] {
-    List.fold_left[SlugCount, Option[Int]](
-        (found, entry) => if entry.base == base { Option[Int].Some { value: entry.count } } else { found },
-        Option[Int].None {},
-        counts
-    )
-}
-
-fn update_slug_count(counts: List[SlugCount], base: Str, next_count: Int) -> List[SlugCount] {
-    List.map[SlugCount, SlugCount](
-        entry => if entry.base == base { SlugCount { base: base, count: next_count } } else { entry },
-        counts
-    )
-}
-
 fn heading_slugs_from_lines(outside_lines: List[Str]) -> List[Str] {
-    let final_acc = List.fold_left[Str, SlugAcc](
-        (acc, line) => match parse_heading_raw(line) {
-            Option.None {} => acc,
+    let acc = List.fold_left[Str, SlugAcc](
+        (st, line) => match parse_hashes(Str.scalars(line), 0) {
+            Option.None {} => st,
             Option.Some { value: let raw } => {
                 let base = slugify_heading(raw);
-                match find_slug_count(acc.counts, base) {
+                let prev_opt = List.fold_left[SlugCount, Option[Int]](
+                    (found, e) => if e.base == base { Option[Int].Some { value: e.count } } else { found },
+                    Option[Int].None {},
+                    st.counts
+                );
+                match prev_opt {
                     Option.None {} => SlugAcc {
-                        counts: text.push[SlugCount](SlugCount { base: base, count: 0 }, acc.counts),
-                        slugs_rev: text.push[Str](base, acc.slugs_rev),
+                        counts: text.push[SlugCount](SlugCount { base: base, count: 0 }, st.counts),
+                        slugs_rev: text.push[Str](base, st.slugs_rev),
                     },
                     Option.Some { value: let prev } => {
                         let next_n = prev + 1;
-                        let unique = text.cat3(base, "-", text.int_to_str(next_n));
+                        let updated = List.map[SlugCount, SlugCount](
+                            e => if e.base == base { SlugCount { base: base, count: next_n } } else { e },
+                            st.counts
+                        );
                         SlugAcc {
-                            counts: update_slug_count(acc.counts, base, next_n),
-                            slugs_rev: text.push[Str](unique, acc.slugs_rev),
+                            counts: updated,
+                            slugs_rev: text.push[Str](text.cat3(base, "-", text.int_to_str(next_n)), st.slugs_rev),
                         }
                     },
                 }
@@ -717,17 +536,11 @@ fn heading_slugs_from_lines(outside_lines: List[Str]) -> List[Str] {
         SlugAcc { counts: [], slugs_rev: [] },
         outside_lines
     );
-    text.reverse[Str](final_acc.slugs_rev)
+    text.reverse[Str](acc.slugs_rev)
 }
 
 pub fn heading_slugs(md_text: Str) -> List[Str] {
     heading_slugs_from_lines(scan_fences(md_text).outside_lines)
-}
-
-pub type Document {
-    pub field links: List[Str];
-    pub field slugs: List[Str];
-    pub field spore_blocks: List[SporeBlock];
 }
 
 pub fn analyze(md_text: Str) -> Document {

@@ -1,4 +1,50 @@
-## Pure string, scalar, and list utilities for mycelium.
+## Pure string, scalar, list, and Result utilities for mycelium.
+
+pub type Result[A: Type] {
+    cases {
+        Ok { pub field value: A; }
+        Err { pub field reason: Str; }
+    }
+}
+
+pub fn ok[A: Type](value: A) -> Result[A] {
+    Result[A].Ok { value: value }
+}
+
+pub fn err[A: Type](reason: Str) -> Result[A] {
+    Result[A].Err { reason: reason }
+}
+
+pub fn bind[A: Type, B: Type, p: Purity](
+    r: Result[A],
+    f: A -[p]-> Result[B]
+) -[p]-> Result[B] {
+    match r {
+        Result.Err { reason: let e } => Result[B].Err { reason: e },
+        Result.Ok { value: let v } => f(v),
+    }
+}
+
+pub fn map_ok[A: Type, B: Type](r: Result[A], f: A -> B) -> Result[B] {
+    match r {
+        Result.Err { reason: let e } => Result[B].Err { reason: e },
+        Result.Ok { value: let v } => Result[B].Ok { value: f(v) },
+    }
+}
+
+pub fn try_fold[X: Type, S: Type, p: Purity](
+    step: (S, X) -[p]-> Result[S],
+    initial: S,
+    xs: List[X]
+) -[p]-> Result[S] {
+    match xs {
+        List.Empty {} => ok[S](initial),
+        List.Item { value: let x, rest: let rest } => match step(initial, x) {
+            Result.Err { reason: let e } => Result[S].Err { reason: e },
+            Result.Ok { value: let next } => try_fold[X, S, p](step, next, rest),
+        },
+    }
+}
 
 pub fn not(b: Bool) -> Bool {
     if b { false } else { true }
@@ -31,17 +77,17 @@ pub fn push[A: Type](x: A, xs: List[A]) -> List[A] {
     List[A].Item { value: x, rest: xs }
 }
 
+pub fn push_scalars_rev(acc: List[Scalar], xs: List[Scalar]) -> List[Scalar] {
+    List.fold_left[Scalar, List[Scalar]]((inner, c) => push[Scalar](c, inner), acc, xs)
+}
+
 pub fn concat(parts: List[Str]) -> Str {
-    let scalars_rev = List.fold_left[Str, List[Scalar]](
-        (acc, part) => List.fold_left[Scalar, List[Scalar]](
-            (inner, c) => List[Scalar].Item { value: c, rest: inner },
-            acc,
-            Str.scalars(part)
-        ),
+    let rev = List.fold_left[Str, List[Scalar]](
+        (acc, part) => push_scalars_rev(acc, Str.scalars(part)),
         [],
         parts
     );
-    Str.from_scalars(reverse[Scalar](scalars_rev))
+    Str.from_scalars(reverse[Scalar](rev))
 }
 
 pub fn cat2(a: Str, b: Str) -> Str {
@@ -56,37 +102,20 @@ pub fn join(sep: Str, parts: List[Str]) -> Str {
     match parts {
         List.Empty {} => "",
         List.Item { value: let first, rest: let tail } => {
-            let sep_scalars = Str.scalars(sep);
-            let push_str = (acc: List[Scalar], s: Str) => List.fold_left[Scalar, List[Scalar]](
-                (inner, c) => List[Scalar].Item { value: c, rest: inner },
-                acc,
-                Str.scalars(s)
-            );
-            let initial = push_str([], first);
-            let scalars_rev = List.fold_left[Str, List[Scalar]](
-                (acc, part) => {
-                    let with_sep = List.fold_left[Scalar, List[Scalar]](
-                        (inner, c) => List[Scalar].Item { value: c, rest: inner },
-                        acc,
-                        sep_scalars
-                    );
-                    push_str(with_sep, part)
-                },
-                initial,
+            let sep_s = Str.scalars(sep);
+            let rev = List.fold_left[Str, List[Scalar]](
+                (acc, part) => push_scalars_rev(push_scalars_rev(acc, sep_s), Str.scalars(part)),
+                push_scalars_rev([], Str.scalars(first)),
                 tail
             );
-            Str.from_scalars(reverse[Scalar](scalars_rev))
+            Str.from_scalars(reverse[Scalar](rev))
         },
     }
 }
 
 pub fn is_space_code(n: Int) -> Bool {
     if n == 32 { true }
-    else if n == 9 { true }
-    else if n == 10 { true }
-    else if n == 13 { true }
-    else if n == 11 { true }
-    else if n == 12 { true }
+    else if n >= 9, n <= 13 { true }
     else { false }
 }
 
@@ -94,32 +123,29 @@ pub fn is_space(c: Scalar) -> Bool {
     is_space_code(Scalar.to_int(c))
 }
 
-pub fn drop_leading_spaces(xs: List[Scalar]) -> List[Scalar] {
+fn drop_while_scalar(pred: Scalar -> Bool, xs: List[Scalar]) -> List[Scalar] {
     match xs {
         List.Empty {} => [],
         List.Item { value: let c, rest: let tail } =>
-            if is_space(c) { drop_leading_spaces(tail) } else { xs },
+            if pred(c) { drop_while_scalar(pred, tail) } else { xs },
     }
 }
 
-pub fn trim_start_scalars(xs: List[Scalar]) -> List[Scalar] {
-    drop_leading_spaces(xs)
-}
-
-pub fn trim_end_scalars(xs: List[Scalar]) -> List[Scalar] {
-    reverse[Scalar](drop_leading_spaces(reverse[Scalar](xs)))
-}
-
-pub fn trim_scalars(xs: List[Scalar]) -> List[Scalar] {
-    trim_end_scalars(trim_start_scalars(xs))
+pub fn trim_both_by(pred: Scalar -> Bool, xs: List[Scalar]) -> List[Scalar] {
+    let left = drop_while_scalar(pred, xs);
+    reverse[Scalar](drop_while_scalar(pred, reverse[Scalar](left)))
 }
 
 pub fn trim_start(s: Str) -> Str {
-    Str.from_scalars(trim_start_scalars(Str.scalars(s)))
+    Str.from_scalars(drop_while_scalar(is_space, Str.scalars(s)))
 }
 
 pub fn trim_end(s: Str) -> Str {
-    Str.from_scalars(trim_end_scalars(Str.scalars(s)))
+    Str.from_scalars(reverse[Scalar](drop_while_scalar(is_space, reverse[Scalar](Str.scalars(s)))))
+}
+
+pub fn trim_scalars(xs: List[Scalar]) -> List[Scalar] {
+    trim_both_by(is_space, xs)
 }
 
 pub fn trim(s: Str) -> Str {
@@ -127,26 +153,12 @@ pub fn trim(s: Str) -> Str {
 }
 
 pub fn is_blank(s: Str) -> Bool {
-    is_empty[Scalar](trim_start_scalars(Str.scalars(s)))
+    is_empty[Scalar](drop_while_scalar(is_space, Str.scalars(s)))
 }
 
-pub fn starts_with_scalars(xs: List[Scalar], prefix: List[Scalar]) -> Bool {
-    match prefix {
-        List.Empty {} => true,
-        List.Item { value: let p, rest: let pt } => match xs {
-            List.Empty {} => false,
-            List.Item { value: let x, rest: let xt } =>
-                if Scalar.same(x, p) { starts_with_scalars(xt, pt) } else { false },
-        },
-    }
-}
-
-pub fn starts_with(s: Str, prefix: Str) -> Bool {
-    starts_with_scalars(Str.scalars(s), Str.scalars(prefix))
-}
-
-pub fn ends_with(s: Str, suffix: Str) -> Bool {
-    starts_with_scalars(reverse[Scalar](Str.scalars(s)), reverse[Scalar](Str.scalars(suffix)))
+pub fn strip_quotes(s: Str) -> Str {
+    let is_q = (c: Scalar) => either(Scalar.to_int(c) == 34, Scalar.to_int(c) == 39);
+    Str.from_scalars(trim_both_by(is_q, Str.scalars(s)))
 }
 
 pub fn strip_prefix_scalars(xs: List[Scalar], prefix: List[Scalar]) -> Option[List[Scalar]] {
@@ -158,6 +170,21 @@ pub fn strip_prefix_scalars(xs: List[Scalar], prefix: List[Scalar]) -> Option[Li
                 if Scalar.same(x, p) { strip_prefix_scalars(xt, pt) } else { Option[List[Scalar]].None {} },
         },
     }
+}
+
+pub fn starts_with_scalars(xs: List[Scalar], prefix: List[Scalar]) -> Bool {
+    match strip_prefix_scalars(xs, prefix) {
+        Option.Some { ... } => true,
+        Option.None {} => false,
+    }
+}
+
+pub fn starts_with(s: Str, prefix: Str) -> Bool {
+    starts_with_scalars(Str.scalars(s), Str.scalars(prefix))
+}
+
+pub fn ends_with(s: Str, suffix: Str) -> Bool {
+    starts_with_scalars(reverse[Scalar](Str.scalars(s)), reverse[Scalar](Str.scalars(suffix)))
 }
 
 pub fn strip_prefix(s: Str, prefix: Str) -> Option[Str] {
@@ -183,7 +210,7 @@ pub fn contains(hay: Str, needle: Str) -> Bool {
 }
 
 pub fn contains_str(xs: List[Str], target: Str) -> Bool {
-    List.fold_left[Str, Bool]((found, item) => if found { true } else { item == target }, false, xs)
+    List.fold_left[Str, Bool]((found, item) => either(found, item == target), false, xs)
 }
 
 pub type SplitResult {
@@ -220,7 +247,7 @@ type LineAcc {
     pub field current_rev: List[Scalar];
 }
 
-fn drop_trailing_cr(rev: List[Scalar]) -> List[Scalar] {
+pub fn drop_trailing_cr_rev(rev: List[Scalar]) -> List[Scalar] {
     match rev {
         List.Item { value: let c, rest: let tail } =>
             if Scalar.to_int(c) == 13 { tail } else { rev },
@@ -231,43 +258,18 @@ fn drop_trailing_cr(rev: List[Scalar]) -> List[Scalar] {
 ## Splits text on `\n`, stripping optional `\r` before `\n`.
 ## Preserves a trailing empty element when the text ends with `\n`.
 pub fn split_lines_preserve(s: Str) -> List[Str] {
-    let final_acc = List.fold_left[Scalar, LineAcc](
-        (acc, c) => if Scalar.to_int(c) == 10 {
-            let line = Str.from_scalars(reverse[Scalar](drop_trailing_cr(acc.current_rev)));
-            LineAcc {
-                lines_rev: push[Str](line, acc.lines_rev),
-                current_rev: [],
-            }
+    let acc = List.fold_left[Scalar, LineAcc](
+        (st, c) => if Scalar.to_int(c) == 10 {
+            let line = Str.from_scalars(reverse[Scalar](drop_trailing_cr_rev(st.current_rev)));
+            LineAcc { lines_rev: push[Str](line, st.lines_rev), current_rev: [] }
         } else {
-            LineAcc {
-                lines_rev: acc.lines_rev,
-                current_rev: push[Scalar](c, acc.current_rev),
-            }
+            LineAcc { lines_rev: st.lines_rev, current_rev: push[Scalar](c, st.current_rev) }
         },
         LineAcc { lines_rev: [], current_rev: [] },
         Str.scalars(s)
     );
-    let last_line = Str.from_scalars(reverse[Scalar](drop_trailing_cr(final_acc.current_rev)));
-    reverse[Str](push[Str](last_line, final_acc.lines_rev))
-}
-
-fn is_quote(c: Scalar) -> Bool {
-    let n = Scalar.to_int(c);
-    if n == 34 { true } else if n == 39 { true } else { false }
-}
-
-fn drop_leading_quotes(xs: List[Scalar]) -> List[Scalar] {
-    match xs {
-        List.Empty {} => [],
-        List.Item { value: let c, rest: let tail } =>
-            if is_quote(c) { drop_leading_quotes(tail) } else { xs },
-    }
-}
-
-pub fn strip_quotes(s: Str) -> Str {
-    let left = drop_leading_quotes(Str.scalars(s));
-    let right = reverse[Scalar](drop_leading_quotes(reverse[Scalar](left)));
-    Str.from_scalars(right)
+    let last = Str.from_scalars(reverse[Scalar](drop_trailing_cr_rev(acc.current_rev)));
+    reverse[Str](push[Str](last, acc.lines_rev))
 }
 
 pub fn to_ascii_lower_scalar(c: Scalar) -> Scalar {
@@ -328,13 +330,9 @@ fn int_to_digits(fuel: List[Int], n: Int, acc: List[Str]) -> List[Str] {
 
 pub fn int_to_str(n: Int) -> Str {
     let fuel = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    if n == 0 {
-        "0"
-    } else if n < 0 {
-        cat2("-", concat(int_to_digits(fuel, 0 - n, [])))
-    } else {
-        concat(int_to_digits(fuel, n, []))
-    }
+    if n == 0 { "0" }
+    else if n < 0 { cat2("-", concat(int_to_digits(fuel, 0 - n, []))) }
+    else { concat(int_to_digits(fuel, n, [])) }
 }
 
 pub fn file_stem(rel_path: Str) -> Str {

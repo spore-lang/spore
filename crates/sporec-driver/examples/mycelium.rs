@@ -556,6 +556,21 @@ fn default_repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+macro_rules! bind_op {
+    ($host:expr, $name:literal, [$($abi:expr),* $(,)?] -> $ret:expr, $state:ident ($($pat:pat),* $(,)?) => $body:expr) => {
+        $host.operation(
+            $name,
+            Signature::runtime([$($abi),*], $ret),
+            |$state, args, _| {
+                let [$($pat),*] = args.as_slice() else {
+                    return Err(concat!("invalid arguments for ", $name).into());
+                };
+                Ok(Poll::Ready($body))
+            },
+        )?;
+    };
+}
+
 fn program() -> Result<Program<HostState>, String> {
     let root = app_root();
     let provider = Origin {
@@ -571,144 +586,17 @@ fn program() -> Result<Program<HostState>, String> {
     let mut host = Bindings::<HostState>::new();
     host.export("run", Signature::runtime([], Abi::Int))?;
 
-    host.operation(
-        "argv",
-        Signature::runtime([], Abi::Strings),
-        |state, _, _| Ok(Poll::Ready(DataValue::Strings(state.argv.clone()))),
-    )?;
-    host.operation(
-        "println_out",
-        Signature::runtime([Abi::Str], Abi::Unit),
-        |state, args, _| {
-            let [DataValue::Str(text)] = args.as_slice() else {
-                return Err("expected text".into());
-            };
-            state.write_out(text);
-            Ok(Poll::Ready(DataValue::Unit))
-        },
-    )?;
-    host.operation(
-        "println_err",
-        Signature::runtime([Abi::Str], Abi::Unit),
-        |state, args, _| {
-            let [DataValue::Str(text)] = args.as_slice() else {
-                return Err("expected text".into());
-            };
-            state.write_err(text);
-            Ok(Poll::Ready(DataValue::Unit))
-        },
-    )?;
-    host.operation(
-        "list_dirs",
-        Signature::runtime([Abi::Str], Abi::Strings),
-        |state, args, _| {
-            let [DataValue::Str(dir)] = args.as_slice() else {
-                return Err("expected relative dir".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_list_dirs(state, dir))))
-        },
-    )?;
-    host.operation(
-        "list_md_files",
-        Signature::runtime([Abi::Str], Abi::Strings),
-        |state, args, _| {
-            let [DataValue::Str(dir)] = args.as_slice() else {
-                return Err("expected relative dir".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_list_md_files(
-                state, dir,
-            ))))
-        },
-    )?;
-    host.operation(
-        "read_file",
-        Signature::runtime([Abi::Str], Abi::Strings),
-        |state, args, _| {
-            let [DataValue::Str(path)] = args.as_slice() else {
-                return Err("expected relative path".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_read_file(state, path))))
-        },
-    )?;
-    host.operation(
-        "resolve_link",
-        Signature::runtime([Abi::Str, Abi::Str, Abi::Str], Abi::Strings),
-        |state, args, _| {
-            let [
-                DataValue::Str(boundary),
-                DataValue::Str(from_md),
-                DataValue::Str(target),
-            ] = args.as_slice()
-            else {
-                return Err("expected boundary, source markdown, and target".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_resolve_link(
-                state, boundary, from_md, target,
-            ))))
-        },
-    )?;
-    host.operation(
-        "resolve_spore",
-        Signature::runtime([Abi::Str], Abi::Strings),
-        |state, args, _| {
-            let [DataValue::Str(explicit)] = args.as_slice() else {
-                return Err("expected explicit path or empty string".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_resolve_spore(
-                state, explicit,
-            ))))
-        },
-    )?;
-    host.operation(
-        "run_spore_snippet",
-        Signature::runtime([Abi::Str, Abi::Str, Abi::Str, Abi::Str], Abi::Strings),
-        |state, args, _| {
-            let [
-                DataValue::Str(bin),
-                DataValue::Str(mode),
-                DataValue::Str(stem),
-                DataValue::Str(code),
-            ] = args.as_slice()
-            else {
-                return Err("expected bin, mode, stem, code".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_run_spore_snippet(
-                state, bin, mode, stem, code,
-            ))))
-        },
-    )?;
-    host.operation(
-        "check_bash_syntax",
-        Signature::runtime([Abi::Str], Abi::Strings),
-        |state, args, _| {
-            let [DataValue::Str(rel)] = args.as_slice() else {
-                return Err("expected script relative path".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_check_bash_syntax(
-                state, rel,
-            ))))
-        },
-    )?;
-    host.operation(
-        "run_verify_script",
-        Signature::runtime([Abi::Str, Abi::Str, Abi::Strings], Abi::Strings),
-        |state, args, _| {
-            let [
-                DataValue::Str(bin),
-                DataValue::Str(mode),
-                DataValue::Strings(script_args),
-            ] = args.as_slice()
-            else {
-                return Err("expected bin, env_mode, args".into());
-            };
-            Ok(Poll::Ready(DataValue::Strings(op_run_verify_script(
-                state,
-                bin,
-                mode,
-                script_args,
-            ))))
-        },
-    )?;
+    bind_op!(host, "argv", [] -> Abi::Strings, s() => DataValue::Strings(s.argv.clone()));
+    bind_op!(host, "println_out", [Abi::Str] -> Abi::Unit, s(DataValue::Str(t)) => { s.write_out(t); DataValue::Unit });
+    bind_op!(host, "println_err", [Abi::Str] -> Abi::Unit, s(DataValue::Str(t)) => { s.write_err(t); DataValue::Unit });
+    bind_op!(host, "list_dirs", [Abi::Str] -> Abi::Strings, s(DataValue::Str(d)) => DataValue::Strings(op_list_dirs(s, d)));
+    bind_op!(host, "list_md_files", [Abi::Str] -> Abi::Strings, s(DataValue::Str(d)) => DataValue::Strings(op_list_md_files(s, d)));
+    bind_op!(host, "read_file", [Abi::Str] -> Abi::Strings, s(DataValue::Str(p)) => DataValue::Strings(op_read_file(s, p)));
+    bind_op!(host, "resolve_link", [Abi::Str, Abi::Str, Abi::Str] -> Abi::Strings, s(DataValue::Str(b), DataValue::Str(m), DataValue::Str(t)) => DataValue::Strings(op_resolve_link(s, b, m, t)));
+    bind_op!(host, "resolve_spore", [Abi::Str] -> Abi::Strings, s(DataValue::Str(e)) => DataValue::Strings(op_resolve_spore(s, e)));
+    bind_op!(host, "run_spore_snippet", [Abi::Str, Abi::Str, Abi::Str, Abi::Str] -> Abi::Strings, s(DataValue::Str(b), DataValue::Str(m), DataValue::Str(st), DataValue::Str(c)) => DataValue::Strings(op_run_spore_snippet(s, b, m, st, c)));
+    bind_op!(host, "check_bash_syntax", [Abi::Str] -> Abi::Strings, s(DataValue::Str(r)) => DataValue::Strings(op_check_bash_syntax(s, r)));
+    bind_op!(host, "run_verify_script", [Abi::Str, Abi::Str, Abi::Strings] -> Abi::Strings, s(DataValue::Str(b), DataValue::Str(m), DataValue::Strings(a)) => DataValue::Strings(op_run_verify_script(s, b, m, a)));
 
     Checked::load(&root)
         .and_then(|app| app.link(&provider, host))

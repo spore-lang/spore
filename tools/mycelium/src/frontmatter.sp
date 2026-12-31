@@ -7,13 +7,6 @@ pub type Entry {
     pub field value: Str;
 }
 
-pub type ParseResult {
-    cases {
-        Ok { pub field entries: List[Entry]; }
-        Err { pub field reason: Str; }
-    }
-}
-
 pub fn lookup(entries: List[Entry], key: Str) -> Str {
     List.fold_left[Entry, Str](
         (found, entry) => if entry.key == key { entry.value } else { found },
@@ -33,13 +26,8 @@ type BlockState {
 }
 
 type FmAcc {
-    cases {
-        Running {
-            pub field entries_rev: List[Entry];
-            pub field state: BlockState;
-        }
-        Failed { pub field reason: Str; }
-    }
+    pub field entries_rev: List[Entry];
+    pub field state: BlockState;
 }
 
 fn is_block_indicator(val: Str) -> Bool {
@@ -50,16 +38,9 @@ fn is_block_indicator(val: Str) -> Bool {
     else { false }
 }
 
-fn starts_with_space_char(line: Str) -> Bool {
+fn first_scalar_matches(line: Str, pred: Scalar -> Bool) -> Bool {
     match Str.scalars(line) {
-        List.Item { value: let c, ... } => Scalar.to_int(c) == 32,
-        List.Empty {} => false,
-    }
-}
-
-fn starts_with_any_space(line: Str) -> Bool {
-    match Str.scalars(line) {
-        List.Item { value: let c, ... } => text.is_space(c),
+        List.Item { value: let c, ... } => pred(c),
         List.Empty {} => false,
     }
 }
@@ -69,81 +50,60 @@ fn finish_block(entries_rev: List[Entry], key: Str, parts_rev: List[Str]) -> Lis
     text.push[Entry](Entry { key: key, value: joined }, entries_rev)
 }
 
-fn parse_top_line(entries_rev: List[Entry], line: Str) -> FmAcc {
-    if text.is_blank(line) {
-        FmAcc.Running { entries_rev: entries_rev, state: BlockState.Top {} }
-    } else if text.starts_with(text.trim_start(line), "#") {
-        FmAcc.Running { entries_rev: entries_rev, state: BlockState.Top {} }
-    } else if starts_with_any_space(line) {
-        FmAcc.Failed { reason: text.cat3("malformed frontmatter line: '", line, "'") }
+fn parse_top_line(entries_rev: List[Entry], line: Str) -> text.Result[FmAcc] {
+    if text.either(text.is_blank(line), text.starts_with(text.trim_start(line), "#")) {
+        text.ok[FmAcc](FmAcc { entries_rev: entries_rev, state: BlockState.Top {} })
+    } else if first_scalar_matches(line, text.is_space) {
+        text.err[FmAcc](text.cat3("malformed frontmatter line: '", line, "'"))
     } else {
         match text.split_once_code(line, 58) {
             text.SplitResult.NotFound {} =>
-                FmAcc.Failed { reason: text.cat3("malformed frontmatter line: '", line, "'") },
+                text.err[FmAcc](text.cat3("malformed frontmatter line: '", line, "'")),
             text.SplitResult.Split { before: let raw_key, after: let raw_val } => {
                 let key = text.trim(raw_key);
                 let val = text.trim(raw_val);
                 if is_block_indicator(val) {
-                    FmAcc.Running {
+                    text.ok[FmAcc](FmAcc {
                         entries_rev: entries_rev,
                         state: BlockState.Block { key: key, parts_rev: [] },
-                    }
+                    })
                 } else {
                     let entry = Entry { key: key, value: text.strip_quotes(val) };
-                    FmAcc.Running {
+                    text.ok[FmAcc](FmAcc {
                         entries_rev: text.push[Entry](entry, entries_rev),
                         state: BlockState.Top {},
-                    }
+                    })
                 }
             },
         }
     }
 }
 
-fn step_fm_line(acc: FmAcc, line: Str) -> FmAcc {
-    match acc {
-        FmAcc.Failed { ... } => acc,
-        FmAcc.Running { entries_rev: let entries_rev, state: let state } => match state {
-            BlockState.Top {} => parse_top_line(entries_rev, line),
-            BlockState.Block { key: let key, parts_rev: let parts_rev } =>
-                if text.either(starts_with_space_char(line), text.is_blank(line)) {
-                    let trimmed = text.trim(line);
-                    let next_parts = if trimmed == "" { parts_rev } else { text.push[Str](trimmed, parts_rev) };
-                    FmAcc.Running {
-                        entries_rev: entries_rev,
-                        state: BlockState.Block { key: key, parts_rev: next_parts },
-                    }
-                } else {
-                    let flushed = finish_block(entries_rev, key, parts_rev);
-                    parse_top_line(flushed, line)
-                },
-        },
+fn step_fm_line(acc: FmAcc, line: Str) -> text.Result[FmAcc] {
+    match acc.state {
+        BlockState.Top {} => parse_top_line(acc.entries_rev, line),
+        BlockState.Block { key: let key, parts_rev: let parts_rev } =>
+            if text.either(first_scalar_matches(line, c => Scalar.to_int(c) == 32), text.is_blank(line)) {
+                let trimmed = text.trim(line);
+                let next_parts = if trimmed == "" { parts_rev } else { text.push[Str](trimmed, parts_rev) };
+                text.ok[FmAcc](FmAcc {
+                    entries_rev: acc.entries_rev,
+                    state: BlockState.Block { key: key, parts_rev: next_parts },
+                })
+            } else {
+                parse_top_line(finish_block(acc.entries_rev, key, parts_rev), line)
+            },
     }
 }
 
-type SplitFm {
-    cases {
-        Found { pub field body: List[Str]; }
-        Missing;
-    }
-}
-
-fn drop_trailing_cr_rev(rev: List[Scalar]) -> List[Scalar] {
-    match rev {
-        List.Item { value: let c, rest: let tail } =>
-            if Scalar.to_int(c) == 13 { tail } else { rev },
-        List.Empty {} => [],
-    }
-}
-
-fn scan_fm_scalars(xs: List[Scalar], cur_rev: List[Scalar], lines_rev: List[Str]) -> SplitFm {
+fn scan_fm_scalars(xs: List[Scalar], cur_rev: List[Scalar], lines_rev: List[Str]) -> Option[List[Str]] {
     match xs {
-        List.Empty {} => SplitFm.Missing {},
+        List.Empty {} => Option[List[Str]].None {},
         List.Item { value: let c, rest: let tail } =>
             if Scalar.to_int(c) == 10 {
-                let line = Str.from_scalars(text.reverse[Scalar](drop_trailing_cr_rev(cur_rev)));
+                let line = Str.from_scalars(text.reverse[Scalar](text.drop_trailing_cr_rev(cur_rev)));
                 if line == "---" {
-                    SplitFm.Found { body: text.reverse[Str](lines_rev) }
+                    Option[List[Str]].Some { value: text.reverse[Str](lines_rev) }
                 } else {
                     scan_fm_scalars(tail, [], text.push[Str](line, lines_rev))
                 }
@@ -153,37 +113,40 @@ fn scan_fm_scalars(xs: List[Scalar], cur_rev: List[Scalar], lines_rev: List[Str]
     }
 }
 
-fn strip_opening_delimiter(xs: List[Scalar]) -> Option[List[Scalar]] {
-    match text.strip_prefix_scalars(xs, Str.scalars("---\n")) {
+fn extract_fm_lines(source: Str) -> text.Result[List[Str]] {
+    let xs = Str.scalars(source);
+    let after_open = match text.strip_prefix_scalars(xs, Str.scalars("---\n")) {
         Option.Some { value: let rest } => Option[List[Scalar]].Some { value: rest },
         Option.None {} => text.strip_prefix_scalars(xs, Str.scalars("---\r\n")),
+    };
+    match after_open {
+        Option.Some { value: let rest } => match scan_fm_scalars(rest, [], []) {
+            Option.Some { value: let lines } => text.ok[List[Str]](lines),
+            Option.None {} => text.err[List[Str]]("missing YAML frontmatter delimited by ---"),
+        },
+        Option.None {} => text.err[List[Str]]("missing YAML frontmatter delimited by ---"),
     }
 }
 
-pub fn parse(source: Str) -> ParseResult {
-    match strip_opening_delimiter(Str.scalars(source)) {
-        Option.None {} => ParseResult.Err { reason: "missing YAML frontmatter delimited by ---" },
-        Option.Some { value: let after_open } => match scan_fm_scalars(after_open, [], []) {
-            SplitFm.Missing {} =>
-                ParseResult.Err { reason: "missing YAML frontmatter delimited by ---" },
-            SplitFm.Found { body: let fm_lines } =>
-                match List.fold_left[Str, FmAcc](
-                    step_fm_line,
-                    FmAcc.Running { entries_rev: [], state: BlockState.Top {} },
-                    fm_lines
-                ) {
-                    FmAcc.Failed { reason: let reason } => ParseResult.Err { reason: reason },
-                    FmAcc.Running { entries_rev: let entries_rev, state: let state } => {
-                        let final_rev = match state {
-                            BlockState.Top {} => entries_rev,
-                            BlockState.Block { key: let key, parts_rev: let parts_rev } =>
-                                finish_block(entries_rev, key, parts_rev),
-                        };
-                        ParseResult.Ok { entries: text.reverse[Entry](final_rev) }
-                    },
-                },
-        },
-    }
+pub fn parse(source: Str) -> text.Result[List[Entry]] {
+    text.bind[List[Str], List[Entry], Pure](
+        extract_fm_lines(source),
+        fm_lines => text.map_ok[FmAcc, List[Entry]](
+            text.try_fold[Str, FmAcc, Pure](
+                step_fm_line,
+                FmAcc { entries_rev: [], state: BlockState.Top {} },
+                fm_lines
+            ),
+            acc => {
+                let final_rev = match acc.state {
+                    BlockState.Top {} => acc.entries_rev,
+                    BlockState.Block { key: let key, parts_rev: let parts_rev } =>
+                        finish_block(acc.entries_rev, key, parts_rev),
+                };
+                text.reverse[Entry](final_rev)
+            }
+        )
+    )
 }
 
 fn test_frontmatter_folded_and_quoted() -> Bool {
@@ -198,25 +161,25 @@ fn test_frontmatter_folded_and_quoted() -> Bool {
     # Body
     """;
     match parse(doc) {
-        ParseResult.Ok { entries: let entries } =>
+        text.Result.Ok { value: let entries } =>
             if lookup(entries, "name") == "spore",
         lookup(entries, "description") == "Write Spore programs with verified contracts." {
             true
         } else {
             false
         },
-        ParseResult.Err { ... } => false,
+        text.Result.Err { ... } => false,
     }
 }
 
 fn test_frontmatter_rejects_missing_and_malformed() -> Bool {
     let missing_ok = match parse("# no frontmatter\n") {
-        ParseResult.Err { ... } => true,
-        ParseResult.Ok { ... } => false,
+        text.Result.Err { ... } => true,
+        text.Result.Ok { ... } => false,
     };
     let bad_line_ok = match parse("---\n  indented: bad\n---\n") {
-        ParseResult.Err { ... } => true,
-        ParseResult.Ok { ... } => false,
+        text.Result.Err { ... } => true,
+        text.Result.Ok { ... } => false,
     };
     text.both(missing_ok, bad_line_ok)
 }

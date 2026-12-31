@@ -8,17 +8,18 @@ pub type Exit {
     }
 }
 
-pub type DirList {
+pub type ListReply {
     cases {
         Missing;
-        Ok { pub field dirs: List[Str]; }
+        Ok { pub field items: List[Str]; }
+        Err { pub field message: Str; }
     }
 }
 
-pub type ReadResult {
+pub type TextReply {
     cases {
         Missing;
-        Ok { pub field text: Str; }
+        Ok { pub field value: Str; }
         Err { pub field message: Str; }
     }
 }
@@ -29,13 +30,6 @@ pub type LinkTarget {
         Missing;
         File { pub field rel_path: Str; }
         Dir { pub field rel_path: Str; }
-    }
-}
-
-pub type SporeBinResult {
-    cases {
-        Ok { pub field path: Str; }
-        Err { pub field message: Str; }
     }
 }
 
@@ -68,44 +62,65 @@ pub fn println_err(text: Str) ~> Unit {
     native.println_err(text)
 }
 
-pub fn list_dirs(rel_dir: Str) ~> DirList {
-    match native.list_dirs(rel_dir) {
-        List.Item { value: let tag, rest: let items } => if tag == "ok" {
-            DirList.Ok { dirs: items }
-        } else {
-            DirList.Missing {}
+fn decode_list(raw: List[Str], fallback: Str) -> ListReply {
+    match raw {
+        List.Item { value: let tag, rest: let items } =>
+            if tag == "ok" { ListReply.Ok { items: items } }
+        else if tag == "missing" { ListReply.Missing {} }
+        else {
+            match items {
+                List.Item { value: let msg, ... } => ListReply.Err { message: msg },
+                _ => ListReply.Err { message: fallback },
+            }
         },
-        _ => DirList.Missing {},
+        _ => ListReply.Err { message: fallback },
     }
+}
+
+fn decode_text(raw: List[Str], fallback: Str) -> TextReply {
+    match raw {
+        List.Item { value: let tag, rest: List.Item { value: let payload, ... } } =>
+            if tag == "ok" { TextReply.Ok { value: payload } }
+        else { TextReply.Err { message: payload } },
+        List.Item { value: let tag, ... } =>
+            if tag == "missing" { TextReply.Missing {} }
+        else { TextReply.Err { message: fallback } },
+        _ => TextReply.Err { message: fallback },
+    }
+}
+
+fn decode_check(raw: List[Str], fallback: Str) -> CheckResult {
+    match raw {
+        List.Item { value: let tag, rest: let tail } =>
+            if tag == "ok" { CheckResult.Ok {} }
+        else if tag == "missing" { CheckResult.Missing {} }
+        else {
+            match tail {
+                List.Item { value: let detail, ... } => CheckResult.Fail { detail: detail },
+                _ => CheckResult.Fail { detail: fallback },
+            }
+        },
+        _ => CheckResult.Fail { detail: fallback },
+    }
+}
+
+pub fn list_dirs(rel_dir: Str) ~> ListReply {
+    decode_list(native.list_dirs(rel_dir), "failed to list directory")
 }
 
 pub fn list_md_files(rel_dir: Str) ~> List[Str] {
     native.list_md_files(rel_dir)
 }
 
-pub fn read_file(rel_path: Str) ~> ReadResult {
-    match native.read_file(rel_path) {
-        List.Item { value: let tag, rest: List.Item { value: let payload, ... } } => if tag == "ok" {
-            ReadResult.Ok { text: payload }
-        } else {
-            ReadResult.Err { message: payload }
-        },
-        List.Item { value: let tag, ... } => if tag == "missing" {
-            ReadResult.Missing {}
-        } else {
-            ReadResult.Err { message: "unexpected host reply" }
-        },
-        _ => ReadResult.Err { message: "unexpected host reply" },
-    }
+pub fn read_file(rel_path: Str) ~> TextReply {
+    decode_text(native.read_file(rel_path), "unexpected host reply reading file")
 }
 
 pub fn resolve_link(boundary_rel: Str, from_md_rel: Str, target: Str) ~> LinkTarget {
     match native.resolve_link(boundary_rel, from_md_rel, target) {
-        List.Item { value: let tag, rest: let tail } => if tag == "escape" {
-            LinkTarget.Escape {}
-        } else if tag == "missing" {
-            LinkTarget.Missing {}
-        } else if tag == "file" {
+        List.Item { value: let tag, rest: let tail } =>
+            if tag == "escape" { LinkTarget.Escape {} }
+        else if tag == "file" {
             match tail {
                 List.Item { value: let rel, ... } => LinkTarget.File { rel_path: rel },
                 _ => LinkTarget.Missing {},
@@ -122,45 +137,16 @@ pub fn resolve_link(boundary_rel: Str, from_md_rel: Str, target: Str) ~> LinkTar
     }
 }
 
-pub fn resolve_spore(explicit: Str) ~> SporeBinResult {
-    match native.resolve_spore(explicit) {
-        List.Item { value: let tag, rest: List.Item { value: let payload, ... } } => if tag == "ok" {
-            SporeBinResult.Ok { path: payload }
-        } else {
-            SporeBinResult.Err { message: payload }
-        },
-        _ => SporeBinResult.Err { message: "unexpected host reply resolving spore binary" },
-    }
+pub fn resolve_spore(explicit: Str) ~> TextReply {
+    decode_text(native.resolve_spore(explicit), "unexpected host reply resolving spore binary")
 }
 
 pub fn run_spore_snippet(spore_bin: Str, mode: Str, stem: Str, code: Str) ~> CheckResult {
-    match native.run_spore_snippet(spore_bin, mode, stem, code) {
-        List.Item { value: let tag, rest: let tail } => if tag == "ok" {
-            CheckResult.Ok {}
-        } else {
-            match tail {
-                List.Item { value: let detail, ... } => CheckResult.Fail { detail: detail },
-                _ => CheckResult.Fail { detail: "command failed" },
-            }
-        },
-        _ => CheckResult.Fail { detail: "unexpected host reply" },
-    }
+    decode_check(native.run_spore_snippet(spore_bin, mode, stem, code), "command failed")
 }
 
 pub fn check_bash_syntax(rel_path: Str) ~> CheckResult {
-    match native.check_bash_syntax(rel_path) {
-        List.Item { value: let tag, rest: let tail } => if tag == "ok" {
-            CheckResult.Ok {}
-        } else if tag == "missing" {
-            CheckResult.Missing {}
-        } else {
-            match tail {
-                List.Item { value: let detail, ... } => CheckResult.Fail { detail: detail },
-                _ => CheckResult.Fail { detail: "bash -n failed" },
-            }
-        },
-        _ => CheckResult.Fail { detail: "unexpected host reply" },
-    }
+    decode_check(native.check_bash_syntax(rel_path), "bash -n failed")
 }
 
 pub fn run_verify_script(spore_bin: Str, env_mode: Str, args: List[Str]) ~> ScriptRun {
