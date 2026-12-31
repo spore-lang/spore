@@ -5,6 +5,7 @@ members = [
   "crates/spore",
   "crates/spore-batch",
   "crates/spore-lsp",
+  "crates/spore-numeric",
   "crates/spore-rt",
   "crates/sporec-codegen",
   "crates/sporec-diagnostics",
@@ -26,6 +27,7 @@ license = "MIT"
 [workspace.dependencies]
 # Mathematical integers in the evaluator and checker
 num-bigint = "0.4.8"
+num-integer = "0.1.47"
 # Grow on demand for deeply nested source and recursive definitions
 stacker = "0.1.25"
 

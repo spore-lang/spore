@@ -300,8 +300,8 @@ fn imports_bind_only_the_named_module_and_stay_private() {
 }
 
 #[test]
-fn the_standard_byte_range_is_public_but_a_user_refinement_is_not() {
-    check("import os; static b: os.Byte = 255; static p: b.value ~= 255 = refl(255);");
+fn the_standard_byte_type_is_a_transparent_alias_to_machine_u8() {
+    check("import os; static b: os.Byte = 255u8; static p: b ~= 255u8 = refl(255u8);");
     reject(
         "module m { pub static Byte = Int when (self >= 0, self < 256); }
          static b: m.Byte = 255;",

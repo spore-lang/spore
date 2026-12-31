@@ -1,3 +1,4 @@
+import numeric;
 import os;
 import text;
 
@@ -47,11 +48,12 @@ fn begin(at: Int, rev: text.Text, b: Int) -> Decoder {
 }
 
 fn step(state: Decoder, byte: os.Byte) -> Decoder {
+    let v = numeric.U8.to_int(byte);
     match state {
-        Decoder.Ready { at: let at, rev: let rev } => begin(at, rev, byte.value),
+        Decoder.Ready { at: let at, rev: let rev } => begin(at, rev, v),
         Decoder.More { start: let start, at: let at, left: let n, low: let lo, high: let hi, scalar: let acc, rev: let rev } => {
-            if byte.value >= lo, byte.value <= hi {
-                let scalar = 64 * acc + byte.value - 128;
+            if v >= lo, v <= hi {
+                let scalar = 64 * acc + v - 128;
                 if n == 1 { emit(at, rev, scalar) } else {
                     Decoder.More { start: start, at: at + 1, left: n - 1, low: 128, high: 191, scalar: scalar, rev: rev }
                 }

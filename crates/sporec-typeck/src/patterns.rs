@@ -55,6 +55,7 @@ fn matched_value(p: &Pat, nested: Option<T>) -> Option<T> {
         Pat::Bind(k) => Some(T::local(k)),
         Pat::Bool(b) => Some(Bool(*b).into()),
         Pat::Integer(i) => Some(Integer(i.clone()).into()),
+        Pat::MachineInt(m) => Some(MachineInt(*m).into()),
         _ => nested,
     }
 }
@@ -194,14 +195,26 @@ impl Checker {
         match p {
             Pattern::Any | Pattern::Bind(_) => unreachable!(),
             Pattern::Default => unreachable!(),
-            Pattern::Number(n) if ty.is("builtin.Int") => {
-                Ok((Pat::Integer(infer::integer(n, span)?), None))
+            Pattern::Number(n) => {
+                let mismatch = || {
+                    error(
+                        span,
+                        "pattern_type",
+                        format!("integer pattern against {ty}"),
+                    )
+                };
+                let width = ty.head().and_then(numeric::Width::from_type_name);
+                if width.is_none() && !ty.is("builtin.Int") {
+                    return Err(mismatch());
+                }
+                match (width, numeric::parse_number_literal(n, false, span)?) {
+                    (None, numeric::ParsedLiteral::Int(k)) => Ok((Pat::Integer(k), None)),
+                    (Some(w), numeric::ParsedLiteral::MachineInt(m)) if m.width() == w => {
+                        Ok((Pat::MachineInt(m), None))
+                    }
+                    _ => Err(mismatch()),
+                }
             }
-            Pattern::Number(_) => Err(error(
-                span,
-                "pattern_type",
-                format!("integer pattern against {ty}"),
-            )),
             Pattern::Tuple(xs) => {
                 if xs.is_empty() && ty.is("builtin.Unit") {
                     return Ok((Pat::Any, None));
@@ -935,7 +948,8 @@ fn assume(env: &mut Env, t: &T, p: &Pat, success: bool) {
     let value: T = match p {
         Pat::Bool(b) => Bool(*b == success).into(),
         Pat::Integer(n) if success => Integer(n.clone()).into(),
-        Pat::Integer(_) => {
+        Pat::MachineInt(m) if success => MachineInt(*m).into(),
+        Pat::Integer(_) | Pat::MachineInt(_) => {
             env.facts.push((
                 Predicate(vec![(p.clone(), subject)]).into(),
                 T::builtin("Empty"),
@@ -957,7 +971,7 @@ fn assume(env: &mut Env, t: &T, p: &Pat, success: bool) {
         }
         _ => return,
     };
-    if subject != *t && !matches!(&*subject, Bool(_) | Integer(_)) {
+    if subject != *t && !matches!(&*subject, Bool(_) | Integer(_) | MachineInt(_)) {
         env.facts.push((subject, value.clone()));
     }
     env.facts.push((t.clone(), value));

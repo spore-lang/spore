@@ -1,25 +1,6 @@
 use super::*;
-use num_bigint::BigInt;
 use world::{instance, join, outer};
 
-pub(super) fn integer(s: &str, span: Span) -> Result<BigInt> {
-    let (radix, digits) = if let Some(rest) = s.strip_prefix("0x") {
-        (16, rest)
-    } else if let Some(rest) = s.strip_prefix("0o") {
-        (8, rest)
-    } else if let Some(rest) = s.strip_prefix("0b") {
-        (2, rest)
-    } else {
-        (10, s)
-    };
-    BigInt::parse_bytes(digits.replace('_', "").as_bytes(), radix).ok_or_else(|| {
-        error(
-            span,
-            "unsupported_literal",
-            "expected an unsuffixed integer",
-        )
-    })
-}
 fn string(s: &str, span: Span) -> Result<String> {
     if !s.starts_with('"') {
         return Err(error(
@@ -124,7 +105,14 @@ impl Checker {
     }
     pub(super) fn synth(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
         match &x.node {
-            Term::Number(n) => Ok(Value::new(Integer(integer(n, x.span)?), T::builtin("Int"))),
+            Term::Number(n) => Ok(match numeric::parse_number_literal(n, false, x.span)? {
+                numeric::ParsedLiteral::Int(k) => Value::new(Integer(k), T::builtin("Int")),
+                numeric::ParsedLiteral::Rat(r) => Value::new(Rational(r), T::builtin("Rat")),
+                numeric::ParsedLiteral::MachineInt(m) => {
+                    Value::new(MachineInt(m), T::named(m.ty_name()))
+                }
+                numeric::ParsedLiteral::Float(f) => Value::new(Float(f), T::named(f.ty_name())),
+            }),
             Term::Str(s) => Ok(Value::new(Text(string(s, x.span)?), T::builtin("Str"))),
             Term::Hole(false) if want.is_some() => {
                 let ty = want.unwrap();
@@ -542,6 +530,7 @@ impl Checker {
                     let owner_name = outer(&q);
                     if let Some(owner) = self.headers.get(owner_name).cloned() {
                         let owner_levels = self.level_parameters(owner_name, &owner);
+                        let parameterized = !owner.generics.is_empty() || !owner_levels.is_empty();
                         let mut instance = None;
                         if let Some(view) = self.applied_owner(env, head, alias)? {
                             self.kan_member(env, &q, view.args(), None, x.span);
@@ -554,8 +543,12 @@ impl Checker {
                                 }
                             }
                             ty = self.resolve_levels(&self.resolve_levels(&ty).sub(&sub));
-                            instance = Some((view, sub));
-                        } else if (!owner.generics.is_empty() || !owner_levels.is_empty())
+                            // A plain primitive has no body to specialize. Keep
+                            // the same resolved head through a type alias.
+                            if parameterized || d.item.source != Source::Primitive {
+                                instance = Some((view, sub));
+                            }
+                        } else if parameterized
                             && self.owner_dependency(
                                 &q,
                                 &owner.generics,
@@ -594,6 +587,14 @@ impl Checker {
                             args.extend(levels);
                             t = Specialized(q.clone(), args, body).into();
                         }
+                    }
+                    // A primitive bound has no definition to unfold. Resolve it
+                    // once, including when an alias supplied the owner view.
+                    if d.item.kind == Kind::Static
+                        && d.item.source == Source::Primitive
+                        && let Some(m) = numeric::static_machine_constant(&q)
+                    {
+                        t = MachineInt(m).into();
                     }
                     let value = Value::new(t, ty);
                     return if explicit.is_empty() {

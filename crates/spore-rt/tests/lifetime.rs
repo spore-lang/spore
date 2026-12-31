@@ -59,7 +59,7 @@ fn host_buffers_share_the_spore_byte_list_interface() {
     assert_eq!(tail.raw_bytes().unwrap(), [128, 255]);
     let step = Value::closure(
         |_, _, a| {
-            let head = a[0].integer()?;
+            let head = a[0].machine_int()?.to_bigint();
             let remaining = a[1].raw_bytes()?.len();
             let suffix = a[2].integer()?;
             Ok(Next::Done(Value::int(head + remaining + 10 * suffix)))
@@ -72,9 +72,9 @@ fn host_buffers_share_the_spore_byte_list_interface() {
     let fold = Value::primitive(spore_rt::aot::primitive("builtin.List.fold_left").unwrap());
     let step = Value::closure(
         |_, env, args| {
-            let byte = args[1].required("value")?;
+            let byte = args[1].machine_int()?.to_bigint();
             Ok(Next::Done(Value::int(
-                args[0].integer()? * env[0].integer()? + byte.integer()?,
+                args[0].integer()? * env[0].integer()? + byte,
             )))
         },
         vec![Value::int(256)],
@@ -135,7 +135,7 @@ fn byte_buffer_calls_accept_compact_host_bytes_and_preserve_earlier_snapshots()
         runtime.call(Value::primitive(op), args)
     };
     let failed = call("new", vec![Value::int(-1)])?;
-    assert_eq!(failed.tag(), Some("builtin.Either.Left"));
+    assert_eq!(failed.tag(), Some("builtin.Option.None"));
     let b = call("new", vec![Value::int(4)])?.required("value")?;
     assert_eq!(b.render()?, "<byte buffer>");
     assert_eq!(call("length", vec![b.clone()])?.integer()?, &4.into());
@@ -163,7 +163,11 @@ fn byte_buffer_calls_accept_compact_host_bytes_and_preserve_earlier_snapshots()
     );
     let changed = call(
         "write_u32_le",
-        vec![b, Value::int(0), Value::int(0x04030201)],
+        vec![
+            b,
+            Value::int(0),
+            Value::machine_int_val(spore_rt::machine_int::MachineInt::U32(0x04030201)),
+        ],
     )?;
     assert_eq!(changed.render()?, "true");
     assert_eq!(

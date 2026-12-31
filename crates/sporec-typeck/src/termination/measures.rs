@@ -48,6 +48,7 @@ fn rebuild(c: &Checker, subject: &T, pat: &Pat) -> Option<T> {
         Pat::Bind(k) => T::local(k),
         Pat::Bool(v) => Bool(*v).into(),
         Pat::Integer(n) => Integer(n.clone()).into(),
+        Pat::MachineInt(m) => MachineInt(*m).into(),
         Pat::Record(tag, fields) => {
             if fields.iter().any(|(k, _)| core::is_index(k)) {
                 return None;

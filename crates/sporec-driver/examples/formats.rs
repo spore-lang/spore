@@ -96,13 +96,13 @@ fn chunks_retain_the_scalar_and_the_lead_offset_until_finish() {
         import text;
         import utf8;
         fn main() -> (: Int, : Int, : Int) {
-            let first = utf8.feed(utf8.initial, [65, 240, 159]);
-            let next = utf8.feed(utf8.feed(first, []), [152]);
-            let decoded = match utf8.finish(utf8.feed(next, [128])) {
-                text.Result.Ok { value: let s } => text.compare(s, Str.scalars("A😀")),
+            let first = utf8.feed(utf8.initial, [65u8, 240u8, 159u8]);
+            let next = utf8.feed(utf8.feed(first, []), [152u8]);
+            let decoded = match utf8.finish(utf8.feed(next, [128u8])) {
+                text.Result.Ok { value: let s } => text.compare(s, text.of_str("A😀")),
                 _ => -1,
             };
-            match utf8.finish(utf8.feed(next, [65, 255])) {
+            match utf8.finish(utf8.feed(next, [65u8, 255u8])) {
                 text.Result.Err { error: let e } => (decoded, e.span.start, e.span.end),
                 _ => (-1, -1, -1),
             }

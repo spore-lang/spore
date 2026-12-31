@@ -40,9 +40,10 @@ fn program(body: &str) -> Program<Host> {
         import workers;
         import task;
         import os;
+        import numeric;
         static Q = jobs.Request;
         static P = jobs.Reply;
-        static cmd = process.command("echo", [], [0, 255, 65]);
+        static cmd = process.command("echo", [], [0u8, 255u8, 65u8]);
         fn value(result: jobs.Outcome) -> Int {
             match result {
                 jobs.Outcome.Denied {} => 91,
@@ -52,7 +53,7 @@ fn program(body: &str) -> Program<Host> {
                 jobs.Outcome.Finished { status: jobs.Termination.Exited { code: let status },
                     written: let written, stdout: let out, stderr: let err } =>
                         if written, out.eof, err.eof {
-                            let n = List.induct[os.Byte](_ => Int, 0, (b, _, x) => b.value + x, out.bytes);
+                            let n = List.induct[os.Byte](_ => Int, 0, (b, _, x) => numeric.U8.to_int(b) + x, out.bytes);
                             if out.truncated { 1000 + n } else { n + status }
                         } else { 94 },
             }
@@ -203,7 +204,7 @@ fn the_spore_reply_preserves_nonzero_exit_stderr_and_signals() {
                     status: jobs.Termination.Exited { code: let n },
                     stderr: let err, stdout: let out, ...
                 } => if err.eof, err.truncated, out.eof {
-                    let kept = List.induct[os.Byte](_ => Int, 0, (b, _, sum) => b.value + sum, err.bytes);
+                    let kept = List.induct[os.Byte](_ => Int, 0, (b, _, sum) => numeric.U8.to_int(b) + sum, err.bytes);
                     n * 1000000 + kept * 1000 + value(signal)
                 } else { 0 },
                 _ => 0,
@@ -282,7 +283,7 @@ fn committed_acquisition_losing_a_race_still_executes_cleanup() {
             let body = task.Task.with_resource[Q, P, Int](
                 jobs.Request.Capture { command: cmd },
                 _ => task.Task.done[Q, P, Int](0),
-                _ => task.Cleanup.request[Q, P](jobs.Request.SumSquares { input: [2] })
+                _ => task.Cleanup.request[Q, P](jobs.Request.SumSquares { input: [2u8] })
             );
             let race = task.Task.race[Q, P, Int, Int](body, task.Task.done[Q, P, Int](7));
             let winner = jobs.execute[Either[Int, Int]](race);
@@ -349,7 +350,7 @@ fn a_cpu_winner_cannot_resume_the_parent_before_the_live_child_is_reaped() {
         fn main() ~> Int {
             let cmd = process.command("fixed", ["-c", "echo $$ > child; exec sleep 30"], []);
             let race = task.Task.race[Q, P, jobs.Outcome, jobs.Sum](
-                process.capture(cmd), workers.sum_squares([3, 4])
+                process.capture(cmd), workers.sum_squares([3u8, 4u8])
             );
             let winner = jobs.execute[Either[jobs.Outcome, jobs.Sum]](race);
             match winner {

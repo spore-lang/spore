@@ -7,23 +7,8 @@ use std::{
     rc::Weak,
 };
 
-pub fn divide(a: &BigInt, b: &BigInt) -> Option<(BigInt, BigInt)> {
-    if b.sign() == Sign::NoSign {
-        return None;
-    }
-    let mut q = a / b;
-    let mut r = a % b;
-    if r.sign() == Sign::Minus {
-        if b.sign() == Sign::Minus {
-            q += 1;
-            r -= b
-        } else {
-            q -= 1;
-            r += b
-        }
-    }
-    Some((q, r))
-}
+pub use spore_numeric::divide;
+
 pub(super) fn nat_spine(t: &T) -> Option<T> {
     if let Natural(k) = &**t {
         if k.sign() == Sign::NoSign {
@@ -108,15 +93,17 @@ impl<'a> Reduction<'a> {
     // A failed unguarded literal contributes precisely this negative
     // fact in patterns::assume. It can rule out one row of a later
     // match on the same neutral. Never infer a value for that local.
-    fn excludes(&self, key: &str, literal: &BigInt) -> bool {
+    fn excludes(&self, key: &str, literal: &Pat) -> bool {
         self.facts.iter().rev().any(|(test, result)| {
             let Predicate(parts) = &**test else {
                 return false;
             };
-            let [(Pat::Integer(n), subject)] = parts.as_slice() else {
+            let [(pat, subject)] = parts.as_slice() else {
                 return false;
             };
-            n == literal && matches!(&**subject, Local(k) if k == key) && result.is("builtin.Empty")
+            pat == literal
+                && matches!(&**subject, Local(k) if k == key)
+                && result.is("builtin.Empty")
         })
     }
 
@@ -266,7 +253,7 @@ impl Image {
                 }
                 let base = if let Instantiate(x, _) = &**f { x } else { f };
                 if let Global(n, _) | Specialized(n, _, _) = &**base
-                    && n.starts_with("builtin.")
+                    && (n.starts_with("builtin.") || n.starts_with("numeric."))
                 {
                     if matches!(&**t, Call(..))
                         && let Some(v) = self.intrinsic(n, f, args, budget)
@@ -440,7 +427,7 @@ impl Image {
         if &next == t { next } else { go(&next) }
     }
     fn intrinsic(&self, n: &str, operator: &T, args: &[T], budget: &Reduction<'_>) -> Option<T> {
-        if !n.starts_with("builtin.") {
+        if !n.starts_with("builtin.") && !n.starts_with("numeric.") {
             return None;
         }
         let go = |x: &T| self.head_step(x, budget);
@@ -471,7 +458,7 @@ impl Image {
                     let branch = |name: &str| {
                         T::from(Nominal(
                             format!("builtin.List.{name}"),
-                            vec![T::builtin("Int")],
+                            vec![T::builtin("Scalar")],
                         ))
                     };
                     // Only expose the requested constructor. The shared
@@ -484,13 +471,30 @@ impl Image {
                     return Some(
                         Record(
                             branch("Item"),
-                            vec![
-                                ("value".into(), Integer(u32::from(c).into()).into()),
-                                ("rest".into(), rest),
-                            ],
+                            vec![("value".into(), Scalar(c).into()), ("rest".into(), rest)],
                         )
                         .into(),
                     );
+                }
+            }
+            ("builtin.Str.from_scalars", [xs]) => {
+                let mut cur = go(xs);
+                let mut out = String::new();
+                loop {
+                    match &*cur {
+                        Record(tag, fs) if tag.is("builtin.List.Item") => {
+                            let head = go(&fs.iter().find(|(k, _)| k == "value")?.1);
+                            let Scalar(c) = &*head else {
+                                return None;
+                            };
+                            out.push(*c);
+                            cur = go(&fs.iter().find(|(k, _)| k == "rest")?.1);
+                        }
+                        Record(tag, _) if tag.is("builtin.List.Empty") => {
+                            return Some(Text(out).into());
+                        }
+                        _ => return None,
+                    }
                 }
             }
             ("builtin.Str.same", [a, b]) => {
@@ -578,6 +582,18 @@ impl Image {
                     return Some(step.call(vec![label, children, ih]));
                 }
             }
+            ("builtin.Option.induct", [_, none, some, x]) => {
+                if let Record(tag, fs) = &*go(x) {
+                    if tag.is("builtin.Option.None") {
+                        return Some(none.clone());
+                    }
+                    if tag.is("builtin.Option.Some") {
+                        return Some(
+                            some.call(vec![fs.iter().find(|(k, _)| k == "value")?.1.clone()]),
+                        );
+                    }
+                }
+            }
             ("builtin.Either.induct", [_, l, r, x]) => {
                 if let Record(tag, fs) = &*go(x) {
                     return Some(
@@ -599,6 +615,15 @@ impl Image {
                     return nat_arithmetic(n, x, y);
                 }
             }
+            _ if n.starts_with("builtin.Rat.") => {
+                return numeric::rational_primitive(n, args, &mut |t| go(t));
+            }
+            _ if n.starts_with("builtin.Scalar.") => {
+                return numeric::scalar_primitive(n, args, &mut |t| go(t));
+            }
+            _ if n.starts_with("numeric.") => {
+                return numeric::machine_primitive(n, args, &mut |t| go(t));
+            }
             _ => {}
         }
         None
@@ -616,7 +641,12 @@ impl Image {
             }
             Pat::Integer(x) => match &**t {
                 Integer(y) => x == y,
-                Local(key) if fuel.excludes(key, x) => false,
+                Local(key) if fuel.excludes(key, p) => false,
+                _ => return None,
+            },
+            Pat::MachineInt(x) => match &**t {
+                MachineInt(y) => x == y,
+                Local(key) if fuel.excludes(key, p) => false,
                 _ => return None,
             },
             Pat::Bool(x) => match &**t {

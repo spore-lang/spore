@@ -18,6 +18,31 @@ fn trace(body: &str, expected: &str) {
 }
 
 #[test]
+fn fixed_width_literals_refine_fields_and_exclude_only_failed_tests() {
+    let src = "import numeric;
+        type Packet { cases { Put { pub field tag: numeric.U8; } } }
+        fn read(p: Packet) -> numeric.U8 {
+            match p { Packet.Put { tag: let t } => t }
+        }
+        fn choose(n: numeric.U8) -> numeric.U8 {
+            match n { 2u8 => 42u8, _ => n }
+        }
+        fn proof(x: numeric.U8) -> (choose(x) ~= choose(x)) {
+            match x { 2u8 => refl(42u8), let rest => refl(rest) }
+        }
+        fn inside(p: Packet) -> (read(p) ~= read(p)) {
+            match p { Packet.Put { tag: 2u8 } => refl(2u8), _ => refl(read(p)) }
+        }";
+    check(src);
+    reject(&src.replace("tag: 2u8", "tag: 2u16"), "pattern_type");
+    reject(
+        &src.replace("2u8 => refl", "2u8 when false => refl"),
+        "type_mismatch",
+    );
+    reject(&src.replace("tag: 2u8", "tag: 3u8"), "type_mismatch");
+}
+
+#[test]
 fn tuple_refinement_keeps_known_values_and_distinguishes_siblings() {
     let src = "fn nested(a: Int, b: Int) -> (a ~= a) {
                    let p = ((a, b), true);

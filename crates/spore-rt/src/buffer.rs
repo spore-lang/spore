@@ -1,5 +1,7 @@
 //! Fixed-size storage shared by aliases of a runtime value. A whole-buffer
 //! snapshot owns the current bytes, so the next writer must first detach.
+use super::float::FloatBits;
+use super::machine_int::MachineInt;
 use super::{Node, Result, Value};
 use num_bigint::BigInt;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
@@ -54,11 +56,21 @@ impl ByteBuffer {
             .is_some_and(|bytes| self.write_range(start, Cow::Owned(bytes))))
     }
 
-    pub fn write_u32_le(&self, offset: &BigInt, value: &BigInt) -> bool {
-        let (Ok(start), Ok(word)) = (usize::try_from(offset), u32::try_from(value)) else {
+    pub fn read_bytes<const N: usize>(&self, offset: &BigInt) -> Option<[u8; N]> {
+        let start = usize::try_from(offset).ok()?;
+        let bytes = self.0.borrow();
+        let end = start.checked_add(N)?;
+        let slice = bytes.get(start..end)?;
+        let mut out = [0u8; N];
+        out.copy_from_slice(slice);
+        Some(out)
+    }
+
+    pub fn write_bytes(&self, offset: &BigInt, source: &[u8]) -> bool {
+        let Ok(start) = usize::try_from(offset) else {
             return false;
         };
-        self.write_at(start, &word.to_le_bytes())
+        self.write_at(start, source)
     }
 
     fn write_at(&self, start: usize, source: &[u8]) -> bool {
@@ -144,7 +156,7 @@ impl Value {
 
     pub(super) fn new_buffer(length: &BigInt) -> Self {
         let value = ByteBuffer::new(length).map(|b| Self(Rc::new(Node::Buffer(b))));
-        Self::buffer_result(value, "ByteBuffer")
+        Self::option(value, "ByteBuffer")
     }
 
     pub(super) fn snapshot(&self, offset: &BigInt, length: &BigInt) -> Result<Self> {
@@ -152,20 +164,139 @@ impl Value {
             .buffer()?
             .snapshot(offset, length)
             .map(|bytes| Self(Rc::new(Node::Bytes(bytes, 0))));
-        Ok(Self::buffer_result(value, "List[Byte]"))
+        Ok(Self::option(value, "List[Byte]"))
     }
 
-    fn buffer_result(value: Option<Self>, ty: &str) -> Self {
-        let (tag, label) = if value.is_some() {
-            ("builtin.Either.Right", "Right")
-        } else {
-            ("builtin.Either.Left", "Left")
+    pub(super) fn buffer_read(&self, method: &str, offset: &BigInt) -> Result<Self> {
+        let buf = self.buffer()?;
+        Ok(match method {
+            "read_u8" => Self::option(buf.read_bytes::<1>(offset).map(|[b]| Self::byte(b)), "Byte"),
+            "read_u16_le" => Self::option(
+                buf.read_bytes::<2>(offset)
+                    .map(|b| Self::machine_int_val(MachineInt::U16(u16::from_le_bytes(b)))),
+                "numeric.U16",
+            ),
+            "read_u16_be" => Self::option(
+                buf.read_bytes::<2>(offset)
+                    .map(|b| Self::machine_int_val(MachineInt::U16(u16::from_be_bytes(b)))),
+                "numeric.U16",
+            ),
+            "read_u32_le" => Self::option(
+                buf.read_bytes::<4>(offset)
+                    .map(|b| Self::machine_int_val(MachineInt::U32(u32::from_le_bytes(b)))),
+                "numeric.U32",
+            ),
+            "read_u32_be" => Self::option(
+                buf.read_bytes::<4>(offset)
+                    .map(|b| Self::machine_int_val(MachineInt::U32(u32::from_be_bytes(b)))),
+                "numeric.U32",
+            ),
+            "read_u64_le" => Self::option(
+                buf.read_bytes::<8>(offset)
+                    .map(|b| Self::machine_int_val(MachineInt::U64(u64::from_le_bytes(b)))),
+                "numeric.U64",
+            ),
+            "read_u64_be" => Self::option(
+                buf.read_bytes::<8>(offset)
+                    .map(|b| Self::machine_int_val(MachineInt::U64(u64::from_be_bytes(b)))),
+                "numeric.U64",
+            ),
+            "read_f32_le" => Self::option(
+                buf.read_bytes::<4>(offset)
+                    .map(|b| Self::float_val(FloatBits::F32(u32::from_le_bytes(b)))),
+                "numeric.F32",
+            ),
+            "read_f32_be" => Self::option(
+                buf.read_bytes::<4>(offset)
+                    .map(|b| Self::float_val(FloatBits::F32(u32::from_be_bytes(b)))),
+                "numeric.F32",
+            ),
+            "read_f64_le" => Self::option(
+                buf.read_bytes::<8>(offset)
+                    .map(|b| Self::float_val(FloatBits::F64(u64::from_le_bytes(b)))),
+                "numeric.F64",
+            ),
+            "read_f64_be" => Self::option(
+                buf.read_bytes::<8>(offset)
+                    .map(|b| Self::float_val(FloatBits::F64(u64::from_be_bytes(b)))),
+                "numeric.F64",
+            ),
+            _ => return Err(format!("unknown ByteBuffer read '{method}'")),
+        })
+    }
+
+    pub(super) fn buffer_write(&self, method: &str, offset: &BigInt, value: &Self) -> Result<Self> {
+        let buf = self.buffer()?;
+        let ok = match method {
+            "write_u8" => {
+                let MachineInt::U8(v) = value.machine_int()? else {
+                    return Err("expected Byte".into());
+                };
+                buf.write_bytes(offset, &[v])
+            }
+            "write_u16_le" => {
+                let MachineInt::U16(v) = value.machine_int()? else {
+                    return Err("expected U16".into());
+                };
+                buf.write_bytes(offset, &v.to_le_bytes())
+            }
+            "write_u16_be" => {
+                let MachineInt::U16(v) = value.machine_int()? else {
+                    return Err("expected U16".into());
+                };
+                buf.write_bytes(offset, &v.to_be_bytes())
+            }
+            "write_u32_le" => {
+                let MachineInt::U32(v) = value.machine_int()? else {
+                    return Err("expected U32".into());
+                };
+                buf.write_bytes(offset, &v.to_le_bytes())
+            }
+            "write_u32_be" => {
+                let MachineInt::U32(v) = value.machine_int()? else {
+                    return Err("expected U32".into());
+                };
+                buf.write_bytes(offset, &v.to_be_bytes())
+            }
+            "write_u64_le" => {
+                let MachineInt::U64(v) = value.machine_int()? else {
+                    return Err("expected U64".into());
+                };
+                buf.write_bytes(offset, &v.to_le_bytes())
+            }
+            "write_u64_be" => {
+                let MachineInt::U64(v) = value.machine_int()? else {
+                    return Err("expected U64".into());
+                };
+                buf.write_bytes(offset, &v.to_be_bytes())
+            }
+            "write_f32_le" => {
+                let FloatBits::F32(v) = value.float_bits()? else {
+                    return Err("expected F32".into());
+                };
+                buf.write_bytes(offset, &v.to_le_bytes())
+            }
+            "write_f32_be" => {
+                let FloatBits::F32(v) = value.float_bits()? else {
+                    return Err("expected F32".into());
+                };
+                buf.write_bytes(offset, &v.to_be_bytes())
+            }
+            "write_f64_le" => {
+                let FloatBits::F64(v) = value.float_bits()? else {
+                    return Err("expected F64".into());
+                };
+                buf.write_bytes(offset, &v.to_le_bytes())
+            }
+            "write_f64_be" => {
+                let FloatBits::F64(v) = value.float_bits()? else {
+                    return Err("expected F64".into());
+                };
+                buf.write_bytes(offset, &v.to_be_bytes())
+            }
+            _ => return Err(format!("unknown ByteBuffer write '{method}'")),
         };
-        Self::record(
-            tag,
-            format!("Either[Unit, {ty}].{label}"),
-            vec![("value", value.unwrap_or_else(Self::unit))],
-        )
+        Ok(Self::boolean(ok))
     }
 }
 
@@ -188,7 +319,7 @@ mod tests {
         assert!(buffer.write_at(4, &[]));
         assert!(!buffer.write_at(3, &[8, 9]));
         assert!(Rc::ptr_eq(&whole, &buffer.0.borrow()));
-        assert!(buffer.write_u32_le(&start, &0x04030201.into()));
+        assert!(buffer.write_bytes(&start, &0x04030201u32.to_le_bytes()));
         assert!(!Rc::ptr_eq(&whole, &buffer.0.borrow()));
         assert_eq!(whole.as_slice(), [0; 4]);
         assert_eq!(part.as_slice(), [0; 2]);
@@ -241,7 +372,7 @@ mod tests {
         let buffer = ByteBuffer::new(&len).unwrap();
         assert!(buffer.snapshot(&len, &max).is_none());
         assert!(buffer.snapshot(&max, &len).is_none());
-        assert!(!buffer.write_u32_le(&max, &len));
+        assert!(!buffer.write_bytes(&max, &0u32.to_le_bytes()));
         assert_eq!(buffer.0.borrow().as_slice(), [0; 4]);
     }
 

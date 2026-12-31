@@ -37,7 +37,7 @@ fn parallel_map_has_the_same_pure_definition_for_any_element_types() {
     );
     reject(
         "fn write(xs: List[Byte]) ~> List[Byte] { xs }
-         static bad = List.parallel_map[List[Byte], List[Byte]](write, [[1]]);",
+         static bad = List.parallel_map[List[Byte], List[Byte]](write, [[1u8]]);",
         "type_mismatch",
     );
     reject(
@@ -49,7 +49,7 @@ fn parallel_map_has_the_same_pure_definition_for_any_element_types() {
         }
         fn main(fs: os.FileRead) ~> List[List[Byte]] {
             List.parallel_map[List[Byte], List[Byte]](
-                xs => List.append[Byte](xs, observe(fs)), [[1]]
+                xs => List.append[Byte](xs, observe(fs)), [[1u8]]
             )
         }
         "#,
@@ -147,9 +147,12 @@ fn length_counts_elements_and_every_stops_at_the_first_failure() {
     assert_eq!(
         run(r#"
             fn digits(text: Str) -> Bool {
-                List.every[Int](Str.scalars(text), x => if x >= 48, x <= 57 { true } else { false })
+                List.every[Scalar](Str.scalars(text), c => {
+                    let x = Scalar.to_int(c);
+                    if x >= 48, x <= 57 { true } else { false }
+                })
             }
-            static main = (digits(""), digits("007"), digits("1a"), List.length[Int](Str.scalars("葉😀")));
+            static main = (digits(""), digits("007"), digits("1a"), List.length[Scalar](Str.scalars("葉😀")));
         "#),
         "(true, true, false, 2)"
     );

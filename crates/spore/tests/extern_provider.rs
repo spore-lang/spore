@@ -104,6 +104,34 @@ fn text_audit_identifies_implicit_operations_bound_by_the_launcher() {
         );
     }
     assert!(text.contains("Unresolved bindings  0"), "{text}");
+    assert!(
+        text.contains("Required capabilities  stdout.write"),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_incompatible_launcher_keeps_the_unbound_inventory() {
+    let root = fixture();
+    let manifest = root.path().join("platform/spore.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(manifest, text.replace("write-cli-v1", "spore-console-v1")).unwrap();
+    let out = in_project(root.path(), &["audit", "app", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let error: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(error["status"], "error");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("host operation"), "{message}");
+    let audit = &error["audit"];
+    assert_eq!(audit["unresolved"], 1);
+    assert_eq!(audit["externs"][0]["name"], "write-cli::native.write");
+    assert!(audit["externs"][0]["provider"].is_null());
+    assert_eq!(audit["required_capabilities"], serde_json::json!([]));
+
+    let plain = in_project(root.path(), &["audit", "app"]);
+    assert_eq!(plain.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&plain.stdout).contains("write-cli::native.write"));
+    assert!(String::from_utf8_lossy(&plain.stderr).contains(message));
 }
 
 #[test]

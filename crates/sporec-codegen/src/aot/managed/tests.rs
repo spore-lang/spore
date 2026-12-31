@@ -36,6 +36,8 @@ fn wrap(value: T) -> T {
 
 #[test]
 fn shares_monomorphic_data_and_preserves_lambda_sharing() {
+    use sporec_typeck::numeric::{self, FloatBits, MachineInt::*};
+
     assert!(closed(Lambda(vec![], Unit.into()).into()));
     for atom in [
         Unit,
@@ -43,8 +45,20 @@ fn shares_monomorphic_data_and_preserves_lambda_sharing() {
         Integer(7.into()),
         Natural(4.into()),
         Text("雪".into()),
+        Scalar('雪'),
+        Rational(numeric::Rational::from_pair(1.into(), 3.into()).unwrap()),
+        Float(FloatBits::F32(0x8000_0000)),
+        Float(FloatBits::F64(0x7ff8_0000_0000_0042)),
+        MachineInt(U8(255)),
+        MachineInt(U16(255)),
+        MachineInt(U32(255)),
+        MachineInt(U64(255)),
+        MachineInt(I8(-1)),
+        MachineInt(I16(-1)),
+        MachineInt(I32(-1)),
+        MachineInt(I64(-1)),
     ] {
-        assert!(closed(atom.clone().into()));
+        assert!(closed(atom.clone().into()), "{atom:?}");
         assert!(closed(wrap(wrap(atom.into()))));
     }
     assert!(!shares(

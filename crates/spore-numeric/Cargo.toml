@@ -1,0 +1,12 @@
+[package]
+name = "spore-numeric"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Numeric values and operations shared by Spore reduction and execution"
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+num-bigint.workspace = true
+num-integer.workspace = true

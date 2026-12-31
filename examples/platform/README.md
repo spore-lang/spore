@@ -31,14 +31,15 @@ the Draft 2020-12 JSON Schemas for
 
 ```toml
 [dependencies]
-basic-cli = "=0.0.1-alpha.3"
+basic-cli = "=0.0.1-alpha.4"
 ```
 
-`basic-cli` 0.0.1-alpha.3 uses explicit guards instead of reading a pattern
-binding in the same tuple condition. When upgrading from 0.0.1-alpha.2,
-move such dependencies and conditional effects into guards or nested `if`
-expressions. From 0.0.1-alpha.1, also remove the `case` markers inside `cases`.
-Set the requirement above and run `spore update --dry-run` before `spore update`
+`basic-cli` 0.0.1-alpha.4 updates `command.sp` for
+`Str.scalars : Str -> List[Scalar]`. Earlier 0.0.1-alpha.3 uses explicit guards
+instead of reading a pattern binding in the same tuple condition (when upgrading
+from 0.0.1-alpha.2, move such dependencies and conditional effects into guards
+or nested `if` expressions; from 0.0.1-alpha.1, also remove the `case` markers
+inside `cases`). Set the requirement above and run `spore update --dry-run` before `spore update`
 against an index containing both the locked and requested versions. Do not
 edit the cached package or the old lock by hand.
 
@@ -534,13 +535,15 @@ Both instances can suspend before the host starts draining the queue.
   never loads arbitrary native code. The built-in launcher offers the
   console provider to a selected source using `spore-console-v1` and
   `native`. On Unix it also implements `spore-basic-cli-v1` for
-  `basic-cli` 0.0.1-alpha.3. The provider also recognizes 0.0.1-alpha.2,
-  0.0.1-alpha.1 and 0.2.0, but their sources must still parse and type-check.
+  `basic-cli` 0.0.1-alpha.4. The provider also recognizes 0.0.1-alpha.3,
+  0.0.1-alpha.2, 0.0.1-alpha.1 and 0.2.0, but their sources must still parse
+  and type-check.
   For a CLI exporting `run: () ~> Int`, an explicit [Spore provider
   profile](../write-cli/README.md) can bind the operations to a single
   stdout capability. Other targets use the Rust embedding API.
 - The external interface supports `Unit`, `Bool`, arbitrary-precision
-  `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data) and
+  `Int`, `Str`, `List[Str]`, [bytes](#carry-binary-data)
+  (`List[Byte]` with `Byte` an alias of `numeric.U8`) and
   [resource handles](#admit-an-operation-on-a-handle). Hosted declarations
   are monomorphic `pub extern fn` runtime signatures without bodies. Legacy
   `pub fn` signatures here count as implicit externals. An export record

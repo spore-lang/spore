@@ -109,15 +109,11 @@ def text_sample(binary: Path, text: str) -> tuple[str, str]:
     )
     literal = text.translate(escapes)
     source = f"""
+        import numeric;
         import os;
-        fn bytes(s: Str) -> List[Int] {{
-            List.induct[os.Byte](_ => List[Int], [],
-                (b, _, rest) => List[Int].Item {{ value: b.value, rest: rest }},
-                os.Path.from_text(s).bytes)
-        }}
         static sample: Str = "{literal}";
-        static scalars = Str.scalars(sample);
-        static main = bytes(sample);
+        static scalars = List.map[Scalar, Int](Scalar.to_int, Str.scalars(sample));
+        static main = List.map[os.Byte, Int](numeric.U8.to_int, os.Path.from_text(sample).bytes);
     """
     reply = run(binary, {"stage": "dynamic", "source": source, "bindings": ["scalars", "main"]})
     values = reply.get("values")
