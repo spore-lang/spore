@@ -6,6 +6,7 @@ mod family;
 mod formation;
 mod signature;
 mod syntax;
+mod tests;
 
 use super::{bare, seq};
 use checked::Report;
