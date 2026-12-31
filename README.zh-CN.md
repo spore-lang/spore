@@ -90,7 +90,7 @@ cargo run --locked -p spore -- run examples/grow.sp
 
 ## 安装与使用
 
-可安装[原生发行版](docs/release.md#consuming-published-releases)，或运行 `uv tool install 'spore-lang==0.0.1a5'`。`sync`、`remove` 和 `uninstall` 需要 `0.0.1-alpha.5` 或更新版本。如果想从源码安装，请在仓库根目录运行：
+可安装[原生发行版](docs/release.md#consuming-published-releases)，或运行 `uv tool install 'spore-lang==0.0.1a6'`。`sync`、`remove` 和 `uninstall` 需要 `0.0.1-alpha.5` 或更新版本。如果想从源码安装，请在仓库根目录运行：
 
 ```sh
 cargo install --path crates/spore --locked
@@ -159,7 +159,7 @@ spore build examples/scripts/argc.sp -o target/argc
 
 ### 创建 Unix 项目
 
-迁移旧项目时请同时更新编译器和平台。`Str.scalars` 现在返回 `List[Scalar]`，可以用 `Scalar.to_int` 取得码点。`Byte` 是 `numeric.U8` 的别名。字节字面量写作 `255u8`，用 `numeric.U8.to_int` 转为整数。缓冲区分配和读取返回 `Option`。
+Spore `0.0.1-alpha.6` 与 `basic-cli` `0.0.1-alpha.4` 配套使用。迁移旧项目时请同时更新两者。`Str.scalars` 现在返回 `List[Scalar]`，可以用 `Scalar.to_int` 取得码点。`Byte` 是 `numeric.U8` 的别名。字节字面量写作 `255u8`，用 `numeric.U8.to_int` 转为整数。缓冲区分配和读取返回 `Option`。
 
 项目模板声明 [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.4`，并附带 `spore.lock`。首次 `fetch` 需要 Git 和网络来获取锁定的源码，但不查询 [Spore 包索引](https://github.com/spore-lang/spore-registry)。此后 `check`、`test`、`run` 和 `build` 都校验[本地源码](examples/platform/README.md#package-sources)，不调用 Git，也不自动下载依赖。
 
@@ -187,7 +187,9 @@ spore build hello-app
 
 ### 不添加依赖，直接运行工具
 
-使用 Spore `0.0.1-alpha.5` 时，先确认索引中的 [SemVer](examples/platform/README.md#registry-tools) 至少是 `0.0.1-alpha.2`。最初的 `0.0.1-alpha.1` 使用旧语法。
+使用 Spore `0.0.1-alpha.6` 时，在仓库根目录依次运行 `spore fetch --locked examples/semver` 和 `spx ./examples/semver compare 1.0.0 2.0.0` 来体验本版 [SemVer](examples/platform/README.md#registry-tools)。
+
+注册表中的 `semver@0.0.1-alpha.2` 锁定了 `basic-cli` `0.0.1-alpha.3`。下方的注册表示例使用 Spore `0.0.1-alpha.5`。
 
 ```sh
 spore search semver --json
@@ -200,7 +202,7 @@ spx semver validate 1.0.0                 # 离线输出 valid
 
 `spore uninstall semver` 卸载这个工具的所有已安装版本。只卸载一个版本，用 `spore uninstall semver@0.0.1-alpha.2`。卸载默认版本后，Spore 不会自动改用其他版本；重新运行 `spore install semver` 即可设置默认版本。卸载全程离线，保留共享缓存。
 
-`spx name` 不自动下载，也不查找本地同名程序。要运行仓库里的示例，用 `spore fetch --locked examples/semver` 和 `spx ./examples/semver compare 1.0.0 2.0.0`。`spx --fetch name` 会获取**并运行**索引工具，请先确认名称和来源。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
+`spx name` 不自动下载，也不查找本地同名程序。`spx --fetch name` 会获取**并运行**索引工具，请先确认名称和来源。授权选项要写在目标**之前**。`spx semver --help` 把 `--help` 传给 SemVer，`spx --help` 则查看运行器帮助。选中的版本和提交号写到标准错误，标准输出和退出码留给应用。
 
 ### 为当前机器构建程序
 

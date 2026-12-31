@@ -34,7 +34,7 @@ the Draft 2020-12 JSON Schemas for
 basic-cli = "=0.0.1-alpha.4"
 ```
 
-`basic-cli` 0.0.1-alpha.4 updates `command.sp` for
+Spore 0.0.1-alpha.6 uses `basic-cli` 0.0.1-alpha.4. Its `command.sp` supports
 `Str.scalars : Str -> List[Scalar]`. Earlier 0.0.1-alpha.3 uses explicit guards
 instead of reading a pattern binding in the same tuple condition (when upgrading
 from 0.0.1-alpha.2, move such dependencies and conditional effects into guards
@@ -168,7 +168,7 @@ exposes = ["talk"]
 
 [tool]
 entry = "cmd/main.sp"
-platform = { name = "basic-cli", version = "=0.0.1-alpha.3" }
+platform = { name = "basic-cli", version = "=0.0.1-alpha.4" }
 ```
 
 Run `spore sync` in the tool project. It pins the sibling library and selected
@@ -227,7 +227,8 @@ new default. Uninstall works offline, even if sources are missing. It only
 removes tool receipts and the corresponding default, never project files,
 shared sources or build caches. A missing tool or version is an error.
 
-With CLI 0.0.1-alpha.5 and the compatible SemVer release in the index:
+The indexed `semver@0.0.1-alpha.2` requires `basic-cli` 0.0.1-alpha.3.
+Use Spore 0.0.1-alpha.5 for these commands.
 
 ```sh
 spore search semver
@@ -333,7 +334,7 @@ steps:
       persist-credentials: false
   - uses: spore-lang/setup-spore@6d8a0063017336adc67456f54b45ca88bd7886b2 # v0.1.0
     with:
-      version: 0.0.1-alpha.5
+      version: 0.0.1-alpha.6
   - run: spore fetch --locked
   - run: spore test
   - run: spore publish --dry-run
