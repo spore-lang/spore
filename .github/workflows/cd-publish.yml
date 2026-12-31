@@ -39,6 +39,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       commit: ${{ steps.meta.outputs.commit }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
+      tart_attempt: ${{ steps.macos.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,6 +63,52 @@ jobs:
             printf 'commit=%s\n' "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Select an approved macOS release runner
+        id: macos
+        if: github.repository == 'spore-lang/spore' && vars.MANIFOLD_MACOS_CD != ''
+        shell: bash
+        env:
+          ROUTES: ${{ vars.MANIFOLD_MACOS_CD }}
+          TAG_OBJECT: ${{ steps.meta.outputs.tag_object }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
+        run: |
+          [[ "$GITHUB_ACTOR" == "$GITHUB_TRIGGERING_ACTOR" ]] || exit 0
+          ref=$GITHUB_REF
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            ref="refs/heads/$GITHUB_HEAD_REF"
+          fi
+          grep -Fxq -- "$GITHUB_ACTOR:$ref" <<< "$ROUTES" || exit 0
+
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch)
+              [[ "$ref" == refs/heads/main && "$GITHUB_SHA" == "$(git rev-parse refs/remotes/origin/main)" ]] || exit 0
+              ;;
+            pull_request)
+              # A stack can expose its root rather than the direct parent in GITHUB_BASE_REF.
+              [[ "$GITHUB_BASE_REF" == main && ${#GITHUB_HEAD_REF} -le 120 ]] || exit 0
+              jq -e '
+                .pull_request as $pr |
+                $pr.state == "open" and env.GITHUB_REF == "refs/pull/\($pr.number)/merge" and
+                ($pr.head.repo.id | tostring) == env.GITHUB_REPOSITORY_ID and
+                $pr.head.ref == env.GITHUB_HEAD_REF and $pr.base.ref == "main" and
+                $pr.user.login == env.GITHUB_ACTOR
+              ' "$GITHUB_EVENT_PATH" >/dev/null || exit 0
+              ;;
+            push)
+              [[ "$GITHUB_REF_TYPE" == tag && -n "$TAG_OBJECT" && "$TAG_OBJECT" != "$GITHUB_SHA" ]] || exit 0
+              if git show-ref --verify --quiet "refs/remotes/origin/$GITHUB_REF_NAME"; then exit 0; fi
+              timeout 15s gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_OBJECT" |
+                jq -e '
+                  .sha == env.TAG_OBJECT and .tag == env.GITHUB_REF_NAME and
+                  .object.type == "commit" and .object.sha == env.GITHUB_SHA and
+                  .verification.verified == true and .verification.reason == "valid"
+                ' >/dev/null || exit 0
+              ;;
+            *) exit 0 ;;
+          esac
+          # A partial rerun can reuse prepare outputs from a different actor or an old policy.
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
       - name: Install Rust toolchain
         if: github.event_name == 'push' && github.ref_type == 'tag'
         run: rustup toolchain install --no-self-update
@@ -78,7 +125,10 @@ jobs:
   build:
     name: build (${{ matrix.label }})
     needs: prepare
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ matrix.label == 'macos-arm64' && needs.prepare.outputs.tart_attempt == github.run_attempt &&
+          fromJSON(format('["manifold-macos-arm64-build","manifold-run-{0}-{1}"]', github.run_id, github.run_attempt)) ||
+          matrix.runner }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -99,6 +149,32 @@ jobs:
       CC_x86_64_unknown_linux_musl: musl-gcc
       CC_aarch64_unknown_linux_musl: musl-gcc
     steps:
+      - &check-macos
+        name: Verify macOS runner and VM allocation before checkout
+        if: matrix.label == 'macos-arm64'
+        shell: bash
+        env:
+          TART: ${{ needs.prepare.outputs.tart_attempt == github.run_attempt }}
+        run: |
+          if [[ "$TART" != true ]]; then
+            test "$RUNNER_ENVIRONMENT" = github-hosted
+            exit 0
+          fi
+          test "$RUNNER_ENVIRONMENT/$RUNNER_OS/$RUNNER_ARCH" = self-hosted/macOS/ARM64
+          test "$(id -u)" = 550
+          test -f /etc/manifold-release-guest
+          test "$(stat -f '%u:%Lp' /etc/manifold-release-guest)" = 0:644
+          model=$(sysctl -n hw.model)
+          [[ "$model" == VirtualMac* ]] || { echo "Expected a disposable macOS VM, got $model" >&2; exit 1; }
+          cpu=$(sysctl -n hw.ncpu)
+          bytes=$(sysctl -n hw.memsize)
+          echo "$model: $cpu CPUs, $bytes bytes"
+          case "$GITHUB_JOB" in
+            build) test "$cpu:$bytes" = "6:$((8 * 1024**3))" ;;
+            distribution) test "$cpu:$bytes" = "2:$((4 * 1024**3))" ;;
+            *) exit 1 ;;
+          esac
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -404,7 +480,10 @@ jobs:
       - prepare
       - publish
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ${{ matrix.runner }}
+    runs-on: >-
+      ${{ matrix.label == 'macos-arm64' && needs.prepare.outputs.tart_attempt == github.run_attempt &&
+          fromJSON(format('["manifold-macos-arm64-verify","manifold-run-{0}-{1}"]', github.run_id, github.run_attempt)) ||
+          matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -423,6 +502,8 @@ jobs:
             target: aarch64-apple-darwin
             check_pypi: false
     steps:
+      - *check-macos
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
