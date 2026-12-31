@@ -105,6 +105,16 @@ fn a_mistyped_host_write_never_mutates_the_buffer() {
         )
         .is_err()
     );
+    for offset in [V::int(-1), V::int(u64::MAX), V::int(u128::MAX)] {
+        let write = |value| {
+            invoke(
+                "builtin.ByteBuffer.write_u8",
+                vec![buf.clone(), offset.clone(), value],
+            )
+        };
+        assert!(write(V::byte(7)).unwrap().is_bool(false));
+        assert!(write(V::int(7)).is_err());
+    }
     let bytes = some(call(
         "builtin.ByteBuffer.snapshot",
         vec![buf, zero, V::int(8)],

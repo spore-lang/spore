@@ -82,12 +82,15 @@ impl Value {
         }
     }
 
+    pub(super) fn scalar_to_int(&self) -> Result<Self> {
+        Ok(Self::small_int(u32::from(self.scalar_char()?).into()))
+    }
+
     pub(crate) fn scalar_primitive(method: &str, args: &[Self]) -> Result<Self> {
         use super::machine_int::MachineInt;
         let out = match (method, args) {
-            ("to_int" | "to_u32", [a]) => {
-                eval_scalar(method, &[ScalarArg::Scalar(a.scalar_char()?)])?
-            }
+            ("to_int", [a]) => return a.scalar_to_int(),
+            ("to_u32", [a]) => eval_scalar(method, &[ScalarArg::Scalar(a.scalar_char()?)])?,
             ("try_from_int", [a]) => eval_scalar(method, &[ScalarArg::Int(a.integer()?)])?,
             ("try_from_u32", [a]) => {
                 let MachineInt::U32(n) = a.machine_int()? else {

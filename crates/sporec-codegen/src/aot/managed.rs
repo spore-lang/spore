@@ -360,12 +360,11 @@ impl<'a> Lower<'a> {
             || !self.image.definitions.contains_key(name)
     }
 
-    fn binary_int(&self, f: &T) -> Option<Api> {
+    fn direct_primitive<'n>(&self, f: &'n T) -> Option<&'n str> {
         let Global(name, levels) = &**f else {
             return None;
         };
-        let (op, _) = aot::binary_int(name)?;
-        (levels.is_empty() && self.import(name).is_none() && self.primitive(name)).then_some(op)
+        (levels.is_empty() && self.import(name).is_none() && self.primitive(name)).then_some(name)
     }
 
     fn value(&mut self, t: &T, scope: &mut Scope, out: &mut Function) -> Result<u32> {
@@ -535,8 +534,15 @@ impl<'a> Lower<'a> {
                 );
             }
             Call(f, args)
+                if let [arg] = args.as_slice()
+                    && let Some((op, tag)) = self.direct_primitive(f).and_then(aot::unary_int) =>
+            {
+                let x = self.value(arg, scope, out)?;
+                out.call(op, d, x, tag);
+            }
+            Call(f, args)
                 if let [left, right] = args.as_slice()
-                    && let Some(op) = self.binary_int(f) =>
+                    && let Some((op, _)) = self.direct_primitive(f).and_then(aot::binary_int) =>
             {
                 // Only the primitive handle is elided. Evaluate each strict
                 // operand once in source order before borrowing either slot.
@@ -728,7 +734,8 @@ fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
     use sporec_typeck::core::Definition;
     let mut image = Image::default();
     let op = Global("builtin.Int.subtract".into(), vec![]).into();
-    let args = vec![Integer(7.into()).into(), Integer(3.into()).into()];
+    let neg = T::global("builtin.Int.negate").call(vec![Integer(3.into()).into()]);
+    let args = vec![Integer(7.into()).into(), neg];
     image.definitions.insert(
         "main".into(),
         Definition {
@@ -740,6 +747,12 @@ fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
     let program = Lower::new(&image, "main", Entry::Script(aot::Script::Value), None)
         .unwrap()
         .program;
+    assert!(
+        program.functions[0]
+            .body
+            .iter()
+            .any(|ins| matches!(ins, Inst::Call(Api::IntNegate, ..)))
+    );
     assert!(!program.functions[0].body.iter().any(|ins| matches!(
         ins,
         Inst::Call(Api::Primitive | Api::Push | Api::Call | Api::Tail, ..)

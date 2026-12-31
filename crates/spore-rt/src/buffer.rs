@@ -225,74 +225,81 @@ impl Value {
         })
     }
 
-    pub(super) fn buffer_write(&self, method: &str, offset: &BigInt, value: &Self) -> Result<Self> {
+    pub(super) fn buffer_write(
+        &self,
+        method: &str,
+        start: Option<usize>,
+        value: &Self,
+    ) -> Result<Self> {
         let buf = self.buffer()?;
+        // Keep validating the value even when the offset is out of bounds.
+        let write = |bytes: &[u8]| start.is_some_and(|offset| buf.write_at(offset, bytes));
         let ok = match method {
             "write_u8" => {
                 let MachineInt::U8(v) = value.machine_int()? else {
                     return Err("expected Byte".into());
                 };
-                buf.write_bytes(offset, &[v])
+                write(&[v])
             }
             "write_u16_le" => {
                 let MachineInt::U16(v) = value.machine_int()? else {
                     return Err("expected U16".into());
                 };
-                buf.write_bytes(offset, &v.to_le_bytes())
+                write(&v.to_le_bytes())
             }
             "write_u16_be" => {
                 let MachineInt::U16(v) = value.machine_int()? else {
                     return Err("expected U16".into());
                 };
-                buf.write_bytes(offset, &v.to_be_bytes())
+                write(&v.to_be_bytes())
             }
             "write_u32_le" => {
                 let MachineInt::U32(v) = value.machine_int()? else {
                     return Err("expected U32".into());
                 };
-                buf.write_bytes(offset, &v.to_le_bytes())
+                write(&v.to_le_bytes())
             }
             "write_u32_be" => {
                 let MachineInt::U32(v) = value.machine_int()? else {
                     return Err("expected U32".into());
                 };
-                buf.write_bytes(offset, &v.to_be_bytes())
+                write(&v.to_be_bytes())
             }
             "write_u64_le" => {
                 let MachineInt::U64(v) = value.machine_int()? else {
                     return Err("expected U64".into());
                 };
-                buf.write_bytes(offset, &v.to_le_bytes())
+                write(&v.to_le_bytes())
             }
             "write_u64_be" => {
                 let MachineInt::U64(v) = value.machine_int()? else {
                     return Err("expected U64".into());
                 };
-                buf.write_bytes(offset, &v.to_be_bytes())
+                write(&v.to_be_bytes())
             }
             "write_f32_le" => {
                 let FloatBits::F32(v) = value.float_bits()? else {
                     return Err("expected F32".into());
                 };
-                buf.write_bytes(offset, &v.to_le_bytes())
+                write(&v.to_le_bytes())
             }
             "write_f32_be" => {
                 let FloatBits::F32(v) = value.float_bits()? else {
                     return Err("expected F32".into());
                 };
-                buf.write_bytes(offset, &v.to_be_bytes())
+                write(&v.to_be_bytes())
             }
             "write_f64_le" => {
                 let FloatBits::F64(v) = value.float_bits()? else {
                     return Err("expected F64".into());
                 };
-                buf.write_bytes(offset, &v.to_le_bytes())
+                write(&v.to_le_bytes())
             }
             "write_f64_be" => {
                 let FloatBits::F64(v) = value.float_bits()? else {
                     return Err("expected F64".into());
                 };
-                buf.write_bytes(offset, &v.to_be_bytes())
+                write(&v.to_be_bytes())
             }
             _ => return Err(format!("unknown ByteBuffer write '{method}'")),
         };
