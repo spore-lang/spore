@@ -91,7 +91,7 @@ On Unix, run `cargo run --locked -p spore-batch --example report` to combine a s
 
 ## Install and explore
 
-Install the [native release](docs/release.md#consuming-published-releases) or run `uv tool install 'spore-lang==0.0.1a5'`. Use `0.0.1-alpha.5` or later for `sync`, `remove` and `uninstall`. To build from source instead, run these commands from the repository root:
+Install the [native release](docs/release.md#consuming-published-releases) or run `uv tool install 'spore-lang==0.0.1a6'`. Use `0.0.1-alpha.5` or later for `sync`, `remove` and `uninstall`. To build from source instead, run these commands from the repository root:
 
 ```sh
 cargo install --path crates/spore --locked
@@ -160,7 +160,7 @@ Put host grants **before** the script path. Metadata cannot grant permissions. O
 
 ### Create a Unix project
 
-When migrating an older project, update the platform along with the compiler.
+Use Spore `0.0.1-alpha.6` with `basic-cli` `0.0.1-alpha.4`. Upgrade both together.
 `Str.scalars` now returns `List[Scalar]`. Use `Scalar.to_int` for a code point.
 `Byte` is an alias for `numeric.U8`. Write `255u8` for a byte and use
 `numeric.U8.to_int` to widen it. Buffer allocation and reads return `Option`.
@@ -191,7 +191,9 @@ With [signed publication](examples/platform/README.md#signed-publication) enable
 
 ### Run a tool without adding a dependency
 
-With Spore `0.0.1-alpha.5`, check that [SemVer](examples/platform/README.md#registry-tools) is at least `0.0.1-alpha.2` in the registry. The original `0.0.1-alpha.1` uses the old branch syntax.
+With Spore `0.0.1-alpha.6`, run the [SemVer](examples/platform/README.md#registry-tools) example in this checkout using `spore fetch --locked examples/semver` and `spx ./examples/semver compare 1.0.0 2.0.0`.
+
+The registry version `semver@0.0.1-alpha.2` pins `basic-cli` `0.0.1-alpha.3`. Use Spore `0.0.1-alpha.5` for the following registry example.
 
 ```sh
 spore search semver --json
@@ -204,7 +206,7 @@ Repeat `spore install semver` to upgrade the offline default. It prefers the lat
 
 `spore uninstall semver` removes all prepared versions of the tool. To remove just one, use `spore uninstall semver@0.0.1-alpha.2`. Removing the default leaves no default; run `spore install semver` to set one again. Uninstall works offline and keeps shared caches.
 
-`spx name` never downloads or searches for a local program. For a checkout use `spore fetch --locked examples/semver` and `spx ./examples/semver compare 1.0.0 2.0.0`. `spx --fetch name` fetches **and runs** a registry tool. Check the name and source first. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
+`spx name` never downloads or searches for a local program. `spx --fetch name` fetches **and runs** a registry tool. Check the name and source first. Put grants **before** the target. `spx semver --help` passes `--help` to SemVer; `spx --help` describes the runner. The selected version and commit go to stderr; stdout and the exit status belong to the application.
 
 ### Build for the current machine
 
