@@ -318,6 +318,28 @@ impl Context<'_> {
         seq(self.types.iter().map(Code::concrete))
     }
 
+    // Read the actual Pi in the caller's scope, before applying it.
+    // The result of that application can identify two distinct binders.
+    fn family_domains(&mut self, ty: &T) -> Option<Vec<Code>> {
+        let Form::Pi(ps, flow, result) = &**ty else {
+            return None;
+        };
+        (flow.is_pure() && matches!(&**result, Form::Universe(_))).then_some(())?;
+        let mut types = Vec::with_capacity(ps.len());
+        for (i, p) in ps.iter().enumerate() {
+            (!p.erased && !p.upper).then_some(())?;
+            types.push(self.read(&p.ty)?);
+            self.names
+                .insert(p.key.clone(), Code::Prior(i))
+                .is_none()
+                .then_some(())?;
+        }
+        for p in ps {
+            self.names.remove(&p.key);
+        }
+        Some(types)
+    }
+
     fn captures(&mut self, v: &Visit, bindings: &[(String, T)]) -> Option<String> {
         let o = &self.opened;
         let whole = v.rhs(&o.subject);
@@ -352,6 +374,7 @@ impl Context<'_> {
 
 pub(super) struct Report {
     pub(super) term: String,
+    pub(super) header: Option<Vec<Code>>,
     pub(super) ok: bool,
     pub(super) operator: Option<usize>,
     pub(super) operands: Vec<usize>,
@@ -364,6 +387,7 @@ pub(super) fn report(
     row: &Row,
     visits: &[Visit],
     constants: &[&str],
+    family: Option<usize>,
 ) -> Option<Report> {
     let v = visits.last()?;
     let n = item.generics.len();
@@ -403,6 +427,11 @@ pub(super) fn report(
         reductions: &v.reductions,
     };
     let domains = ctx.domains(v, ty)?;
+    let header = match family {
+        Some(j) if j < n => Some(ctx.family_domains(&params[j].1)?),
+        Some(_) => return None,
+        None => None,
+    };
     let locals = ctx.captures(v, bound)?;
     let checks = seq(visits.iter().enumerate().map(|(j, q)| {
         (q.slots == v.slots && q.facts == v.facts).then_some(())?;
@@ -414,10 +443,40 @@ pub(super) fn report(
     let (op, xs) = v.application();
     Some(Report {
         term,
+        header,
         ok,
         operator: ctx.variable(op),
         operands: xs.iter().map(|x| ctx.variable(x)).collect::<Option<_>>()?,
     })
+}
+
+#[test]
+fn the_same_type_argument_can_fill_two_distinct_binders() {
+    let check = |binder| {
+        let m = sporec_parser::parse(&format!(
+            "fn@<u> apply[C: (A: Type@<0>, B: Type@<0>, a: {binder}) -> Type@<u>](
+                 p: (T: Type@<0>, : T),
+                 k: (T: Type@<0>, x: T) -> C(T, T, x)
+             ) -> C(p.0, p.0, p.1) {{
+                 match p {{ (let T, let v) => k(T, v) }}
+             }}"
+        ))
+        .unwrap();
+        let item = &m.items[0];
+        let layouts = Layout::read(&[], item.params[0].ty.as_ref().unwrap()).unwrap();
+        let shapes = Shapes {
+            layouts: &layouts,
+            tags: &[],
+        };
+        let body = super::Body::read(item, shapes, &[]).unwrap();
+        let visits = observe(&m, body.rows.iter(), true).unwrap();
+        report(item, shapes, 0, &body.rows[0], &visits, &[], Some(0)).unwrap()
+    };
+    let a = check("A");
+    let b = check("B");
+    assert_eq!(a.term, b.term);
+    assert_eq!(a.header.unwrap(), [Code::TYPE, Code::TYPE, Code::Prior(0)]);
+    assert_eq!(b.header.unwrap(), [Code::TYPE, Code::TYPE, Code::Prior(1)]);
 }
 
 #[test]
@@ -435,7 +494,7 @@ fn evidence_uses_the_checked_receiver_and_slot_even_for_equal_domains() {
     };
     let body = super::Body::read(item, shapes, &[]).unwrap();
     let mut visits = observe(&m, body.rows.iter(), true).unwrap();
-    let read = |vs: &[Visit]| report(item, shapes, 0, &body.rows[0], vs, &[]);
+    let read = |vs: &[Visit]| report(item, shapes, 0, &body.rows[0], vs, &[], None);
     let original = read(&visits).unwrap().term;
     let subject = T::local(&visits[0].slots[0].0);
     let key = T::local(&visits[0].slots[1].0);

@@ -60,6 +60,18 @@ const CASES: &[(&str, bool)] = &[
     ("record-values-other", false),
     ("record-order", true),
     ("record-order-other", false),
+    ("tuple-order", true),
+    ("tuple-order-other", false),
+    ("record-prefix", true),
+    ("record-prefix-other", false),
+    ("record-prefix-pair", true),
+    ("record-prefix-pair-other", false),
+    ("record-prefix-repeat", true),
+    ("record-prefix-repeat-other", false),
+    ("record-rebind", true),
+    ("record-rebind-other", false),
+    ("record-revisit", true),
+    ("record-revisit-other", false),
 ];
 
 const OPTIONS: &str = "{-# OPTIONS --safe --without-K --two-level #-}";
@@ -229,7 +241,7 @@ fn group(src: &str, accept: bool, name: &str) -> Option<(&'static str, String)> 
         Target::Whole => "(computed names family)".to_owned(),
         Target::Direct => {
             let m = scope.motive(item.annotation.as_ref()?, subject)?;
-            writeln!(out, "  goal = {}", m.pattern()?).ok()?;
+            writeln!(out, "  goal = {}", m.goal.pattern()?).ok()?;
             direct = Some(m);
             "(direct goal)".into()
         }
@@ -244,7 +256,16 @@ fn group(src: &str, accept: bool, name: &str) -> Option<(&'static str, String)> 
             break;
         }
         let (prefix, later) = rest.split_at(row.sites.len().min(rest.len()));
-        let report = checked::report(item, shapes, j, row, prefix, &[])?;
+        let projection = direct.as_ref().and_then(|m| m.projection.as_ref());
+        let report = checked::report(
+            item,
+            shapes,
+            j,
+            row,
+            prefix,
+            &[],
+            projection.map(|p| p.family),
+        )?;
         rest = later;
         (indexed == row.tested.is_some()).then_some(())?;
         let ctor = match row.tested {
@@ -258,6 +279,9 @@ fn group(src: &str, accept: bool, name: &str) -> Option<(&'static str, String)> 
             ),
         };
         audit(&mut out, &format!("Arm{j}"), "query", &ctor, &report)?;
+        if let Some(p) = projection {
+            p.audit(&mut out, report.header.as_ref()?)?;
+        }
         if !report.ok {
             let at = if row.position() == 0 {
                 "here"
@@ -308,7 +332,7 @@ fn group(src: &str, accept: bool, name: &str) -> Option<(&'static str, String)> 
                 &body,
                 split,
                 target,
-                direct.as_ref(),
+                direct.as_ref().map(|m| &m.goal),
             )?;
         }
     }
@@ -344,14 +368,14 @@ fn assemble(
         Target::Direct => {
             writeln!(out, "  module Eliminate {{g k r : Level}} {{Γ : K.Ctx g}} where").ok()?;
             if let Some((path, inputs)) = split.kernel() {
-                let origin = formation::family(goal?, "(P.more P.last)", 2)?;
+                let origin = formation::family(out, "    ", goal?, "(P.more P.last)", 2)?;
                 let args = format!("{inputs}\n      {{k = k}} {{r = r}} {arms} {origin}");
                 writeln!(out, "    eliminate = λ F → {path}.Branches.With.After.Realized.checked {args}").ok()?;
                 if matches!(split, Split::Cases(..)) {
                     writeln!(out,"    from-fields = λ F → {path}.Branches.FromBranches.After.Realized.checked {args}").ok()?;
                 }
             } else {
-                let origin = formation::family(goal?, "P.last", 0)?;
+                let origin = formation::family(out, "    ", goal?, "P.last", 0)?;
                 let args = format!("{arms} {{g}} {{k}} {{r}} {{Γ}}");
                 match head {
                     Head::Boolean(_) => writeln!(out,
@@ -376,7 +400,7 @@ fn handler(out: &mut String, r: &Report, n: usize) -> Option<()> {
 
 fn bridge(
     out: &mut String,
-    goal: &Code,
+    goal: &signature::Motive,
     layout: &Layout<'_>,
     types: &[Code],
     r: &Report,

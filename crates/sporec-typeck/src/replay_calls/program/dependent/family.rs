@@ -195,6 +195,7 @@ impl Family<'_> {
                 row,
                 std::slice::from_ref(v),
                 self.constants,
+                None,
             )?;
             report.ok.then_some(())?;
             let l = &self.layouts[row.shape];

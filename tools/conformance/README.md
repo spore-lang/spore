@@ -483,6 +483,17 @@ The result family can take the entire telescope without the record
 also read fewer fields or read one twice (`eliminate-record-order`).
 Both positive and negative cases use the same trace comparison.
 
+When the result family takes projections alone, the reader also exports
+the Pi domains from the checker's local context before application.
+For example, `eliminate-record-prefix-repeat` and `eliminate-record-rebind`
+both return `C(p.T, p.y, p.T, p.x, p.y)`. The last two values are
+classified by the first type parameter in one declaration and the
+second in the other. Applying the family hides that difference.
+`Compare.Applied` compares the two readings of the declaration and
+specializes it at the selected positions. `Read.Declared` requires the
+same signature for the kernel context receiving those arguments.
+Each step names its substitution so later projections can reuse it.
+
 In `eliminate-tuple-inverse`, the body calls `k(y, x)`. The result
 family of `k` exchanges its independent inputs back to recover `C(p)`.
 In `eliminate-tuple-motive-inverse`, the required type also reads both

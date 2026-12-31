@@ -23,6 +23,17 @@ impl Code {
     pub(super) const GENERIC: usize = 4;
     pub(super) const FRESH: usize = 5;
 
+    pub(super) fn spine(&self) -> (&Code, Vec<&Code>) {
+        let mut t = self;
+        let mut args = vec![];
+        while let Self::Apply(f, x) = t {
+            args.push(x.as_ref());
+            t = f;
+        }
+        args.reverse();
+        (t, args)
+    }
+
     pub(super) fn generic(i: usize) -> Self {
         Self::Named(Self::GENERIC + i)
     }
@@ -80,6 +91,17 @@ impl Layout<'_> {
     }
 }
 
+pub(super) struct Motive {
+    pub(super) goal: Code,
+    pub(super) projection: Option<Projection>,
+}
+
+pub(super) struct Projection {
+    pub(super) family: usize,
+    pub(super) positions: Vec<usize>,
+    pub(super) domains: Vec<Code>,
+}
+
 pub(super) struct Scope<'a> {
     pub(super) generics: &'a [Param],
     pub(super) shapes: Shapes<'a>,
@@ -117,8 +139,54 @@ impl Scope<'_> {
         Some(format!("(T.fn [] {slots} {result})"))
     }
 
-    pub(super) fn motive(&self, t: &Expr, subject: &str) -> Option<Code> {
-        self.read(t, &[], Some(subject))
+    pub(super) fn motive(&self, t: &Expr, subject: &str) -> Option<Motive> {
+        let goal = self.read(t, &[], Some(subject))?;
+        let mut projection = None;
+        // Read the family telescope before substituting its arguments.
+        // Repeated uses of the same type can otherwise hide a reference
+        // to a different binder in the declaration.
+        if let (Code::Named(i), args) = goal.spine()
+            && let Some(j) = i.checked_sub(Code::GENERIC)
+            && !args.is_empty()
+            && args.iter().all(|a| matches!(a, Code::Prior(n) if *n > 0))
+        {
+            let [layout] = self.shapes.layouts else {
+                return None;
+            };
+            let Term::Arrow {
+                implicit: false,
+                purity: ArrowPurity::Pure,
+                params,
+                result,
+            } = &self.generics.get(j)?.ty.as_ref()?.node
+            else {
+                return None;
+            };
+            matches!(&result.node, Term::Name(n, _) if n == "Type").then_some(())?;
+            let (_, declared) = self.telescope(parameters(params)?)?;
+            let (_, fields) = self.telescope(layout.fields.iter().copied())?;
+            (args.len() == declared.len()).then_some(())?;
+            let mut positions = Vec::new();
+            for (arg, ty) in args.into_iter().zip(&declared) {
+                let Code::Prior(n) = arg else { return None };
+                let i = n.checked_sub(1)?;
+                let field = fields.get(i)?;
+                match ty {
+                    Code::Prior(b) => {
+                        (field == &Code::Prior(*positions.get(*b)?)).then_some(())?;
+                    }
+                    _ if field == ty => (),
+                    _ => return None,
+                }
+                positions.push(i);
+            }
+            projection = Some(Projection {
+                family: j,
+                positions,
+                domains: declared,
+            });
+        }
+        Some(Motive { goal, projection })
     }
 
     fn read(&self, t: &Expr, prior: &[&str], subject: Option<&str>) -> Option<Code> {
