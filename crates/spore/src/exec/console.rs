@@ -192,7 +192,20 @@ pub(super) fn audit(checked: &Checked) -> Result<sporec_driver::platform::audit:
         &Permissions::default(),
         checked.has_provider(),
     ) {
-        Ok(Selected::Console(bindings, _)) => checked.audit_linked(&bindings),
+        Ok(Selected::Console(bindings, entry)) => {
+            let mut report = checked.audit_linked(&bindings)?;
+            if matches!(entry, Entry::Console)
+                && report.externs.iter().any(|d| {
+                    d.runtime == Some(true)
+                        && d.name.rsplit('.').next() == Some(console::STDOUT_WRITE)
+                })
+            {
+                report
+                    .required_capabilities
+                    .push(console::STDOUT_CAPABILITY.into());
+            }
+            Ok(report)
+        }
         #[cfg(unix)]
         Ok(Selected::Basic(bindings)) => checked.audit_linked(&bindings),
         Err(_) if !checked.has_provider() => Ok(checked.audit()),
