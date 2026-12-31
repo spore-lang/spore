@@ -17,6 +17,7 @@ use syntax::{Body, Head, Layout, Shapes, path};
 
 const CASES: &[(&str, bool)] = &[
     ("tuple-family", true),
+    ("tuple-inferred", true),
     ("tuple-let", true),
     ("tuple-inverse", true),
     ("tuple-permuted", false),
@@ -112,6 +113,12 @@ shape = refl
 
 visits : ObservedProducts.eliminate-tuple-inverse.Arm0.observed ≡ Examples.Order.original
 visits = refl
+
+inferred : ObservedProducts.eliminate-tuple-inferred.query ≡ Examples.Inferred.query
+inferred = refl
+
+inferred-shape : ObservedProducts.eliminate-tuple-inferred.Arm0.ctor ≡ Examples.Inferred.shape
+inferred-shape = refl
 
 indexed : ObservedTagTests.eliminate-tuple-tag.query ≡ Examples.Tagged.reader
 indexed = refl

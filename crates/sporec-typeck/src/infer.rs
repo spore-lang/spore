@@ -36,6 +36,36 @@ fn string(s: &str, span: Span) -> Result<String> {
     }
     Ok(text)
 }
+
+impl Value {
+    // Only an independently synthesized literal has one type per
+    // component. Keep its execution markers. An executed component's
+    // effect is bounded by the tuple's join, which we restore on packing.
+    pub(super) fn tuple_components(
+        &self,
+        arity: usize,
+    ) -> Option<impl Iterator<Item = Value> + '_> {
+        let (Record(tag, fields), Sigma(types)) = (&*self.term, &*self.ty) else {
+            return None;
+        };
+        if !tag.is("#tuple")
+            || arity != fields.len()
+            || arity != types.len()
+            || types.iter().any(|p| p.key != "_")
+        {
+            return None;
+        }
+        Some(fields.iter().zip(types).map(|((_, t), p)| match &**t {
+            Argument {
+                value,
+                execute: true,
+                erased: false,
+            } => Value::new(value.clone(), p.ty.clone()).with(self.flow.clone()),
+            _ => Value::new(t.clone(), p.ty.clone()),
+        }))
+    }
+}
+
 impl Checker {
     // Conversion resolves levels before substituting local facts. Reintroducing
     // solved holes through a binding can make identical recursive calls unfold
@@ -183,35 +213,10 @@ impl Checker {
                 self.construct(env, x, &ty, fields)
             }
             Term::List(xs) => self.list_literal(env, x, xs, want),
+            Term::Tuple(xs) if xs.is_empty() => Ok(Value::new(Unit, T::builtin("Unit"))),
             Term::Tuple(xs) => {
-                if xs.is_empty() {
-                    return Ok(Value::new(Unit, T::builtin("Unit")));
-                }
                 let expected = want.map(|t| self.whnf(t));
-                let ps = match expected.as_deref() {
-                    Some(Sigma(ps)) if ps.len() == xs.len() => ps.as_slice(),
-                    _ => &[],
-                };
-                let mut slots = vec![];
-                let mut values = vec![];
-                let mut subst = Subst::new();
-                let mut flow = Purity::default();
-                for (i, e) in xs.iter().enumerate() {
-                    let expected = ps.get(i).map(|p| p.ty.sub(&subst));
-                    let v = self.infer(env, e, expected.as_ref())?;
-                    if let Some(p) = ps.get(i) {
-                        subst.insert(p.key.clone(), v.term.clone());
-                    }
-                    values.push((i.to_string(), v.term.argument(!v.flow.is_pure(), false)));
-                    slots.push(Slot::unnamed(v.ty));
-                    flow.merge(v.flow);
-                }
-                let ty = if ps.is_empty() {
-                    Sigma(slots).into()
-                } else {
-                    expected.unwrap()
-                };
-                Ok(Value::new(Record(T::named("#tuple"), values), ty).with(flow))
+                self.tuple_literal(env, xs, expected, std::iter::empty())
             }
             Term::Arrow { .. }
             | Term::TupleType(_)
@@ -756,6 +761,45 @@ impl Checker {
             self.partial_lambdas.insert(term.clone());
         }
         Ok(Value::new(term, ty))
+    }
+
+    // A call can determine the tuple's family after synthesizing its
+    // elements. Reuse those values and the same left-to-right substitution
+    // as for a literal checked against a known family.
+    pub(super) fn tuple_literal(
+        &mut self,
+        env: &Env,
+        xs: &[Expr],
+        expected: Option<T>,
+        mut prepared: impl Iterator<Item = Value>,
+    ) -> Result<Value> {
+        let ps = match expected.as_deref() {
+            Some(Sigma(ps)) if ps.len() == xs.len() => ps.as_slice(),
+            _ => &[],
+        };
+        let mut slots = vec![];
+        let mut values = vec![];
+        let mut subst = Subst::new();
+        let mut flow = Purity::default();
+        for (i, e) in xs.iter().enumerate() {
+            let expected = ps.get(i).map(|p| p.ty.sub(&subst));
+            let v = match (expected.as_ref(), prepared.next()) {
+                (Some(ty), Some(value)) => self.expect(env, value, ty, e)?,
+                _ => self.infer(env, e, expected.as_ref())?,
+            };
+            if let Some(p) = ps.get(i) {
+                v.bind_argument(&mut subst, p, &ps[i + 1..], None, e.span)?;
+            }
+            values.push((i.to_string(), v.term.argument(!v.flow.is_pure(), false)));
+            slots.push(Slot::unnamed(v.ty));
+            flow.merge(v.flow);
+        }
+        let ty = if ps.is_empty() {
+            Sigma(slots).into()
+        } else {
+            expected.unwrap()
+        };
+        Ok(Value::new(Record(T::named("#tuple"), values), ty).with(flow))
     }
 
     fn list_literal(

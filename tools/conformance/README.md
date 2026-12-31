@@ -515,6 +515,16 @@ instantiates its function at `(true, false)` with a callback that returns
 its second argument. Both the Spore assertion and the closed machine
 calculation in `Order.Concrete` yield `true`.
 
+In `eliminate-tuple-inferred`, the first component determines the
+implicit parameter. The next component is a type, followed by a value
+of that type and a proof about the value. The checker uses the saved
+components in declaration order once it has solved the parameter.
+`Examples.Inferred` supplies the solution and the four inputs explicitly.
+It checks that the kernel returns `false` and that the machine produces
+its encoding. The replay compares the source query and field telescope.
+The final call, the wrong proof and the two runtime reads in
+`eliminate-tuple-reread` are checked independently by Spore.
+
 In `eliminate-case-tag-family`, the first field can be
 `From { T, sample }`. This determines the type of the next field,
 `value : T`. The observer reads a field such as `p.kind.sample` only at

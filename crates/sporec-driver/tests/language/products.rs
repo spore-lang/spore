@@ -81,6 +81,71 @@ fn dependent_fields_see_only_prior_successful_tests_of_the_same_subject() {
 }
 
 #[test]
+fn inferred_tuple_families_check_the_saved_components_in_order() {
+    let src = "fn F(b: Bool) -> Type@<0> { if b { Int } else { Unit } }
+        fn active[A: Type@<0>](p: (a: A, b: Bool, : F(b))) -> Bool {
+            match p { (_, Bool.True {}, 7) => true, _ => false }
+        }
+        fn mark(log: Ref[Int], n: Int) ~> Int {
+            Ref.set(log, 10 * Ref.get(log) + n);
+            n
+        }
+        fn main() ~> Int {
+            let log = Ref.new(0);
+            let ok = active((mark(log, 1), true, mark(log, 7)));
+            if ok { Ref.get(log) } else { 0 }
+        }";
+    assert_eq!(run(src), "17");
+    reject(&src.replace("true, mark", "false, mark"), "type_mismatch");
+    // The literal provides its index. An arbitrary tuple of the same
+    // independently inferred component types does not.
+    reject(
+        &format!("{src} fn other(p: (: Int, : Bool, : Int)) -> Bool {{ active(p) }}"),
+        "type_mismatch",
+    );
+    let saved = format!(
+        "{src} fn read(r: Ref[Bool]) ~> Bool {{
+            let b = Ref.get(r); if b {{ active((1, b, 7)) }} else {{ false }}
+        }}"
+    );
+    check(&saved);
+    let fresh = saved.replace("1, b, 7", "1, Ref.get(r), 7");
+    // Reducing F to a constant makes the products convertible. It must
+    // not bypass the stability check at the written binder.
+    let constant = fresh.replace("if b { Int } else { Unit }", "Int");
+    for call in [fresh, constant] {
+        reject(&call, "unstable_index");
+        reject(
+            &call.replace("active((1", "active[Int]((1"),
+            "unstable_index",
+        );
+    }
+}
+
+#[test]
+fn a_type_field_classifies_the_result_of_an_inferred_tuple_match() {
+    let source = "fn expose[A: Type@<0>](p: (a: A, T: Type@<0>, x: T, : x ~= x)) -> p.1 {
+            match p { (_, _, let value, _) => value }
+        }
+        static answer: Bool = expose((1, Bool, true, refl(true)));";
+    check(source);
+    reject(
+        &source.replace("refl(true)", "refl(false)"),
+        "type_mismatch",
+    );
+    reject(&source.replace("Bool, true", "Bool, 1"), "type_mismatch");
+    let nested = "fn expose[A: Type@<0>](p: (a: A, : (T: Type@<0>, : T))) -> p.1.0 {
+            match p { (_, (_, let x)) => x }
+        }
+        static answer: Bool = expose((1, (Bool, true)));";
+    check(nested);
+    reject(
+        &nested.replace("(Bool, true)", "(Bool, 1)"),
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn dependent_field_tests_compose_inside_products_and_cases() {
     let src = "fn F(b: Bool) -> Type@<0> { if b { Bool } else { Unit } }
         type Packet { cases { Put { pub field tag: Bool; pub field value: F(tag); } } }
