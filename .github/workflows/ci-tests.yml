@@ -212,9 +212,8 @@ jobs:
           use_oidc: true
           fail_ci_if_error: true
 
-  # Keep the existing required context. A skipped dependency must not count
-  # as a pass on a PR or merge group.
-  required:
+  # Preserve the Tests context while branch protection still requires it.
+  tests:
     name: Tests
     needs: [prek, msrv, test, native]
     if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
@@ -222,12 +221,9 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require all four checks to succeed
-        env:
-          CHECKS: ${{ toJSON(needs) }}
-        run: |
-          jq 'map_values(.result)' <<< "$CHECKS"
-          jq -e 'length == 4 and all(.[]; .result == "success")' <<< "$CHECKS"
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
 
   conformance:
     name: Main observers
@@ -236,3 +232,15 @@ jobs:
     uses: ./.github/workflows/ci-conformance.yml
     with:
       observer: ${{ needs.changes.outputs.skip_rust == 'true' && 'observe_native' || 'all' }}
+
+  required:
+    name: All Required Checks Passed (Tests)
+    needs: [tests, dependencies]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
