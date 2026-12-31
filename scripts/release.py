@@ -9,6 +9,7 @@ publishing, and post-publish distribution verification.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Collection
 import hashlib
 import io
 import json
@@ -50,21 +51,17 @@ def matches_wheel_platform(filename: str, label: str) -> bool:
     if len(parts) < 5:
         return False
     tags = parts[-1].split(".")
-    if label == "linux-x86_64":
-        return any(
-            tag.startswith("manylinux") and tag.endswith("_x86_64") for tag in tags
-        ) and any(
-            tag.startswith("musllinux") and tag.endswith("_x86_64") for tag in tags
-        )
-    if label == "linux-aarch64":
-        return any(
-            tag.startswith("manylinux") and tag.endswith("_aarch64") for tag in tags
-        ) and any(
-            tag.startswith("musllinux") and tag.endswith("_aarch64") for tag in tags
+    if label in ("linux-x86_64", "linux-aarch64"):
+        suffix = "_" + label.removeprefix("linux-")
+        return all(
+            any(tag.startswith(prefix) and tag.endswith(suffix) for tag in tags)
+            for prefix in ("manylinux", "musllinux")
         )
     if label == "macos-arm64":
         return any(tag.startswith("macosx") and tag.endswith("_arm64") for tag in tags)
     return False
+
+
 SEMVER_RE = re.compile(
     r"^(?P<major>0|[1-9][0-9]*)\.(?P<minor>0|[1-9][0-9]*)\.(?P<patch>0|[1-9][0-9]*)"
     r"(?:-(?P<pre_kind>alpha|beta|rc)\.(?P<pre_num>0|[1-9][0-9]*))?$"
@@ -119,8 +116,6 @@ def run_cmd(
     *,
     cwd: Path | None = None,
     env: dict[str, str] | None = None,
-    input_bytes: bytes | None = None,
-    capture: bool = True,
     timeout: float = 120.0,
 ) -> subprocess.CompletedProcess[bytes]:
     try:
@@ -128,10 +123,8 @@ def run_cmd(
             args,
             cwd=cwd,
             env=env,
-            stdin=subprocess.DEVNULL if input_bytes is None else None,
-            input=input_bytes,
-            stdout=subprocess.PIPE if capture else None,
-            stderr=subprocess.PIPE if capture else None,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
             timeout=timeout,
             check=False,
         )
@@ -179,8 +172,22 @@ def native_archive_name(version: str, target: str) -> str:
     return f"spore-{version}-{target}.tar.gz"
 
 
-def sdist_name(pep440: str) -> str:
-    return f"{PYPI_DIST_PREFIX}-{pep440}.tar.gz"
+def python_assets(names: Collection[str], pep440: str) -> dict[str, dict[str, str]]:
+    prefix = f"{PYPI_DIST_PREFIX}-{pep440}"
+    assets = {}
+    for label in WHEEL_PLATFORM_LABELS:
+        matches = [
+            name for name in names
+            if name.startswith(f"{prefix}-") and matches_wheel_platform(name, label)
+        ]
+        if len(matches) != 1 or matches[0] in assets:
+            raise ValueError(f"Expected one distinct wheel for {label} ({pep440}), found {matches}")
+        assets[matches[0]] = {"kind": "wheel", "platform": label}
+    sdist = f"{prefix}.tar.gz"
+    if sdist not in names:
+        raise ValueError(f"Missing sdist {sdist!r}")
+    assets[sdist] = {"kind": "sdist"}
+    return assets
 
 
 def cmd_version(args: argparse.Namespace) -> None:
@@ -533,16 +540,11 @@ def verify_local_release(
         _verify_manifest_file(dist_dir, entry)
 
     python_entries = manifest["python"]
-    wheels = [e for e in python_entries if e["kind"] == "wheel"]
-    sdists = [e for e in python_entries if e["kind"] == "sdist"]
-    if len(wheels) != len(WHEEL_PLATFORM_LABELS) or len(sdists) != 1:
-        raise ValueError(
-            f"Expected {len(WHEEL_PLATFORM_LABELS)} wheels and 1 sdist, "
-            f"found {len(wheels)} wheels and {len(sdists)} sdists"
-        )
+    expected = python_assets([entry["asset"] for entry in python_entries], pep440)
     for entry in python_entries:
-        if not entry["asset"].startswith(f"{PYPI_DIST_PREFIX}-{pep440}"):
-            raise ValueError(f"Python asset {entry['asset']!r} version mismatch for {pep440!r}")
+        fields = expected.pop(entry["asset"], None)
+        if not fields or any(entry.get(k) != v for k, v in fields.items()):
+            raise ValueError(f"Unexpected Python asset or platform: {entry['asset']!r}")
         _verify_manifest_file(dist_dir, entry)
 
     installer_entry = manifest["installer"]
@@ -593,6 +595,10 @@ def _verify_manifest_file(dist_dir: Path, entry: dict) -> None:
         raise ValueError(f"SHA-256 mismatch for {path.name}: {digest} != {entry['sha256']}")
 
 
+def artifact_metadata(path: Path) -> dict:
+    return {"asset": path.name, "size": path.stat().st_size, "sha256": sha256_file(path)}
+
+
 def assemble_release(
     *,
     repo_root: Path,
@@ -623,7 +629,7 @@ def assemble_release(
             shutil.rmtree(pypi_dir)
         pypi_dir.mkdir(parents=True)
 
-    native_entries: list[dict[str, object]] = []
+    native_entries = []
     for target in NATIVE_TARGETS:
         name = native_archive_name(version, target)
         src = files_by_name.pop(name, None)
@@ -631,60 +637,16 @@ def assemble_release(
             raise ValueError(f"Missing native archive {name!r} in {input_dir}")
         dst = out_dir / name
         shutil.copy2(src, dst)
-        native_entries.append(
-            {
-                "target": target,
-                "asset": name,
-                "size": dst.stat().st_size,
-                "sha256": sha256_file(dst),
-            }
-        )
+        native_entries.append({"target": target, **artifact_metadata(dst)})
 
-    python_entries: list[dict[str, object]] = []
-    wheel_names = [n for n in sorted(files_by_name) if n.endswith(".whl")]
-    for label in WHEEL_PLATFORM_LABELS:
-        matches = [
-            n
-            for n in wheel_names
-            if n.startswith(f"{PYPI_DIST_PREFIX}-{pep440}-")
-            and matches_wheel_platform(n, label)
-        ]
-        if len(matches) != 1:
-            raise ValueError(
-                f"Expected exactly 1 wheel for {label} ({pep440}), found {matches}"
-            )
-        name = matches[0]
+    python_entries = []
+    for name, fields in python_assets(files_by_name, pep440).items():
         src = files_by_name.pop(name)
         dst = out_dir / name
         shutil.copy2(src, dst)
         if pypi_dir is not None:
             shutil.copy2(src, pypi_dir / name)
-        python_entries.append(
-            {
-                "kind": "wheel",
-                "platform": label,
-                "asset": name,
-                "size": dst.stat().st_size,
-                "sha256": sha256_file(dst),
-            }
-        )
-
-    sdist = sdist_name(pep440)
-    sdist_src = files_by_name.pop(sdist, None)
-    if sdist_src is None:
-        raise ValueError(f"Missing sdist {sdist!r} in {input_dir}")
-    sdist_dst = out_dir / sdist
-    shutil.copy2(sdist_src, sdist_dst)
-    if pypi_dir is not None:
-        shutil.copy2(sdist_src, pypi_dir / sdist)
-    python_entries.append(
-        {
-            "kind": "sdist",
-            "asset": sdist,
-            "size": sdist_dst.stat().st_size,
-            "sha256": sha256_file(sdist_dst),
-        }
-    )
+        python_entries.append({**fields, **artifact_metadata(dst)})
 
     if files_by_name:
         raise ValueError(
@@ -708,11 +670,7 @@ def assemble_release(
         "gitSha": commit,
         "native": native_entries,
         "python": python_entries,
-        "installer": {
-            "asset": "install.sh",
-            "size": installer_path.stat().st_size,
-            "sha256": sha256_file(installer_path),
-        },
+        "installer": artifact_metadata(installer_path),
     }
     manifest_path = out_dir / "release-manifest.json"
     manifest_path.write_text(
@@ -730,6 +688,14 @@ def assemble_release(
     )
 
 
+def smoke_install(dist: Path, install_dir: Path, version: str, **overrides: str) -> None:
+    env = {**os.environ, **overrides, "SPORE_INSTALL_DIR": str(install_dir)}
+    run_cmd(["sh", str(dist / "install.sh")], env=env)
+    run_smoke(
+        "dir", "--bin-dir", str(install_dir), "--expected-version", version, "--profile", "native"
+    )
+
+
 def cmd_assemble(args: argparse.Namespace) -> None:
     manifest = assemble_release(
         repo_root=args.repo_root,
@@ -739,24 +705,12 @@ def cmd_assemble(args: argparse.Namespace) -> None:
         commit=args.commit,
         repo=args.repo,
     )
-    if args.test_install:
-        target = host_target()
-        if target in NATIVE_TARGETS:
-            with tempfile.TemporaryDirectory() as tmp:
-                install_dir = Path(tmp) / "bin"
-                env = os.environ.copy()
-                env["SPORE_BASE_URL"] = f"file://{args.out_dir.resolve()}"
-                env["SPORE_INSTALL_DIR"] = str(install_dir)
-                run_cmd(["sh", str(args.out_dir / "install.sh")], env=env)
-                run_smoke(
-                    "dir",
-                    "--bin-dir",
-                    str(install_dir),
-                    "--expected-version",
-                    manifest["version"],
-                    "--profile",
-                    "native",
-                )
+    if args.test_install and host_target() in NATIVE_TARGETS:
+        with tempfile.TemporaryDirectory() as tmp:
+            smoke_install(
+                args.out_dir, Path(tmp) / "bin", manifest["version"],
+                SPORE_BASE_URL=f"file://{args.out_dir.resolve()}",
+            )
     print(json.dumps({"tag": manifest["tag"], "assets": len(manifest["native"]) + len(manifest["python"]) + 2}))
 
 
@@ -1053,26 +1007,14 @@ def stage_or_publish_github(
     return release
 
 
-def cmd_stage_draft(args: argparse.Namespace) -> None:
+def cmd_github(args: argparse.Namespace) -> None:
     release = stage_or_publish_github(
         dist_dir=args.dist,
         tag=args.tag,
         commit=args.commit,
         tag_object=args.tag_object,
         repo=args.repo,
-        publish=False,
-    )
-    print(json.dumps({"tag": args.tag, "draft": release.get("draft"), "url": release.get("html_url")}))
-
-
-def cmd_publish_github(args: argparse.Namespace) -> None:
-    release = stage_or_publish_github(
-        dist_dir=args.dist,
-        tag=args.tag,
-        commit=args.commit,
-        tag_object=args.tag_object,
-        repo=args.repo,
-        publish=True,
+        publish=args.command == "publish-github",
     )
     print(json.dumps({"tag": args.tag, "draft": release.get("draft"), "url": release.get("html_url")}))
 
@@ -1114,19 +1056,7 @@ def cmd_verify_distribution(args: argparse.Namespace) -> None:
                     f"Downloaded {name} SHA-256 mismatch: {actual} != {checksums.get(name)}"
                 )
 
-        install_dir = tmp_path / "installed"
-        env = os.environ.copy()
-        env["SPORE_INSTALL_DIR"] = str(install_dir)
-        run_cmd(["sh", str(download_dir / "install.sh")], env=env)
-        run_smoke(
-            "dir",
-            "--bin-dir",
-            str(install_dir),
-            "--expected-version",
-            version,
-            "--profile",
-            "native",
-        )
+        smoke_install(download_dir, tmp_path / "installed", version)
 
     if args.check_pypi:
         spec = f"{PYPI_PACKAGE}=={pep440}"
@@ -1186,14 +1116,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_state.add_argument("--artifact-only", action="store_true")
     p_state.set_defaults(func=cmd_verify_state)
 
-    for name, func in (("stage-draft", cmd_stage_draft), ("publish-github", cmd_publish_github)):
+    for name in ("stage-draft", "publish-github"):
         p_gh = sub.add_parser(name)
         p_gh.add_argument("--dist", type=Path, required=True)
         p_gh.add_argument("--tag", required=True)
         p_gh.add_argument("--commit", required=True)
         p_gh.add_argument("--tag-object", required=True)
         p_gh.add_argument("--repo", default=DEFAULT_REPO)
-        p_gh.set_defaults(func=func)
+        p_gh.set_defaults(func=cmd_github)
 
     p_dist = sub.add_parser("verify-distribution")
     p_dist.add_argument("--tag", required=True)

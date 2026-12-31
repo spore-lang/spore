@@ -130,7 +130,7 @@ impl World {
                 names.get(i).cloned().unwrap_or_else(|| format!("#file{i}"))
             };
             if !table.files.insert(root.clone())
-                || matches!(root.as_str(), "builtin" | "os" | "task")
+                || matches!(root.as_str(), "builtin" | "os" | "task" | "numeric")
             {
                 return Err(error(
                     Span::new(0, 0),
@@ -150,7 +150,7 @@ impl World {
         Ok(table)
     }
     pub(super) fn is_file(&self, q: &str) -> bool {
-        matches!(q, "builtin" | "os" | "task") || self.files.contains(q)
+        matches!(q, "builtin" | "os" | "task" | "numeric") || self.files.contains(q)
     }
 
     pub(super) fn module<'a>(&self, mut scope: &'a str) -> &'a str {
@@ -226,8 +226,20 @@ impl World {
                 self.assertions.push(d);
                 continue;
             }
+            if item.source == Source::Extern
+                && self.assembly.as_ref().is_none_or(|a| a.host != scope)
+            {
+                return Err(d.error(
+                    "platform_host",
+                    "extern fn requires the selected platform's private host module",
+                ));
+            }
             if item.source == Source::Primitive
-                && (!trusted || !(scope == "builtin" || scope.starts_with("builtin.")))
+                && (!trusted
+                    || !(scope == "builtin"
+                        || scope.starts_with("builtin.")
+                        || scope == "numeric"
+                        || scope.starts_with("numeric.")))
             {
                 return Err(d.error(
                     "unknown_primitive",

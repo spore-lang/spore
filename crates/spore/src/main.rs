@@ -99,6 +99,7 @@ fn inspect(file: &str, script: bool, query: Inspection<'_>, json: bool) -> ExitC
 
 fn main() -> ExitCode {
     match cli::parse() {
+        Cmd::Audit { file, host, json } => exec::audit::run(&file, host.as_deref(), json),
         Cmd::Cache(remove) => sporec_driver::build::inspect_cache(remove),
         Cmd::Doc(options) => exec::doc::exec(options),
         Cmd::CheckFill {
@@ -109,12 +110,20 @@ fn main() -> ExitCode {
             apply,
         } => exec::check::exec_check_fill(&file, script, &hole, &expr, apply),
         Cmd::Check {
+            host,
             script,
             files,
             verbose,
             json,
             deny_warnings,
-        } => exec::check::exec_check(&files, script, verbose, json, deny_warnings),
+        } => exec::check::exec_check(
+            &files,
+            script,
+            verbose,
+            json,
+            deny_warnings,
+            host.as_deref(),
+        ),
         Cmd::Run {
             options,
             file,
@@ -122,11 +131,12 @@ fn main() -> ExitCode {
             args,
         } => exec::run::exec_run(&file, options, permissions, args),
         Cmd::Build {
+            host,
             script,
             file,
             output,
             permissions,
-        } => native::build(&file, script, output, permissions),
+        } => native::build(&file, script, output, permissions, host.as_deref()),
         Cmd::Fetch {
             script,
             file,
@@ -148,13 +158,31 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Cmd::Install { target } => native::install(&target),
+        #[cfg(unix)]
+        Cmd::PackHost { dir, output } => host_result(platform::worker::pack(&dir, &output)),
+        #[cfg(unix)]
+        Cmd::InstallHost { source, sha256 } => {
+            host_result(platform::worker::install(&source, &sha256))
+        }
+        #[cfg(not(unix))]
+        Cmd::PackHost { .. } | Cmd::InstallHost { .. } => {
+            util::fail_message("text workers require Unix", false)
+        }
+        Cmd::Install { target, host } => native::install(&target, host.as_deref()),
+        Cmd::Uninstall { target } => match platform::Tool::uninstall(&target) {
+            Ok(()) => {
+                println!("uninstalled {target}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => util::fail_message(&format!("cannot uninstall '{target}': {err}"), false),
+        },
         Cmd::Tool {
+            host,
             target,
             fetch,
             permissions,
             args,
-        } => exec::run::tool(&target, fetch, permissions, args),
+        } => exec::run::tool(&target, fetch, permissions, args, host),
         Cmd::Why {
             script,
             package,
@@ -230,5 +258,16 @@ fn main() -> ExitCode {
             deny_warnings,
         } => exec::watch::exec_watch(&files, json, deny_warnings),
         Cmd::Format { check, diff, files } => exec::format::exec_format(check, diff, &files),
+    }
+}
+
+#[cfg(unix)]
+fn host_result(result: Result<String, String>) -> ExitCode {
+    match result {
+        Ok(msg) => {
+            println!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => util::fail_message(&e, false),
     }
 }

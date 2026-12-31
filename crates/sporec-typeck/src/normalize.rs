@@ -7,23 +7,8 @@ use std::{
     rc::Weak,
 };
 
-pub fn divide(a: &BigInt, b: &BigInt) -> Option<(BigInt, BigInt)> {
-    if b.sign() == Sign::NoSign {
-        return None;
-    }
-    let mut q = a / b;
-    let mut r = a % b;
-    if r.sign() == Sign::Minus {
-        if b.sign() == Sign::Minus {
-            q += 1;
-            r -= b
-        } else {
-            q -= 1;
-            r += b
-        }
-    }
-    Some((q, r))
-}
+pub use spore_numeric::divide;
+
 pub(super) fn nat_spine(t: &T) -> Option<T> {
     if let Natural(k) = &**t {
         if k.sign() == Sign::NoSign {
@@ -148,7 +133,11 @@ impl Image {
         let mut remaining = self.definitions.len() + budget.locals.len();
         loop {
             let t = &current;
-            match &**t {
+            let transparent = |body: &T| {
+                !matches!(&**body, Lambda(ps, _) if !core::dimension_slots(ps))
+                    && !budget.stopped(remaining)
+            };
+            current = match &**t {
                 Local(n) => {
                     let Some(body) = budget.locals.get(n) else {
                         return t.clone();
@@ -158,8 +147,7 @@ impl Image {
                     if budget.stopped(remaining) || body.contains(n) {
                         return t.clone();
                     }
-                    remaining -= 1;
-                    current = body.clone();
+                    body.clone()
                 }
                 Global(n, levels) => {
                     if n == "builtin.true" || n == "builtin.false" {
@@ -168,13 +156,10 @@ impl Image {
                     let Some(d) = self.definitions.get(n).filter(|_| budget.can_unfold(n)) else {
                         return t.clone();
                     };
-                    if matches!(&*d.body, Lambda(ps, _) if !core::dimension_slots(ps))
-                        || budget.stopped(remaining)
-                    {
+                    if !transparent(&d.body) {
                         return t.clone();
                     }
-                    remaining -= 1;
-                    current = d.at_levels(levels);
+                    d.at_levels(levels)
                 }
                 Specialized(q, args, body) => {
                     if !budget.can_unfold(q) || !self.definitions.contains_key(q) {
@@ -183,22 +168,23 @@ impl Image {
                     let Some(resolved) = self.specialize_body(q, args, body) else {
                         return t.clone();
                     };
-                    if matches!(&*resolved, Lambda(ps, _) if !core::dimension_slots(ps))
-                        || budget.stopped(remaining)
-                    {
+                    if !transparent(&resolved) {
                         return t.clone();
                     }
-                    remaining -= 1;
-                    current = resolved;
+                    resolved
                 }
                 Block(body)
                 | Argument {
                     value: body,
                     execute: false,
                     ..
-                } => current = body.clone(),
+                } => {
+                    current = body.clone();
+                    continue;
+                }
                 _ => break,
-            }
+            };
+            remaining -= 1;
         }
         let t = &current;
         let costs = matches!(
@@ -243,7 +229,7 @@ impl Image {
                 }
                 let base = if let Instantiate(x, _) = &**f { x } else { f };
                 if let Global(n, _) | Specialized(n, _, _) = &**base
-                    && n.starts_with("builtin.")
+                    && (n.starts_with("builtin.") || n.starts_with("numeric."))
                 {
                     if matches!(&**t, Call(..))
                         && let Some(v) = self.intrinsic(n, f, args, budget)
@@ -412,7 +398,7 @@ impl Image {
         if &next == t { next } else { go(&next) }
     }
     fn intrinsic(&self, n: &str, operator: &T, args: &[T], budget: &Reduction<'_>) -> Option<T> {
-        if !n.starts_with("builtin.") {
+        if !n.starts_with("builtin.") && !n.starts_with("numeric.") {
             return None;
         }
         let go = |x: &T| self.head_step(x, budget);
@@ -443,7 +429,7 @@ impl Image {
                     let branch = |name: &str| {
                         T::from(Nominal(
                             format!("builtin.List.{name}"),
-                            vec![T::builtin("Int")],
+                            vec![T::builtin("Scalar")],
                         ))
                     };
                     // Only expose the requested constructor. The shared
@@ -456,13 +442,30 @@ impl Image {
                     return Some(
                         Record(
                             branch("Item"),
-                            vec![
-                                ("value".into(), Integer(u32::from(c).into()).into()),
-                                ("rest".into(), rest),
-                            ],
+                            vec![("value".into(), Scalar(c).into()), ("rest".into(), rest)],
                         )
                         .into(),
                     );
+                }
+            }
+            ("builtin.Str.from_scalars", [xs]) => {
+                let mut cur = go(xs);
+                let mut out = String::new();
+                loop {
+                    match &*cur {
+                        Record(tag, fs) if tag.is("builtin.List.Item") => {
+                            let head = go(&fs.iter().find(|(k, _)| k == "value")?.1);
+                            let Scalar(c) = &*head else {
+                                return None;
+                            };
+                            out.push(*c);
+                            cur = go(&fs.iter().find(|(k, _)| k == "rest")?.1);
+                        }
+                        Record(tag, _) if tag.is("builtin.List.Empty") => {
+                            return Some(Text(out).into());
+                        }
+                        _ => return None,
+                    }
                 }
             }
             ("builtin.Str.same", [a, b]) => {
@@ -550,6 +553,18 @@ impl Image {
                     return Some(step.call(vec![label, children, ih]));
                 }
             }
+            ("builtin.Option.induct", [_, none, some, x]) => {
+                if let Record(tag, fs) = &*go(x) {
+                    if tag.is("builtin.Option.None") {
+                        return Some(none.clone());
+                    }
+                    if tag.is("builtin.Option.Some") {
+                        return Some(
+                            some.call(vec![fs.iter().find(|(k, _)| k == "value")?.1.clone()]),
+                        );
+                    }
+                }
+            }
             ("builtin.Either.induct", [_, l, r, x]) => {
                 if let Record(tag, fs) = &*go(x) {
                     return Some(
@@ -571,6 +586,15 @@ impl Image {
                     return nat_arithmetic(n, x, y);
                 }
             }
+            _ if n.starts_with("builtin.Rat.") => {
+                return numeric::rational_primitive(n, args, &mut |t| go(t));
+            }
+            _ if n.starts_with("builtin.Scalar.") => {
+                return numeric::scalar_primitive(n, args, &mut |t| go(t));
+            }
+            _ if n.starts_with("numeric.") => {
+                return numeric::machine_primitive(n, args, &mut |t| go(t));
+            }
             _ => {}
         }
         None
@@ -588,6 +612,10 @@ impl Image {
             }
             Pat::Integer(x) => match &**t {
                 Integer(y) => x == y,
+                _ => return None,
+            },
+            Pat::MachineInt(x) => match &**t {
+                MachineInt(y) => x == y,
                 _ => return None,
             },
             Pat::Bool(x) => match &**t {
@@ -1049,9 +1077,13 @@ impl Checker {
         });
         let child = |x: &T, y: &T| descend(|| self.conv(cx, x, y, *children));
         let same = |x: &T, y: &T| descend(|| self.conv(cx, x, y, guard.generated()));
-        let eta = |f: &T| {
-            self.neutral_type(env, f)
-                .is_some_and(|ty| matches!(&*self.tracked_head("", &ty, &Subst::new(), cx.exhausted), Pi(_, p, _) if p.is_pure()))
+        let eta = |ps: &[Slot], body: &T, other: &T| {
+            let Call(f, xs) = &**body else { return false };
+            xs.len() == ps.len()
+                && xs.iter().zip(ps).all(|(x, p)| matches!(&**x, Local(key) if key == &p.key))
+                && self.neutral_type(env, f)
+                    .is_some_and(|ty| matches!(&*self.tracked_head("", &ty, &Subst::new(), cx.exhausted), Pi(_, p, _) if p.is_pure()))
+                && same(f, other)
         };
         let all =
             |a: &[T], b: &[T]| a.len() == b.len() && a.iter().zip(b).all(|(x, y)| child(x, y));
@@ -1069,10 +1101,11 @@ impl Checker {
             (Lambda(xs, r), Lambda(ys, s)) | (Forall(xs, r), Forall(ys, s))
                 if xs.len() == ys.len() =>
             {
-                let renaming = bind(xs, &ys.iter().map(Slot::term).collect::<Vec<_>>());
-                xs.iter().zip(ys).all(|(x, y)| {
-                    x.erased == y.erased && x.upper == y.upper && same(&x.ty.sub(&renaming), &y.ty)
-                }) && same(&r.sub(&renaming), s)
+                let renaming = core::renaming(xs, ys);
+                xs.iter()
+                    .zip(ys)
+                    .all(|(x, y)| x.same_mode(y) && same(&x.ty.sub(&renaming), &y.ty))
+                    && same(&r.sub(&renaming), s)
             }
             // Contract a dimension eta expansion only for comparison.
             // Its projection may retain faces absent from the inferred type.
@@ -1086,12 +1119,8 @@ impl Checker {
                 };
                 projects(body) || projects(&self.reduce_in(cx, body))
             }
-            (Lambda(ps, body), _) if matches!(&**body,Call(f,xs) if xs==&ps.iter().map(Slot::term).collect::<Vec<_>>()&&eta(f)&&same(f,&b)) => {
-                true
-            }
-            (_, Lambda(ps, body)) if matches!(&**body,Call(f,xs) if xs==&ps.iter().map(Slot::term).collect::<Vec<_>>()&&eta(f)&&same(f,&a)) => {
-                true
-            }
+            (Lambda(ps, body), _) if eta(ps, body, &b) => true,
+            (_, Lambda(ps, body)) if eta(ps, body, &a) => true,
             (Pi(..), Pi(..)) => self.compatible(env, &a, &b) && self.compatible(env, &b, &a),
             (Record(t, fs), Record(u, gs)) => {
                 // The tag determines the hidden conversions. Only independent
@@ -1119,23 +1148,14 @@ impl Checker {
                 }
                 independent(fs).all(|(k, v)| same(v, &other.select(k)))
             }
-            (Predicate(xs), Predicate(ys)) => {
-                let mut rename = Subst::new();
-                xs.len() == ys.len()
-                    && xs.iter().zip(ys).all(|((p, x), (q, y))| {
-                        same(&x.sub(&rename), y) && align_patterns(p, q, &mut rename)
-                    })
-            }
+            (Predicate(xs), Predicate(ys)) => align_tests(xs, ys, &mut Subst::new(), same),
             (Match(x, xs), Match(y, ys)) => {
                 same(x, y)
                     && xs.len() == ys.len()
                     && xs.iter().zip(ys).all(|((a, left), (b, right))| {
                         let mut rename = Subst::new();
                         align_patterns(&a.pattern, &b.pattern, &mut rename)
-                            && a.guards.len() == b.guards.len()
-                            && a.guards.iter().zip(&b.guards).all(|((p, x), (q, y))| {
-                                same(&x.sub(&rename), y) && align_patterns(p, q, &mut rename)
-                            })
+                            && align_tests(&a.guards, &b.guards, &mut rename, same)
                             && same(&left.sub(&rename), right)
                     })
             }
@@ -1146,6 +1166,19 @@ impl Checker {
 }
 fn is_refl(t: &T, n: &str) -> bool {
     matches!(&**t,Call(f,_) if f.head()==Some(n) || matches!(&**f,Instantiate(g,_) if g.head()==Some(n)))
+}
+
+fn align_tests(
+    xs: &[(Pat, T)],
+    ys: &[(Pat, T)],
+    names: &mut Subst,
+    same: impl Fn(&T, &T) -> bool,
+) -> bool {
+    xs.len() == ys.len()
+        && xs
+            .iter()
+            .zip(ys)
+            .all(|((p, x), (q, y))| same(&x.sub(names), y) && align_patterns(p, q, names))
 }
 
 fn align_patterns(a: &Pat, b: &Pat, names: &mut Subst) -> bool {

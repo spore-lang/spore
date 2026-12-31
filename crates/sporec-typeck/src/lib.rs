@@ -1,4 +1,6 @@
 //! Bidirectional checking for the opt-in edition.
+mod audit;
+pub use audit::primitive_names;
 mod bindings;
 pub mod core;
 mod coverage;
@@ -21,6 +23,7 @@ mod infer;
 mod inferability;
 mod kan;
 mod normalize;
+pub mod numeric;
 pub use core::T as Type;
 pub use normalize::{arithmetic, divide, nat_arithmetic};
 mod patterns;

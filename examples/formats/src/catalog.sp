@@ -10,7 +10,7 @@ static schema = text.Span { start: 0, end: 0 };
 
 fn field_named(v: value.Value, name: Str) -> ordered.Lookup[value.Value] {
     match v {
-        value.Value.Object { members: let fields } => ordered.get[value.Value](fields, Str.scalars(name)),
+        value.Value.Object { members: let fields } => ordered.get[value.Value](fields, text.of_str(name)),
         _ => ordered.Lookup[value.Value].Missing {},
     }
 }
@@ -34,7 +34,7 @@ fn collect(rows: Values, rev: Names) -> text.Result[Names] {
 fn resources(files: List[Str], lang: text.Text, rev: Names) -> text.Result[Names] {
     match files {
         List.Empty {} => text.ok[Names](ordered.sorted[Unit](rev)),
-        List.Item { value: let source, rest: let tail } => match toml.parse(Str.scalars(source)) {
+        List.Item { value: let source, rest: let tail } => match toml.parse(text.of_str(source)) {
             text.Result.Err { error: let e } => text.err[Names](e),
             text.Result.Ok { value: let catalogue } => match field_named(catalogue, "language") {
                 ordered.Lookup.Found { value: value.Value.String { value: let language } }
@@ -51,7 +51,7 @@ fn resources(files: List[Str], lang: text.Text, rev: Names) -> text.Result[Names
 }
 
 fn group(name: Str, items: Values) -> ordered.Entry[value.Value] {
-    ordered.Entry[value.Value] { key: Str.scalars(name), value: value.Value.Array { items: text.reverse[value.Value](items) } }
+    ordered.Entry[value.Value] { key: text.of_str(name), value: value.Value.Array { items: text.reverse[value.Value](items) } }
 }
 
 fn add(key: text.Text, items: Values) -> Values {
@@ -84,7 +84,7 @@ fn compare(want: value.Members, have: Names, missing: Values, extra: Values, dup
 fn expected(entries: value.Members) -> value.Members {
     List.fold_right[ordered.Entry[value.Value], value.Members]((item, tail) => {
         match item.value {
-            value.Value.String { value: let status } when text.compare(status, Str.scalars("orphaned")) == 0 => tail,
+            value.Value.String { value: let status } when text.compare(status, text.of_str("orphaned")) == 0 => tail,
             _ => List[ordered.Entry[value.Value]].Item { value: item, rest: tail },
         }
     }, [], entries)

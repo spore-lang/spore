@@ -1,6 +1,22 @@
 use super::{BigInt, Node, Result, Runtime, Value};
 use num_bigint::Sign;
-use std::rc::Rc;
+use std::{cell::OnceCell, rc::Rc};
+
+// Keep machine-sized results unboxed inside the node. The public API
+// still lends a BigInt, materialized only if a consumer needs that view.
+pub(super) enum Int {
+    Small(i64, OnceCell<BigInt>),
+    Large(BigInt),
+}
+
+impl Int {
+    pub(super) fn big(&self) -> &BigInt {
+        match self {
+            Self::Small(n, view) => view.get_or_init(|| BigInt::from(*n)),
+            Self::Large(n) => n,
+        }
+    }
+}
 
 impl Value {
     pub fn natural(n: BigInt) -> Self {
@@ -13,7 +29,22 @@ impl Value {
         }
     }
     pub fn int(n: impl Into<BigInt>) -> Self {
-        Self(Rc::new(Node::Int(n.into())))
+        let n = n.into();
+        match i64::try_from(&n) {
+            Ok(value) => Self::small_int(value),
+            Err(_) => Self(Rc::new(Node::Int(Int::Large(n)))),
+        }
+    }
+    // Share only a bounded set of immutable results.
+    pub(super) fn small_int(n: i64) -> Self {
+        thread_local! {
+            static SMALL: [OnceCell<Value>; 256] = const { [const { OnceCell::new() }; 256] };
+        }
+        let build = || Self(Rc::new(Node::Int(Int::Small(n, OnceCell::new()))));
+        match u8::try_from(n) {
+            Ok(i) => SMALL.with(|values| values[usize::from(i)].get_or_init(build).clone()),
+            Err(_) => build(),
+        }
     }
     pub fn decimal(s: &str) -> Result<Self> {
         s.parse::<BigInt>()
@@ -21,6 +52,9 @@ impl Value {
             .map_err(|e| e.to_string())
     }
     pub fn integer(&self) -> Result<&BigInt> {
+        Ok(self.operand()?.big())
+    }
+    pub(super) fn operand(&self) -> Result<&Int> {
         match &*self.0 {
             Node::Int(n) => Ok(n),
             Node::Record {
@@ -32,7 +66,7 @@ impl Value {
                 .find(|(k, _)| *k == "value")
                 .ok_or("missing refined input")?
                 .1
-                .integer(),
+                .operand(),
             _ => Err("not an integer".into()),
         }
     }
@@ -76,12 +110,5 @@ pub fn render_nat(out: &mut String, n: &BigInt) -> Result<()> {
 }
 
 pub fn divide(a: &BigInt, b: &BigInt) -> Result<(BigInt, BigInt)> {
-    if b.sign() == Sign::NoSign {
-        return Err("division by zero".into());
-    }
-    let mut r = a % b;
-    if r.sign() == Sign::Minus {
-        r += BigInt::from(b.magnitude().clone());
-    }
-    Ok(((a - &r) / b, r))
+    spore_numeric::divide(a, b).ok_or_else(|| "division by zero".into())
 }

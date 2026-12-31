@@ -13,7 +13,7 @@ type Point = usize;
 type Site = *const core::Form;
 type Fields = BTreeMap<String, Point>;
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Apply {
     caller: String,
     target: Point,
@@ -23,7 +23,7 @@ struct Apply {
     implicit: bool,
 }
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 enum Object {
     Function {
         name: Option<String>,
@@ -38,6 +38,13 @@ enum Object {
 // the source positions restored after solving.
 #[derive(Default, serde::Serialize)]
 struct Graph {
+    // The process-local solver key begins with these five fields. Keep
+    // this prefix in sync with Alignment::compare and the check in cache.
+    points: usize,
+    objects: BTreeMap<Point, Object>,
+    sites: Vec<Apply>,
+    links: BTreeSet<(Point, Point)>,
+    projections: Vec<(Point, String, Point)>,
     #[serde(skip)]
     layout: Option<cache::Layout>,
     #[serde(skip)]
@@ -55,11 +62,6 @@ struct Graph {
     active: BTreeMap<String, Point>,
     #[serde(skip)]
     locals: BTreeMap<String, Point>,
-    links: BTreeSet<(Point, Point)>,
-    points: usize,
-    objects: BTreeMap<Point, Object>,
-    projections: Vec<(Point, String, Point)>,
-    sites: Vec<Apply>,
     #[serde(skip)]
     eager: BTreeSet<String>,
     refs: BTreeMap<String, BTreeSet<String>>,

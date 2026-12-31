@@ -32,7 +32,6 @@ impl Budget {
 // Flattening both to Vec<u8> would change the labels visible to the printer.
 struct Prefix {
     item: &'static str,
-    byte: &'static str,
     values: Vec<u8>,
 }
 
@@ -75,29 +74,19 @@ impl Block {
                     let [("value", x), ("rest", rest)] = fields.as_slice() else {
                         return None;
                     };
-                    let Node::Record {
-                        tag: "builtin.Refined",
-                        label: refined,
-                        fields,
-                    } = &*x.0
-                    else {
+                    let Node::MachineInt(crate::machine_int::MachineInt::U8(n)) = &*x.0 else {
                         return None;
                     };
-                    let [("value", n)] = fields.as_slice() else {
-                        return None;
-                    };
-                    let Node::Int(n) = &*n.0 else { return None };
-                    let (item, byte) = (label.literal()?, refined.literal()?);
+                    let item = label.literal()?;
                     let p = prefix.get_or_insert_with(|| Prefix {
                         item,
-                        byte,
                         values: vec![],
                     });
-                    if p.item != item || p.byte != byte {
+                    if p.item != item {
                         return None;
                     }
                     p.values.try_reserve(1).ok()?;
-                    p.values.push(u8::try_from(n).ok()?);
+                    p.values.push(*n);
                     xs = rest;
                 }
                 _ => return None,
@@ -112,15 +101,11 @@ impl Block {
             Tail::Empty(label) => Value::record("builtin.List.Empty", label, vec![]),
         };
         if let Some(p) = self.prefix {
-            let mut cache = [const { None }; 256];
             for n in p.values.into_iter().rev() {
-                let byte = cache[usize::from(n)].get_or_insert_with(|| {
-                    Value::record("builtin.Refined", p.byte, vec![("value", Value::int(n))])
-                });
                 tail = Value::record(
                     "builtin.List.Item",
                     p.item,
-                    vec![("value", byte.clone()), ("rest", tail)],
+                    vec![("value", Value::byte(n)), ("rest", tail)],
                 );
             }
         }

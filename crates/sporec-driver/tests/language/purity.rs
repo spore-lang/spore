@@ -171,6 +171,11 @@ fn forwarding_preserves_arrows_and_ordinary_signatures_must_be_implemented() {
 
 #[test]
 fn eta_conversion_requires_a_provably_pure_arrow() {
+    check("fn eta(f: (Int, Int) -> Int) -> (((x: Int, y: Int) => f(x, y)) ~= f) { refl(f) }");
+    reject(
+        "fn swap(f: (Int, Int) -> Int) -> (((x: Int, y: Int) => f(y, x)) ~= f) { refl(f) }",
+        "type_mismatch",
+    );
     check("fn e(f:Int -> Int) -> (f ~= ((x:Int) => f(x))) {refl(f)}");
     reject(
         "fn e(f:Int ~> Int) -> (f ~= ((x:Int) => f(x))) {refl(f)}",
@@ -221,7 +226,7 @@ fn byte_buffers_are_opaque_and_may_only_be_accessed_at_runtime() {
     check(
         r#"
         fn identity(b: ByteBuffer) -> (b ~= b) { refl(b) }
-        fn delayed(b: ByteBuffer) -> (() ~> Bool) { () => ByteBuffer.write(b, 0, [255]) }
+        fn delayed(b: ByteBuffer) -> (() ~> Bool) { () => ByteBuffer.write(b, 0, [255u8]) }
         "#,
     );
     for (source, code) in [
@@ -236,8 +241,8 @@ fn byte_buffers_are_opaque_and_may_only_be_accessed_at_runtime() {
             "effectful_index",
         ),
         (
-            "fn bad(b: ByteBuffer) ~> Bool { ByteBuffer.write(b, 0, [256]) }",
-            "missing_evidence",
+            "fn bad(b: ByteBuffer) ~> Bool { ByteBuffer.write(b, 0, [256u8]) }",
+            "unsupported_literal",
         ),
         (
             "fn bad(b: ByteBuffer) -> (b ~~ b) { Path.refl(b) }",

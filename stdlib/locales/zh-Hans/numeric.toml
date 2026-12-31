@@ -1,0 +1,2579 @@
+format = 1
+language = "zh-Hans"
+module = "numeric"
+
+[[entry]]
+kind = "module"
+name = "numeric"
+based_on = "v1:sha256:ac654ecc6705bc1d035cf0466a9bc8159bd6d4d82f8a237626893738b0b60f04"
+text = '''
+定宽机器整数（`U8`..`U64`、`I8`..`I64`）与 IEEE 754 二进制浮点数（`F32`、`F64`）。
+所有类型都是 `Type@<0>` 中的 Kan 类型，提供显式溢出模式（`_sat`、`_wrap`、`_checked`）和全函数运算。'''
+
+[[entry]]
+kind = "type"
+name = "numeric.U8"
+based_on = "v1:sha256:8360316465ab69b9c4b3694187410db58d938770dbf0e8f0fd5e041f4b6fbb43"
+text = "无符号 8 位机器整数（`0` 到 `255`）。`builtin.Byte` 是 `U8` 的透明别名。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U8.NonZero"
+based_on = "v1:sha256:b445d6d9b17cf8e2756822809e3b563fbf5fc74299b96cdbf3345c52215297c0"
+text = "带有 `U8.is_nonzero` 成立证据的 `U8` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U8.max"
+based_on = "v1:sha256:d2b916d4de52e72b1866896d3bfdb23ed2530f1d8d4ec0314184afc1d834c08a"
+text = "最大可表示的 `U8` 值（`255`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U8.min"
+based_on = "v1:sha256:b7186097497d58b3fca058b10a4e5281f33c236b4e4c14c0ea75e4f80d63daa6"
+text = "最小可表示的 `U8` 值（`0`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.add_checked"
+based_on = "v1:sha256:2106f3eefa70fa36c93f76727a0db1ab09ce6509de4eb680826353bb3a21403b"
+text = "受检加法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.add_sat"
+based_on = "v1:sha256:8d735ca0d2f90e7cdc7bdc4977739b0cc4bdacd57feb7372c8d72aabbfb0e86e"
+text = "饱和加法。结果超过 `255` 时钳位到 `255`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.add_wrap"
+based_on = "v1:sha256:1e132f6bea9671db477f3e5f24416086f99d0a4725b7561631224df4e4ec5176"
+text = "对 `256` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.bit_and"
+based_on = "v1:sha256:73b422dc2b551a14d64808c24d970acc85df8eae9cc7cd5be8d1006ab801a1d5"
+text = "按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.bit_not"
+based_on = "v1:sha256:51ebac7af3389b35095e6b5fd9cc52215844ffe82c3d574d33dcfa1df9ac3ee9"
+text = "按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.bit_or"
+based_on = "v1:sha256:903c3ce02db232ecefb610cf657eca03a0fe34209ad4b5a5c082687cc838748b"
+text = "按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.bit_xor"
+based_on = "v1:sha256:5af91d28225fc4b3610996789dd21076b8b9d18fb04eaa4e38bafa6832a810b7"
+text = "按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.count_ones"
+based_on = "v1:sha256:50a7920ce414debcd3761ac3a36981a075a00d7bb67d4fea8776ff26c69c951d"
+text = "统计置位比特数（`0u8` 到 `8u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.divide"
+based_on = "v1:sha256:0fcb6569456b9796ad359bb59686e0f95b1cee5839976bd68be5a94b347028b5"
+text = "使用非零除数计算的精确整数商。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.divide_checked"
+based_on = "v1:sha256:92051d805d683f23ffe251bb1a9efd31c18e5b697aea625fd0ce18c66bc270bf"
+text = "受检除法。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.from_int_sat"
+based_on = "v1:sha256:ccb32fcc842849884aac6744a39fd397f570b794926466105e6e12f3bf569055"
+text = "将整数饱和截断到 `[0, 255]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.from_int_wrap"
+based_on = "v1:sha256:1a627cda9737e7ddbe60e807ea78f7d1793abeb76f2840df784e22791e6bc4cc"
+text = "将整数对 `256` 取模规约到 `[0, 255]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.from_signed_bits"
+based_on = "v1:sha256:ea95949fc8869c0a7556651fd3f3d653ec8ba863c55d867e83c85547f446d0ae"
+text = "将 `I8` 的二进制补码位模式重新解释为 `U8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.ge"
+based_on = "v1:sha256:94edc9ac878b4e9dca39356da3f8a117bb1be951f014a2cb2f241ba5c462f928"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.gt"
+based_on = "v1:sha256:bc4553f6db7a2f5c898439de37b4f69a3223a166835cb924035cc42a424894fa"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.is_nonzero"
+based_on = "v1:sha256:221106c1dcea44fc9771e6f78f3c7cee1c0078007f4310bf37987e1b36c94262"
+text = "输入 `0u8` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.le"
+based_on = "v1:sha256:47c49873b801e238201654660f1b7f1a90d57accc5f8dcaf28b1551bf9d644d9"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.leading_zeros"
+based_on = "v1:sha256:b1ea3e8cc0eb8a77cfa6ea1568cfca2a4234ca004eb1115f0e47f5191517f5f4"
+text = "统计前导零比特数（`0u8` 到 `8u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.lt"
+based_on = "v1:sha256:add7aef684e4566849b6dc912898a29cb6c503b35b9299f8a09b444a77f74462"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.multiply_checked"
+based_on = "v1:sha256:bd2e0fc97d551d176a09ce3f96d2c99588a43885267f432c32b6a1b473ae6691"
+text = "受检乘法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.multiply_sat"
+based_on = "v1:sha256:0e9986ff22725fab11d5d6b4959927e1ad8c886a5ad2529d46ca9f48e6f47ff3"
+text = "饱和乘法。结果超过 `255` 时钳位到 `255`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.multiply_wrap"
+based_on = "v1:sha256:fbed715c974d4a7ca35c796bf70c3f61f5deb817f00a1c636a514d28dd74b180"
+text = "对 `256` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.remainder"
+based_on = "v1:sha256:0f18ff9e0aa4bf94955c0d34e84d84190c60d438a4daa590004d6ef05dc2561d"
+text = "使用非零除数计算的精确余数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.remainder_checked"
+based_on = "v1:sha256:63abbbd36a4a9bba483fb7fb0e9781f0ee0377fbadb3a987576f8afb25b667b8"
+text = "受检余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.rotate_left"
+based_on = "v1:sha256:c4f292f14300451647cd4166cc35b774d24fc65edf207e4ca02563a8a37b8680"
+text = "按 `shift % 8` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.rotate_right"
+based_on = "v1:sha256:209cf531b1a4352eda670bd09a368d695f6123068d480390ba677187a79bb351"
+text = "按 `shift % 8` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.same"
+based_on = "v1:sha256:bab5b687a6c887e6ef9ef3a701d590045c1d1669a67cd57ed7a1fd8f44165159"
+text = "判断两个 `U8` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.shl"
+based_on = "v1:sha256:aa7352f9ccbdd645314f4593bb82ecac3171df672dac21387dd152a045b2bee5"
+text = "逻辑左移（低位补零）。移位 `8` 位或更多时结果为 `0u8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.shr"
+based_on = "v1:sha256:3cfd1e9d77121134b346fdd0d298b140b2fd8e0595a525821ea8c42270e9c464"
+text = "逻辑右移（高位补零）。移位 `8` 位或更多时结果为 `0u8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.subtract_checked"
+based_on = "v1:sha256:03247739e688d36d34c3d4f7d5e69c1cbf3d66a5046c74c97d23f491ae930d64"
+text = "受检减法。下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.subtract_sat"
+based_on = "v1:sha256:6d535b735914a8324d9806fc773b3f217e3c9f2f52d9945476c572fce714da80"
+text = "饱和减法。结果低于 `0` 时钳位到 `0`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.subtract_wrap"
+based_on = "v1:sha256:91c44d80217438e777f253b763218afd75990c42748ee40519a54d0024b19fb2"
+text = "对 `256` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.to_int"
+based_on = "v1:sha256:4a5c51a5a6a18064be2e36d06b23447c3c9934be55e1d2e8e9daabaf2a9b399c"
+text = "将 `U8` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.to_signed_bits"
+based_on = "v1:sha256:f0a410c5bd245ade21f9c198c876c72203a2d6c7877f3b7248c0d8f3b653d77c"
+text = "将 `U8` 的位模式重新解释为二进制补码 `I8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.trailing_zeros"
+based_on = "v1:sha256:3174f4246c65e562bb6ffc032c6c1dd508a56e1096ae7569f767f5cf220db378"
+text = "统计末尾零比特数（`0u8` 到 `8u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U8.try_from_int"
+based_on = "v1:sha256:c61b098bc5fd91c2501e1a4bfb2584e8892d14a22aece835394806c9abfcc0f3"
+text = "当 `x` 位于 `[0, 255]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.U16"
+based_on = "v1:sha256:ce1716912f3e1e4a40eddd73f023096ca6d2a05f71e77c895de3b1c6de23655d"
+text = "无符号 16 位机器整数（`0` 到 `65535`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U16.NonZero"
+based_on = "v1:sha256:f8a69bb281edbc6f2488d904ce20eea246d5b7d7b6b0a78f4cd18d7887c5cd76"
+text = "带有 `U16.is_nonzero` 成立证据的 `U16` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U16.max"
+based_on = "v1:sha256:fb3eb1f815d81eb81f107ad6338a2763e976058a7eaca4b45a94317c55d56f60"
+text = "最大可表示的 `U16` 值（`65535`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U16.min"
+based_on = "v1:sha256:803bc3d14427eab4f04d7d182f636f9867bd8460b493bb1e6cfb89abe549a8ec"
+text = "最小可表示的 `U16` 值（`0`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.add_checked"
+based_on = "v1:sha256:11244486987971ab531a6f1f9888f71a407594219dfdb8479aa97a2cad70fda3"
+text = "受检加法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.add_sat"
+based_on = "v1:sha256:f73f18f49d151a10a80b5a5b23ea05a900cbf65eb447eeef6a0895ebed818ae1"
+text = "饱和加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.add_wrap"
+based_on = "v1:sha256:622d7e00bde20cd2b3f7dc56fbd735cdd9964c0fe18abce73d34371d72848e23"
+text = "对 `2^16` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.bit_and"
+based_on = "v1:sha256:638dd7aecdb43515c52e39fd4f3590961c244a2dbb4575f96329bd237eec1934"
+text = "按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.bit_not"
+based_on = "v1:sha256:273a8e388ce7f23f53d1f2bb15cbb85e6418d6f8aab8f87f21325d04bb316622"
+text = "按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.bit_or"
+based_on = "v1:sha256:6a56b925a7e5faeca7148372188e93976602afa52da2d73a6c5431cd75c0324a"
+text = "按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.bit_xor"
+based_on = "v1:sha256:725b43b9a0a1a666d39824e027d5cefec226392648a9ce8171542b3457e076b2"
+text = "按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.count_ones"
+based_on = "v1:sha256:e8615c2f7e6724ff80d8d919ad4c813ce0f8b4ce32ec762abfc175659c19c6e7"
+text = "统计置位比特数（`0u8` 到 `16u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.divide"
+based_on = "v1:sha256:39dd3700ef8881ab778d290591db44b1cf7c0470e8be0c2d3088ce17e1b953f0"
+text = "使用非零除数计算的精确整数商。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.divide_checked"
+based_on = "v1:sha256:630fe3bb181e6b1dd346a952366fee82322b36ebe54fccc8ad3e60266428cd51"
+text = "受检除法。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.from_be_bytes"
+based_on = "v1:sha256:8163033b3f4242c7ff0a623650867a0db2bfe1624809c4cdb8a17faecd85f00e"
+text = "解码 2 个大端序字节；`xs` 长度不为 2 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.from_int_sat"
+based_on = "v1:sha256:bfbc8d9dcf773d3deee05490ee52cb4961b0be2e5d6ded73247810dad9635b36"
+text = "将整数饱和截断到 `[0, 65535]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.from_int_wrap"
+based_on = "v1:sha256:eda8562978793961a3078087bb3c46bc23140642d4f67e8d619070eebf7d7de6"
+text = "将整数对 `2^16` 取模规约到 `[0, 65535]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.from_le_bytes"
+based_on = "v1:sha256:e9005f8a678633681d964214cfdf7f37c491cda521eeb2c5ff3b2256f1d264f0"
+text = "解码 2 个小端序字节；`xs` 长度不为 2 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.from_signed_bits"
+based_on = "v1:sha256:baf653dbfdda7fd01021b959b99e6395a92a1f15629bd42cda07a543db230978"
+text = "将 `I16` 的二进制补码位模式重新解释为 `U16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.from_u8"
+based_on = "v1:sha256:33982a1a3463266e27db06c99d78f8180f68df09b8e8248403b599692e1778ee"
+text = "将 `U8` 值无损拓宽为 `U16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.ge"
+based_on = "v1:sha256:deb5107bfe295e349bd4559096c969fc841a4bd9523a25a78df6216ae787954e"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.gt"
+based_on = "v1:sha256:85a6d61d26454cfdfaafe4ff6068615ee7f0817dc3f08d93799b62073bf4f8ec"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.is_nonzero"
+based_on = "v1:sha256:5f36706df036f5e00ab9b94616f51d0b557aef6172551897b2c8ee1476778aca"
+text = "输入 `0u16` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.le"
+based_on = "v1:sha256:d48b0f4170a0c2f109d9c0998687db78f4fb9e228e4f5cc94e2d643144f15826"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.leading_zeros"
+based_on = "v1:sha256:b2c6bd2ec91c2cc1ce2067bc800ac46b3b7692957e00b5cc5db26c6ece3598d4"
+text = "统计前导零比特数（`0u8` 到 `16u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.lt"
+based_on = "v1:sha256:82d196340c4f73a02be6069429f509f7097f39ad11ae65657800dbcdcb9e4b07"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.multiply_checked"
+based_on = "v1:sha256:a3fe9bd495faf66a0f5eafdbff7185fb55fdfdc9cfa3e2d8c0e474982e81e4ef"
+text = "受检乘法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.multiply_sat"
+based_on = "v1:sha256:97176efc1aa2177a851a9a9a52ad8f105e8b68aa9b4537fa45d8d51654962902"
+text = "饱和乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.multiply_wrap"
+based_on = "v1:sha256:630d0ae611f38509723a96986bb52a22d0c3c9e455a1e838a2622f4abaca4e75"
+text = "对 `2^16` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.remainder"
+based_on = "v1:sha256:b3fa0d46691d3106b124671b92602a0e9acec2159fe9f237a7ae94668d221ff0"
+text = "使用非零除数计算的精确余数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.remainder_checked"
+based_on = "v1:sha256:1eee9429974baa06602f1d6758e4d9b75350a944f4c46535327639c7787c35d3"
+text = "受检余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.rotate_left"
+based_on = "v1:sha256:dc88016e5a41c1bfb43be5eb53133659eef3f995815280dc0dec1073d8e7b355"
+text = "按 `shift % 16` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.rotate_right"
+based_on = "v1:sha256:e88120a9e7f35a9ae5a490ec8a5503256413d2fdacd05869554406ce83eca0e1"
+text = "按 `shift % 16` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.same"
+based_on = "v1:sha256:77d25b8346f053d9631456f009b9a38f3dd4a37b0a1bf452a27b6cfeca1b4a39"
+text = "判断两个 `U16` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.shl"
+based_on = "v1:sha256:9269bab509d5eb41d9ec490268200bab60103e53cb53f53f6d652426fd196f61"
+text = "逻辑左移（低位补零）。移位 `16` 位或更多时结果为 `0u16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.shr"
+based_on = "v1:sha256:528d84805ddbce152562a65af8a51c400f357ab2dde26ca5e2e8a3e8aadc729d"
+text = "逻辑右移（高位补零）。移位 `16` 位或更多时结果为 `0u16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.subtract_checked"
+based_on = "v1:sha256:6a2fb3268fd9e4588a3948f5c525a5f19cda6e4076f1cbfbc64fc38621369a02"
+text = "受检减法。下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.subtract_sat"
+based_on = "v1:sha256:3452a5b1dff138469e8e22de9b9ad6858253422c74df4a7b641c93000d5bd514"
+text = "饱和减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.subtract_wrap"
+based_on = "v1:sha256:f93ca6f8941ebfe3eed9a87da1275500995f9abfb9a2b41298b0efa7411b1cb2"
+text = "对 `2^16` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.to_be_bytes"
+based_on = "v1:sha256:20144779f75792e4504e08f9a5a75d89b7bf96529bf4ae6df86e5514cf795096"
+text = "将 `x` 编码为 2 个大端序字节。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.to_int"
+based_on = "v1:sha256:ee5cb1dcbd7433a48bc0d86f97ed2d6de51b442cb31ce50868e94ac5679b1a4c"
+text = "将 `U16` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.to_le_bytes"
+based_on = "v1:sha256:aaa9795a523535fb054497f2d75334221198a0606b699a5f4aa4a1126dbc6765"
+text = "将 `x` 编码为 2 个小端序字节。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.to_signed_bits"
+based_on = "v1:sha256:fa0bbbc69da5cd6b3172093d0add1a2bb36df33b7605b68c66d5af0350644dd7"
+text = "将 `U16` 的位模式重新解释为二进制补码 `I16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.trailing_zeros"
+based_on = "v1:sha256:4b883ecaf61297435a720c63cb4857c6719760b1fc7b7d506b2246af5ebab2ff"
+text = "统计末尾零比特数（`0u8` 到 `16u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U16.try_from_int"
+based_on = "v1:sha256:5de7bd0bbc29096a0f8572970ecaf267d719e72d449979f1030b5b885b3d1dd4"
+text = "当 `x` 位于 `[0, 65535]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.U32"
+based_on = "v1:sha256:098a33a22ae43b687ab2981f9e2d4484b34cba244975b6801406bb0c862e7f1f"
+text = "无符号 32 位机器整数（`0` 到 `2^32 - 1`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U32.NonZero"
+based_on = "v1:sha256:e8d285653eee77d1653ea0a2dbf9bb150c74ca81b62e9102a29018687098a2a5"
+text = "带有 `U32.is_nonzero` 成立证据的 `U32` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U32.max"
+based_on = "v1:sha256:2af8473811f77d68a0d02e72125f164e0372b445ee42edbae83d57aedf58a3b1"
+text = "最大可表示的 `U32` 值（`4294967295`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U32.min"
+based_on = "v1:sha256:977e63b45f780aff15fc873b22fbe40a2196e4517966905f6af121bbe6ab3739"
+text = "最小可表示的 `U32` 值（`0`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.add_checked"
+based_on = "v1:sha256:dfa2454c51fd51ae73bdd06c3cadd08442ae6c7677ab4bd4ec6dbc839a7f5c41"
+text = "受检加法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.add_sat"
+based_on = "v1:sha256:96b3b2948ec4545399135b8cff8934e6762ef6522cccd88d95ad89c47244eb00"
+text = "饱和加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.add_wrap"
+based_on = "v1:sha256:4e28c1647d70e22796177f5855272e3bb7e9cdd85a8176c93756bb26776827a1"
+text = "对 `2^32` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.bit_and"
+based_on = "v1:sha256:17f026df57b297fec5c04d0f98411da9640ef8545c5696e3fdc7f1314b1a62f9"
+text = "按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.bit_not"
+based_on = "v1:sha256:1c157ef7c9f5c8268ee87348840dd8350d874823b26298479c368c98909fadd5"
+text = "按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.bit_or"
+based_on = "v1:sha256:daf4bc568a530087fcdbd0638cd888f949e40beda4d687ed2cb10155a2e4f5d6"
+text = "按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.bit_xor"
+based_on = "v1:sha256:8bdea9145528d1c59517c71fda605e195d62631804f05fa5825c9d65d268bc09"
+text = "按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.count_ones"
+based_on = "v1:sha256:a19388cd9c8c759a4da15bbad9d4fe9fbf1701e0dea936b06519ec48a56f3917"
+text = "统计置位比特数（`0u8` 到 `32u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.divide"
+based_on = "v1:sha256:ab270314e9a88d8237c37c29ea97d803d30947a0adfbfa04856fea79355cb229"
+text = "使用非零除数计算的精确整数商。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.divide_checked"
+based_on = "v1:sha256:41bebcb9e9e006f0ce58765f57c3aa4f857667fccaadcd6d8778d262b0d7d4d0"
+text = "受检除法。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.from_be_bytes"
+based_on = "v1:sha256:51f4c8840d5c75639a0828b8c5811ab5b47ccbc91de15a153ba6576f25184624"
+text = "解码 4 个大端序字节；`xs` 长度不为 4 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.from_int_sat"
+based_on = "v1:sha256:652ba095b3af65516f18494b89ea06416d27bf5a18c239c81a6af743e57e6292"
+text = "将整数饱和截断到 `[0, 2^32 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.from_int_wrap"
+based_on = "v1:sha256:83cfe8186fb1c21a24818f233ffa6f552c89437a883402ee22813619bbdf0e28"
+text = "将整数对 `2^32` 取模规约到 `[0, 2^32 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.from_le_bytes"
+based_on = "v1:sha256:c165dbc295081f2f7f6a158f9442d900a8116f6386f4c238754e2406c810f708"
+text = "解码 4 个小端序字节；`xs` 长度不为 4 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.from_signed_bits"
+based_on = "v1:sha256:fb34e13d547117fc572dfc277cd9cd10ed0a197dab88bc59f459e18aca5cdcaa"
+text = "将 `I32` 的二进制补码位模式重新解释为 `U32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.from_u16"
+based_on = "v1:sha256:d3d4f52bac408242de9a56aff1ba327e38e57193c51100431ac7ed5a2671ae4e"
+text = "将 `U16` 值无损拓宽为 `U32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.from_u8"
+based_on = "v1:sha256:e1f0d1ba5c92163469d059811dc36479a77676366c59753d5335b7c856d1e6e3"
+text = "将 `U8` 值无损拓宽为 `U32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.ge"
+based_on = "v1:sha256:e35c8a7fe7c5dbdad1a646713c47d80572c3b64895d2a73b2b7208c831b5daa5"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.gt"
+based_on = "v1:sha256:906215764771d1e88947f1bc839db51d104eb4d405e480679224191329b44f02"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.is_nonzero"
+based_on = "v1:sha256:000f8ab6a3eaf8313498e477f3f28832402e211c52ff23bc06f69c25bbd3edb6"
+text = "输入 `0u32` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.le"
+based_on = "v1:sha256:1117079a3e61fbbe01d64159cbc4dcfffb1a192a7c3deb71a50fabc5695b3e05"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.leading_zeros"
+based_on = "v1:sha256:a710a75cd1ecca61cc1a413eba3dfda6b706ab938aa8859090e9bbb075d53138"
+text = "统计前导零比特数（`0u8` 到 `32u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.lt"
+based_on = "v1:sha256:4fb83135df1b1d66adbf6b556ff7c38ef3bf4d1967baff22673d2a465ea1077e"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.multiply_checked"
+based_on = "v1:sha256:8155db74ced1b0b51fb2e17acc712002f570f46dd8c388b5c3fd0dd1429ed887"
+text = "受检乘法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.multiply_sat"
+based_on = "v1:sha256:7d3cbf332610c1884b6b5452aaf7f384583f00ccf11f419d0cb971c9e4e74211"
+text = "饱和乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.multiply_wrap"
+based_on = "v1:sha256:a9c02f56effc819dc18d85f8e987570e81e3b3e03c04b0c7f8e126fe37fee246"
+text = "对 `2^32` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.remainder"
+based_on = "v1:sha256:0a83b11d46c2326cbe5bd32861f7122ac081025faf6384a0cf2d8ecb7c4aa937"
+text = "使用非零除数计算的精确余数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.remainder_checked"
+based_on = "v1:sha256:3a4aaf8e6be33bd73270f9f0d07d8e62e75c19020323787a35b0d72f38455cd0"
+text = "受检余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.rotate_left"
+based_on = "v1:sha256:4a61aaa2faae73ebcb0d6641e221e8e09ecc04feab08013e7fc30b403142d948"
+text = "按 `shift % 32` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.rotate_right"
+based_on = "v1:sha256:00e5a10823814ae7962f3c44eca973d4a050132d17afaac055a39ccb2ce5156d"
+text = "按 `shift % 32` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.same"
+based_on = "v1:sha256:1f0c1d24d0396cf0553fcdcc4658350caf10ee9ba534439e7e62c7253b459909"
+text = "判断两个 `U32` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.shl"
+based_on = "v1:sha256:39554cdb29844bc9b5bcda0f2cbc2fbec10419c872bb4e8485cff534b792b906"
+text = "逻辑左移（低位补零）。移位 `32` 位或更多时结果为 `0u32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.shr"
+based_on = "v1:sha256:c06155be801d80386892173f5c05077b37d799bfd6cffeb655ae58d80ab41ea0"
+text = "逻辑右移（高位补零）。移位 `32` 位或更多时结果为 `0u32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.subtract_checked"
+based_on = "v1:sha256:98b1ce908fbab2345d0ed72718a9a2e78f53ff0340027010ca0c17f08c4294d9"
+text = "受检减法。下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.subtract_sat"
+based_on = "v1:sha256:51b1257b068c0eb934997141b0077915756f99d1f4b5cc933e9debac1ccfb170"
+text = "饱和减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.subtract_wrap"
+based_on = "v1:sha256:6b416bdc797131763a04d0634eb7f7aa584c352e9a4ad2785e77b299f1864faa"
+text = "对 `2^32` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.to_be_bytes"
+based_on = "v1:sha256:89ecc9a125b92127e096ce4c173a1152173f35f5c3dcc5ccf5d35a581d11ef35"
+text = "将 `x` 编码为 4 个大端序字节。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.to_int"
+based_on = "v1:sha256:c8126764f89f1076c4d917c40c513eaea947001db89869de55fdc2444bf0770f"
+text = "将 `U32` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.to_le_bytes"
+based_on = "v1:sha256:603570ba0ac10d1a2f9c416b874238d72f8f54997ae9d76b4979d494721eff4e"
+text = "将 `x` 编码为 4 个小端序字节。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.to_signed_bits"
+based_on = "v1:sha256:6ae8646fdb17d0db846b8d5ee46deb1af9bf42d69742785a00d049cebdfa6f68"
+text = "将 `U32` 的位模式重新解释为二进制补码 `I32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.trailing_zeros"
+based_on = "v1:sha256:0d0f7d560fe3e1a8c116a3d92390c26aa10de67fcf2da68c7989a19538efe12c"
+text = "统计末尾零比特数（`0u8` 到 `32u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U32.try_from_int"
+based_on = "v1:sha256:b9c11a28a7a03c192cea484143de907bfddb32be39e5b1e41adc8d6f97663469"
+text = "当 `x` 位于 `[0, 2^32 - 1]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.U64"
+based_on = "v1:sha256:e3958d97bd22c8d6bb3985a9bab1aa509fe9abc59393f4aa8a29482f25bf1699"
+text = "无符号 64 位机器整数（`0` 到 `2^64 - 1`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U64.NonZero"
+based_on = "v1:sha256:b7f5722da5569409a50812ef6742d68134aa224906b751f72d212e250f47730c"
+text = "带有 `U64.is_nonzero` 成立证据的 `U64` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U64.max"
+based_on = "v1:sha256:89beacc51ae0f2ee507adde669b600cc355fc63b81d5bbc91bcd99c8318e0d5d"
+text = "最大可表示的 `U64` 值（`18446744073709551615`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.U64.min"
+based_on = "v1:sha256:ce4ceba53d993eb27cff62bb36fcbfecd05b4f85c2141dc82446cbd5d901f0dd"
+text = "最小可表示的 `U64` 值（`0`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.add_checked"
+based_on = "v1:sha256:ddc66b67bb2677038d534155318c0a8cac06d07d2197725d6cf08d199132db7b"
+text = "受检加法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.add_sat"
+based_on = "v1:sha256:87d4d2a9703111381f79096ef8038c4255e6579bd7dbe4f9c6ca61cc11a6eaaf"
+text = "饱和加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.add_wrap"
+based_on = "v1:sha256:e809f6c95a78fd645d1f16079e121acfc3fd547c31c4729e66fe466be7a446b3"
+text = "对 `2^64` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.bit_and"
+based_on = "v1:sha256:7788f7e475211160278fde9583d66fe9bb3295e413b60b36c63168458170b0d0"
+text = "按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.bit_not"
+based_on = "v1:sha256:521d8d1c6c54ee62be5533375d510e180757b68f7bde9295581dae0dd6e8971b"
+text = "按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.bit_or"
+based_on = "v1:sha256:6bcb822b2415d4db9f097dcd4db26473d27faae2959e56b2628815916868515e"
+text = "按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.bit_xor"
+based_on = "v1:sha256:a22a2ec875da5f3ecc38a9ec9b43975ebce0e874961167facacf8b5799837a85"
+text = "按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.count_ones"
+based_on = "v1:sha256:d3233b119697e2138f94b998a418f3c0ffa188894b72114dcffc3507feccce3b"
+text = "统计置位比特数（`0u8` 到 `64u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.divide"
+based_on = "v1:sha256:9cd2af59cbbe8687273efa2e4efe411eae3dbea92dcd3196dabe093b9461481e"
+text = "使用非零除数计算的精确整数商。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.divide_checked"
+based_on = "v1:sha256:500f3ef6c9d4f8ea1738f0c8172666d9cb27e89c573003781949ae11b030ecfa"
+text = "受检除法。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_be_bytes"
+based_on = "v1:sha256:6ada46e15a5ecf9d4b485bcb3a1aab7df7c53cbca18b7fd2112ba0ab2456f075"
+text = "解码 8 个大端序字节；`xs` 长度不为 8 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_int_sat"
+based_on = "v1:sha256:8370f74c3eddc22a4d2898f06e5c71bd9e6ed0e60804393d44d9c2aab36756d1"
+text = "将整数饱和截断到 `[0, 2^64 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_int_wrap"
+based_on = "v1:sha256:7441269036ab7a1e9c82b6bb6dbe8e960e7e34a6afbbdff91b0997db420bf288"
+text = "将整数对 `2^64` 取模规约到 `[0, 2^64 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_le_bytes"
+based_on = "v1:sha256:28dbf8c881fbf6b93ef38891fc432b247af9af6a8d9cd4130902f63bf2290388"
+text = "解码 8 个小端序字节；`xs` 长度不为 8 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_signed_bits"
+based_on = "v1:sha256:a4374cc5b507b57135d5baf68f2177c17b005910f111c6252e781c0850ab9786"
+text = "将 `I64` 的二进制补码位模式重新解释为 `U64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_u16"
+based_on = "v1:sha256:aa884f3dcfc468fa5d2e3e7068ae279f098b820853bf708a4e2a18efe311ec0b"
+text = "将 `U16` 值无损拓宽为 `U64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_u32"
+based_on = "v1:sha256:630bfb5c2ad7d13249e0bfd47066323d08097d5a78c2c055c4c41c9a8ec7b87b"
+text = "将 `U32` 值无损拓宽为 `U64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.from_u8"
+based_on = "v1:sha256:cfca39ddd17b86f5c24ce2022d2521eda2883de5d309df626c6924341a8664c4"
+text = "将 `U8` 值无损拓宽为 `U64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.ge"
+based_on = "v1:sha256:85621ddec44a127071460612b0d875fc6f3b7093f777f809985208eb222c706d"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.gt"
+based_on = "v1:sha256:76705b8089a0e1f66fce4ab341296aaa6b19194fa432755570c1e82083b434ee"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.is_nonzero"
+based_on = "v1:sha256:4c87ee1961393994460c0d0cc8c7a21d3d84955881a16c04fe963aaf90dee0df"
+text = "输入 `0u64` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.le"
+based_on = "v1:sha256:27d1412b9969fdfd58838b6f13c40f39f9a86b1e6c57fae0a2972e3ad787264f"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.leading_zeros"
+based_on = "v1:sha256:27e8fa1a6c494d33d037c1dbd0f7ccdf9bc404a1e4d86ee974c137acbfd5bfbe"
+text = "统计前导零比特数（`0u8` 到 `64u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.lt"
+based_on = "v1:sha256:ab5bca817684286773f31fb4e64f34394a50c91da9db952b15ec6037b5c0096f"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.multiply_checked"
+based_on = "v1:sha256:8acd563c033863cb58b9dd4b1c23aa91e2f5938c58cb9c346f2f641a7df59876"
+text = "受检乘法。溢出时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.multiply_sat"
+based_on = "v1:sha256:1f4234a3aecd6e8223caf7904b0b0a3d43b1b5b1fd008e4ccc7d256254edd831"
+text = "饱和乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.multiply_wrap"
+based_on = "v1:sha256:1f24b05a00ada4e310ed7059e936ab362ce5451a793f360f9e207672503845cb"
+text = "对 `2^64` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.remainder"
+based_on = "v1:sha256:0640c4f2c18d64f3c785020cf123398f398f1b7eecc5113342104335b06ec3f5"
+text = "使用非零除数计算的精确余数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.remainder_checked"
+based_on = "v1:sha256:b4bd56f61896c0f9f2691fc0822855d208d0dcea286d9264618c9ae2d48df3a0"
+text = "受检余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.rotate_left"
+based_on = "v1:sha256:d8008527543dc3f4fe0e69b51814d304f5a15403ed2fa735ce3cc8366aa3d1c1"
+text = "按 `shift % 64` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.rotate_right"
+based_on = "v1:sha256:eb35b32c858fa975d4d81dd3d82484e94d50c002adcd2be5a937cbbadd252bf0"
+text = "按 `shift % 64` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.same"
+based_on = "v1:sha256:9a59d6380c322d78367bc29f526af131f63dac58610501c5c68ad04fd3cde482"
+text = "判断两个 `U64` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.shl"
+based_on = "v1:sha256:67749b508a3db41584cd13a5c4f3c07e131ab19c5b8c9466e1e1da491a136e50"
+text = "逻辑左移（低位补零）。移位 `64` 位或更多时结果为 `0u64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.shr"
+based_on = "v1:sha256:6e26eb055686700bbd2a46fd5f98d1a6ccd71a9cfddec43b3b4480db3fa5e617"
+text = "逻辑右移（高位补零）。移位 `64` 位或更多时结果为 `0u64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.subtract_checked"
+based_on = "v1:sha256:2a4a9cbc787c30e6da3ee6f4534fe20872d5ed0e0c8e5a4cc7e49231598d3a4d"
+text = "受检减法。下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.subtract_sat"
+based_on = "v1:sha256:4a2959e31a064e0eea46d5a8cf59330108915d46657e2d75cc31642b101ad2fe"
+text = "饱和减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.subtract_wrap"
+based_on = "v1:sha256:75fd2bf5edced954259b3558cd5b19eeaca9315f9d2662b7fc6240ea44466f4a"
+text = "对 `2^64` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.to_be_bytes"
+based_on = "v1:sha256:0937ddadddab18a80022c1a10b6d66f9a9100eaefafcf44eb703568dd1218d39"
+text = "将 `x` 编码为 8 个大端序字节。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.to_int"
+based_on = "v1:sha256:71d691c2ffbbe86e6fb410ea2667d4de4882b78a61e0c8da3248a6a420c5614e"
+text = "将 `U64` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.to_le_bytes"
+based_on = "v1:sha256:e0393f24e59ab80d79106874a832c290f9768be61b005e449db1d10938c64f0b"
+text = "将 `x` 编码为 8 个小端序字节。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.to_signed_bits"
+based_on = "v1:sha256:4f4c2bbe74efd53545b7fca3a3a431e9a8111c93406890e762205f4a1672b1b2"
+text = "将 `U64` 的位模式重新解释为二进制补码 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.trailing_zeros"
+based_on = "v1:sha256:56cc048f8898906e2436ac689e90173963ff41d3d04f480c3267faeba56bdd02"
+text = "统计末尾零比特数（`0u8` 到 `64u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.U64.try_from_int"
+based_on = "v1:sha256:581cdd495559e907092cf9bf814578e4090ec35e3e99452d2fd3a9cec7bf9767"
+text = "当 `x` 位于 `[0, 2^64 - 1]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.I8"
+based_on = "v1:sha256:75c4bab684d4ec9ab7b461ee4d2e4899e205bf71dd6166486fd8d2eeaed9d861"
+text = "有符号 8 位二进制补码机器整数（`-128` 到 `127`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I8.NonZero"
+based_on = "v1:sha256:52880b471b34429a5cdfd75ee8df8599651047be0025c478480d74d45065e18c"
+text = "带有 `I8.is_nonzero` 成立证据的 `I8` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I8.max"
+based_on = "v1:sha256:491983f361ea3a670cce790cd83fba9158f1b6d9e07a26b06ef171b639e930e4"
+text = "最大可表示的 `I8` 值（`127`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I8.min"
+based_on = "v1:sha256:5667117a96fb8c7d1702aa0f176f20fcbb9f272fff3387ef42c9c3e93e4c5102"
+text = "最小可表示的 `I8` 值（`-128`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.add_checked"
+based_on = "v1:sha256:f6807a52baabc366bac3b0f3ce1713438790e861cc13aa44865650cf6ca48142"
+text = "受检加法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.add_sat"
+based_on = "v1:sha256:07c58b6389e4b0d68f1e339460edc579e4111799f2952c7515fb65f1cc8d2942"
+text = "饱和加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.add_wrap"
+based_on = "v1:sha256:bf9d94bd85738d5f78297a08d51adcf29d8b4dd6c3ef5a746bdb8a42e6a91b87"
+text = "对 `256` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.bit_and"
+based_on = "v1:sha256:45c6c205cd87aa84d23bfc13a1b64357788af4df002f2df453e3bfbb531801b1"
+text = "在二进制补码表示上按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.bit_not"
+based_on = "v1:sha256:1b16702add55657b60369eba0792351a48ade50e17da5fde92dee57c2fcde5bd"
+text = "在二进制补码表示上按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.bit_or"
+based_on = "v1:sha256:f8607c50a12a555b38a09cb122139394d9241ab943adbdb99746589f205fe317"
+text = "在二进制补码表示上按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.bit_xor"
+based_on = "v1:sha256:0e69855b63e384af3cf69731bb9128be18959dea95cbe1afa427c4485b31e96d"
+text = "在二进制补码表示上按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.count_ones"
+based_on = "v1:sha256:ca5bc489daa5722579bb56b00dc5b02d34285ddd07be405f396ed4cf1b288883"
+text = "统计二进制补码表示中的置位比特数（`0u8` 到 `8u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.divide_checked"
+based_on = "v1:sha256:04fc3bdfa1e274c585a315297b9963a4d1cceaa81bc48b9f07805bb1d4a54e32"
+text = "受检向零截断除法。当 `y` 为零或发生 `min / -1i8` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.divide_sat"
+based_on = "v1:sha256:78c0b40faa0a56f04db6d647bd1059aeda2ffa4174c25ba283cf7488a8fc38a4"
+text = "饱和向零截断除法。将 `min` 除以 `-1i8` 时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.divide_wrap"
+based_on = "v1:sha256:478568925ef3d87f8362d82bbdd5a0d987f355fe021f7d6442b04a97f54868dd"
+text = "向零截断回绕除法。将 `min` 除以 `-1i8` 时回绕到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.from_int_sat"
+based_on = "v1:sha256:8305ea720f61c2b7e5ed13deed979a42cafd9576481b77183a15c9009d7fa541"
+text = "将整数饱和截断到 `[-128, 127]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.from_int_wrap"
+based_on = "v1:sha256:7a5e71dcd13aa48d16fa174c3302c8dca77e135766ead660bba9f63415fafd61"
+text = "将整数对 `256` 取模规约到 `[-128, 127]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.from_unsigned_bits"
+based_on = "v1:sha256:606761509c81d4cc06c11256e059445de8b40ccc56171998ba24e3e7260a7369"
+text = "将 `U8` 的位模式重新解释为二进制补码 `I8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.ge"
+based_on = "v1:sha256:0709123b3da2b8555e6d762a040b00d372d8d6b94eba5dc8001f09919c058216"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.gt"
+based_on = "v1:sha256:73917d4fa09c9ec06b9f2a7e4173e7beb02a267b8bf99d7ecfdd45c0e9552c5c"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.is_nonzero"
+based_on = "v1:sha256:eb911a01df3c22150d25a66f6c63e2ab9187e01bd96d11591de5dd74b870786e"
+text = "输入 `0i8` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.le"
+based_on = "v1:sha256:1b2b785ff7764ab93ffedb3ccefa6db069f8189f4ace41dbcae1b5cc9a7a1ca4"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.leading_zeros"
+based_on = "v1:sha256:b7b5bd43659d60caf0042edd6ea11f782d5e1b8ddf464e2e22c76f9ce37d82bc"
+text = "统计二进制补码表示中的前导零比特数（`0u8` 到 `8u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.lt"
+based_on = "v1:sha256:e0b63f2e9b534788a0c0234cd3d0abad179d6c59f4eb5b37e3d21b5b88c751fe"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.multiply_checked"
+based_on = "v1:sha256:5116ae83e9a92776126467c90af3a2cf32d045905f34f50532ec55c73da66064"
+text = "受检乘法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.multiply_sat"
+based_on = "v1:sha256:12c7603fd4518cc8b39d7ffd014ba2f08a2827940995194baef09e07788a95a6"
+text = "饱和乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.multiply_wrap"
+based_on = "v1:sha256:c7a894438bfeecb0ecfdb4e0083cc3d255b893e8827d52397dc140bae4441e49"
+text = "对 `256` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.negate_checked"
+based_on = "v1:sha256:3ac4cdf2bde9b5be80e59b096ad72072b4284b4be7acc6aa9eeade01af7e32aa"
+text = "受检取反。输入 `min` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.negate_sat"
+based_on = "v1:sha256:6e8d1d715bbbd611d4aafd061a629c73ae554938cf73dc6775523312bc01ca4e"
+text = "饱和取反。对 `min` 取反时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.negate_wrap"
+based_on = "v1:sha256:e257e60a1fb9159f0e064c40e5c2dd4c2806a7cb0f86aa2af835ad1f7a4bb62c"
+text = "对 `256` 取模的回绕取反。对 `min` 取反仍得到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.remainder"
+based_on = "v1:sha256:cbdea216a66cb43fa199fc906fc46bb06288d0bd0bd0bcca1eb4f72c7858c3c1"
+text = "与被除数同号的向零截断余数。`min % -1i8` 为 `0i8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.remainder_checked"
+based_on = "v1:sha256:2dcf995d1df33bb80a3e696faed9c88441d999cc5eaebd56cd9dd549c1bb05f6"
+text = "受检向零截断余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.rotate_left"
+based_on = "v1:sha256:b2d2176954eeba5437679b571dd9c0fd24f74e6e800c101803550eb5880900d7"
+text = "按 `shift % 8` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.rotate_right"
+based_on = "v1:sha256:6c4ce1115f0ac4004710b95aff3aa9715962d206ab32072c06b6ceacecd208ad"
+text = "按 `shift % 8` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.same"
+based_on = "v1:sha256:3bd882e24177267e268ef9d0b92930a89bbe748f6806434e8435f6068aae44b7"
+text = "判断两个 `I8` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.shl"
+based_on = "v1:sha256:3ec9de31befe165fe2237f9eceff786cd6de4fccc652c6a791610a3f346607a0"
+text = "在二进制补码表示上左移（低位补零）。移位 `8` 位或更多时结果为 `0i8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.shr"
+based_on = "v1:sha256:9b7dfd519cfaae5b37dcf6b78c2d2ed9283b341ee0226b73901f036b78f2cea6"
+text = "带符号位扩展的算术右移。移位 `8` 位或更多时结果为 `0i8` 或 `-1i8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.subtract_checked"
+based_on = "v1:sha256:33745ab7db93426ac36edc1422a17740ee09970125de3ff6487fc0720567cd3a"
+text = "受检减法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.subtract_sat"
+based_on = "v1:sha256:3988558995a2d84db25014e339c5cd436c7a65eb38fb89e5175f5b8656a87a89"
+text = "饱和减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.subtract_wrap"
+based_on = "v1:sha256:a1c706068b03350a8f3936e72ae535edf1ccea12d26b4edc8538fa3806707ad7"
+text = "对 `256` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.to_int"
+based_on = "v1:sha256:8cbd61d792d3f64f6fd22601d98637933fce4200ebaee571dcf6662b4915a76b"
+text = "将 `I8` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.to_unsigned_bits"
+based_on = "v1:sha256:fca16026a63ddb1a5ad981842735aaf29b1517c601002b9213626448f58a3f11"
+text = "将 `I8` 的二进制补码位模式重新解释为 `U8`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.trailing_zeros"
+based_on = "v1:sha256:483e35507c593885a8c2f0220a76fc1b8f3af2877bae7b37cb367cfa8ed050ec"
+text = "统计二进制补码表示中的末尾零比特数（`0u8` 到 `8u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I8.try_from_int"
+based_on = "v1:sha256:aafbc369ded741ef03d167eb8fc0cff947f398572ac0189a8900787c1fe6f843"
+text = "当 `x` 位于 `[-128, 127]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.I16"
+based_on = "v1:sha256:80d51888ff9e635fa20ad9b99b125717853a45b9c71ce08786766e1c32007b1a"
+text = "有符号 16 位二进制补码机器整数（`-32768` 到 `32767`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I16.NonZero"
+based_on = "v1:sha256:cbfde33e3dba83fe1cf910ee6c0320d9c2f4559a911251f5e6d59bf97123e3f9"
+text = "带有 `I16.is_nonzero` 成立证据的 `I16` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I16.max"
+based_on = "v1:sha256:87e063e656d19e96e71caba03222d56fcdfc0400361327363f3c19adaacd9416"
+text = "最大可表示的 `I16` 值（`32767`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I16.min"
+based_on = "v1:sha256:72d0b4ef12b57d6dc194e44dfdcec612c0fdc48a6b919978e37470bc38f317b9"
+text = "最小可表示的 `I16` 值（`-32768`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.add_checked"
+based_on = "v1:sha256:5be97720516a50af941f0e53c41608e38da70e191031c1ef6a14457d7278fc01"
+text = "受检加法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.add_sat"
+based_on = "v1:sha256:cf7bc9a3c46f7ae3f6d0cd65089295daab8f51af535741afea3be92f2851b12f"
+text = "饱和加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.add_wrap"
+based_on = "v1:sha256:efead48834920a5e78efdf5f520867205caf6c11fd3faa8904a4d7d201cb5048"
+text = "对 `2^16` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.bit_and"
+based_on = "v1:sha256:5cf4d76692a703f2459c525492b77422576435d47c9fcf5533c8a4f889e606c4"
+text = "在二进制补码表示上按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.bit_not"
+based_on = "v1:sha256:e399ea0a6d4d4d2f291ceffb3237f058a762e02cde3eb4671730497b5c5dd39c"
+text = "在二进制补码表示上按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.bit_or"
+based_on = "v1:sha256:c8b7b09c409622a822a6a6b62d43fb619293a0bbbcaf3afaf311e5fb8045101e"
+text = "在二进制补码表示上按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.bit_xor"
+based_on = "v1:sha256:2ab3dee835a516ccd0de0e0ae8d672a92c5ab9776a17e34142b134a63745b6ba"
+text = "在二进制补码表示上按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.count_ones"
+based_on = "v1:sha256:ce6c7e72d07c9bb23ce45c8fde4f274549552d028608c20205f9c05528dfbdbb"
+text = "统计二进制补码表示中的置位比特数（`0u8` 到 `16u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.divide_checked"
+based_on = "v1:sha256:ae2740caf5b7c972a7c13557a5347f0d251972e9134034f7facc16795d79d2ee"
+text = "受检向零截断除法。当 `y` 为零或发生 `min / -1i16` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.divide_sat"
+based_on = "v1:sha256:1e0114c825edfdf8cc92e1f9b10d633c81cc5b28222f8d00eaed59f907b1f757"
+text = "饱和向零截断除法。将 `min` 除以 `-1i16` 时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.divide_wrap"
+based_on = "v1:sha256:8e88f07600449459b377e4daf7591f23e73b222b1f49a3fcbd305f79293c5b8d"
+text = "向零截断回绕除法。将 `min` 除以 `-1i16` 时回绕到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.from_i8"
+based_on = "v1:sha256:6a677b3446c17c04d6e9f2ca357181d84a3f810e80ce16c456a4b1d03c4b9499"
+text = "将 `I8` 值无损符号扩展为 `I16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.from_int_sat"
+based_on = "v1:sha256:5bba54ff3df1728384f89a39eec4367cc954cc779d3ab77c56644ec0e41ba980"
+text = "将整数饱和截断到 `[-32768, 32767]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.from_int_wrap"
+based_on = "v1:sha256:43079ea0386436626c8ad33199058e90422bb35151561e62c37e8f3d43aeb2cd"
+text = "将整数对 `2^16` 取模规约到 `[-32768, 32767]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.from_u8"
+based_on = "v1:sha256:ce467175aaf71d28e2e4aaed8dad21a0e58ceb3a298234af0d776b55136cfafb"
+text = "将 `U8` 值无损拓宽为 `I16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.from_unsigned_bits"
+based_on = "v1:sha256:4621c9a242a571468728c34034fb06682e1ebe74d3f0ffe3361b650c1cc20fb6"
+text = "将 `U16` 的位模式重新解释为二进制补码 `I16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.ge"
+based_on = "v1:sha256:a88fd87dbe9a0ce03f7984033569611a43318480256cb4ae764e4300068f0a3d"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.gt"
+based_on = "v1:sha256:506007d946b3c62e92389dfebe625f65eab81cf5b3a0866ef4dd3ef4d2469c84"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.is_nonzero"
+based_on = "v1:sha256:a6ada71490debe7d7c7a4233f6c78a968ea1bd81373cf54457a6e66c49c9fedf"
+text = "输入 `0i16` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.le"
+based_on = "v1:sha256:5927550a5f5a80fab10249bb89bcb5c544b448a78eb7a6204db709d535cde783"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.leading_zeros"
+based_on = "v1:sha256:4d3eccb695c6d4615146878e87bd1cba7e4bbfbd837635c87682d1ed74a46293"
+text = "统计二进制补码表示中的前导零比特数（`0u8` 到 `16u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.lt"
+based_on = "v1:sha256:59fce397817f52e934a8d967da2637014fcb96408a980e4d2a9871166b40f3a3"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.multiply_checked"
+based_on = "v1:sha256:e319883d4339b5d3e28181711a02b8cf8a634f8d3e7d494d5720020a2eadfc60"
+text = "受检乘法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.multiply_sat"
+based_on = "v1:sha256:017ab95af6f1793c298246b97d177ccc7370763e33b1c8a5afb424703790d66b"
+text = "饱和乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.multiply_wrap"
+based_on = "v1:sha256:07a355d57c111a5d96838438b62eb918470163aa28d24da18e44f05b10378b6f"
+text = "对 `2^16` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.negate_checked"
+based_on = "v1:sha256:ccc12cb0c978de7e01cea52288707e5face7e846377c119a83cc837d3cee50a5"
+text = "受检取反。输入 `min` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.negate_sat"
+based_on = "v1:sha256:cbd098a4c4e8ba8f60a73d739d35e6f9aa473466c223c823840217e932708c94"
+text = "饱和取反。对 `min` 取反时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.negate_wrap"
+based_on = "v1:sha256:523c6faceb6ace0d36668220bbd729d199407107b8f7e25cace2e826f3dcbd3e"
+text = "对 `2^16` 取模的回绕取反。对 `min` 取反仍得到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.remainder"
+based_on = "v1:sha256:60c94237243321a825ab549b1b5ead49cb7b9f00c34160b1bfacce2f29aa1c2b"
+text = "与被除数同号的向零截断余数。`min % -1i16` 为 `0i16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.remainder_checked"
+based_on = "v1:sha256:b3e023c71f99271460d20557ceabb6fc5a3f1c3a6287aeab55c34d03968a310f"
+text = "受检向零截断余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.rotate_left"
+based_on = "v1:sha256:f3ca32daba861d47a3453f745565dda809183a03397c414238f97a07190df6d8"
+text = "按 `shift % 16` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.rotate_right"
+based_on = "v1:sha256:7f21c74242efe580b3afaa8d89eaaf67f0c03cd2d2a86b99b0b8fdcdbcdbdda9"
+text = "按 `shift % 16` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.same"
+based_on = "v1:sha256:73a65878abae48516d87e7c42d7005c4afeec5096496083547f8263d2f595dd3"
+text = "判断两个 `I16` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.shl"
+based_on = "v1:sha256:c57f441ad1cbfcb7201a43ba78eb40320b151073446d54d14db4bbc441fd4356"
+text = "在二进制补码表示上左移（低位补零）。移位 `16` 位或更多时结果为 `0i16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.shr"
+based_on = "v1:sha256:e97478fcb3284380a07440340dd7a4b69740927c114509aa6caf1bf438bd0d14"
+text = "带符号位扩展的算术右移。移位 `16` 位或更多时结果为 `0i16` 或 `-1i16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.subtract_checked"
+based_on = "v1:sha256:dc631ffd88b96d075928cdc99e64f8d59c09e8338fd386f5bb993983a7e59aba"
+text = "受检减法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.subtract_sat"
+based_on = "v1:sha256:53d080c2fcd1f073d8f4cda6b1e764dcd813d714b169f9805eebd9ed91b88e4b"
+text = "饱和减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.subtract_wrap"
+based_on = "v1:sha256:e844233759a94c8a0e88fb0cd3a1d9f5be49126a75a361674a0c97a0b534d633"
+text = "对 `2^16` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.to_int"
+based_on = "v1:sha256:196593075b91f565e644f7e6982300af407650828f1ca58b91fff06378da9ad8"
+text = "将 `I16` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.to_unsigned_bits"
+based_on = "v1:sha256:f1288b6a363740eb96737e5421ba10d4b23c2ca182199a718e4bfaf0db694e24"
+text = "将 `I16` 的二进制补码位模式重新解释为 `U16`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.trailing_zeros"
+based_on = "v1:sha256:01c20fc112a7c9b43a05bf988cf09ef8f4df886e4eca6a6dc55669defe009c7d"
+text = "统计二进制补码表示中的末尾零比特数（`0u8` 到 `16u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I16.try_from_int"
+based_on = "v1:sha256:855a78beb4d2843b390249dad3231e65058560ab03813be813762151c437d370"
+text = "当 `x` 位于 `[-32768, 32767]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.I32"
+based_on = "v1:sha256:60171d859636f6f0bd813c4a354664155ad8ac980314f0d358e6d3574b650c27"
+text = "有符号 32 位二进制补码机器整数（`-2^31` 到 `2^31 - 1`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I32.NonZero"
+based_on = "v1:sha256:e0ac2ca613a09cc0f9b4870ac19730a7b917b3d21793c5cc4af8d43e021f87c7"
+text = "带有 `I32.is_nonzero` 成立证据的 `I32` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I32.max"
+based_on = "v1:sha256:0419b8fcb06c4f928c1e4904e102828a9cdc964640630ce1ad534c55de3c4622"
+text = "最大可表示的 `I32` 值（`2147483647`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I32.min"
+based_on = "v1:sha256:2e7334f11aaf61cc2c6a5a93bdaf4f6f25a89cfcd4816accdd42ffa859cb260b"
+text = "最小可表示的 `I32` 值（`-2147483648`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.add_checked"
+based_on = "v1:sha256:60c88ac98c246e69ea2a3573b07f98f0efb77abaecf0f25e8ed858d75c572d9e"
+text = "受检加法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.add_sat"
+based_on = "v1:sha256:c97d9a4922dc44d7ca71d476684de98a5b31da3b2a5e457569a9665ab913f321"
+text = "饱和加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.add_wrap"
+based_on = "v1:sha256:e33d7d3b420f5d3ba68afbdef4587cfbd563804c3dda124f29793a4fa4f0e0c9"
+text = "对 `2^32` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.bit_and"
+based_on = "v1:sha256:c9a9d8096996d35ec44bd9391e1abdf1375e602bb0c3b50a955473a825440b2c"
+text = "在二进制补码表示上按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.bit_not"
+based_on = "v1:sha256:8872bfc7bc2632ddd22f89739b0ecac0a02337ed48be863cd086d7062cce5280"
+text = "在二进制补码表示上按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.bit_or"
+based_on = "v1:sha256:93ef757ad96ab95c4540465d54a6b13e143b5e80a6b85db5efeab63a25d8709f"
+text = "在二进制补码表示上按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.bit_xor"
+based_on = "v1:sha256:af1a7c48a1f11eeeca0a00b9562732a788ae5156c6a05fde096da04e215c6c3a"
+text = "在二进制补码表示上按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.count_ones"
+based_on = "v1:sha256:55eec124a920fa9320409a515a68ad9ef090fd2b5534a3ea375eef810bad0954"
+text = "统计二进制补码表示中的置位比特数（`0u8` 到 `32u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.divide_checked"
+based_on = "v1:sha256:882a466637590b5919250e492c1fc8fd2abb96a68ce04d93aa12b86050b93f1d"
+text = "受检向零截断除法。当 `y` 为零或发生 `min / -1i32` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.divide_sat"
+based_on = "v1:sha256:37da5c43fb85a663f1728e0e5b8323341ad0df1284c41b2a5db15591ed815248"
+text = "饱和向零截断除法。将 `min` 除以 `-1i32` 时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.divide_wrap"
+based_on = "v1:sha256:6824e9ee520fc88b9c33323b6e2f3489506acce57358e37f6c88a3fd514074e0"
+text = "向零截断回绕除法。将 `min` 除以 `-1i32` 时回绕到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.from_i16"
+based_on = "v1:sha256:115c71ddbe4a5c0cfa3b1bd77312a21687e02f38462a5ce9b7606297a477082d"
+text = "将 `I16` 值无损符号扩展为 `I32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.from_i8"
+based_on = "v1:sha256:f4518c99553a3f60976b3a21d7b6bce72b1e27c39ba42fb0cbf0bba9b70f7755"
+text = "将 `I8` 值无损符号扩展为 `I32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.from_int_sat"
+based_on = "v1:sha256:98a334c10126a1091ff7853f5db558e7c98a44221eb130e422b7acb4f3576e94"
+text = "将整数饱和截断到 `[-2^31, 2^31 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.from_int_wrap"
+based_on = "v1:sha256:a18bf3e5272959d9ad01fbb80e3ce5fcd08279ea9b71148aea446c5ad23e9d7a"
+text = "将整数对 `2^32` 取模规约到 `[-2^31, 2^31 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.from_u16"
+based_on = "v1:sha256:08fac51615eb73115009f37e7b023b5fe78329e22650403e167ea3692aada8e3"
+text = "将 `U16` 值无损拓宽为 `I32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.from_u8"
+based_on = "v1:sha256:f553fccc3b4ff0086353665d8098fb10883faa518e1886d7d858c29f8040069f"
+text = "将 `U8` 值无损拓宽为 `I32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.from_unsigned_bits"
+based_on = "v1:sha256:b6822e073c81e4e7141eac2cf6d685f5f5ce3261deddc837e9bee3a73eab9abd"
+text = "将 `U32` 的位模式重新解释为二进制补码 `I32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.ge"
+based_on = "v1:sha256:6a3e200b48b850fea2f94fc46d648c964ddf75b560d20d45b6b5cf3efe91a376"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.gt"
+based_on = "v1:sha256:653c9325b8309a168a0f415fa5b0b1ba4a523434cdf1237f8958ce3bf783b26c"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.is_nonzero"
+based_on = "v1:sha256:b11261e7644b66f449e7b8fb5dad4e9eeb99832068618e7cefa686269ff50ee2"
+text = "输入 `0i32` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.le"
+based_on = "v1:sha256:b1e54441e16b7ac8c58ddafef30d751a7d689172d2e988ba53d86e4d27f146d9"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.leading_zeros"
+based_on = "v1:sha256:bee45b3ad7fd8f7086c5a2284cc569f132a638e5437ff28df6ec360eb8298916"
+text = "统计二进制补码表示中的前导零比特数（`0u8` 到 `32u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.lt"
+based_on = "v1:sha256:b8d78fc97cfca3f240df068d83f49d0379dc1108f1053e8f398ce413e82f9456"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.multiply_checked"
+based_on = "v1:sha256:29ef858346608aab572d96ec43dc0f8d44e4b8a16c5b1a0a4401e89c3b2d9ea2"
+text = "受检乘法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.multiply_sat"
+based_on = "v1:sha256:f55bfe8c164371bbffce8a7637c4a4b02ae4749ba08b123becb98bf59ea935d7"
+text = "饱和乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.multiply_wrap"
+based_on = "v1:sha256:a58f08c47ff2ecf6ca2327a87e39bac35d683a13f755e4fe96b5ba57583a4e84"
+text = "对 `2^32` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.negate_checked"
+based_on = "v1:sha256:61573769b849f05e80305c43d716f4fad6e3c8e25c728443001196ae18ed6b23"
+text = "受检取反。输入 `min` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.negate_sat"
+based_on = "v1:sha256:bc1467d9e101c9d99c48cf3bde544e34077cdad2ece6745f6c2ac5ad5e6269d8"
+text = "饱和取反。对 `min` 取反时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.negate_wrap"
+based_on = "v1:sha256:2016d4684bb87c748280fd8e01aed6fc161f5bd84008d1acf971e71fde2b0d86"
+text = "对 `2^32` 取模的回绕取反。对 `min` 取反仍得到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.remainder"
+based_on = "v1:sha256:1883c5edc17b8a8afebeb726c2acb7eeb4afc5b23da71ea6dcd10d42ab23ec30"
+text = "与被除数同号的向零截断余数。`min % -1i32` 为 `0i32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.remainder_checked"
+based_on = "v1:sha256:2366489fd71f54fd5bd1395e5781c954b4dc052a7ee08e38b883e4df409c5275"
+text = "受检向零截断余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.rotate_left"
+based_on = "v1:sha256:3af6f4875f355e52738326bd1bc65e9f113d7b28f8a7114406a6436796621ab7"
+text = "按 `shift % 32` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.rotate_right"
+based_on = "v1:sha256:7d92c35c1de4eeb55519de6417dee88ed4f590e1324acc1a947cf5c73aea7215"
+text = "按 `shift % 32` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.same"
+based_on = "v1:sha256:f284d75f73dd877b6e165c2b55bf4edd6d83793496441d6de14531b9c5aa2633"
+text = "判断两个 `I32` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.shl"
+based_on = "v1:sha256:441081e2556dab6429c5059c9fdeb2c247795b099dada79384989bd449104324"
+text = "在二进制补码表示上左移（低位补零）。移位 `32` 位或更多时结果为 `0i32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.shr"
+based_on = "v1:sha256:5f8a04e20627dbe4fef13bc05a8015e4b1865192710707ce5cb156a9bfedb179"
+text = "带符号位扩展的算术右移。移位 `32` 位或更多时结果为 `0i32` 或 `-1i32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.subtract_checked"
+based_on = "v1:sha256:6470726ab1be86e997ee7e5f0e9ff15207d673c7df809e08a7fd5013d6da7c40"
+text = "受检减法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.subtract_sat"
+based_on = "v1:sha256:d717c670aabb1c1780fd4370d1076011e74ffc83930bac7dbd4759988afd6624"
+text = "饱和减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.subtract_wrap"
+based_on = "v1:sha256:68fbf2caed8e80ac009f1fa5dff7110856f31a4b913842b00142ed466bbd84df"
+text = "对 `2^32` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.to_int"
+based_on = "v1:sha256:be9b9d66f5bbd1b12f3d9fff2cf98d8f1acb5bc01fe7477bb2f7cf1abb7d4f87"
+text = "将 `I32` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.to_unsigned_bits"
+based_on = "v1:sha256:a3093e4884c68d23ec2ef0da0388ee1d81a32857f28d843418633bcfa2f39e55"
+text = "将 `I32` 的二进制补码位模式重新解释为 `U32`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.trailing_zeros"
+based_on = "v1:sha256:730392346c1423f2e7b1a6cebae9f1a032559ff64139b8630aa72f1ad9ec23dd"
+text = "统计二进制补码表示中的末尾零比特数（`0u8` 到 `32u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I32.try_from_int"
+based_on = "v1:sha256:6413ea59426f0ec8f6dccf6bf7c4533508ced9e2c9c97bd51059025b9689ec78"
+text = "当 `x` 位于 `[-2^31, 2^31 - 1]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.I64"
+based_on = "v1:sha256:1a5dc57fcc39c6721062ed00e0f983e4c74517cbb63fc6c033ed436ba55cde05"
+text = "有符号 64 位二进制补码机器整数（`-2^63` 到 `2^63 - 1`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I64.NonZero"
+based_on = "v1:sha256:b08c6baeabb72d53d2a48250133f554ccac001582c47713dbe66665c8721c2e2"
+text = "带有 `I64.is_nonzero` 成立证据的 `I64` 值。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I64.max"
+based_on = "v1:sha256:7ce5c16f34f6715c0a7be8d75d5d36d969ba8afb4b5e89effa4457127ad509d0"
+text = "最大可表示的 `I64` 值（`9223372036854775807`）。"
+
+[[entry]]
+kind = "static"
+name = "numeric.I64.min"
+based_on = "v1:sha256:009cb17d6f1f7717b34a2e338cd06c6d1fd2eb94bdf4a811e2cf86578de50f88"
+text = "最小可表示的 `I64` 值（`-9223372036854775808`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.add_checked"
+based_on = "v1:sha256:54c27d07f60f43a17baa698a903272d021465b108b080503964290328cdbbd78"
+text = "受检加法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.add_sat"
+based_on = "v1:sha256:3b65604f28ab6d022586044ab98484838abff4c02189097686f59b3a8a65d60a"
+text = "饱和加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.add_wrap"
+based_on = "v1:sha256:6e1134914238812eb56eb34a5b46c5291059ba85ae544726817ec1370c094cc1"
+text = "对 `2^64` 取模的回绕加法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.bit_and"
+based_on = "v1:sha256:cf1b6ea93ab15f466fbee98d111f33dd75fc71c113f1da2832743c19d653c275"
+text = "在二进制补码表示上按位与。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.bit_not"
+based_on = "v1:sha256:bc2094ae6a0cbbaefada5162f78a4b1996bae318fbf9ff72fb66d69d9a544be2"
+text = "在二进制补码表示上按位取反。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.bit_or"
+based_on = "v1:sha256:bae72d2e5a73c94dca7d11533db6f89e205ab0259ec271589dc65285b60da2f3"
+text = "在二进制补码表示上按位或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.bit_xor"
+based_on = "v1:sha256:77c9395447ed1d71576b65e3566a4224c2cc2ac3c427b73e11e48afd51ab10d5"
+text = "在二进制补码表示上按位异或。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.count_ones"
+based_on = "v1:sha256:2bc7b03ca48a29589fa8f0a3672fcab49c60fd8d82c289c7583d267d529b69cd"
+text = "统计二进制补码表示中的置位比特数（`0u8` 到 `64u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.divide_checked"
+based_on = "v1:sha256:2505dd983e29bc617046581446dec16ae538283f07f14a63b8a7ded09805a80a"
+text = "受检向零截断除法。当 `y` 为零或发生 `min / -1i64` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.divide_sat"
+based_on = "v1:sha256:d72d5ce0f2990633f4c0ca0da31308c7affb4e89c002eaa2803208abeb17772f"
+text = "饱和向零截断除法。将 `min` 除以 `-1i64` 时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.divide_wrap"
+based_on = "v1:sha256:2ce3f51c9993c6914a86204f4e1b79b132c79617478099c559983cace190475d"
+text = "向零截断回绕除法。将 `min` 除以 `-1i64` 时回绕到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_i16"
+based_on = "v1:sha256:181edb43df4afe0e6545928d6a791fc7690ee575def32cd1188f7812356df862"
+text = "将 `I16` 值无损符号扩展为 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_i32"
+based_on = "v1:sha256:5c8c2109de8fe48708b61917f2387494fc630a9eec919993fdce947a93b42b70"
+text = "将 `I32` 值无损符号扩展为 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_i8"
+based_on = "v1:sha256:b9872b6095032aa5916105eaed733a030c939ce1121d13b05b4001c6836c1e72"
+text = "将 `I8` 值无损符号扩展为 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_int_sat"
+based_on = "v1:sha256:fa9f52ab12a273961eae660fbb98e827a2f64d47eb80c4bb2a5031a1bf8cf042"
+text = "将整数饱和截断到 `[-2^63, 2^63 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_int_wrap"
+based_on = "v1:sha256:257c5d946241c97036be491b982ab7f98ca9515610d31fdb17a521cc5e62c9ec"
+text = "将整数对 `2^64` 取模规约到 `[-2^63, 2^63 - 1]`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_u16"
+based_on = "v1:sha256:28a322b86946cbb102803ca65c0f834abf67d4d4757de8a0ca0382d83bd9be67"
+text = "将 `U16` 值无损拓宽为 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_u32"
+based_on = "v1:sha256:f76baaa7583b9ddace270f0e48209a13f83e0e7c933cd6693f7fb0957b9ee085"
+text = "将 `U32` 值无损拓宽为 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_u8"
+based_on = "v1:sha256:b132e211f3a825f62e1e8084e7fb4fbacd91a374ccbd3ebe9d43dd69553aeae1"
+text = "将 `U8` 值无损拓宽为 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.from_unsigned_bits"
+based_on = "v1:sha256:40e2e152fda8eb4dd20e510c9ac72493c83513e274d53f2d1f198ecc1934da60"
+text = "将 `U64` 的位模式重新解释为二进制补码 `I64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.ge"
+based_on = "v1:sha256:79bac216db1485d9c1e623163c7e4fe7a68f4c3114cdb1deef7cf68807a96f80"
+text = "判断 `x >= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.gt"
+based_on = "v1:sha256:47385a21e1ddb35f80276d8b2d4e63d5fae6e70da65315594c77563a2904026e"
+text = "判断 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.is_nonzero"
+based_on = "v1:sha256:23edf9ddaed804c4f44e979048b41d92cd9153e6833e591308c5d8137207401a"
+text = "输入 `0i64` 时返回 `false`，其他非零值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.le"
+based_on = "v1:sha256:2a685b9304a85d79b501f160037d06acfd72a1753c14abbeb3567ee5690fcad2"
+text = "判断 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.leading_zeros"
+based_on = "v1:sha256:b165dddee25c3b76180e70001e6e88e12c6f7f449c77a552692508a5fac083d3"
+text = "统计二进制补码表示中的前导零比特数（`0u8` 到 `64u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.lt"
+based_on = "v1:sha256:bea974be410cc5d7fce15b9139ae5fe2b077619866852ed05351f7d1b4a43244"
+text = "判断 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.multiply_checked"
+based_on = "v1:sha256:fc41ae002c9d4e28467793f41c13b4ca786fe3507e8a5eaa8ad78351a178964a"
+text = "受检乘法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.multiply_sat"
+based_on = "v1:sha256:a8bbcaa98d68ef732e76047793d49d11087326273f2fd41a676c3c0259f7fc7f"
+text = "饱和乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.multiply_wrap"
+based_on = "v1:sha256:309d3c3a6c613bc6f908d373671e355d4308333736e7c9081bc2af37b0ed23ea"
+text = "对 `2^64` 取模的回绕乘法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.negate_checked"
+based_on = "v1:sha256:717736867d3ecfbe6137c137a56439d673e8f2d69d30e3fb4aa35a30a85b2c3f"
+text = "受检取反。输入 `min` 时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.negate_sat"
+based_on = "v1:sha256:f89a488f40b304de87f8d79e22027af349be2f850453ad453181b85f0e74b8f4"
+text = "饱和取反。对 `min` 取反时钳位到 `max`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.negate_wrap"
+based_on = "v1:sha256:183d9cfbc1869e25a22d9780021873851295b3673a5fa32552e82ad10beb4c65"
+text = "对 `2^64` 取模的回绕取反。对 `min` 取反仍得到 `min`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.remainder"
+based_on = "v1:sha256:5a3e7e4e01e57157672a7908e38d5233bcbe7a1b280ae39ddf4d2ef754b38b97"
+text = "与被除数同号的向零截断余数。`min % -1i64` 为 `0i64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.remainder_checked"
+based_on = "v1:sha256:fcf5c66a8286efac42c2a1fd63dd2ff6f4dc2346bb1df0f063b5685eb6545c12"
+text = "受检向零截断余数。`y` 为零时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.rotate_left"
+based_on = "v1:sha256:f498e616afbbd105815083135ae58f814b6c539609103a79f486c36d4724f471"
+text = "按 `shift % 64` 循环左移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.rotate_right"
+based_on = "v1:sha256:eeb9a68c65c20b79f95ad0adfa7fb9fb2a9dd4a4db5407d649114d9d08e3304e"
+text = "按 `shift % 64` 循环右移位。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.same"
+based_on = "v1:sha256:62f2f7d875796de38205d993bead329e45972fc8a045eefbaf3127b3921babef"
+text = "判断两个 `I64` 值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.shl"
+based_on = "v1:sha256:1111798ebf704e03982786f399805f85003b2baea0b880c2ebfcf79cdb00c805"
+text = "在二进制补码表示上左移（低位补零）。移位 `64` 位或更多时结果为 `0i64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.shr"
+based_on = "v1:sha256:11bf0c7ceddb3729ca13648c65ce68dc82fa5c567cdff2828cae9632caaeba3d"
+text = "带符号位扩展的算术右移。移位 `64` 位或更多时结果为 `0i64` 或 `-1i64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.subtract_checked"
+based_on = "v1:sha256:fb981e803988b28dc5f0c713b57e3b05f0fd115d05e1954cf2a79f6f5462738b"
+text = "受检减法。上溢或下溢时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.subtract_sat"
+based_on = "v1:sha256:6e8a3f0578ced5d7ab4bf5483829d6b43ebcbe77c85cc77c04151ea12e4d2732"
+text = "饱和减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.subtract_wrap"
+based_on = "v1:sha256:2787aea7a45f62df53eb4b8dd44b15d92ae125c662f1207df917490443456020"
+text = "对 `2^64` 取模的回绕减法。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.to_int"
+based_on = "v1:sha256:949c042bd5b80d31d75186f528dd5d5d95dc4104a36ee74e003430808bb666a2"
+text = "将 `I64` 值无损嵌入为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.to_unsigned_bits"
+based_on = "v1:sha256:3513763ee7cec463c78fc317779836277c7fc2757d0c89ecb69d191f5b60dbd5"
+text = "将 `I64` 的二进制补码位模式重新解释为 `U64`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.trailing_zeros"
+based_on = "v1:sha256:8dff33b328d0e6157fc23ebc736f145b8c0710c4772f94c861d60f9339d95a92"
+text = "统计二进制补码表示中的末尾零比特数（`0u8` 到 `64u8`）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.I64.try_from_int"
+based_on = "v1:sha256:43504ac4e60d7f7d676db1c410535a8fa4165e2fa7401c8f60192f784e45f9e6"
+text = "当 `x` 位于 `[-2^63, 2^63 - 1]` 时返回 `Some`，否则返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.F32"
+based_on = "v1:sha256:2521caffdf016bc4a452bad2ae9bdba4cfa4262f6e6a8b548d6be50811a43edf"
+text = "IEEE 754 binary32 浮点数。使用 `bits` 可观察底层位表示（含 NaN 载荷）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.abs"
+based_on = "v1:sha256:e466946c4fd2ec5565be1789b5657b54dc7ca2265adabd764d6aa39fbaecab65"
+text = "仅清除符号位，保留 NaN 载荷。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.add"
+based_on = "v1:sha256:b080a909b564af7cfb480bb4ceb0d9b53ff71bf2ad63d3bd66c5c132505a3639"
+text = "加法，按向最近值舍入（半途取偶数）一次舍入。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.bits"
+based_on = "v1:sha256:a9fe71848aa0aa3c2311afe554dd05faff1a57e3c4ff3b8477274d3632c9637f"
+text = "将 32 位 IEEE 754 编码返回为 `U32`，保留零的符号和任意 NaN 载荷。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.copysign"
+based_on = "v1:sha256:54bcaa96515762df98a05a1b585b927a6c84eb4b8e1f440195abb57f4e91ab12"
+text = "返回以 `x` 为绝对值大小、以 `sign` 为符号位的值，保留 NaN 载荷。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.divide"
+based_on = "v1:sha256:c894fc80b9eb6dc4fbe3e33a934bcfe9bc4662822bad7f966f7f978089bed37c"
+text = "除法，按向最近值舍入（半途取偶数）一次舍入；除零遵循 IEEE 754。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_bits"
+based_on = "v1:sha256:40033c2e8aa7dac36de05b9701b9ea0d3a27a75f7acd006f0cca332de013d6da"
+text = "将 `U32` 的 32 个比特解释为 IEEE 754 binary32 编码。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_f64"
+based_on = "v1:sha256:bd80c753ec728af4ffbac9811549f111fc7f2762a30c29879dffd1f2b0ebcaa8"
+text = "向 binary32 舍入（半途取偶数）。NaN 规范化为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_f64_down"
+based_on = "v1:sha256:186cd0b6a247b14842e6b701c9bdddf8d72a52f3e3d7be6c0f778ad906ac15e1"
+text = "向负无穷舍入为 binary32。NaN 规范化为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_f64_up"
+based_on = "v1:sha256:f7cbf0fef6a16bac7c906c867b113cdd515ffba9f781a0bf08edae1c23f6c365"
+text = "向正无穷舍入为 binary32。NaN 规范化为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_int"
+based_on = "v1:sha256:68559d65222f95460363b168c03303ea148cde105230bd7927b89c02ced22a95"
+text = "将整数舍入到最近的 IEEE 754 binary32 值（向最近值舍入，半途取偶数）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_rat"
+based_on = "v1:sha256:8aca23ea687ac9cee899c9912b9516ad5622fff950d5e1ff92c234df6e1a5753"
+text = "将精确有理数舍入到最近的 binary32 值（向最近值舍入，半途取偶数）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_rat_down"
+based_on = "v1:sha256:f631924790f4da0a2fc2137efb52c193040aae496bccf7821fe4f64f7aa5db2c"
+text = "将精确有理数向负无穷舍入为不超过 `x` 的最大 binary32 值。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.from_rat_up"
+based_on = "v1:sha256:587679a568e1b08f74f163f9c36d7b262f1ad8e7e4c74cd858bdd8315e15ccb3"
+text = "将精确有理数向正无穷舍入为不小于 `x` 的最小 binary32 值。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.ge"
+based_on = "v1:sha256:47c418797a8b65fee542332dd99038212e79fc21c22fc878f87a10acc81210d8"
+text = "判断非严格大于等于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.gt"
+based_on = "v1:sha256:b2fe91ee29c229d163dd821fee876981585a2f32f7449fb8a467a911eab118e3"
+text = "判断严格大于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.is_finite"
+based_on = "v1:sha256:3695de49b220c69e5eb32bf57843d18dd9ab6f2e34098ca7002ede0dbce81cd6"
+text = "无穷大和 NaN 返回 `false`，其余有限值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.is_infinite"
+based_on = "v1:sha256:a76fd2744943e2132483708e9da69ab8e35edcb70c334db9b682d6a5db6a92d7"
+text = "当且仅当 `x` 为正无穷或负无穷时返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.is_nan"
+based_on = "v1:sha256:834eb3ed3d2d140dabe1cccd21493d9511d25470170fdb6c676c67e5b27fc643"
+text = "当且仅当 `x` 为 NaN 时返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.le"
+based_on = "v1:sha256:77c951d54d12d024aad8ebb87b7d4e5a37da963e60cb4e31af32e89087bf935b"
+text = "判断非严格小于等于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.lt"
+based_on = "v1:sha256:834b0afa008581ca0b1d6af1b423760002712aa040ee65e6e119a9170c27154c"
+text = "判断严格小于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.max_num"
+based_on = "v1:sha256:74dde3c16571f926d87ec90dc3a1c73ca9fc2f77052ad6de16c825e725149f8f"
+text = "返回 `x` 与 `y` 的 IEEE 754-2019 `maximumNumber`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.min_num"
+based_on = "v1:sha256:0f810e1c36f897f308812170eabd7adb36fc90b1023423dd567a4f2b7c529fd6"
+text = "返回 `x` 与 `y` 的 IEEE 754-2019 `minimumNumber`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.multiply"
+based_on = "v1:sha256:81cc26a3ad4d20901f3d57e880eddbdf3a0b54c5329918ab46c3066f962d48f2"
+text = "乘法，按向最近值舍入（半途取偶数）一次舍入。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.negate"
+based_on = "v1:sha256:ea2280cacedc9c59e6b7f30364927c61391d7f7c8b1cfc5a4301f56b1a9d2cb0"
+text = "仅翻转符号位，即使对 NaN 也同样处理。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.next_down"
+based_on = "v1:sha256:1f19977b386896990073248a38cf66ea5d2b3aa05fd5e1323eef0f6465268405"
+text = "向负无穷方向步进一个可表示值。NaN 会变为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.next_up"
+based_on = "v1:sha256:986ac7dc272c06106669a3696a699c29c2644b0f98bb4c9fda8126f6cc0582f9"
+text = "向正无穷方向步进一个可表示值。NaN 会变为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.same"
+based_on = "v1:sha256:615dc3b32168d0f046b4d9b66d7a2b5ab40c46e36e3724a724671ac05846cfae"
+text = "按数值比较。正负零相等；NaN 与任何值（包括自身）均不相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.sqrt"
+based_on = "v1:sha256:4c4c0ee180d8c686456d0d4216c5370a94a7836233fc134a89d2459323d914cf"
+text = "返回正确舍入的平方根，保留零的符号。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.subtract"
+based_on = "v1:sha256:43b68609d5e0300b8559a4077bff9206c70f20cefa0c82ad89e2c67a2feddb23"
+text = "减法，按向最近值舍入（半途取偶数）一次舍入。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.to_int_trunc"
+based_on = "v1:sha256:1dbbd18939b728f17d021d1a60b3d3c22826532fbe0bc874c2ae8febcf5a67fc"
+text = "将有限浮点数向零截断为数学整数；对无穷大和 NaN 返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F32.to_rat"
+based_on = "v1:sha256:4d01d674d33724959a902e3dec5b0c20fc970bf600e3deeb05c348aff44339e9"
+text = "对有限输入返回包含精确规范有理数的 `Some`，对无穷大和 NaN 返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "numeric.F64"
+based_on = "v1:sha256:fba485284c8bfbf6c1561fbc111e01d4eb452d12243378f95a9143498aac85c0"
+text = "IEEE 754 binary64 浮点数。使用 `bits` 可观察底层位表示（含 NaN 载荷）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.abs"
+based_on = "v1:sha256:23bc4669f3e28b010b7ef8f0eec070a2fbe916b62434b2f2f3685661f0f86440"
+text = "仅清除符号位，保留 NaN 载荷。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.add"
+based_on = "v1:sha256:cbbde049220eae6af39a5460bf216e3831cc307e9a87d3d354959bec159f933e"
+text = "加法，按向最近值舍入（半途取偶数）一次舍入。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.bits"
+based_on = "v1:sha256:57e63d9394222abf6438726943c06d98c7c32fe9bb4e00e71e719279715e6aeb"
+text = "将 64 位 IEEE 754 编码返回为 `U64`，保留零的符号和任意 NaN 载荷。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.copysign"
+based_on = "v1:sha256:423adf060678af551e5431b67bc035a9b114a8d5dd5aeeaa9453199716572d41"
+text = "返回以 `x` 为绝对值大小、以 `sign` 为符号位的值，保留 NaN 载荷。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.divide"
+based_on = "v1:sha256:80b1d251067f8c07eced59ab38eb9875c0943438f3ce16f8c84b5ddd3f92fe13"
+text = "除法，按向最近值舍入（半途取偶数）一次舍入；除零遵循 IEEE 754。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.from_bits"
+based_on = "v1:sha256:7adce59ed47b8e3e07c86e3ac08febdb167e826190811c0872b3869482c002d2"
+text = "将 `U64` 的 64 个比特解释为 IEEE 754 binary64 编码。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.from_f32"
+based_on = "v1:sha256:f5a604097c0cc1968cbadbb7da5478cf7c27531456f228db2ed084db3610bb37"
+text = "无损拓宽为 binary64，但 NaN 会规范化为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.from_int"
+based_on = "v1:sha256:0c1b25c0582ba8d8f7b5a8ad7426f270135dd9459a734b1421337837ae2d8aba"
+text = "将整数舍入到最近的 IEEE 754 binary64 值（向最近值舍入，半途取偶数）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.from_rat"
+based_on = "v1:sha256:8b72e7e0f592e0da42f03aa3e0452a514666ca8fb204eca1f0359632113e13fc"
+text = "将精确有理数舍入到最近的 binary64 值（向最近值舍入，半途取偶数）。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.from_rat_down"
+based_on = "v1:sha256:8aeb1eeb7d9e891097e0658d4bafb49713469ab70f4b80f85d044567d53da7ff"
+text = "将精确有理数向负无穷舍入为不超过 `x` 的最大 binary64 值。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.from_rat_up"
+based_on = "v1:sha256:6fbd3317121148dab00c26f7a496d558dadc9488bce990ed188e26be56b7bb1e"
+text = "将精确有理数向正无穷舍入为不小于 `x` 的最小 binary64 值。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.ge"
+based_on = "v1:sha256:d20c6a0780b02e7f3d210278a762a9e03174be649c063b780cc004fab65efe2d"
+text = "判断非严格大于等于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.gt"
+based_on = "v1:sha256:8532e0e696dd0d12d9cb2c9cc40717878a4f68b1f7e137768b6378a71dea62f9"
+text = "判断严格大于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.is_finite"
+based_on = "v1:sha256:4551cc99fa2e65f0234dbf17db989edf731ca4a802a475d8ab07ebf5c30c569d"
+text = "无穷大和 NaN 返回 `false`，其余有限值返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.is_infinite"
+based_on = "v1:sha256:2241f92a6ab44c53269deb0047518da8a67747b53a72de9789eb786d29fd5b2a"
+text = "当且仅当 `x` 为正无穷或负无穷时返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.is_nan"
+based_on = "v1:sha256:18ec365a422e1163d0cbc6717f38823c9fa028683742217fcff9712e9ed186b8"
+text = "当且仅当 `x` 为 NaN 时返回 `true`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.le"
+based_on = "v1:sha256:c1ee018b1983a7c92c3a9a1e3c054445d00d5ce2fc93fa0e1f5639ba6a84c5cc"
+text = "判断非严格小于等于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.lt"
+based_on = "v1:sha256:1bc579ad1bf67bdf421d0cc9781087f4eec2d2bfa1a17443c94b22594b4d8b5e"
+text = "判断严格小于的数值顺序。任一操作数为 NaN 时返回 `false`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.max_num"
+based_on = "v1:sha256:591de8474c24e021155436fb85d16684430582cd7168820142c413fa205ded88"
+text = "返回 `x` 与 `y` 的 IEEE 754-2019 `maximumNumber`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.min_num"
+based_on = "v1:sha256:98aca5e7852c4f59e0b986ff137e4b8f55c0f61680ae03487d4832c6f26a8473"
+text = "返回 `x` 与 `y` 的 IEEE 754-2019 `minimumNumber`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.multiply"
+based_on = "v1:sha256:3e5473457334121198e04f37b844cec721697d2846e0e54acf470ea17e3b5835"
+text = "乘法，按向最近值舍入（半途取偶数）一次舍入。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.negate"
+based_on = "v1:sha256:fb8fdf873ee5d4179495b6cecfb7746b7cde18d091a38f80d8477705ed72d5cb"
+text = "仅翻转符号位，即使对 NaN 也同样处理。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.next_down"
+based_on = "v1:sha256:fad962ef336be0a1a8f70b69bc84cecfe69d102ba564700a773519319b7f84e2"
+text = "向负无穷方向步进一个可表示值。NaN 会变为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.next_up"
+based_on = "v1:sha256:b00fa69cebd9ff1fa02f6368b1e7c60f3a08414a7875d0b7d99a5181dfbeb4d0"
+text = "向正无穷方向步进一个可表示值。NaN 会变为标准安静 NaN。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.same"
+based_on = "v1:sha256:bad4f7d51a2cc4e3153879528280935b758e89dc376557b1febbee87be1f7043"
+text = "按数值比较。正负零相等；NaN 与任何值（包括自身）均不相等。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.sqrt"
+based_on = "v1:sha256:86e48d5c371861339e132ddcea1c0531cbc22b893d7411fdf538f17e0739b73e"
+text = "返回正确舍入的平方根，保留零的符号。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.subtract"
+based_on = "v1:sha256:03a98a9144b704866ae0efedccf8db7bc011653c3c26136cb648c86baa499d34"
+text = "减法，按向最近值舍入（半途取偶数）一次舍入。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.to_int_trunc"
+based_on = "v1:sha256:6d625ebae8a7a2c571d219310abb5d10385230ec088b9ffd906893854f38c8f9"
+text = "将有限浮点数向零截断为数学整数；对无穷大和 NaN 返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "numeric.F64.to_rat"
+based_on = "v1:sha256:55421269ad6f0a5a011cfd2df1828d2fc01c278e28d122d49d0ab05670f3b01d"
+text = "对有限输入返回包含精确规范有理数的 `Some`，对无穷大和 NaN 返回 `None`。"

@@ -1,3 +1,4 @@
+import numeric;
 import os;
 
 type State {
@@ -33,10 +34,11 @@ fn begin(at: Int, b: Int) -> State {
 }
 
 fn advance(state: State, b: os.Byte) -> State {
+    let v = numeric.U8.to_int(b);
     match state {
-        State.Ready { at: let at } => begin(at, b.value),
+        State.Ready { at: let at } => begin(at, v),
         State.More { start: let start, end: let end, left: let n, low: let lo, high: let hi } =>
-            if b.value >= lo, b.value <= hi {
+            if v >= lo, v <= hi {
                 if n == 1 { State.Ready { at: end } } else {
                     State.More { start: start, end: end, left: n - 1, low: 128, high: 191 }
                 }
@@ -100,11 +102,11 @@ fn check(read: Read, state: State) ~> Result {
 pub fn inspect(read: Read) ~> Result { check(read, State.Ready { at: 0 }) }
 
 fn test_truncated_sequence_points_to_the_lead_byte() -> Bool {
-    let state = scan[State, os.Byte](advance, [65, 240, 144, 128])(State.Ready { at: 0 });
+    let state = scan[State, os.Byte](advance, [65u8, 240u8, 144u8, 128u8])(State.Ready { at: 0 });
     match finish(state) { Result.Invalid { at: 1 } => true, _ => false }
 }
 
 fn test_surrogate_is_not_a_scalar() -> Bool {
-    let state = scan[State, os.Byte](advance, [237, 160, 128])(State.Ready { at: 0 });
+    let state = scan[State, os.Byte](advance, [237u8, 160u8, 128u8])(State.Ready { at: 0 });
     match finish(state) { Result.Invalid { at: 0 } => true, _ => false }
 }

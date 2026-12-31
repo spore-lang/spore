@@ -10,7 +10,12 @@ use sporec_driver::platform::{
     console::{self, Console},
 };
 
+#[cfg(unix)]
+use sporec_driver::platform::worker::Worker;
+
 enum Provider {
+    #[cfg(unix)]
+    Worker(Bindings<Worker>, Worker),
     Console(Bindings<Console>, Console),
     #[cfg(unix)]
     Basic(Bindings<Host>, Box<Host>),
@@ -63,6 +68,8 @@ fn from_host(value: Data) -> Result<Value> {
 pub(super) fn request(vm: &mut Runtime, name: &str, args: Vec<Value>) -> Result<Value> {
     let provider = vm.host::<Provider>()?;
     let signature = match provider {
+        #[cfg(unix)]
+        Provider::Worker(bindings, _) => bindings.signature(name),
         Provider::Console(bindings, _) => bindings.signature(name),
         #[cfg(unix)]
         Provider::Basic(bindings, _) => bindings.signature(name),
@@ -77,6 +84,10 @@ pub(super) fn request(vm: &mut Runtime, name: &str, args: Vec<Value>) -> Result<
         .map(|(v, ty)| to_host(v, ty))
         .collect::<Result<_>>()?;
     let reply = match provider {
+        #[cfg(unix)]
+        Provider::Worker(bindings, host) => bindings.call(host, name, inputs, |_, _| {
+            Err("unexpected pending worker operation".into())
+        }),
         Provider::Console(bindings, host) => bindings.call(host, name, inputs, |_, _| {
             Err("unexpected pending console operation".into())
         }),
@@ -94,6 +105,12 @@ pub(super) fn launch(program: Program, vm: &mut Runtime) -> Result<u8> {
         })
         .collect::<std::result::Result<_, _>>()?;
     vm.connect(match &program.data.entry {
+        #[cfg(unix)]
+        Entry::Worker(bytes) => {
+            let (table, worker) = Worker::start(bytes)?;
+            Provider::Worker(table, worker)
+        }
+        Entry::Stdout => Provider::Console(console::stdout()?, Console { args }),
         Entry::Console => Provider::Console(console::bindings()?, Console { args }),
         #[cfg(unix)]
         Entry::Basic {
@@ -114,6 +131,10 @@ pub(super) fn launch(program: Program, vm: &mut Runtime) -> Result<u8> {
         _ => return Err("unavailable CLI provider".into()),
     });
     let result = program.start(vm)?;
+    #[cfg(unix)]
+    if let Provider::Worker(_, worker) = vm.host::<Provider>()? {
+        worker.close()?;
+    }
     let code = u8::try_from(result.integer()?).map_err(|_| "platform exit code outside 0..255")?;
     #[cfg(unix)]
     if let Provider::Basic(_, host) = vm.host::<Provider>()? {

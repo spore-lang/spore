@@ -116,7 +116,7 @@ impl Catalog {
             macro_rules! bundled {
                 ($($name:literal),*) => { $(catalog.add($name, language, items, include_str!(concat!("../../../../../stdlib/locales/zh-Hans/", $name, ".toml")));)* };
             }
-            bundled!("builtin", "groups", "os", "task");
+            bundled!("builtin", "groups", "numeric", "os", "task");
         }
         for key in items.keys() {
             catalog

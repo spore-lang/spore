@@ -1,8 +1,9 @@
 # Core Standard Library Reference
 
-Spore provides three built-in core standard library modules:
+The compiler bundles the following modules.
 
 - **`builtin`** — preloaded automatically in every module (no `import` needed).
+- **`numeric`** — opt-in via `import numeric;`.
 - **`os`** — opt-in via `import os;`.
 - **`task`** — opt-in via `import task;`.
 
@@ -23,13 +24,16 @@ Ordinary definitions unfold within their module. Across modules, `pub` controls 
 - `Nat` — unary natural numbers (`Nat.Zero {}`, `Nat.Succ { previous: n }`).
   - Eliminator: `Nat.induct(C, zero, step, n)`.
   - Operations: `Nat.plus`, `Nat.multiply`, `Nat.le`, `Nat.lt`, `Nat.ge`, `Nat.gt`, `Nat.same` (also overloaded on `+`, `*`, `==`, `!=`, `<`, `<=`, `>`, `>=`).
+- `Rat` represents exact rational numbers. A decimal literal such as `0.25` has type `Rat`. Use `Rat.of_pair` with a nonzero denominator, `Rat.divide` with a `Rat.NonZero` divisor, and `Rat.floor`, `Rat.ceil` or `Rat.trunc` for integer results.
 
 ### Core Data Types
 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.induct`).
-- `Byte` — an `Int` refined to `0..=255`. Host channels carry `List[Byte]` without text conversion.
-- `Str` — Unicode scalar sequences (`Str.same`, `Str.scalars(text: Str) -> List[Int]`).
+- `Byte` is an alias for `numeric.U8`. Host channels carry `List[Byte]` without text conversion.
+- `Scalar` is a Unicode scalar value. `Scalar.to_int(c)` returns the code point. `Scalar.try_from_int(n)` returns `Option[Scalar]` and rejects surrogate code points.
+- `Str.scalars(text)` returns `List[Scalar]`. `Str.from_scalars(xs)` reverses the conversion. `Str.same` compares scalar sequences without normalization.
+- `Option[A]` has variants `Option[A].Some { value: x }` and `Option[A].None {}`.
 - `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.induct`.
   - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.
   - `List.fold_left[A, S](step, initial, xs)` takes a pure `(S, A) -> S` step. `List.fold_right[A, S]` takes `(A, S) -> S`.
@@ -55,10 +59,11 @@ Use `match` directly for custom inductive types. The standard library supplies `
   - `Ref.new[A](initial: A) ~> Ref[A]`
   - `Ref.get[A](cell: Ref[A]) ~> A`
   - `Ref.set[A](cell: Ref[A], value: A) ~> Unit`
-- `ByteBuffer` — fixed-length mutable bytes. All five operations use `~>`.
-  - `ByteBuffer.new(n)` returns `Either[Unit, ByteBuffer]` with a fresh zero-filled buffer on success. `ByteBuffer.length(b)` gives its length.
-  - `ByteBuffer.write(b, offset, bytes)` copies a `List[Byte]`. `ByteBuffer.write_u32_le(b, offset, n)` writes four bytes for `0 <= n < 4294967296`. Failed writes return `false` and leave the entire buffer unchanged.
-  - `ByteBuffer.snapshot(b, offset, n)` returns `Either[Unit, List[Byte]]`. Aliases share writes. Earlier snapshots retain their contents. Empty ranges are valid at the end of the buffer.
+- `ByteBuffer` holds a fixed number of mutable bytes. Operations use `~>`.
+  - `ByteBuffer.new(n)` returns `Option[ByteBuffer]`. A fresh buffer contains only zeroes.
+  - `ByteBuffer.write(b, offset, bytes)` copies a `List[Byte]`. `ByteBuffer.write_u32_le(b, offset, 256u32)` writes four bytes in little-endian order. A failed write returns `false` and leaves all bytes unchanged.
+  - `ByteBuffer.read_u32_le(b, offset)` returns `Option[numeric.U32]`. Multi-byte operations have both `_le` and `_be` forms.
+  - `ByteBuffer.snapshot(b, offset, n)` returns `Option[List[Byte]]`. Aliases share writes. Earlier snapshots retain their contents. Empty ranges are valid at the end of the buffer.
 - `HostHandle` — opaque host-issued resource token checked for owner, generation, and liveness.
 - `HandleResult[A]` — `HandleResult[A].Ok { value: v }` or `HandleResult[A].StaleHandle {}`.
 
@@ -71,6 +76,13 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
     refl(n + 0)
 }
 ```
+
+## `numeric` (`import numeric;`)
+
+- Fixed-width integers have 8, 16, 32 or 64 bits. Use explicit suffixes such as `255u8` and `-1i32`.
+- Pick the overflow behavior at the call site. For `255u8` plus `1u8`, `numeric.U8.add_sat` returns `255u8`, `numeric.U8.add_wrap` returns `0u8`, and `numeric.U8.add_checked` returns `None`.
+- `numeric.U8.to_int` converts a byte to an exact integer. `numeric.U8.try_from_int` returns `Option[numeric.U8]`.
+- `numeric.F32` and `numeric.F64` hold IEEE 754 values. Use `0.25f32` or `0.25f64` for a floating-point literal.
 
 ## `os` (`import os;`)
 
