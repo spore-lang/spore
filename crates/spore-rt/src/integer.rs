@@ -65,14 +65,16 @@ impl Value {
         if matches!(&*cached.0, Node::Int(Int::Small(old, _)) if *old == n) {
             return cached.clone();
         }
-        // Only the pool owns this cell. Invalidate its borrowed BigInt view
-        // before publishing the new value. A live collision stays untouched.
         if let Some(Node::Int(Int::Small(old, view))) = Rc::get_mut(&mut cached.0) {
+            // The pool is the sole owner. Discard the previous BigInt view.
             *old = n;
             view.take();
-            return cached.clone();
+        } else {
+            // Leave live aliases untouched, but do not let a long-lived
+            // constant block this cache slot for the rest of the program.
+            *cached = Self::boxed_int(n);
         }
-        Self::boxed_int(n)
+        cached.clone()
     }
 
     pub fn decimal(s: &str) -> Result<Self> {
@@ -105,21 +107,21 @@ impl Value {
 fn a_pooled_integer_changes_only_after_its_last_alias_dies() {
     let mut slot = None;
     let first = Value::reuse_int(&mut slot, i64::MAX);
-    let original = Rc::as_ptr(&first.0);
     let alias = Value::reuse_int(&mut slot, i64::MAX);
     assert!(Rc::ptr_eq(&first.0, &alias.0));
     drop(first);
 
     let view = alias.integer().unwrap();
     let collision = Value::reuse_int(&mut slot, i64::MIN);
-    assert_eq!(view, &BigInt::from(i64::MAX));
     assert_eq!(collision.integer().unwrap(), &BigInt::from(i64::MIN));
-    drop(alias);
+    let replacement = Rc::as_ptr(&collision.0);
+    assert!(Rc::ptr_eq(&collision.0, &slot.as_ref().unwrap().0));
+    drop(collision);
 
     let next = Value::reuse_int(&mut slot, -1000);
-    assert_eq!(Rc::as_ptr(&next.0), original);
+    assert_eq!(Rc::as_ptr(&next.0), replacement);
     assert_eq!(next.integer().unwrap(), &BigInt::from(-1000));
-    assert_eq!(collision.integer().unwrap(), &BigInt::from(i64::MIN));
+    assert_eq!(view, &BigInt::from(i64::MAX));
 }
 
 impl Runtime {
