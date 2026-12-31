@@ -13,3 +13,4 @@ binding = "main"
 
 [dependencies]
 host = { path = "platform" }
+x = { git = "https://github.com/spore-lang/x", rev = "39b8e6612a976579e2b82b713166db71b091f69d" }
