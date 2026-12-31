@@ -96,7 +96,7 @@ Spore 复用可执行文件前会重新核对源码、锁定依赖、宿主接�
 
 ## 开发平台
 
-应用定义要做的事，平台规定应用可以使用的 I/O 接口，提供者实现这些接口，启动器选择提供者。应用清单不能自行授予权限。
+应用在 `spore.toml` 里选择平台。平台规定应用能调用哪些接口，以及宿主怎样启动应用。启动器选择提供者来实现这些操作，并决定授予哪些权限。应用无法自行授权。
 
 在与编译器版本匹配的[源码仓库](https://github.com/spore-lang/spore/releases)根目录里，用同一个[应用](examples/write-cli/README.md)比较选择标准输出提供者前后的差异：
 
@@ -106,9 +106,9 @@ spore audit examples/write-cli/app --host examples/write-cli/host.toml --json
 spore run examples/write-cli/app --host examples/write-cli/host.toml
 ```
 
-第一次审计列出未绑定的外部操作，第二次能追溯到 `stdout.write`。两次审计都不会运行程序。只有最后一条命令会输出 `Hi, 孢子!`。
+应用调用的是 `cli.write`。第一次审计显示，平台声明的 `native.write` 还没有绑定提供者。加上 `--host` 后，第二次审计能追踪到宿主操作 `stdout.write_some`，并列出所需能力 `stdout.write`。两次审计都只检查依赖。只有最后一条命令会运行应用，输出 `Hi, 孢子!`。
 
-[平台开发指南](https://docs.spore-lang.dev/zh/platforms/) · [实现驱动](examples/platform/README.md#implement-a-driver) · [原生、C 和 WebAssembly 目标](examples/applications.md#build-machine-code)
+[平台开发指南](https://docs.spore-lang.dev/zh/platforms/) · [实现驱动](examples/platform/README.md#implement-a-driver) · [构建原生应用](examples/applications.md#build-machine-code)
 
 ## 与其他语言对比
 
