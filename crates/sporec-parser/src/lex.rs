@@ -337,6 +337,7 @@ pub(crate) fn scan<'s>(
             .map_err(|message| ParseError {
                 message: message.to_owned(),
                 span: Span::new(start, scanner.pos),
+                help: None,
             })?;
         emit(Item::Token {
             text: &s[start..scanner.pos],

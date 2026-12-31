@@ -323,8 +323,23 @@ impl Parser<'_> {
                     let start = self.pos;
                     self.attributes()?;
                     let binder = self.pos;
+                    let legacy_case = self.text() == "case"
+                        && lex::ident(self.ahead(1))
+                        && self.ahead(1) != "where";
                     let mut branch = Item::new(Kind::Case, self.span());
-                    self.type_decl(&mut branch)?;
+                    self.type_decl(&mut branch).map_err(|err| {
+                        if legacy_case && err.help.is_none() {
+                            err.with_help(
+                                "omit `case` inside `cases { ... }`; write `Name;` or `Name { ... }` directly",
+                            )
+                        } else if self.text() == "," && err.help.is_none() {
+                            err.with_help(
+                                "terminate branches in `cases { ... }` with `;` (or `{ ... }`), not `,`",
+                            )
+                        } else {
+                            err
+                        }
+                    })?;
                     self.record(&branch, start, binder, binder);
                     d.members.push(branch);
                 }

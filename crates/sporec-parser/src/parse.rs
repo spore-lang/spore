@@ -49,6 +49,7 @@ pub fn fill_expression(source: &str) -> Result<String> {
             return Err(ParseError {
                 span,
                 message: "a fill cannot add holes, assumptions or imports".into(),
+                help: None,
             });
         }
     }
@@ -92,6 +93,7 @@ fn parser(source: &str, tokens: Vec<Span>) -> Result<Parser<'_>> {
                     return Err(ParseError {
                         span,
                         message: "unmatched closing delimiter".into(),
+                        help: None,
                     });
                 }
             }
@@ -102,6 +104,7 @@ fn parser(source: &str, tokens: Vec<Span>) -> Result<Parser<'_>> {
         return Err(ParseError {
             span: tokens[i],
             message: format!("missing '{expected}'"),
+            help: None,
         });
     }
     Ok(Parser {
@@ -179,6 +182,7 @@ impl<'s> Parser<'s> {
         ParseError {
             span: self.span(),
             message: message.into(),
+            help: None,
         }
     }
     fn need(&mut self, s: &str) -> Result<()> {
@@ -207,7 +211,15 @@ impl<'s> Parser<'s> {
         if lex::ident(self.text()) {
             Ok(self.bump().to_owned())
         } else {
-            Err(self.error("expected an identifier"))
+            let err = self.error("expected an identifier");
+            if lex::keyword(self.text()) {
+                Err(err.with_help(format!(
+                    "`{}` is a reserved keyword and cannot be used as an identifier",
+                    self.text()
+                )))
+            } else {
+                Err(err)
+            }
         }
     }
     fn located_name(&mut self) -> Result<Located<String>> {

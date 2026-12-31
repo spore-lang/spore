@@ -334,7 +334,10 @@ pub(crate) fn problem_diagnostic(
     p: Problem,
     severity: Severity,
 ) -> Diagnostic {
-    let d = Diagnostic::new(p.code, severity, p.message);
+    let mut d = Diagnostic::new(p.code, severity, p.message);
+    if let Some(help) = p.help {
+        d = d.with_help(help);
+    }
     let Some(source) = p.file.and_then(|index| sources.get(index)) else {
         return d;
     };

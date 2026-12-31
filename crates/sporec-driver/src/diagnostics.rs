@@ -9,7 +9,11 @@ pub fn diagnostics_for_parse_errors(source: &SourceFile, errors: &[ParseError]) 
     errors
         .iter()
         .map(|error| {
-            let diagnostic = Diagnostic::new("parse-error", Severity::Error, error.message.clone());
+            let mut diagnostic =
+                Diagnostic::new("parse-error", Severity::Error, error.message.clone());
+            if let Some(help) = &error.help {
+                diagnostic = diagnostic.with_help(help.clone());
+            }
             let range = error.span.start..error.span.end;
             if source.contents().get(range.clone()).is_some() {
                 diagnostic.with_primary_span(source.span(range))

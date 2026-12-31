@@ -309,3 +309,36 @@ fn parses_extern_functions_and_keeps_extern_contextual() {
         assert!(sporec_parser::parse(invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn parse_errors_include_targeted_help_for_common_syntax_differences() {
+    let legacy = sporec_parser::parse("type Prio { cases { case P2; } }").unwrap_err();
+    assert!(
+        legacy.help.as_deref().unwrap_or("").contains("omit `case`"),
+        "{legacy:?}"
+    );
+
+    let comma = sporec_parser::parse("type Color { cases { Red, Green } }").unwrap_err();
+    assert!(
+        comma
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("terminate branches"),
+        "{comma:?}"
+    );
+
+    let keyword = sporec_parser::parse("fn match(x: Int) -> Int { x }").unwrap_err();
+    assert!(
+        keyword
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("reserved keyword"),
+        "{keyword:?}"
+    );
+
+    // Valid contextual uses of `case` as a branch identifier still parse cleanly.
+    assert!(sporec_parser::parse("type T { cases { case; } }").is_ok());
+    assert!(sporec_parser::parse("type T { cases { case { pub field x: Int; } } }").is_ok());
+}

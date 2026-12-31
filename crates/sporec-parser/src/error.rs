@@ -6,6 +6,14 @@ use crate::span::Span;
 pub struct ParseError {
     pub message: String,
     pub span: Span,
+    pub help: Option<String>,
+}
+
+impl ParseError {
+    pub fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(help.into());
+        self
+    }
 }
 
 impl std::fmt::Display for ParseError {

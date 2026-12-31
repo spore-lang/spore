@@ -467,6 +467,7 @@ impl Checker {
         branches: &[ast::Branch],
         want: Option<&T>,
         span: Span,
+        subject_name: Option<&str>,
     ) -> Result<(core::Alternatives, T, Purity)> {
         let mut view = env.clone();
         let subject = if subject.flow.is_pure() {
@@ -514,11 +515,17 @@ impl Checker {
             bodies.push((pat, guards, b, e));
         }
         let Some(support) = self.coverage(env, &subject.ty, &patterns)? else {
-            return Err(error(
+            let mut err = error(
                 span,
                 "non_exhaustive",
                 format!("pattern set does not cover {}", subject.ty),
-            ));
+            );
+            if branches.is_empty()
+                && let Some(help) = self.empty_match_help(env, &subject, subject_name)
+            {
+                err = err.with_help(help);
+            }
+            return Err(err);
         };
         let ty = ty.ok_or_else(|| {
             error(
@@ -538,6 +545,33 @@ impl Checker {
         }
         self.close_coverage(&mut arms, support);
         Ok((arms, ty, flow))
+    }
+
+    fn empty_match_help(
+        &self,
+        env: &Env,
+        subject: &Value,
+        subject_name: Option<&str>,
+    ) -> Option<String> {
+        let ty = self.reduce(env, &subject.ty);
+        let Pi(xs, purity, result) = &*ty else {
+            return None;
+        };
+        let [param] = xs.as_slice() else {
+            return None;
+        };
+        if !purity.is_pure() || !self.reduce(env, result).is("builtin.Empty") {
+            return None;
+        }
+        let domain = &param.ty;
+        if let Some(name) = subject_name {
+            return Some(format!(
+                "apply evidence of type `{domain}` to `{name}` before matching (e.g. `match {name}(proof) {{}}`)"
+            ));
+        }
+        Some(format!(
+            "apply evidence of type `{domain}` before matching (e.g. `match neg(proof) {{}}`)"
+        ))
     }
 
     pub(super) fn close_coverage(

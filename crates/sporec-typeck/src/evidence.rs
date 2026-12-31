@@ -450,10 +450,45 @@ impl Checker {
                 return Ok(t);
             }
         }
-        Err(error(
+        let mut err = error(
             span,
             "missing_evidence",
             format!("no local evidence for {goal}"),
+        );
+        if let Some(help) = missing_evidence_help(&goal) {
+            err = err.with_help(help);
+        }
+        Err(err)
+    }
+}
+
+fn missing_evidence_help(goal: &T) -> Option<String> {
+    let Predicate(tests) = &**goal else {
+        return None;
+    };
+    let [(Pat::Bool(true), test)] = tests.as_slice() else {
+        return None;
+    };
+    let Call(f, args) = &**test else {
+        return None;
+    };
+    let Global(q, _) = &**f else {
+        return None;
+    };
+    let [arg] = args.as_slice() else {
+        return None;
+    };
+    if !q.ends_with(".is_nonzero") {
+        return None;
+    }
+    let pred = q.strip_prefix("builtin.").unwrap_or(q);
+    if q == "builtin.Int.is_nonzero" {
+        Some(format!(
+            "guard the divisor with `if {pred}({arg}) {{ ... }} else {{ ... }}` or supply `Int.nonzero_of_pos({arg}, proof)`"
+        ))
+    } else {
+        Some(format!(
+            "guard the divisor with `if {pred}({arg}) {{ ... }} else {{ ... }}`"
         ))
     }
 }

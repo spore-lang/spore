@@ -269,11 +269,19 @@ impl Checker {
         let choice = if let Some(q) = resolved {
             self.choices(&q, None)?
         } else {
-            return Err(error(
-                x.span,
-                "unknown_operator",
-                format!("unregistered '{op}'"),
-            ));
+            let mut err = error(x.span, "unknown_operator", format!("unregistered '{op}'"));
+            let help = match op {
+                "&&" => Some(
+                    "Spore does not predefine `&&`; use nested `if a { b } else { false }` (or `if a, b { ... }` for pure conditions)",
+                ),
+                "||" => Some("Spore does not predefine `||`; use `if a { true } else { b }`"),
+                "!" => Some("Spore does not predefine `!`; use `if cond { false } else { true }`"),
+                _ => None,
+            };
+            if let Some(help) = help {
+                err = err.with_help(help);
+            }
+            return Err(err);
         };
         self.dispatch(env, x, choice, args, want)
     }
@@ -468,7 +476,7 @@ impl Checker {
             }
         }
         if matches.len() != 1 {
-            return Err(error(
+            let mut err = error(
                 x.span,
                 "ambiguous_overload",
                 format!(
@@ -479,7 +487,32 @@ impl Checker {
                         .map(|v| v.ty.to_string())
                         .collect::<Vec<_>>()
                 ),
-            ));
+            );
+            if matches.is_empty() && !targets.is_empty() {
+                let mut signatures = vec![];
+                for target in &targets {
+                    let Some((xs, _, _)) = target.ty.function() else {
+                        continue;
+                    };
+                    let sig = format!(
+                        "({})",
+                        xs.iter()
+                            .map(|p| p.ty.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                    if !signatures.contains(&sig) {
+                        signatures.push(sig);
+                    }
+                }
+                if !signatures.is_empty() {
+                    err = err.with_help(format!(
+                        "registered candidate signatures accept: {}",
+                        signatures.join(", ")
+                    ));
+                }
+            }
+            return Err(err);
         }
         let chosen = targets.swap_remove(matches[0]);
         let (params, _, _) = chosen.ty.function().unwrap();

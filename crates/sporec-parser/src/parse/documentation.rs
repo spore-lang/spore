@@ -227,6 +227,7 @@ impl<'s> Parser<'s> {
                         errors.push(ParseError {
                             span: literal,
                             message: format!("invalid escape in {name}"),
+                            help: None,
                         });
                     }
                 }
@@ -243,6 +244,7 @@ impl<'s> Parser<'s> {
                 errors.push(ParseError {
                     span,
                     message: format!("{reason} {name}"),
+                    help: None,
                 });
             } else {
                 match name {
@@ -293,6 +295,7 @@ impl<'s> Parser<'s> {
                     output.errors.push(ParseError {
                         span,
                         message: "attach attributes to individual cases".into(),
+                        help: None,
                     });
                 }
                 self.visit(&item.members, parent, visible, output);
@@ -320,6 +323,7 @@ impl<'s> Parser<'s> {
                     output.errors.push(ParseError {
                         span,
                         message: format!("missing docstring: {name}"),
+                        help: None,
                     });
                 }
             } else {
