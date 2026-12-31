@@ -6,9 +6,12 @@ pub mod display;
 mod effects;
 #[cfg(unix)]
 mod file;
+pub mod float;
 mod integer;
 mod levels;
 mod list;
+pub mod machine_int;
+pub mod rational;
 pub mod task;
 pub use integer::*;
 pub use levels::Label;
@@ -38,6 +41,10 @@ enum Node {
     Unit,
     Bool(bool),
     Int(integer::Int),
+    Rational(rational::Rational),
+    Scalar(char),
+    MachineInt(machine_int::MachineInt),
+    Float(float::FloatBits),
     Natural(BigInt),
     Text(String),
     // Always points to the original Text node and a UTF-8 character
@@ -169,6 +176,20 @@ impl Value {
             fields,
         }))
     }
+    pub fn option(value: Option<Self>, inner_ty: &str) -> Self {
+        match value {
+            Some(v) => Self::record(
+                "builtin.Option.Some",
+                format!("Option[{inner_ty}].Some"),
+                vec![("value", v)],
+            ),
+            None => Self::record(
+                "builtin.Option.None",
+                format!("Option[{inner_ty}].None"),
+                vec![],
+            ),
+        }
+    }
     pub fn tag(&self) -> Option<&'static str> {
         match &*self.0 {
             Node::Record { tag, .. } => Some(tag),
@@ -237,14 +258,18 @@ impl Value {
             };
             match &*value.0 {
                 Node::Int(n) => text.push_str(&n.big().to_string()),
+                Node::Rational(r) => text.push_str(&r.to_string()),
+                Node::Scalar(c) => text.push_str(&format!("Scalar({})", u32::from(*c))),
+                Node::MachineInt(m) => text.push_str(&m.to_string()),
+                Node::Float(f) => text.push_str(&f.to_string()),
                 Node::Natural(n) => render_nat(&mut text, n)?,
                 Node::Type(label) => text.push_str(&label.render()),
                 Node::Level(_) => return Err("unexpected standalone level".into()),
                 Node::Text(s) => text.push_str(&format!("{s:?}")),
                 Node::Scalars(source, i) => text.push_str(
                     &Self::list(
-                        "List[Int].Empty",
-                        "List[Int].Item",
+                        "List[Scalar].Empty",
+                        "List[Scalar].Item",
                         source.as_str()?[*i..].chars().map(Self::scalar),
                     )
                     .render_with(hint, labels)?,

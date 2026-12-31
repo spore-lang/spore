@@ -110,12 +110,5 @@ pub fn render_nat(out: &mut String, n: &BigInt) -> Result<()> {
 }
 
 pub fn divide(a: &BigInt, b: &BigInt) -> Result<(BigInt, BigInt)> {
-    if b.sign() == Sign::NoSign {
-        return Err("division by zero".into());
-    }
-    let mut r = a % b;
-    if r.sign() == Sign::Minus {
-        r += BigInt::from(b.magnitude().clone());
-    }
-    Ok(((a - &r) / b, r))
+    spore_numeric::divide(a, b).ok_or_else(|| "division by zero".into())
 }

@@ -1,3 +1,4 @@
+import numeric;
 import os;
 import service;
 import task;
@@ -12,7 +13,7 @@ fn first(result: Read) -> Int {
         HandleResult[service.Bytes].StaleHandle {} => 0,
         HandleResult[service.Bytes].Ok { value: let bytes } => match bytes {
             List[os.Byte].Empty {} => 0,
-            List[os.Byte].Item { value: let b, ... } => b.value,
+            List[os.Byte].Item { value: let b, ... } => numeric.U8.to_int(b),
         },
     }
 }
@@ -35,12 +36,12 @@ fn verify(old: HostHandle, current: HostHandle) -> Job {
 
 fn main() -> Job {
     task {
-        let saved = await service.scope[() -> HostHandle]([10],
+        let saved = await service.scope[() -> HostHandle]([10u8],
             h => task.Task.done[Q, P, () -> HostHandle](() => h));
         let old = saved();
         match await service.read(old) {
             HandleResult[service.Bytes].StaleHandle {} =>
-                await service.scope[Int]([20, 0, 255], h => verify(old, h)),
+                await service.scope[Int]([20u8, 0u8, 255u8], h => verify(old, h)),
             _ => 0,
         }
     }

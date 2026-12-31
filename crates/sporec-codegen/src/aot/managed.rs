@@ -87,7 +87,8 @@ fn accelerated(name: &str) -> bool {
 // computed field can keep arbitrarily large call results alive until exit.
 fn literal(image: &Image, t: &T) -> bool {
     match &**t {
-        Unit | Bool(_) | Integer(_) | Natural(_) | Text(_) => true,
+        Unit | Bool(_) | Integer(_) | Natural(_) | Text(_) | Rational(_) | Scalar(_)
+        | MachineInt(_) | Float(_) => true,
         Argument {
             value,
             execute: false,
@@ -420,6 +421,24 @@ impl<'a> Lower<'a> {
                 ..
             } => out.call(Api::Unit, d, 0, 0),
             Integer(n) => out.call(Api::Int, d, self.string(&n.to_string()), 0),
+            Rational(r) => out.call(
+                Api::Rational,
+                d,
+                self.string(&r.numerator().to_string()),
+                self.string(&r.denominator().to_string()),
+            ),
+            Scalar(c) => out.call(Api::Scalar, d, u32::from(*c), 0),
+            MachineInt(m) => {
+                let bits = self.string(&m.bits_u64().to_string());
+                out.call(Api::MachineInt, d, m.width() as u32, bits);
+            }
+            Float(f) => {
+                let (is_f64, bits) = match *f {
+                    sporec_typeck::numeric::FloatBits::F32(b) => (0u32, u64::from(b)),
+                    sporec_typeck::numeric::FloatBits::F64(b) => (1u32, b),
+                };
+                out.call(Api::Float, d, is_f64, self.string(&bits.to_string()));
+            }
             Natural(n) => out.call(Api::Nat, d, self.string(&n.to_string()), 0),
             Impossible(_) => out.call(
                 Api::Fail,
@@ -649,6 +668,10 @@ impl<'a> Lower<'a> {
             }
             Pat::Bool(b) => out.test(Api::IsBool, [reg, u32::from(*b), 0], fail),
             Pat::Integer(n) => out.test(Api::IsInt, [reg, self.string(&n.to_string()), 0], fail),
+            Pat::MachineInt(m) => {
+                let bits = self.string(&m.bits_u64().to_string());
+                out.test(Api::IsMachineInt, [reg, m.width() as u32, bits], fail);
+            }
             Pat::Record(name, fields) => {
                 let mut tags = vec![self.string(name)];
                 for (tag, parents) in &self.image.parents {

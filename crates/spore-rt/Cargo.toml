@@ -19,6 +19,7 @@ num-bigint.workspace = true
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 rayon-core = { version = "1.13", optional = true }
 serde.workspace = true
+spore-numeric = { path = "../spore-numeric" }
 stacker.workspace = true
 
 [features]

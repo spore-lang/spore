@@ -4,6 +4,7 @@ Write `import os;` to use the path, result and directory interfaces.
 """)
 
 import builtin;
+import numeric;
 
 ## Compatibility alias for the preloaded `Byte` type.
 pub open static Byte = builtin.Byte;
@@ -28,7 +29,7 @@ pub type Path {
     @doc.example("os-path-bytes#byte_relative")
     pub method is_absolute() -> Bool {
         match self.bytes {
-            List[Byte].Item { value: 47, rest: _ } => true,
+            List[Byte].Item { value: 47u8, rest: _ } => true,
             _ => false
         }
     }
@@ -58,18 +59,16 @@ pub type Path {
 # Insert a slash only if the base path lacks a trailing one.
 fn join_byte(byte: Byte, tail: List[Byte], joined: List[Byte]) -> List[Byte] {
     let rest: List[Byte] = match (tail, byte) {
-        (List[Byte].Empty {}, 47) => joined,
-        (List[Byte].Empty {}, _) => List[Byte].Item { value: 47, rest: joined },
+        (List[Byte].Empty {}, 47u8) => joined,
+        (List[Byte].Empty {}, _) => List[Byte].Item { value: 47u8, rest: joined },
         _ => joined
     };
     List[Byte].Item { value: byte, rest: rest }
 }
 
-# Check the refinement when introducing a byte. For the prefixes and
-# payload widths below every constructed value is in 0..255.
+# For valid prefixes and payload widths below every value lies in 0..255.
 fn pack(base: Int, payload: Int) -> Byte {
-    let b = base + payload;
-    if b >= 0, b < 256 { b } else { 0 }
+    numeric.U8.from_int_sat(base + payload)
 }
 
 fn continuation(n: Int, rest: List[Byte]) -> List[Byte] {
@@ -97,7 +96,7 @@ fn encode_scalar(n: Int, tail: List[Byte]) -> List[Byte] {
 }
 
 fn encode_utf8(text: Str) -> List[Byte] {
-    List.fold_right[Int, List[Byte]](encode_scalar, [], Str.scalars(text))
+    List.fold_right[Scalar, List[Byte]]((c, tail) => encode_scalar(Scalar.to_int(c), tail), [], Str.scalars(text))
 }
 
 fn is_scalar(n: Int) -> Bool {

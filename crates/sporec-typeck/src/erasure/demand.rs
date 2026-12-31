@@ -420,7 +420,9 @@ impl Graph<'_> {
                     }
                 }
             }
-            Pat::Integer(_) | Pat::Bool(_) => self.require(at, source, Need::Whole),
+            Pat::Integer(_) | Pat::MachineInt(_) | Pat::Bool(_) => {
+                self.require(at, source, Need::Whole)
+            }
             Pat::Any | Pat::Never => {}
         }
     }

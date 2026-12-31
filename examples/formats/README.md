@@ -37,7 +37,7 @@ import toml;
 import json;
 
 fn convert(source: Str) -> text.Result[text.Text] {
-    match toml.parse(Str.scalars(source)) {
+    match toml.parse(text.of_str(source)) {
         text.Result.Err { error: let e } => text.err[text.Text](e),
         text.Result.Ok { value: let v } => text.ok[text.Text](json.render(v)),
     }
@@ -74,7 +74,8 @@ fn convert(source: Str) -> text.Result[text.Text] {
 
 The [binary package](binary/src/binary.sp) represents `U32` and `U64` as bounded
 `Int` values. [u32](binary/src/u32.sp) and [u64](binary/src/u64.sp) expose the same
-operations. A prefix read consumes four or eight little-endian bytes. Keep
+operations. Each `Byte` is a `numeric.U8`. A prefix read consumes four
+or eight little-endian bytes. Keep
 `read.rest` for the next field. For a field supplied on its own, check that the
 suffix is empty.
 
@@ -83,7 +84,7 @@ import binary;
 import u32;
 
 fn test_count() -> Bool {
-    match u32.read_le([160, 134, 1, 0]) {
+    match u32.read_le([160u8, 134u8, 1u8, 0u8]) {
         Either.Right { value: let read } when (List.Empty {} = read.rest) => {
             let bytes = u32.write_le(read.value);
             if read.value.value == 100000, List.length[Byte](bytes) == 4 { true } else { false }

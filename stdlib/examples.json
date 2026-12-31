@@ -156,7 +156,7 @@
       "D-app",
       "D-lit"
     ],
-    "source": "fn inc(x: Byte, h: when (x.value < 255)) -> Byte {\n    let lo = Int.succ_nonneg(x.value, _);\n    let hi = Int.succ_lt_succ(x.value, 255, h);\n    x.value + 1\n}\n\nfn inc_sat(x: Byte) -> Byte {\n    if h: x.value < 255 { inc(x, h) } else { x }\n}\n\nfn end_of_item(i: Int, n: Int, h: when (i < n)) -> Int when self <= n {\n    let ok = Int.add_one_le_of_lt(i, n, h);\n    i + 1\n}\n\nstatic first = inc_sat(0).value;\nstatic last = inc_sat(254).value;\nstatic retained = inc_sat(255).value;\nstatic endpoint = end_of_item(0, 1, ()).value;\n",
+    "source": "static Octet = Int when (Int.le(0, self), Int.lt(self, 256));\n\nfn inc(x: Octet, h: when (x.value < 255)) -> Octet {\n    let lo = Int.succ_nonneg(x.value, _);\n    let hi = Int.succ_lt_succ(x.value, 255, h);\n    x.value + 1\n}\n\nfn inc_sat(x: Octet) -> Octet {\n    if h: x.value < 255 { inc(x, h) } else { x }\n}\n\nfn end_of_item(i: Int, n: Int, h: when (i < n)) -> Int when self <= n {\n    let ok = Int.add_one_le_of_lt(i, n, h);\n    i + 1\n}\n\nstatic first = inc_sat(0).value;\nstatic last = inc_sat(254).value;\nstatic retained = inc_sat(255).value;\nstatic endpoint = end_of_item(0, 1, ()).value;\n",
     "stop": "dynamic/ok"
   },
   "false-reflexivity": {
@@ -616,12 +616,14 @@
     "file": "spec/conformance/cases/dynamic/ok/scalar-utf8.sp",
     "rules": [
       "S-primitive",
-      "S-refinement-intro",
+      "S-scalar",
+      "S-machine-int",
       "S-platform",
-      "D-lit",
+      "D-scalar",
+      "D-machine-int",
       "D-app"
     ],
-    "source": "static codes: Str.scalars(\"A\\0中🪴\") ~= [65, 0, 20013, 129716] = refl([65, 0, 20013, 129716]);\n\nstatic middle = List.induct[Int](_ => Int, 0, (x, _, _) => x, Str.scalars(\"中\"));\nstatic verbatim = List.induct[Byte](_ => Int, 0,\n    (b, _, rest) => b.value + 1000 * rest, [0, 255, 65]);\n",
+    "source": "import numeric;\n\nstatic roundtrip: Str.from_scalars(Str.scalars(\"A\\0中🪴\")) ~= \"A\\0中🪴\" = refl(\"A\\0中🪴\");\n\nstatic codes = List.induct[Scalar](\n    _ => List[Int],\n    [],\n    (c, _, rest) => List[Int].Item { value: Scalar.to_int(c), rest: rest },\n    Str.scalars(\"A\\0中🪴\")\n);\nstatic expected_codes: codes ~= [65, 0, 20013, 129716] = refl([65, 0, 20013, 129716]);\n\nstatic middle = List.induct[Scalar](_ => Int, 0, (x, _, _) => Scalar.to_int(x), Str.scalars(\"中\"));\nstatic verbatim = List.induct[Byte](_ => Int, 0,\n    (b, _, rest) => numeric.U8.to_int(b) + 1000 * rest, [0u8, 255u8, 65u8]);\n",
     "stop": "dynamic/ok"
   },
   "task-fresh-ticket": {

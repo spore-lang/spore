@@ -24,7 +24,7 @@ import jobs;
 import process;
 import task;
 
-static cmd = process.command("exporter", [], [0, 255]);
+static cmd = process.command("exporter", [], [0u8, 255u8]);
 
 fn plan() -> task.Task[jobs.Request, jobs.Reply, jobs.Outcome] {
     process.capture(cmd)

@@ -1,4 +1,5 @@
 import binary;
+import numeric;
 import u32;
 import u64;
 
@@ -6,7 +7,7 @@ fn same_bytes(xs: List[Byte], ys: List[Byte]) -> Bool {
     match (xs, ys) {
         (List.Empty {}, List.Empty {}) => true,
         (List.Item { value: let a, rest: let tail }, List.Item { value: let b, rest: let rest })
-            when a.value == b.value => same_bytes(tail, rest),
+            when numeric.U8.same(a, b) => same_bytes(tail, rest),
         _ => false,
     }
 }
@@ -22,10 +23,10 @@ fn fits_stl(prefix: List[Byte], size: Int) -> Bool {
 }
 
 fn test_stl_count() -> Bool {
-    let bytes: List[Byte] = [160, 134, 1, 0];
+    let bytes: List[Byte] = [160u8, 134u8, 1u8, 0u8];
     if fits_stl(bytes, 5000084),
     Bool.False {} = fits_stl(bytes, 5000083),
-    Bool.False {} = fits_stl([160, 134, 1], 5000084),
+    Bool.False {} = fits_stl([160u8, 134u8, 1u8], 5000084),
     Either.Right { value: let prefix } = u32.read_le(bytes) {
         if prefix.value.value == 100000 { same_bytes(u32.write_le(prefix.value), bytes) } else { false }
     } else { false }
@@ -52,13 +53,13 @@ fn test_wrapping_words() -> Bool {
 fn test_prefix_reads() -> Bool {
     let x: binary.U32 = 2163216129;
     let y: binary.U64 = 18364758544493064720;
-    let a: List[Byte] = [1, 15, 240, 128];
-    let b: List[Byte] = [16, 50, 84, 118, 152, 186, 220, 254];
-    let input = List.append[Byte](a, List.append[Byte](b, [0, 255]));
+    let a: List[Byte] = [1u8, 15u8, 240u8, 128u8];
+    let b: List[Byte] = [16u8, 50u8, 84u8, 118u8, 152u8, 186u8, 220u8, 254u8];
+    let input = List.append[Byte](a, List.append[Byte](b, [0u8, 255u8]));
     if Either.Right { value: let first } = u32.read_le(input) {
         if Either.Right { value: let second } = u64.read_le(first.rest) {
             if first.value.value == x.value, second.value.value == y.value,
-            same_bytes(second.rest, [0, 255]),
+            same_bytes(second.rest, [0u8, 255u8]),
             same_bytes(u32.write_le(x), a), same_bytes(u64.write_le(y), b) { true } else { false }
         } else { false }
     } else { false }
@@ -66,9 +67,9 @@ fn test_prefix_reads() -> Bool {
 
 fn test_short_input() -> Bool {
     if Either.Left { value: binary.Error.ShortInput {} } = u32.read_le([]),
-    Either.Left { value: binary.Error.ShortInput {} } = u32.read_le([0, 1, 2]),
-    Either.Left { value: binary.Error.ShortInput {} } = u64.read_le([0, 1]),
-    Either.Left { value: binary.Error.ShortInput {} } = u64.read_le([0, 1, 2, 3, 4, 5, 6]) { true } else { false }
+    Either.Left { value: binary.Error.ShortInput {} } = u32.read_le([0u8, 1u8, 2u8]),
+    Either.Left { value: binary.Error.ShortInput {} } = u64.read_le([0u8, 1u8]),
+    Either.Left { value: binary.Error.ShortInput {} } = u64.read_le([0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8]) { true } else { false }
 }
 
 fn test_logic32() -> Bool {

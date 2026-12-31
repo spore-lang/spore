@@ -33,6 +33,7 @@ pub(super) fn observe(request: &Value, evaluate: Evaluate) -> Value {
             "builtin" => StandardModule::Builtin,
             "os" => StandardModule::Os,
             "task" => StandardModule::Task,
+            "numeric" => StandardModule::Numeric,
             _ => return json!({"parse":true,"error":"unknown standard module"}),
         };
         return match check_standard(origin, &module) {

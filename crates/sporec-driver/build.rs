@@ -54,6 +54,7 @@ fn compiler_id(runtimes: blake3::Hash) -> blake3::Hash {
     for krate in [
         "spore",
         "spore-batch",
+        "spore-numeric",
         "spore-rt",
         "sporec-codegen",
         "sporec-exec",

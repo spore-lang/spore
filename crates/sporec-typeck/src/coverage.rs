@@ -3,7 +3,6 @@
 //! a time and keep the empty eliminations used for each residual region.
 use super::patterns::wildcard;
 use super::*;
-use num_bigint::BigInt;
 
 type Path = Vec<String>;
 pub(super) type Support = BTreeSet<Path>;
@@ -23,7 +22,7 @@ struct Matrix {
     columns: Vec<Column>,
     rows: Vec<Vec<Pat>>,
     subst: Subst,
-    excluded: BTreeMap<String, BTreeSet<BigInt>>,
+    excluded: BTreeMap<String, BTreeSet<T>>,
     evidence: Vec<(Path, T)>,
 }
 
@@ -79,10 +78,16 @@ impl Checker {
         for (path, ty) in &m.evidence {
             let ty = self.reduce(env, &ty.sub(&m.subst));
             let impossible = self.uninhabited(&ty)
-                || matches!(&*ty,Predicate(cs) if cs.iter().any(|(p,x)|{
-                    let Pat::Integer(k)=p else{return false};
-                    let v=self.reduce(env,x);
-                    v.head().and_then(|n|m.excluded.get(n)).is_some_and(|xs|xs.contains(k))
+                || matches!(&*ty, Predicate(cs) if cs.iter().any(|(p, x)| {
+                    let key: T = match p {
+                        Pat::Integer(k) => Integer(k.clone()).into(),
+                        Pat::MachineInt(k) => MachineInt(*k).into(),
+                        _ => return false,
+                    };
+                    let v = self.reduce(env, x);
+                    v.head()
+                        .and_then(|n| m.excluded.get(n))
+                        .is_some_and(|xs| xs.contains(&key))
                 }));
             if impossible {
                 support.insert(path.clone());
@@ -131,27 +136,26 @@ impl Checker {
             }
             return Ok(true);
         }
-        if ty.is("builtin.Int") {
+        if ty.is("builtin.Int") || ty.head().and_then(numeric::Width::from_type_name).is_some() {
             let keys = m
                 .rows
                 .iter()
                 .filter_map(|r| match &r[i] {
-                    Pat::Integer(n) => Some(n.clone()),
+                    Pat::Integer(n) => Some((Pat::Integer(n.clone()), T::from(Integer(n.clone())))),
+                    Pat::MachineInt(n) => Some((Pat::MachineInt(*n), T::from(MachineInt(*n)))),
                     _ => None,
                 })
                 .collect::<BTreeSet<_>>();
-            for n in &keys {
-                let branch = m.literal(
-                    i,
-                    Some(Pat::Integer(n.clone())),
-                    Some(Integer(n.clone()).into()),
-                );
+            for (pat, val) in &keys {
+                let branch = m.literal(i, Some(pat.clone()), Some(val.clone()));
                 if !self.cover(env, branch, None, support)? {
                     return Ok(false);
                 }
             }
             let mut default = m.literal(i, None, None);
-            default.excluded.insert(cell.key, keys);
+            default
+                .excluded
+                .insert(cell.key, keys.into_iter().map(|(_, v)| v).collect());
             return self.cover(env, default, None, support);
         }
         if let Some(q) = ty.head()

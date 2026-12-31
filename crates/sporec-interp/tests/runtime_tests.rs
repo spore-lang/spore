@@ -65,8 +65,8 @@ fn discarding_a_deep_parser_stack_preserves_its_shared_base() {
             match f { Frame.Open { mark: let n, ... } => n, _ => 0 }
         }
         fn inspect(base: Frame) -> Int {
-            let frames = List.induct[Int](_ => Frame, base,
-                (c, _, parent) => Frame.Open { mark: c, parent: parent }, Str.scalars("INPUT"));
+            let frames = List.induct[Scalar](_ => Frame, base,
+                (c, _, parent) => Frame.Open { mark: Scalar.to_int(c), parent: parent }, Str.scalars("INPUT"));
             match frames { Frame.Open { parent: let p, ... } => top(p), _ => 0 }
         }
         fn main() -> (: Int, : Int) {

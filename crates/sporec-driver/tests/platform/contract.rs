@@ -128,6 +128,15 @@ fn the_selected_module_cannot_supply_pure_or_unchecked_implementations() {
         ("pub fn write(s: Str) -> Int;", "platform_host"),
         ("pub fn write(s: Str) ~> Int { 0 }", "platform_host"),
         ("pub fn write[A](s: A) ~> Int;", "platform_host"),
+        (
+            "pub extern fn write[A: Type](x: A) ~> Bool;",
+            "platform_host",
+        ),
+        (
+            "pub extern fn write[A: Type](s: Str) ~> Int;",
+            "platform_host",
+        ),
+        ("pub extern fn@<u> write(s: Str) ~> Int;", "platform_host"),
         ("pub static write: Str ~> Int;", "platform_host"),
         ("fn write(s: Str) ~> Int;", "platform_host"),
         (
@@ -436,4 +445,27 @@ fn a_host_that_breaks_its_return_contract_cannot_restart_the_failed_stack() {
             .contains("failed")
     );
     assert_eq!(instance.state().buffer, "!");
+}
+
+#[test]
+fn explicit_extern_fn_is_accepted_only_in_the_selected_host_module() {
+    let p = Project::new();
+    p.write(
+        "third-party/src/native.sp",
+        "pub extern fn write(s: Str) ~> Int;",
+    );
+    let program = p.link(bindings()).unwrap();
+    let mut instance = program.instantiate(Output::default()).unwrap();
+    assert_eq!(
+        instance.start("send", vec![text("ok")]).unwrap(),
+        Progress::Returned(number(0))
+    );
+    assert_eq!(instance.state().buffer, "ok");
+
+    let bad = Project::new();
+    bad.write(
+        "third-party/src/api.sp",
+        &format!("{API}\npub extern fn extra(s: Str) ~> Int;"),
+    );
+    bad.reject("platform_host");
 }

@@ -229,6 +229,10 @@ pub enum Form {
     /// Term arguments and lexical captures use Instantiate separately.
     Global(String, Vec<T>),
     Integer(BigInt),
+    Rational(super::numeric::Rational),
+    Scalar(char),
+    MachineInt(super::numeric::MachineInt),
+    Float(super::numeric::FloatBits),
     Text(String),
     Bool(bool),
     Unit,
@@ -293,6 +297,7 @@ pub enum Pat {
     Any,
     Bind(String),
     Integer(BigInt),
+    MachineInt(super::numeric::MachineInt),
     Bool(bool),
     Record(String, Vec<(String, Pat)>),
 }
@@ -841,8 +846,8 @@ impl T {
             AtLevels(t, levels) => visit(t) || levels.values().any(visit),
             Predicate(tests) => tests.iter().any(|(_, x)| visit(x)),
             Cube(_, ty, faces) => visit(ty) || faces.iter().any(|(_, x)| visit(x)),
-            Universe(_) | Local(_) | Integer(_) | Text(_) | Bool(_) | Unit | Natural(_)
-            | Meta(_) => false,
+            Universe(_) | Local(_) | Integer(_) | Rational(_) | Scalar(_) | MachineInt(_)
+            | Float(_) | Text(_) | Bool(_) | Unit | Natural(_) | Meta(_) => false,
         }
     }
     pub(super) fn free(&self, key: &str) -> bool {
@@ -966,6 +971,7 @@ impl fmt::Display for Pat {
             Pat::Any => f.write_str("_"),
             Pat::Bind(key) => write!(f, "let {}", name(key)),
             Pat::Integer(n) => n.fmt(f),
+            Pat::MachineInt(n) => n.fmt(f),
             Pat::Bool(true) => f.write_str("Bool.True {}"),
             Pat::Bool(false) => f.write_str("Bool.False {}"),
             Pat::Record(tag, fields) if tag == "#tuple" => {
@@ -1079,6 +1085,10 @@ impl fmt::Display for T {
             Global(n, _) | Specialized(n, ..) => f.write_str(&show(n)),
             Meta(n) => write!(f, "?{}", name(n)),
             Integer(n) => write!(f, "{n}"),
+            Rational(r) => r.fmt(f),
+            Scalar(c) => write!(f, "Scalar({})", u32::from(*c)),
+            MachineInt(m) => m.fmt(f),
+            Float(x) => x.fmt(f),
             Natural(n) => write!(f, "Nat({n})"),
             Text(s) => write!(f, "{s:?}"),
             Bool(b) => write!(f, "{b}"),

@@ -249,7 +249,24 @@ impl Checker {
             ));
         }
         let name = world::operator(op, args.len() == 1);
-        let choice = if let Some(q) = self.world.resolve(&env.scope, &name) {
+        let resolved = self.world.resolve(&env.scope, &name);
+        if op == "-"
+            && args.len() == 1
+            && resolved.as_deref() == Some("builtin.prefix:-")
+            && let Term::Number(raw) = &args[0].node
+            && args[0].span.start == x.span.start + 1
+            && numeric::has_machine_literal_suffix(raw)
+        {
+            return Ok(match numeric::parse_number_literal(raw, true, x.span)? {
+                numeric::ParsedLiteral::Int(k) => Value::new(Integer(k), T::builtin("Int")),
+                numeric::ParsedLiteral::Rat(r) => Value::new(Rational(r), T::builtin("Rat")),
+                numeric::ParsedLiteral::MachineInt(m) => {
+                    Value::new(MachineInt(m), T::named(m.ty_name()))
+                }
+                numeric::ParsedLiteral::Float(f) => Value::new(Float(f), T::named(f.ty_name())),
+            });
+        }
+        let choice = if let Some(q) = resolved {
             self.choices(&q, None)?
         } else {
             return Err(error(

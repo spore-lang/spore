@@ -501,6 +501,10 @@ impl Checker {
             Argument { value, .. } | Block(value) => self.neutral_type(env, value),
             Bool(_) => Some(T::builtin("Bool")),
             Integer(_) => Some(T::builtin("Int")),
+            Rational(_) => Some(T::builtin("Rat")),
+            Scalar(_) => Some(T::builtin("Scalar")),
+            MachineInt(m) => Some(T::named(m.ty_name())),
+            Float(f) => Some(T::named(f.ty_name())),
             Natural(_) => Some(T::builtin("Nat")),
             Text(_) => Some(T::builtin("Str")),
             Unit => Some(T::builtin("Unit")),
@@ -539,6 +543,7 @@ impl Checker {
                     q.as_str(),
                     "builtin.Ref"
                         | "builtin.List"
+                        | "builtin.Option"
                         | "builtin.Refined"
                         | "builtin.Either"
                         | "builtin.Id"

@@ -17,7 +17,8 @@ fn send(out: Output, bytes: List[Byte], offset: Int, end: Int) ~> Bool {
 }
 
 fn write(out: Output, text: Str) ~> Bool {
-    match os.encode_scalars(Str.scalars(text)) {
+    let codes = List.map[Scalar, Int](Scalar.to_int, Str.scalars(text));
+    match os.encode_scalars(codes) {
         Either.Left { ... } => false,
         Either.Right { value: let bytes } => send(out, bytes, 0, List.length[Byte](bytes)),
     }

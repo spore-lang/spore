@@ -91,7 +91,7 @@ pub type Parsed {
 }
 
 pub fn parse(text: Str) -> Parsed {
-    let parts = split(Str.scalars(text), 43);
+    let parts = split(List.map[Scalar, Int](Scalar.to_int, Str.scalars(text)), 43);
     let release = split(parts.first, 45);
     let core = identifiers(release.first);
     let pre = suffix(release.more);

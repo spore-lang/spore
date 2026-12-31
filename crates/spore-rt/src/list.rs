@@ -1,4 +1,5 @@
 use super::buffer::ByteList;
+use super::machine_int::MachineInt;
 use super::{Node, Result, Runtime, Value};
 use std::{cell::OnceCell, rc::Rc};
 
@@ -108,35 +109,48 @@ impl Value {
         self.as_str()?;
         Ok(Self(Rc::new(Node::Scalars(self.clone(), 0))))
     }
-    pub(super) fn scalar(c: char) -> Self {
-        // Common delimiters and keywords can share immutable integers.
+    pub fn from_scalars(&self) -> Result<Self> {
+        let mut out = String::new();
+        let mut cur = self.clone();
+        loop {
+            if let Node::Scalars(source, start) = &*cur.0 {
+                out.push_str(&source.as_str()?[*start..]);
+                return Ok(Self::text(out));
+            }
+            match cur.tag() {
+                Some("builtin.List.Empty") => return Ok(Self::text(out)),
+                Some("builtin.List.Item") => {
+                    out.push(cur.required("value")?.scalar_char()?);
+                    cur = cur.required("rest")?;
+                }
+                _ => return Err("not a scalar list".into()),
+            }
+        }
+    }
+    pub fn scalar(c: char) -> Self {
         thread_local! {
             static ASCII: [OnceCell<Value>; 128] = const { [const { OnceCell::new() }; 128] };
         }
         if c.is_ascii() {
             ASCII.with(|values| {
                 values[c as usize]
-                    .get_or_init(|| Self::int(u32::from(c)))
+                    .get_or_init(|| Self(Rc::new(Node::Scalar(c))))
                     .clone()
             })
         } else {
-            Self::int(u32::from(c))
+            Self(Rc::new(Node::Scalar(c)))
         }
     }
     pub fn bytes(bytes: Vec<u8>) -> Self {
         Self(Rc::new(Node::Bytes(bytes.into(), 0)))
     }
-    pub(super) fn byte(n: u8) -> Self {
-        // Host bytes are immutable refinements. Share the record and its
-        // arbitrary-precision integer across projections on the same thread.
+    pub fn byte(n: u8) -> Self {
         thread_local! {
             static BYTES: [OnceCell<Value>; 256] = const { [const { OnceCell::new() }; 256] };
         }
         BYTES.with(|bytes| {
             bytes[usize::from(n)]
-                .get_or_init(|| {
-                    Self::record("builtin.Refined", "Refined", vec![("value", Self::int(n))])
-                })
+                .get_or_init(|| Self::machine_int_val(MachineInt::U8(n)))
                 .clone()
         })
     }
@@ -171,6 +185,13 @@ impl Value {
             }
         }
     }
+    fn byte_value(&self) -> Result<u8> {
+        match self.machine_int()? {
+            MachineInt::U8(byte) => Ok(byte),
+            _ => Err("not a byte".into()),
+        }
+    }
+
     pub fn raw_bytes(&self) -> Result<Vec<u8>> {
         self.collect_bytes(usize::MAX)?
             .ok_or_else(|| "cannot allocate byte list".into())
@@ -195,16 +216,14 @@ impl ByteList for Value {
         } = &*self.0
             && let [("value", value), ("rest", tail)] = fields.as_slice()
         {
-            let byte = u8::try_from(value.integer()?).map_err(|_| "not a byte")?;
-            return Ok(Some((byte, tail.clone())));
+            return Ok(Some((value.byte_value()?, tail.clone())));
         }
         match self.tag() {
             Some("builtin.List.Empty") => Ok(None),
-            Some("builtin.List.Item") => {
-                let byte =
-                    u8::try_from(self.required("value")?.integer()?).map_err(|_| "not a byte")?;
-                Ok(Some((byte, self.required("rest")?)))
-            }
+            Some("builtin.List.Item") => Ok(Some((
+                self.required("value")?.byte_value()?,
+                self.required("rest")?,
+            ))),
             _ => Err("not a byte list".into()),
         }
     }
@@ -242,6 +261,27 @@ impl Runtime {
 }
 
 #[test]
+fn both_record_layouts_require_u8_before_a_compact_tail() -> Result<()> {
+    for reversed in [false, true] {
+        let prepend = |head| {
+            let mut fields = vec![("value", head), ("rest", Value::bytes(vec![0, 255]))];
+            if reversed {
+                fields.reverse();
+            }
+            Value::record("builtin.List.Item", "", fields)
+        };
+        assert_eq!(prepend(Value::byte(128)).raw_bytes()?, [128, 0, 255]);
+        assert!(prepend(Value::int(128)).raw_bytes().is_err());
+        assert!(
+            prepend(Value::machine_int_val(MachineInt::U16(128)))
+                .raw_bytes()
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn array_index_keeps_compact_storage_but_not_the_list_spine() -> Result<()> {
     let bytes = Rc::new(vec![1, 2, 3, 4]);
     let snapshot = Rc::downgrade(&bytes);
@@ -261,7 +301,7 @@ fn array_index_keeps_compact_storage_but_not_the_list_spine() -> Result<()> {
     let mut vm = Runtime::default();
     for (i, expected) in [(-1, 7), (0, 9), (1, 2), (3, 4), (4, 7)] {
         let value = vm.call(get.clone(), vec![Value::int(i), Value::byte(7)])?;
-        assert_eq!(value.integer()?, &expected.into());
+        assert_eq!(value.machine_int()?, MachineInt::U8(expected));
     }
     drop(get);
     assert!(snapshot.upgrade().is_none());
@@ -274,13 +314,13 @@ fn retaining_an_index_does_not_force_a_later_buffer_write_to_detach() -> Result<
     let bytes = buffer.snapshot(&0.into(), &8.into()).unwrap();
     let storage = Rc::as_ptr(&bytes);
     let get = Value(Rc::new(Node::Bytes(bytes, 0))).array_index()?;
-    assert!(buffer.write_u32_le(&0.into(), &1.into()));
+    assert!(buffer.write_bytes(&0.into(), &1u32.to_le_bytes()));
     assert_eq!(
         Rc::as_ptr(&buffer.snapshot(&0.into(), &8.into()).unwrap()),
         storage
     );
     let old = Runtime::default().call(get, vec![Value::int(0), Value::byte(7)])?;
-    assert_eq!(old.integer()?, &0.into());
+    assert_eq!(old.machine_int()?, MachineInt::U8(0));
     Ok(())
 }
 
@@ -295,7 +335,7 @@ fn short_byte_indices_release_the_backing_store_and_nested_lists_stay_elements()
     let first = vec![Value::int(0), Value::unit()];
     assert_eq!(vm.call(nested, first.clone())?.raw_bytes()?, [4]);
     assert!(backing.upgrade().is_none());
-    assert_eq!(vm.call(get, first)?.integer()?, &4.into());
+    assert_eq!(vm.call(get, first)?.machine_int()?, MachineInt::U8(4));
     Ok(())
 }
 
@@ -312,10 +352,7 @@ fn scalar_tails_share_text_at_character_boundaries() {
     assert!(Rc::ptr_eq(&input.0, &text.0));
     assert_eq!(*start, '字'.len_utf8());
     drop(input);
-    assert_eq!(
-        tail.required("value").unwrap().integer().unwrap(),
-        &97.into()
-    );
+    assert_eq!(tail.required("value").unwrap().scalar_char().unwrap(), 'a');
     let empty = Value::text("🤖")
         .scalars()
         .unwrap()
@@ -332,22 +369,23 @@ fn a_constructed_prefix_can_be_folded_and_rendered_with_a_scalar_tail() -> Resul
     assert!(tail.field("length").is_none());
     let list = Value::record(
         "builtin.List.Item",
-        "List[Int].Item",
-        vec![("value", Value::int(7)), ("rest", tail)],
+        "List[Scalar].Item",
+        vec![("value", Value::scalar('\u{7}')), ("rest", tail)],
     );
     let ordinary = Value::list(
-        "List[Int].Empty",
-        "List[Int].Item",
-        [7, 65, 0x1f916].into_iter().map(Value::int),
+        "List[Scalar].Empty",
+        "List[Scalar].Item",
+        ['\u{7}', 'A', '🤖'].into_iter().map(Value::scalar),
     );
     assert_eq!(list.render()?, ordinary.render()?);
+    assert_eq!(ordinary.from_scalars()?.as_str()?, "\u{7}A🤖");
 
     let append = Value::closure(
         |_, _, args| {
             Ok(super::Next::Done(Value::text(format!(
                 "{}:{}",
                 args[0].as_str()?,
-                args[1].integer()?
+                u32::from(args[1].scalar_char()?)
             ))))
         },
         vec![],

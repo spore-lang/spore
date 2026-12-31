@@ -410,12 +410,98 @@ services! {
         let result = parallel::map(s.vm, f, args)?;
         s.put(d, result)
     }
+    Rational(s,d,num,den) {
+        let n = s.text(num).parse().map_err(|_| "invalid rational numerator")?;
+        let d_val = s.text(den).parse().map_err(|_| "invalid rational denominator")?;
+        let r = super::rational::Rational::from_parts(n, d_val).ok_or("invalid rational denominator")?;
+        s.put(d, Value::rational_val(r))
+    }
+    Scalar(s,d,code,_z) {
+        let c = char::from_u32(code).ok_or("invalid scalar")?;
+        s.put(d, Value::scalar(c))
+    }
+    MachineInt(s,d,tag,bits) {
+        let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
+        let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
+        s.put(d, Value::machine_int_val(width.from_bits(raw)))
+    }
+    Float(s,d,is_f64,bits) {
+        let val = if is_f64 == 0 {
+            let b: u32 = s.text(bits).parse().map_err(|_| "invalid f32 bits")?;
+            super::float::FloatBits::F32(b)
+        } else {
+            let b: u64 = s.text(bits).parse().map_err(|_| "invalid f64 bits")?;
+            super::float::FloatBits::F64(b)
+        };
+        s.put(d, Value::float_val(val))
+    }
+    IsMachineInt(s,i,tag,bits) {
+        let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
+        let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
+        Ok(s.get(i).machine_int()? == width.from_bits(raw))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::LazyLock;
+
+    #[test]
+    fn a_literal_pool_entry_is_interpreted_at_the_requested_width() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: ["18446744073709551615", "15", "2", "2147483648"]
+                .map(String::from)
+                .into(),
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 1,
+            }],
+        });
+        let program = Program {
+            data: &DATA,
+            request: |_, _, _| unreachable!(),
+            invoke: |_, frame| {
+                use Api::*;
+                let mut emit = |op: Api, x, y, expected: &str| {
+                    assert_eq!(SERVICES[op as usize](frame, 0, x, y), 1);
+                    assert_eq!(frame.get(0).render().unwrap(), expected);
+                };
+                for (tag, value) in [
+                    "255u8",
+                    "65535u16",
+                    "4294967295u32",
+                    "18446744073709551615u64",
+                    "-1i8",
+                    "-1i16",
+                    "-1i32",
+                    "-1i64",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    emit(MachineInt, tag as u32, 0, value);
+                }
+                emit(Rational, 1, 2, "Rat(15/2)");
+                emit(Scalar, 0x10ffff, 0, "Scalar(1114111)");
+                emit(Float, 0, 3, "numeric.F32.from_bits(2147483648u32)");
+                emit(
+                    Float,
+                    1,
+                    0,
+                    "numeric.F64.from_bits(18446744073709551615u64)",
+                );
+                emit(MachineInt, 4, 0, "-1i8");
+                assert_eq!(SERVICES[IsMachineInt as usize](frame, 0, 0, 0), 0);
+                assert_eq!(SERVICES[IsMachineInt as usize](frame, 0, 4, 0), 1);
+                assert_eq!(SERVICES[Return as usize](frame, 0, 0, 0), 1);
+            },
+        };
+        program.start(&mut Runtime::default()).unwrap();
+    }
 
     #[test]
     fn recycled_frames_release_values_on_error_and_start_empty() {

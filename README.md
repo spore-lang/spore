@@ -115,9 +115,9 @@ spx ./examples/platform --help  # prints the literal argument --help
 spc run examples/grow.sp      # reference evaluator
 ```
 
-This checkout ships three [standard library](stdlib/) modules. `builtin` is preloaded. Use `import os;` for byte paths and directories, or `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
+The [standard library](stdlib/) preloads `builtin`, including exact rationals (`Rat`), Unicode scalar values (`Scalar`) and `Option`. Use `import numeric;` for fixed-width integers and floating-point operations, `import os;` for byte paths and directories, and `import task;` for tasks and cleanup. [Directory access](examples/README.md#read-directory-metadata) requires an explicit `--allow-file-read` grant on Unix. `basic-cli` is a separate platform package.
 
-**All three modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. The new toolchain starts at `0.0.1-alpha.1` (`0.0.1a1` in Python packages). [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) is an older implementation despite the higher version number.
+**The bundled modules are experimental.** Public names and signatures may change without a deprecation period. Pin the compiler revision with its bundled library. `spore doc -f json` lists the public API offline, including any deprecation notes. Add `-l zh-Hans` for Simplified Chinese. The new toolchain starts at `0.0.1-alpha.1` (`0.0.1a1` in Python packages). [PyPI 0.0.3](https://pypi.org/project/spore-lang/0.0.3/) is an older implementation despite the higher version number.
 
 Use `spore audit PATH` to inspect assumptions, external declarations and their dependencies without executing a program. See the [Spore stdout provider](examples/write-cli/README.md) for a complete `extern fn` and `--host` example.
 
@@ -136,7 +136,7 @@ For large suites, `spore test --native [PATH]` compiles the same tests into one 
 # platform = "basic-cli"
 #
 # [dependencies]
-# basic-cli = "=0.0.1-alpha.3"
+# basic-cli = "=0.0.1-alpha.4"
 # ///
 ```
 
@@ -160,7 +160,12 @@ Put host grants **before** the script path. Metadata cannot grant permissions. O
 
 ### Create a Unix project
 
-The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.3` and includes `spore.lock`. The first `fetch` needs Git and network access to restore the pinned sources, but does not query the [Spore registry](https://github.com/spore-lang/spore-registry). After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
+When migrating an older project, update the platform along with the compiler.
+`Str.scalars` now returns `List[Scalar]`. Use `Scalar.to_int` for a code point.
+`Byte` is an alias for `numeric.U8`. Write `255u8` for a byte and use
+`numeric.U8.to_int` to widen it. Buffer allocation and reads return `Option`.
+
+The template requests [basic-cli](https://github.com/spore-lang/basic-cli) `=0.0.1-alpha.4` and includes `spore.lock`. The first `fetch` needs Git and network access to restore the pinned sources, but does not query the [Spore registry](https://github.com/spore-lang/spore-registry). After that, `check`, `test`, `run` and `build` verify [local sources](examples/platform/README.md#package-sources) without invoking Git or downloading packages.
 
 ```sh
 spore new hello-app
