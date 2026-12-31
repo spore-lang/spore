@@ -266,6 +266,68 @@ fn sharing_an_arrow_type_does_not_share_the_implementations_obligations() {
 }
 
 #[test]
+fn tuple_patterns_keep_each_callback_with_its_own_carrier() {
+    let defs = "open static Arrow = Type@<0> -> Int;
+                fn hidden(A: Type@<0>) -> Int { let p = Path.refl[A]; 1 }
+                fn ignore(A: Type@<0>) -> Int { 2 }
+                module api {
+                    pub static first: Type@<0> -> Int = hidden;
+                    pub static second: Type@<0> -> Int = ignore;
+                    pub static f: Arrow = first;
+                    pub static g: Arrow = second;
+                }
+                fn apply(p: (: (: Arrow, : Type@<0>), : Bool)) -> Int {
+                    match p { ((let g, let a), Bool.True {}) => g(a), _ => 0 }
+                }
+                fn split(p: (: Arrow, : Type@<0>)) -> Int {
+                    let (let g, _) = p;
+                    let (_, let a) = p;
+                    g(a)
+                }
+                fn via(k: (: Arrow, : Type@<0>) -> Int, p: (: Arrow, : Type@<0>)) -> Int { k(p) }
+                static ok = (apply(((hidden, Int), true)), apply(((ignore, Ref[Int]), true)),
+                             split((hidden, Int)), split((ignore, Ref[Int])),
+                             split((api.first, Int)), split((api.second, Ref[Int])),
+                             split((api.f, Int)), split((api.g, Ref[Int])),
+                             via(split, (hidden, Int)), via(split, (ignore, Ref[Int])));";
+    check(defs);
+    for call in [
+        "apply(((hidden, Ref[Int]), true))",
+        "split((hidden, Ref[Int]))",
+        "split((api.first, Ref[Int]))",
+        "split((api.f, Ref[Int]))",
+        "via(split, (hidden, Ref[Int]))",
+    ] {
+        reject(&format!("{defs} static bad = {call};"), "non_kan_carrier");
+    }
+}
+
+#[test]
+fn projected_carriers_require_a_tracked_input() {
+    let defs = "fn line(p: (: Int, : Type@<0>)) -> Int {
+                    let (_, let a) = p;
+                    let f = Path.refl[a];
+                    1
+                }
+                static ok = line((0, Int));";
+    check(defs);
+    reject(
+        &format!("{defs} static bad = line((0, Ref[Int]));"),
+        "non_kan_carrier",
+    );
+    reject(
+        "fn produce() ~> (: Int, : Type@<0>) { (0, Ref[Int]) }
+         fn main() ~> Int {
+             let p = produce();
+             let (_, let a) = p;
+             let f = Path.refl[a];
+             3
+         }",
+        "non_kan_carrier",
+    );
+}
+
+#[test]
 fn repeated_forwarding_keeps_distinct_arguments_of_the_same_callback() {
     let defs = "static Arrow = Type@<0> -> Int;
                 fn hidden(A: Type@<0>) -> Int { let p = Path.refl[A]; 1 }

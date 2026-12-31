@@ -86,6 +86,8 @@ pub(super) struct World {
     pub files: BTreeSet<String>,
     pub(super) single: Option<String>,
     assembly: Option<Rc<platform::Assembly>>,
+    #[cfg(test)]
+    pub(super) leaf_checks: Option<crate::replay_calls::LeafChecks>,
 }
 impl World {
     fn standard() -> Result<Self> {

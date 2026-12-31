@@ -65,7 +65,7 @@ struct Tree {
     ty: T,
 }
 
-fn global(head: &T, height: u64) -> Option<(&str, &[T], &[T])> {
+pub(super) fn global(head: &T, height: u64) -> Option<(&str, &[T], &[T])> {
     let (target, inputs) = match &**head {
         Form::Instantiate(f, xs) => (f, xs.as_slice()),
         _ => (head, &[][..]),
@@ -79,7 +79,7 @@ fn global(head: &T, height: u64) -> Option<(&str, &[T], &[T])> {
         .then_some((name, levels, inputs))
 }
 
-fn empty_type(t: &T) -> Option<&T> {
+pub(super) fn empty_type(t: &T) -> Option<&T> {
     let Form::Record(tag, fields) = &**t else {
         return None;
     };
@@ -87,7 +87,7 @@ fn empty_type(t: &T) -> Option<&T> {
     (fields.is_empty() && tag.is("builtin.List.Empty")).then_some(u)
 }
 
-fn list_item(t: &T) -> Option<(&T, &T, &T)> {
+pub(super) fn list_item(t: &T) -> Option<(&T, &T, &T)> {
     let Form::Record(tag, fields) = &**t else {
         return None;
     };
@@ -493,7 +493,11 @@ impl Context<'_> {
     }
 }
 
-fn scope<'a>(checker: &Checker, name: &str, slots: impl Iterator<Item = &'a Slot>) -> Option<Env> {
+pub(super) fn scope<'a>(
+    checker: &Checker,
+    name: &str,
+    slots: impl Iterator<Item = &'a Slot>,
+) -> Option<Env> {
     let mut env = Env::at(checker.world.defs.get(name)?).logic();
     for slot in slots {
         env.insert(&slot.key, slot);

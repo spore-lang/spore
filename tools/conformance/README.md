@@ -106,16 +106,16 @@ Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 ## Replay dependent expression trees
 
 Use a trusted local `spore-spec` checkout with `Cartesian.ExpressionAudit`,
-`Cartesian.RecursiveKernel` and the corresponding conformance cases. This
-opt-in task is independent of the pinned catalog. It compiles the generated
-`ObservedCalls` module with Agda in safe mode, then removes its temporary
-directory.
+`Cartesian.RecursiveKernel`, `Cartesian.ProgramKernel`, `Cartesian.ProgramMotive`
+and the corresponding conformance cases. This opt-in task is independent
+of the pinned catalog. It checks the generated modules with Agda in safe
+mode, then removes its temporary directory.
 
 ```bash
 SPORE_SPEC="$(cd ../spore-spec && pwd)" mise run replay:calls
 ```
 
-Add `--keep` to retain the verified module and its proof dependencies
+Add `--keep` to retain the verified modules and their proof dependencies
 under the printed `.artifacts/calls.*` directory. In `ObservedCalls.agda`
 each query names its source inputs. For example, `Side.Kernel side45`
 takes the caller frame and `evidence45` for the original wall. The
@@ -210,7 +210,7 @@ initial value. `CopyKernel.proof` interprets the witness after arbitrary
 kernel substitution. `CopyKernel.commutes` compares substitution before
 and after list induction. Both use the same positions as `Copy.verify`.
 
-The general theorem needs specified equations and termination for calls
+The first-order theorem needs specified equations and termination for calls
 reachable from the two operands. The source replay covers uniquely resolved
 pure first-order calls, small type parameters, lists, `Id` indices and
 witnesses, and one source guard with potentially many clauses on a path
@@ -218,6 +218,226 @@ projection. Acyclic definitions export projections or empty lists. The
 recursive case above has its own checked equations. The parser, projections
 and arbitrary Rust executions, including opacity, general recursion and
 the independent head reduction limit, remain outside this correspondence.
+
+### Pattern matching and higher-order recursion
+
+The same task imports `ObservedPrograms.agda` from `ObservedCalls.agda`.
+Its [program reader](../../crates/sporec-typeck/src/replay_calls/program.rs)
+pairs parsed declarations with elaborated definitions. It checks nominal
+names before encoding sums of products, matches binder positions against
+fresh keys and retains written list specializations on patterns. The
+projection accepts ordinary pure functions with one nonempty group of
+explicit parameters. Direct calls keep their argument lists in source
+order. Agda relates the whole call to successive unary applications.
+An ordinary two-case tree can have one field of type `I -> Tree`.
+The reader consumes fields in written order. It checks each name against
+the elaborated pattern, removes the selected column and leaves the others
+in declaration order. In `match-interleaved-callback`, the third field
+comes first. A failed list test on the last input skips `test(false)`.
+Both reducers select rows `1, 0, 1, 0, 1`.
+For a tuple literal with an inserted view, the reader requires both
+projections of that same literal in order. Swapping a projection,
+reusing one or applying another coercion fails the readback.
+
+The test build projects direct edges from the checker's flow solver.
+Only the entry function of a contextual instance represents the original
+declaration. A nested lambda has its own parameter positions. The reader
+checks each observed row against the caller's arity and each column
+against the callee's. Smaller arities use unknown padding. Agda derives
+the width from the definitions and checks every claimed link against
+the corresponding argument. Packing and unpacking a value preserves its
+origin. Only a further descent can supply a new strict link. Acquiring a
+named callback needs an edge valid for any later arguments.
+
+In `recursive-alternating-lists`, the tail moves to the other position.
+The square of the call matrix decreases on both list inputs. In
+`recursive-reset-loses-descent`, the second position receives a tail
+but never supplies the next input. Squaring loses every link. The test
+build records the idempotent matrix that triggered rejection. Agda
+checks that this matrix occurs in every closed extension of the direct
+edges and has no decreasing diagonal. Hitting the checker's search
+limit cannot supply that evidence. A direct self-edge with no strict
+links also refutes the projected order. Neither result proves divergence.
+
+The reader observes selected rows in head reduction after all guards
+succeed, reads the demanded data and runs `Checker::compare` in both
+directions on each of the three pairs. An exhausted comparison fails
+the replay. A callback may ignore an argument, so the strict proof machine
+can visit more branches. Agda derives a demand evaluation from that run
+and checks the observed rows against the demand evaluation. An explicit
+field wildcard forces its head. An omitted field in `...` stays suspended.
+In `match-multi-case-fields` only the third input needs to call `test`.
+The selected rows in order are `2, 3, 1, 3`, counting from zero.
+
+Field order can determine whether a comparison on an open term is
+blocked. In `match-tail-before-open-head`, testing the tail of `[x, 1]`
+against the empty list fails before inspecting `x`. In
+`match-open-head-before-tail`, the test of `x` against zero comes first
+and blocks. Substituting any integer for `x` gives the same result in
+both programs. The replay derives `Test.Pointwise` and refutes
+`Test.Claim` for the latter program. It cannot turn pointwise agreement
+into a kernel witness for the rejected source.
+
+Ordinary case types can also be inputs to a branch proof. Closed probes
+use the checked field headers and reconstruct each case in declaration
+order. In `recursive-record-motive`, forwarding a callback zero times or
+once returns the same field. Agda infers a search depth of three from
+the outer case and two list constructors. An arbitrary list tail remains
+symbolic. The wrong-field variant has the same endpoints but returns a
+different integer as its witness.
+
+For a caller matching on its inputs to prove an `Id`, the reader keeps
+each pattern and guard and removes just the outer `refl` at each leaf.
+The [test recorder](../../crates/sporec-typeck/src/replay_calls/program/local.rs)
+observes each original source span just before `Checker::expect`. It
+compares both endpoints to the elaborated argument in that very scope,
+in both directions. It orders visible and shadowed slots by creation
+number and checks their names against each source binder group before
+erasing the names. This catches a swap even when both slots have the
+same type. Agda obtains the local telescope from the typing derivation
+of the witness. The reader rejects exhaustion, a gap in the visited
+prefix, inconsistent repeat visits or a first discrepancy outside the
+reported leaf. Only the observed test world installs the recorder.
+
+Agda reconstructs the source paths and checks each visited comparison
+in the open branch environment. Two calls convert precisely when their
+machine traces can meet. At a suspended pattern or guard, this requires
+the entire stopped states to agree, including their continuations.
+In `match-suspended-fallback`, all three occurrences of `single(xs)`
+wait for the same list. Replacing the witness argument with `single(ys)`
+changes the state. For `xs = []` and `ys = [1]` the endpoints give 9 and
+the witness gives 1. Agda computes both decisions before comparing
+them with the recorded booleans.
+
+The three `match-guard-continuation` cases all stop on the same
+unknown flag. The two endpoints must still apply `mark` after `pick`
+returns. Omitting that call in the witness fails open conversion even
+when `mark` tests 7 and sends every integer to itself. In that case
+Agda proves agreement at every concrete input. Changing just the result
+at 7 to 8 gives a counterexample at `[7]` with the flag on. The four
+fixed samples miss this difference.
+
+In `match-open-record-items-first`,
+the first leaf succeeds. In the second leaf the flag is false but the
+list is unknown. Testing the list first blocks both comparisons, even
+though every concrete input gives the right result. The replay refutes
+the implication from all exposed instances to open conversion. Testing
+the flag first in `match-open-record-enabled-first` instead discharges
+all four leaves. Both open and symbolic proofs are required to construct
+the kernel term.
+
+For a wrong witness the reader also checks the three expressions again
+in copies of the original telescope. It exposes the indicated arm even
+if an earlier arm shadows it. Four concrete inputs
+exercise the Rust reducer. For example, the probe lists are prefixes of
+`[0, 1, 2]`, so a witness using the constant `1` for the second element
+would pass those probes. Agda independently searches for a typed
+counterexample and exposes it as `rejectedInput`. For accepted branches
+it checks an exhaustive symbolic partition. The remaining tail can have
+any length. `Family.Ordered.proof` inhabits the kernel `Id` between the
+two separately computed fields. `Family.Ordered.Natural.commutes` relates
+all three fields to source executions after kernel substitution.
+
+The generated `sites` declaration requires a kernel `Id` at each position in
+`Open.leaves`. Each binding extends the local telescope at its head.
+The witness uses all local slots. Both endpoints use the original
+arguments recovered from the tail of that same typed assignment.
+`Family.AtSite.sample` checks closed data with the same environment
+checker used in counterexample search. Higher-order values can supply
+their logical relation directly through `Family.AtSite.instantiate`.
+`Family.AtSite.agrees-with` relates the local result after substitution
+to the whole witness and every exposed arm at that caller.
+
+The separate `instances` declaration requires one typed local assignment
+at every such position. Agda fills the refined input slots from the
+same representatives used in counterexample search, then checks the
+complete local telescope. An instance rules out an empty domain for
+the local theorem. It does not imply that an earlier row lets execution
+reach this position. The kernel proof never uses the chosen sample.
+
+In `recursive-guard-motive` the guard pairs a flag with the tail of
+a list. Its successful branch passes a captured item through a recursive
+callback. The fallback has only the original pattern bindings.
+Dropping the flag from the proof guard gives a counterexample on
+`[1, 0]` with the flag off. Both endpoints return the first item while
+the witness returns the second.
+
+A tuple assembled from existing locals can refine those same locals.
+In `match-shared-list-alias` the second field aliases the original list
+through a let. The two input lists may vary independently. A saved
+runtime read in the other field still refers to its own stored value.
+
+A pair can also be a single caller parameter. In `match-pair-motive` the
+left endpoint matches the pair directly and the right one first binds
+its two components. The checker reconstructs the pair in the successful
+arm, including the instantiated inner case. In `match-pair-fields-distinct`
+two lists get the same concrete probes. The symbolic partition keeps their
+heads independent and the counterexample assigns `[1]` and `[0]` to them.
+
+The reader keeps local definitions when it removes a terminal `refl`.
+A destructuring `let` must correspond to one unguarded arm. In
+`match-let-bound-pair`, the binding `(let right, let left)` shadows both
+parameters. The new `right` still denotes the original left component.
+
+In the pure model, `Refinement.recover` reconstructs the subject of any
+successful pattern test. `Refinement.restore` consumes bindings and saved
+projections in field order, leaving the caller's variables intact.
+`Equation.enter` repeats the test after simultaneous substitution.
+
+The Rust checker can orient a branch equation as `p = (g, a)`. It uses
+earlier pure bindings for known fields and keeps the origins of neutral
+projections for Kan checking. This lets `g(a)` constrain the carrier
+supplied alongside that callback. The driver tests cover these constraints
+and saved runtime values separately from the pure replay.
+
+In `recursive-callback-composition`, passing `x => use(use(x))` around a
+recursive loop can give the same lexical lambda two self-edges. The inner
+call preserves `x`. Both calls enter a function already saved in the
+closure. The flow solver keeps both calls and marks a strict decrease on
+the separate `Closure` diagonal. This requires a direct read of a pure
+function parameter from the declaring function and the same lexical
+binding at capture and call. An alias, a shadowing binder or a runtime
+callback cannot supply that evidence.
+
+The [test projection](../../crates/sporec-typeck/src/termination/flow/replay.rs)
+records that diagonal at every local call, including its absence. Instances
+of the same site must agree. Agda recovers each declaration slot from the
+typing derivation, including the `let` in `recursive-callback-exchange`.
+`strictCalls` links the site to the smaller callee after any substitution.
+For a terminating group, `Verified.Total.operands` supplies the two
+argument runs before choosing a later substitution. `contextual` preserves
+conversion of observable results under any common continuation. The
+substitution acts on the original stack. A new caller can use values
+outside its image.
+
+The reader also exports cyclic components of unary closures calling
+captured parameters. Each solved matrix stays in its own component,
+with the argument first and the closure second. The solver can merge
+several sites with the same caller, target and matrix. The reader
+therefore keeps every candidate with the observed caller and matrix.
+Agda checks all four cells against each candidate. In
+`recursive-callback-exchange`, both `right(x)` and `left(y)` read the
+nearest variable. Only the former passes the original argument.
+
+`Cycle.applies` uses the saved value and the argument run to derive
+the actual step into the callback and its descent after substitution.
+`Cycle.well-founded` uses the same size-change checker as named calls.
+The replay rejects unsupported mixed components. The Rust solver supplies
+the target sets, candidate associations and component partition.
+
+Only the exact forwarding example, `recursive-callback-forwarding`,
+compares the wrapper with the original function. Agda checks the map
+between both definitions. `mappedBody` uses the target's own recursion
+evidence and `mappedQuery` retypes each endpoint and the witness.
+`allArguments` relates the two functions at arbitrary related inputs.
+For each later kernel substitution, `Mapped.commutes` recovers the same
+three encoded values. Replacing two calls to Boolean negation by one
+would change the result, as `recursive-callback-contracted` demonstrates.
+
+The projection omits general dependent fields, other result motives,
+explicit termination measures and runtime arrows. The replay checks selected
+observations. It does not verify the parser, the reader or all Rust
+executions.
 
 ## Standard library examples
 

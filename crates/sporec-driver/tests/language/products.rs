@@ -18,6 +18,116 @@ fn trace(body: &str, expected: &str) {
 }
 
 #[test]
+fn fixed_width_literals_refine_fields_and_exclude_only_failed_tests() {
+    let src = "import numeric;
+        type Packet { cases { Put { pub field tag: numeric.U8; } } }
+        fn read(p: Packet) -> numeric.U8 {
+            match p { Packet.Put { tag: let t } => t }
+        }
+        fn choose(n: numeric.U8) -> numeric.U8 {
+            match n { 2u8 => 42u8, _ => n }
+        }
+        fn proof(x: numeric.U8) -> (choose(x) ~= choose(x)) {
+            match x { 2u8 => refl(42u8), let rest => refl(rest) }
+        }
+        fn inside(p: Packet) -> (read(p) ~= read(p)) {
+            match p { Packet.Put { tag: 2u8 } => refl(2u8), _ => refl(read(p)) }
+        }";
+    check(src);
+    reject(&src.replace("tag: 2u8", "tag: 2u16"), "pattern_type");
+    reject(
+        &src.replace("2u8 => refl", "2u8 when false => refl"),
+        "type_mismatch",
+    );
+    reject(&src.replace("tag: 2u8", "tag: 3u8"), "type_mismatch");
+}
+
+#[test]
+fn tuple_refinement_keeps_known_values_and_distinguishes_siblings() {
+    let src = "fn nested(a: Int, b: Int) -> (a ~= a) {
+                   let p = ((a, b), true);
+                   let q = p;
+                   match q {
+                       ((let x, let y), Bool.True {}) => refl(x),
+                       _ => refl(a),
+                   }
+               }
+               fn first(p: (: Int, : Int)) -> Int { match p { (let x, _) => x } }
+               fn twice(p: (: Int, : Int)) -> Int {
+                   let q = p;
+                   let before = first(p);
+                   let (let a, _) = p;
+                   let (let x, let y) = q;
+                   let proof: (a ~= x) = refl(a);
+                   let prior: (before ~= x) = refl(x);
+                   y
+               }";
+    check(src);
+    for bad in [
+        src.replace("refl(x)", "refl(y)"),
+        src.replace("a ~= x", "a ~= y"),
+        src.replace("before ~= x", "before ~= y"),
+    ] {
+        reject(&bad, "type_mismatch");
+    }
+}
+
+#[test]
+fn tuple_tests_refine_only_the_variables_that_supplied_the_fields() {
+    let head = "fn head(xs: List[Int]) -> Int {
+        match xs { List[Int].Item { value: let n, ... } => n, _ => 0 }
+    }";
+    for subject in ["(b, xs)", "(b, alias)", "pair"] {
+        let code = format!(
+            "{head}
+            fn proof(b: Bool, xs: List[Int], ys: List[Int]) -> (head(xs) ~= head(xs)) {{
+                let alias = xs;
+                let pair = (b, alias);
+                match {subject} {{
+                    (_, List[Int].Item {{ value: let n, ... }}) => refl(n),
+                    (_, List[Int].Empty {{}}) => refl(0),
+                }}
+            }}"
+        );
+        check(&code);
+        reject(
+            &code.replace("head(xs) ~= head(xs)", "head(xs) ~= head(ys)"),
+            "type_mismatch",
+        );
+    }
+    let twice = format!(
+        "{head}
+        fn shared(xs: List[Int]) -> (head(xs) ~= head(xs)) {{
+            match (xs, xs) {{
+                (List[Int].Item {{ value: let a, ... }}, List[Int].Item {{ value: let b, ... }}) =>
+                    {{ let same: (a ~= b) = refl(a); refl(b) }},
+                _ => refl(head(xs)),
+            }}
+        }}"
+    );
+    check(&twice);
+    let mixed = format!(
+        "{head}
+        fn saved(xs: List[Int], r: Ref[Int]) ~> (head(xs) ~= head(xs)) {{
+            let pair = (Ref.get(r), xs);
+            match pair {{
+                (0, List[Int].Item {{ value: let n, ... }}) => {{
+                    Ref.set(r, 1);
+                    let ok: (pair.0 ~= 0) = refl(0);
+                    refl(n)
+                }},
+                _ => refl(head(xs)),
+            }}
+        }}"
+    );
+    check(&mixed);
+    reject(
+        &mixed.replace("let ok: (pair.0", "let now = Ref.get(r); let ok: (now"),
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn tuple_construction_is_strict_in_every_position() {
     for condition in [
         "mark(log,1), mark(log,2)",
