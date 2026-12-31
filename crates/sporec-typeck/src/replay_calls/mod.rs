@@ -200,6 +200,7 @@ module Links{n} = A.Audit.Links audit{n} lib{lib} refl using (unfold-at)",
         let mut out = "{-# OPTIONS --safe --without-K --two-level #-}
 module ObservedCalls where
 import ObservedPrograms
+import ObservedEliminations
 open import Cartesian.ExpressionFaces
 import Cartesian.CallContext as K
 import Cartesian.ExpressionCore

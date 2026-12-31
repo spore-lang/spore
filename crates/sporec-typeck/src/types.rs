@@ -419,6 +419,21 @@ impl Checker {
             }
             return self.expect(env, v, want, x);
         }
+        // Solve the constructor at its own components before comparing
+        // whole types. Even a constant family can mention an action in
+        // its written index. A tuple variable still uses ordinary subtyping.
+        if let Term::Tuple(xs) = &x.node
+            && let Sigma(ps) = &*expected
+            && ps.len() == xs.len()
+            && !expected.open()
+            && let Some(elements) = value.tuple_components(xs.len())
+        {
+            let tuple = self.tuple_literal(env, xs, Some(expected), elements)?;
+            return Ok(Value {
+                ty: want.clone(),
+                ..tuple
+            });
+        }
         self.unify_levels(env, &actual, &expected, x.span)?;
         if self.compatible(env, &actual, &expected) {
             let term = self.restrict_view(env, &value, &actual, &expected, x.span)?;
