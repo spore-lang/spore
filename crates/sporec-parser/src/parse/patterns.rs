@@ -121,8 +121,7 @@ impl Parser<'_> {
             subject: self.chain(mode)?,
         })
     }
-    pub(super) fn conditional(&mut self) -> Result<Term> {
-        self.need("if")?;
+    fn control_condition(&mut self) -> Result<(Option<String>, Test)> {
         let name = if lex::ident(self.text()) && self.ahead(1) == ":" {
             let n = self.name()?;
             self.bump();
@@ -139,6 +138,17 @@ impl Parser<'_> {
             }
             test = Test::tuple(parts, self.since(start));
         }
+        Ok((name, test))
+    }
+    fn guard_header(&mut self) -> Result<(Option<String>, Test)> {
+        self.need("guard")?;
+        let condition = self.control_condition()?;
+        self.need("else")?;
+        Ok(condition)
+    }
+    pub(super) fn conditional(&mut self) -> Result<Term> {
+        self.need("if")?;
+        let (name, test) = self.control_condition()?;
         let yes = self.block()?;
         self.need("else")?;
         let no = if self.text() == "if" {
@@ -194,6 +204,24 @@ impl Parser<'_> {
                 if p.eat("let") {
                     stmts.push(p.binding()?);
                     continue;
+                }
+                if p.text() == "guard" {
+                    let guard_pos = p.pos;
+                    let start = p.span().start;
+                    if let Some((name, test)) = p.attempt(Self::guard_header) {
+                        if let Some(marker) = p.markers.get_mut(guard_pos) {
+                            *marker = true;
+                        }
+                        let otherwise = p.block()?;
+                        p.need(";")?;
+                        stmts.push(Statement::Guard {
+                            name,
+                            test,
+                            otherwise,
+                            span: p.since(start),
+                        });
+                        continue;
+                    }
                 }
                 if p.text() == "fn"
                     || p.source_modifier(p.pos) == Source::Axiom

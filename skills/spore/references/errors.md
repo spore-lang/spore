@@ -24,6 +24,16 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
 - **Cause:** Chaining non-associative operators (e.g., `a == b == c` or `a < b < c`) or operators with conflicting fixities at the same precedence.
 - **Fix:** Add explicit parentheses: `(a < b)` or combine conditions with tuple matching `if a < b, b < c { ... } else { ... }`.
 
+### `guard_falls_through` / `unreachable_after_exit`
+
+- **Cause:** A `guard C else { ... };` block fails to exit unconditionally on every path (`guard_falls_through`), or code appears in the same block after a `return` or empty match (`unreachable_after_exit`).
+- **Fix:** End every branch of the `guard`'s `else` block with `return ...;` (or an empty `match` elimination), and remove unreachable statements following an unconditional exit.
+
+### `return_outside_function` / `return_position`
+
+- **Cause:** Using `return` outside a `fn`, `method`, lambda, or `task { ... }` body (e.g., in `static`, `when` refinements, type annotations, or dimension abstractions `@i => ...`), or inside a non-control subexpression such as `f(return 0)` or `1 + { return 0; }`.
+- **Fix:** Keep `return` / `return e` directly in statement or branch control positions (`guard ... else { return ...; };`, `if`, `match`, `let x = match ... { ... => return ..., ... };`) within a callable or `task` body.
+
 ## Types, Refinements, and Conversion
 
 ### `type_mismatch`

@@ -1,6 +1,7 @@
 use sporec_driver::{CheckFailure, CheckedFiles, source_file};
 
 mod arithmetic;
+mod control;
 mod dimensions;
 mod erasure;
 mod evidence;

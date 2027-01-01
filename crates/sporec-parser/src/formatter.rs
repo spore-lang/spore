@@ -47,7 +47,7 @@ pub fn format(source: &str) -> Result<String, ParseError> {
 fn is_continuation_tail((text, kind): Token<'_>) -> bool {
     matches!(kind, Arrow | RuntimeArrow | FatArrow | Assign | Operator)
         || matches!(text, "when" | "decreases" | "else")
-        || matches!((text, kind), ("where" | "as", Marker))
+        || matches!((text, kind), ("where" | "as" | "guard", Marker))
 }
 
 fn render_lines(lines: &[Line<'_>]) -> String {
@@ -183,6 +183,7 @@ fn is_prefix_position(prev: Option<&Token<'_>>) -> bool {
                 | Operator
                 | LevelOpen
         ) || lex::keyword(text)
+            || matches!((text, kind), ("guard", Marker))
     })
 }
 

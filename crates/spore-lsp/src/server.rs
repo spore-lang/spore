@@ -1064,6 +1064,7 @@ fn record_field_owner(module: &Module, end: usize) -> Option<Option<String>> {
             | Term::Project(root, _)
             | Term::Task(root)
             | Term::Await(root) => in_expr(root, end),
+            Term::Return(root) => root.as_ref().and_then(|e| in_expr(e, end)),
             Term::Apply(f, args) | Term::Specialize(f, args) => {
                 in_expr(f, end).or_else(|| args.iter().find_map(|a| in_expr(a, end)))
             }
@@ -1106,6 +1107,11 @@ fn record_field_owner(module: &Module, end: usize) -> Option<Option<String>> {
                         .or_else(|| initializer.as_ref().and_then(|e| in_expr(e, end))),
                     Statement::Decl(item) => in_item(item, end),
                     Statement::Do(e) => in_expr(e, end),
+                    Statement::Guard {
+                        test, otherwise, ..
+                    } => in_pattern(&test.pattern, end)
+                        .or_else(|| in_expr(&test.subject, end))
+                        .or_else(|| in_expr(otherwise, end)),
                 })
                 .or_else(|| tail.as_ref().and_then(|e| in_expr(e, end))),
             Term::If(_, test, then_branch, else_branch) => in_pattern(&test.pattern, end)

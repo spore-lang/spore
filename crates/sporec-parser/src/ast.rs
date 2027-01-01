@@ -201,9 +201,10 @@ pub enum Term {
     PurityJoin(Vec<Expr>),
     Task(Expr),
     Await(Expr),
+    Return(Option<Expr>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Statement {
     Let {
         levels: Vec<String>,
@@ -211,8 +212,51 @@ pub enum Statement {
         annotation: Option<Expr>,
         initializer: Option<Expr>,
     },
+    Guard {
+        name: Option<String>,
+        test: Test,
+        otherwise: Expr,
+        span: Span,
+    },
     Decl(Box<Item>),
     Do(Expr),
+}
+impl PartialEq for Statement {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Let {
+                    levels: l1,
+                    pattern: p1,
+                    annotation: a1,
+                    initializer: i1,
+                },
+                Self::Let {
+                    levels: l2,
+                    pattern: p2,
+                    annotation: a2,
+                    initializer: i2,
+                },
+            ) => l1 == l2 && p1 == p2 && a1 == a2 && i1 == i2,
+            (
+                Self::Guard {
+                    name: n1,
+                    test: t1,
+                    otherwise: o1,
+                    span: _,
+                },
+                Self::Guard {
+                    name: n2,
+                    test: t2,
+                    otherwise: o2,
+                    span: _,
+                },
+            ) => n1 == n2 && t1 == t2 && o1 == o2,
+            (Self::Decl(d1), Self::Decl(d2)) => d1 == d2,
+            (Self::Do(e1), Self::Do(e2)) => e1 == e2,
+            _ => false,
+        }
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Test {

@@ -94,7 +94,8 @@ impl World {
         let mut table = Self::default();
         for lib in sporec_stdlib::MODULES {
             let module = ast::parse(lib.source).expect("invalid embedded standard module");
-            table.collect_scope(lib.logical_name, &module.items, 0, true)?;
+            let items = control::lower_items(&module.items)?;
+            table.collect_scope(lib.logical_name, &items, 0, true)?;
         }
         Ok(table)
     }
@@ -144,7 +145,8 @@ impl World {
             if table.assembly.as_ref().is_some_and(|a| a.host == root) {
                 platform::check_host_module(m).map_err(|e| e.at(i))?;
             }
-            table.collect_scope(&root, &m.items, i, false)?;
+            let items = control::lower_items(&m.items).map_err(|e| e.at(i))?;
+            table.collect_scope(&root, &items, i, false)?;
         }
         for q in table.defs.keys() {
             table.validate(q)?;

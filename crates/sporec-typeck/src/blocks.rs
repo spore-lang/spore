@@ -46,6 +46,9 @@ impl Checker {
                     });
                     flow.merge(v.flow);
                 }
+                Statement::Guard { .. } => {
+                    unreachable!("guard statements are lowered before block checking")
+                }
                 Statement::Let {
                     levels,
                     pattern,

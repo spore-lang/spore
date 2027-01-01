@@ -250,3 +250,33 @@ fn extern_is_a_contextual_runtime_signature() {
         assert!(parse(invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn formats_guard_and_return_distinguishing_contextual_calls() {
+    let src = r#"
+        fn guard(n:Int)->Int{n}
+        fn f(x:Int)->Int{
+            let a=guard(x);
+            guard (x>0) else {return a;};
+            guard -x<0 else {return;};
+            x
+        }
+    "#;
+    let formatted = format(src).unwrap();
+    assert!(formatted.contains("guard(x);"), "{formatted}");
+    assert!(
+        formatted.contains("guard (x > 0) else { return a; };"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("guard -x < 0 else { return; };"),
+        "{formatted}"
+    );
+    assert_eq!(parse(&formatted).unwrap(), parse(src).unwrap());
+    assert_eq!(format(&formatted).unwrap(), formatted);
+
+    let ret_tuple = format("fn f()->(:Int,:Int){return(1,2);}").unwrap();
+    assert!(ret_tuple.contains("return (1, 2);"), "{ret_tuple}");
+    let ret_neg = format("fn f()->Int{return -1;}").unwrap();
+    assert!(ret_neg.contains("return -1;"), "{ret_neg}");
+}

@@ -11,6 +11,7 @@ mod blocks;
 mod calls;
 mod coercion;
 mod completion;
+mod control;
 mod data;
 mod dimensions;
 mod erasure;

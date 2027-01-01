@@ -68,7 +68,8 @@ pub fn check_standard(module: StandardModule, input: &ast::Module) -> Result<()>
             world.collect_scope(numeric.logical_name, &dependency.items, 0, true)?;
         }
     }
-    world.collect_scope(name, &input.items, 0, true)?;
+    let items = control::lower_items(&input.items)?;
+    world.collect_scope(name, &items, 0, true)?;
     if let Some(q) = platform
         && !world.defs.contains_key(q)
     {

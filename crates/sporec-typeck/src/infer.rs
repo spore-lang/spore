@@ -260,6 +260,11 @@ impl Checker {
                 "await_outside_task",
                 "await needs an enclosing task body",
             )),
+            Term::Return(_) => Err(error(
+                x.span,
+                "return_outside_function",
+                "return is only allowed inside a fn, method, lambda, or task body",
+            )),
             Term::PurityJoin(_) => Err(error(x.span, "invalid_purity", "purity is a static sort")),
         }
     }

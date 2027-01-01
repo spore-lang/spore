@@ -37,6 +37,7 @@ pub(super) fn suspends(x: &Expr) -> bool {
         // is represented by its fresh continuation parameter.
         Term::Name(name, _) => name.starts_with(AWAIT),
         Term::Member(v, ..) | Term::Project(v, _) | Term::Specialize(v, _) => suspends(v),
+        Term::Return(v) => v.as_ref().is_some_and(suspends),
         Term::Apply(f, xs) => suspends(f) || xs.iter().any(suspends),
         Term::Tuple(xs) | Term::List(xs) | Term::Operator(_, xs) => xs.iter().any(suspends),
         Term::Record(_, fields) => fields.iter().any(|(_, v)| suspends(v)),
@@ -50,6 +51,9 @@ pub(super) fn suspends(x: &Expr) -> bool {
                         initializer: Some(x),
                         ..
                     } => suspends(x),
+                    Statement::Guard {
+                        test, otherwise, ..
+                    } => suspends(&test.subject) || suspends(otherwise),
                     _ => false,
                 })
         }
