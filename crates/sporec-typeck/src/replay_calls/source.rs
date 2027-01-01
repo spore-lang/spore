@@ -14,7 +14,7 @@ fn index(params: &[Param], name: &str) -> Option<usize> {
     params.iter().position(|p| p.name.node == name)
 }
 
-fn small_universe(n: &str, levels: &[Level]) -> bool {
+pub(super) fn small_universe(n: &str, levels: &[Level]) -> bool {
     n == "Type" && matches!(levels, [Level::Number(l)] if l == "0")
 }
 
@@ -75,6 +75,10 @@ pub(super) fn user_name(n: &str) -> bool {
 }
 
 pub(super) fn ordinary(f: &Item) -> bool {
+    f.levels.is_empty() && ordinary_at_levels(f)
+}
+
+pub(super) fn ordinary_at_levels(f: &Item) -> bool {
     let mut bound = std::collections::BTreeSet::new();
     f.generics.iter().chain(&f.params).all(|p| {
         let n = &p.name.node;
@@ -82,7 +86,6 @@ pub(super) fn ordinary(f: &Item) -> bool {
     }) && matches!(f.kind, Kind::Fn | Kind::Static)
         && f.source == Source::Ordinary
         && !f.erased
-        && f.levels.is_empty()
         && f.constraints.is_empty()
         && f.purity == ArrowPurity::Pure
 }

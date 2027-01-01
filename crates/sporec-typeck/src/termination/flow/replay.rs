@@ -66,10 +66,30 @@ fn capture_slots(graph: &Graph, checker: &Checker, names: &[String]) -> Option<C
     }
     let mut result = Captures::default();
     for (definition, name) in names.iter().enumerate() {
-        let params = &checker.headers.get(name)?.params;
+        let h = checker.headers.get(name)?;
+        let params = &h.params;
         let def = checker.report.image.definitions.get(name)?;
+        // The graph enters the body after the function's parameter groups.
+        // C(i) in k's type is not a local invocation of C in that body.
+        let mut code = &def.body;
+        for group in [&h.generics, params] {
+            if group.is_empty() {
+                continue;
+            }
+            let Lambda(slots, next) = &**code else {
+                return None;
+            };
+            if slots
+                .iter()
+                .map(|p| &p.key)
+                .ne(group.iter().map(|p| &p.key))
+            {
+                return None;
+            }
+            code = next;
+        }
         let mut calls = vec![];
-        def.body.for_each(|node| {
+        code.for_each(|node| {
             if let Call(f, _) = node
                 && let Local(k) = &**f
             {
@@ -170,7 +190,8 @@ pub(crate) fn structural_inputs(
     names: &[String],
     arities: &[usize],
 ) -> Option<InputGraph> {
-    let width = *arities.iter().max()?;
+    (names.len() == arities.len()).then_some(())?;
+    let width = arities.iter().copied().max().unwrap_or(0);
     let mut graph = prepare(checker);
     graph.local_calls = Some(vec![]);
     graph.expand(checker);

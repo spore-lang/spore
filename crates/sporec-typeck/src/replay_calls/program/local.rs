@@ -1,9 +1,10 @@
 //! Observe a conversion at its own source site before `expect` can
 //! change the synthesized type. Only the test world installs a reader.
-use super::{Leaf, compare, global, seq, types::Types};
+mod operands;
+use super::{Leaf, Source, compare, global, seq, types::Types};
 use crate::{
     Checker, Env, Value, World,
-    core::{Form, T},
+    core::{Form, Subst, T},
     elaborate,
 };
 use sporec_parser::{Module, Span};
@@ -23,7 +24,9 @@ fn observe(module: &Module, checks: LeafChecks) -> crate::Result<Checker> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Visit {
+    pub(super) arguments: Option<Vec<T>>,
     slots: Vec<(String, T)>,
+    parameters: Vec<super::indexed::Parameter>,
     pub(super) pair: (bool, bool),
 }
 
@@ -31,16 +34,17 @@ impl Visit {
     // Check spelling against the actual insertion order before erasing
     // names. Equal types alone cannot distinguish two swapped bindings.
     // A new block goes first, with its own written order unchanged.
-    pub(super) fn telescope(&self, groups: &[Vec<String>]) -> Option<Vec<&T>> {
+    pub(super) fn telescope(&self, groups: &[Vec<String>]) -> Option<Vec<(&str, &T)>> {
         let mut slots = self.slots.as_slice();
         let mut telescope = Vec::with_capacity(slots.len());
         for names in groups.iter().rev() {
             let (outer, block) = slots.split_at(slots.len().checked_sub(names.len())?);
             names
                 .iter()
-                .eq(block.iter().map(|(n, _)| n))
+                .map(|n| Some(n.as_str()))
+                .eq(block.iter().map(|(k, _)| k.split_once('#').map(|p| p.1)))
                 .then_some(())?;
-            telescope.extend(block.iter().map(|(_, ty)| ty));
+            telescope.extend(block.iter().map(|(key, ty)| (key.as_str(), ty)));
             slots = outer;
         }
         slots.is_empty().then_some(telescope)
@@ -63,11 +67,29 @@ pub(super) fn slots(env: &Env) -> Option<Vec<(&str, &T)>> {
     Some(slots.into_iter().map(|(_, slot)| slot).collect())
 }
 
-fn context(c: &Checker, env: &Env) -> Option<Vec<(String, T)>> {
-    slots(env)?
-        .into_iter()
-        .map(|(key, t)| Some((key.split_once('#')?.1.to_owned(), c.resolve_levels(t))))
-        .collect()
+// A repeated elaboration allocates new numeric keys. Align the slots
+// by insertion order, renaming their uses by the same substitution.
+// Equal names in different pattern scopes must remain distinct.
+fn context(
+    c: &Checker,
+    slots: Vec<(&str, &T)>,
+    arguments: Option<Vec<T>>,
+    pair: (bool, bool),
+) -> Option<Visit> {
+    let mut aligned = Vec::with_capacity(slots.len());
+    let mut rename = Subst::new();
+    for (i, (key, ty)) in slots.into_iter().enumerate() {
+        let name = key.split_once('#')?.1;
+        let local = format!("slot{i}#{name}");
+        aligned.push((local.clone(), c.resolve_levels(ty).sub(&rename)));
+        rename.insert(key.to_owned(), T::local(&local));
+    }
+    Some(Visit {
+        slots: aligned,
+        parameters: vec![],
+        arguments: arguments.map(|args| args.iter().map(|t| t.sub(&rename)).collect()),
+        pair,
+    })
 }
 
 pub(super) struct Trace<V = Visit> {
@@ -80,7 +102,7 @@ impl<V: Clone + PartialEq + 'static> Trace<V> {
     pub(super) fn collect(
         module: &Module,
         sites: Vec<Span>,
-        read: impl Fn(&Checker, &Env, &T, &Value) -> Option<V> + 'static,
+        read: impl Fn(usize, &Checker, &Env, &T, &Value) -> Option<V> + 'static,
     ) -> (crate::Result<Checker>, Self) {
         let trace = Rc::new(RefCell::new(Self {
             sites,
@@ -93,7 +115,7 @@ impl<V: Clone + PartialEq + 'static> Trace<V> {
             Rc::new(move |c, env, span, target, value| {
                 let mut log = recorder.borrow_mut();
                 if let Some(i) = log.sites.iter().position(|s| *s == span) {
-                    log.visit(i, read(c, env, target, value));
+                    log.visit(i, read(i, c, env, target, value));
                 }
             }),
         );
@@ -123,32 +145,72 @@ impl<V: Clone + PartialEq + 'static> Trace<V> {
     }
 }
 
+// The same rigid comparison underlies C(i) and Id(A, i, j). Record
+// both index judgments and require them to explain the entire type
+// comparison, including the first failing application.
+pub(super) fn result(
+    c: &Checker,
+    env: &Env,
+    actual: &T,
+    expected: &T,
+    [x, y]: [&T; 2],
+    [l, r]: [&T; 2],
+) -> Option<(bool, bool)> {
+    let left = compare(c, env, x, l)?;
+    let right = if x == y && l == r {
+        left
+    } else {
+        compare(c, env, y, r)?
+    };
+    (compare(c, env, actual, expected)? == (left && right)).then_some((left, right))
+}
+
 impl Trace {
     pub(super) fn validate(&self, failed: Option<usize>) -> Option<Vec<Visit>> {
         self.verified(failed, |p| p.pair == (true, true))
     }
 
-    pub(super) fn run(module: &Module, sites: &[Leaf]) -> (crate::Result<Checker>, Self) {
+    pub(super) fn run(module: &Module, source: &Source) -> (crate::Result<Checker>, Self) {
+        if let Some(i) = &source.indexed {
+            return operands::observe(module, &source.leaves, i.clone());
+        }
+        let owner = source.owner.clone();
         Self::collect(
             module,
-            sites.iter().map(|s| s.span).collect(),
-            |c, env, target, value| {
+            source.leaves.iter().map(|s| s.span).collect(),
+            move |_, c, env, target, value| {
                 let term = &value.term;
                 let Form::Call(f, xs) = &**term else {
                     return None;
                 };
-                let [z] = xs.as_slice() else { return None };
-                let ("builtin.refl", [_], [_]) = global(&c.resolve_levels(f), 0)? else {
+                let head = c.resolve_levels(f);
+                let ([a, x, y], [b, l, r]) = (target.args(), value.ty.args()) else {
                     return None;
                 };
-                let [_, x, y] = target.args() else {
-                    return None;
+                (target.is("builtin.Id") && value.ty.is("builtin.Id") && compare(c, env, a, b)?)
+                    .then_some(())?;
+                let arguments = match global(&head, 0)? {
+                    ("builtin.refl", [_], [domain]) => {
+                        let [z] = xs.as_slice() else { return None };
+                        (compare(c, env, domain, b)? && l == z && r == z).then_some(())?;
+                        None
+                    }
+                    (q, [], []) if q == owner => {
+                        let h = c.headers.get(q)?;
+                        let sub = super::recursion::specialize(&h.params, xs)?;
+                        let declared = h.result.as_ref()?;
+                        (compare(c, env, declared, target)? && declared.sub(&sub) == value.ty)
+                            .then_some(())?;
+                        Some(xs.clone())
+                    }
+                    _ => return None,
                 };
-                target.is("builtin.Id").then_some(())?;
-                Some(Visit {
-                    slots: context(c, env)?,
-                    pair: (compare(c, env, x, z)?, compare(c, env, y, z)?),
-                })
+                context(
+                    c,
+                    slots(env)?,
+                    arguments,
+                    result(c, env, &value.ty, target, [x, y], [l, r])?,
+                )
             },
         )
     }
@@ -163,25 +225,42 @@ fn path(site: &Leaf) -> Option<String> {
 pub(super) fn emit(
     out: &mut String,
     schema: &Types,
-    sites: &[Leaf],
+    source: &Source,
     prefix: &[Visit],
     failed: Option<usize>,
 ) -> Option<()> {
+    let sites = &source.leaves;
+    let (judgment, result) = if source.recursive_id() {
+        ("Checking.Sites 4096 tt tt", "Open.Return")
+    } else if let Some(i) = &source.indexed {
+        writeln!(out, "  fieldCount : ℕ\n  fieldCount = {}", i.count()).ok()?;
+        (
+            "Checking.Local.Sites 4096 tt",
+            "Open.Return (Checking.Local.indexed fieldCount refl)",
+        )
+    } else {
+        (
+            "Checking.Local.Sites 4096 tt",
+            "Open.Return Checking.Local.identity",
+        )
+    };
     let paths = seq(sites.iter().map(path))?;
     let report = seq(prefix.iter().zip(sites).map(|(visit, site)| {
         let telescope = visit.telescope(&site.groups)?;
         let (x, y) = visit.pair;
         Some(format!(
             "({} , {x} , {y})",
-            seq(telescope.into_iter().map(|t| schema.carrier(t)))?
+            seq(telescope.into_iter().map(|(_, t)| schema.carrier(t)))?
         ))
     }))?;
     writeln!(
         out,
-        "  module Cases = Arms group edges problem
-  module Open = Cases.Local.Sites 4096 tt
+        "  module Open = {judgment}
+  module Return = {result}
   sourcePaths : Open.paths ≡ {paths}
-  sourcePaths = refl"
+  sourcePaths = refl
+  applications : Open.positions ≡ Positions.labels [] layout
+  applications = refl"
     )
     .ok()?;
     if let Some(i) = failed {
@@ -189,29 +268,57 @@ pub(super) fn emit(
         writeln!(
             out,
             "  localFailure = Open.reject tt
-  failedPath : Cases.Local.failed-path localFailure ≡ {at}
+  failedPath : Open.failed-path localFailure ≡ {at}
   failedPath = refl
-  localStatus : Cases.Local.failed-report localFailure ≡ {report}
+  localStatus : Open.failed-report localFailure ≡ {report}
   localStatus = refl
   denied : ¬ Open.Converted
-  denied = Cases.Local.refute localFailure"
+  denied = Open.refute localFailure
+  badResult : ¬ Return.Checked
+  badResult = Return.denied localFailure"
         )
         .ok()
     } else {
         writeln!(
             out,
             "  localProof = Open.verify tt
+  resultTyping : Return.Checked
+  resultTyping = Return.build localProof
+  underSubstitution = Return.substitute resultTyping
   localStatus : Open.report localProof ≡ {report}
   localStatus = refl"
         )
         .ok()
+    }?;
+    if source.indexed.is_some() {
+        let log = seq(prefix.iter().map(|v| {
+            seq(v.parameters.iter().map(|p| {
+                let fields = seq(p.fields.iter().map(|i| Some(i.to_string())))?;
+                Some(format!("({} , {fields} , {})", p.family, p.equal))
+            }))
+        }))?;
+        let proof = if failed.is_some() {
+            "Parameters.failed-check localFailure"
+        } else {
+            "Parameters.complete-check resultTyping"
+        };
+        writeln!(
+            out,
+            "  module Parameters = Open.Parameters fieldCount refl
+  fieldChecks : Parameters.Trace {log}
+  fieldChecks = {proof}"
+        )
+        .ok()?;
     }
+    Some(())
 }
 
 #[test]
 fn only_a_stable_checked_prefix_can_be_exported() {
     let read = |pair| Visit {
+        arguments: None,
         slots: vec![("x".into(), T::builtin("Int"))],
+        parameters: vec![],
         pair,
     };
     let mut trace = Trace {
@@ -234,7 +341,13 @@ fn only_a_stable_checked_prefix_can_be_exported() {
         None,
         Some(read((true, false))),
         Some(Visit {
+            arguments: Some(vec![]),
+            ..read((true, true))
+        }),
+        Some(Visit {
+            arguments: None,
             slots: vec![("x".into(), T::builtin("Bool"))],
+            parameters: vec![],
             pair: (true, true),
         }),
     ] {

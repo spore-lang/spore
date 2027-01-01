@@ -60,6 +60,51 @@ pub fn arithmetic(n: &str, x: &BigInt, y: &BigInt) -> Option<T> {
     )
 }
 
+#[cfg(test)]
+pub(super) enum ReductionEvent {
+    Lookup(String, Vec<T>, bool),
+    Commit(usize),
+}
+
+#[cfg(test)]
+pub(super) type ReductionLog = RefCell<Vec<ReductionEvent>>;
+
+// Reduction and the use of branch equations share the same rule:
+// neither may discard a pending execution step.
+fn executes(t: &T) -> bool {
+    let marked = |arg: &T| matches!(&**arg, Argument { execute: true, .. });
+    match &**t {
+        Call(_, args) | Instantiate(_, args) => args.iter().any(marked),
+        Let(_, value, _) => marked(value),
+        _ => marked(t),
+    }
+}
+
+// A transparent body may discriminate a call or projection already
+// tested by this branch. Only look up this exact subject.
+fn tested<'a>(facts: &'a [(T, T)], subject: &T) -> Option<&'a T> {
+    if !matches!(&**subject, Call(..) | Match(..) | Select(..)) {
+        return None;
+    }
+    facts
+        .iter()
+        .rev()
+        .find_map(|(key, value)| {
+            (key == subject
+                && matches!(&**value, Bool(_) | Integer(_) | MachineInt(_) | Record(..)))
+            .then_some(value)
+        })
+        .filter(|_| !executes(subject))
+}
+
+// Env::refine_case knows the constructor but leaves its unknown
+// fields as projections of the same receiver. Re-expanding that
+// record when comparing s.k with t.k would recreate the question.
+fn projects_back(env: &Env, receiver: &T, key: &str, projection: &T) -> bool {
+    matches!(tested(&env.facts, receiver).map(|t| &**t), Some(Record(_, parts))
+        if parts.iter().any(|(name, value)| name == key && value == projection))
+}
+
 struct Reduction<'a> {
     locals: &'a Subst,
     facts: &'a [(T, T)],
@@ -67,7 +112,7 @@ struct Reduction<'a> {
     exhausted: &'a Cell<bool>,
     client: Option<(&'a World, &'a str)>,
     #[cfg(test)]
-    selected: Option<&'a RefCell<Vec<usize>>>,
+    events: Option<&'a ReductionLog>,
 }
 
 impl<'a> Reduction<'a> {
@@ -86,18 +131,12 @@ impl<'a> Reduction<'a> {
             steps: Cell::new(4096),
             exhausted,
             #[cfg(test)]
-            selected: None,
+            events: None,
         }
     }
 
-    // A tested field can classify a later field underneath a call or
-    // match. Reveal only the demanded projection in this environment.
-    fn tested_field(&self, projection: &T) -> Option<T> {
-        self.facts.iter().rev().find_map(|(key, value)| {
-            (key == projection
-                && matches!(&**value, Bool(_) | Integer(_) | MachineInt(_) | Record(..)))
-            .then(|| value.clone())
-        })
+    fn tested_subject(&self, subject: &T) -> Option<T> {
+        tested(self.facts, subject).cloned()
     }
 
     // A failed unguarded literal contributes precisely this negative
@@ -139,7 +178,7 @@ impl Image {
         self.whnf_in(t, Reduction::new(&Subst::new(), None, &Cell::new(false)))
     }
     fn whnf_in(&self, t: &T, budget: Reduction<'_>) -> T {
-        let head = self.head_step(t, &budget);
+        let head = self.discriminate(t, &budget);
         // Canonicalize only at the requested head, not recursively in the
         // branches of every stuck match encountered while unfolding it.
         if let Match(x, arms) = &*head
@@ -160,6 +199,29 @@ impl Image {
     fn head_step(&self, t: &T, budget: &Reduction<'_>) -> T {
         descend(|| self.reduce_head(t, budget))
     }
+
+    // A saved test can resolve a later elimination of the same pure
+    // subject. First compute the head. A known result wins even in an
+    // impossible branch, and the premise of a when-type keeps its own
+    // decision until conversion compares it with another premise.
+    fn discriminate(&self, t: &T, budget: &Reduction<'_>) -> T {
+        let head = self.head_step(t, budget);
+        if !budget.facts.is_empty()
+            && !budget.exhausted.get()
+            && matches!(&*head, Call(..) | Match(..) | Select(..) | Local(_))
+        {
+            if let Some(v) = budget.tested_subject(&head) {
+                return v;
+            }
+            if &head != t
+                && let Some(v) = budget.tested_subject(t)
+            {
+                return v;
+            }
+        }
+        head
+    }
+
     fn reduce_head(&self, term: &T, budget: &Reduction<'_>) -> T {
         let mut current = term.clone();
         // A block or a beta step can expose another pure local. Follow
@@ -241,6 +303,9 @@ impl Image {
         if costs {
             budget.steps.set(budget.steps.get() - 1);
         }
+        if executes(t) {
+            return t.clone();
+        }
         let go = |x: &T| self.head_step(x, budget);
         let next = match &**t {
             Record(ty, _) if ty.is("builtin.Nat.Zero") => Natural(0.into()).into(),
@@ -255,12 +320,6 @@ impl Image {
                 }
             }
             Instantiate(f, args) | Call(f, args) => {
-                if args
-                    .iter()
-                    .any(|x| matches!(&**x, Argument { execute: true, .. }))
-                {
-                    return t.clone();
-                }
                 let base = if let Instantiate(x, _) = &**f { x } else { f };
                 if let Global(n, _) | Specialized(n, _, _) = &**base
                     && (n.starts_with("builtin.") || n.starts_with("numeric."))
@@ -289,12 +348,26 @@ impl Image {
                     return go(&applied);
                 }
                 let unfold = |name: &str| {
-                    self.definitions.get(name).filter(|d| {
+                    let body = self.definitions.get(name).filter(|d| {
                         budget.can_unfold(name)
                             && d.ty
                                 .function()
                                 .is_none_or(|(_, purity, _)| purity.is_pure())
-                    })
+                    });
+                    #[cfg(test)]
+                    if let Some(log) = budget.events {
+                        let parameters = if matches!(&**t, Instantiate(..)) {
+                            args.clone()
+                        } else {
+                            vec![]
+                        };
+                        log.borrow_mut().push(ReductionEvent::Lookup(
+                            name.to_owned(),
+                            parameters,
+                            body.is_some(),
+                        ));
+                    }
+                    body
                 };
                 match &*target {
                     Global(n, levels) => {
@@ -320,10 +393,7 @@ impl Image {
                 }
             }
             Select(obj, core::Projection { name: k, .. }) => {
-                if let Some(value) = budget.tested_field(t) {
-                    return value;
-                }
-                let root = go(obj);
+                let root = self.discriminate(obj, budget);
                 let root = nat_spine(&root).unwrap_or(root);
                 if let Record(ty, fs) = &*root {
                     if let Some((_, v)) = fs.iter().find(|(name, _)| name == k) {
@@ -339,11 +409,9 @@ impl Image {
                     if &root == obj {
                         return t.clone();
                     }
-                    let field = root.select(k);
-                    return budget.tested_field(&field).unwrap_or(field);
+                    return root.select(k);
                 }
             }
-            Let(_, v, _) if matches!(&**v, Argument { execute: true, .. }) => return t.clone(),
             Let(key, v, b) => b.sub(&BTreeMap::from([(key.clone(), go(v))])),
             Rebuild {
                 recur,
@@ -369,7 +437,7 @@ impl Image {
                 ]))
             }
             Match(x, arms) => {
-                let value = go(x);
+                let value = self.discriminate(x, budget);
                 'arms: for (arm, body) in arms {
                     let mut subst = Subst::new();
                     match self.match_known(&value, &arm.pattern, &mut subst, budget) {
@@ -378,7 +446,7 @@ impl Image {
                         None => break,
                     }
                     for (pat, test) in &arm.guards {
-                        let v = go(&test.sub(&subst));
+                        let v = self.discriminate(&test.sub(&subst), budget);
                         match self.match_known(&v, pat, &mut subst, budget) {
                             Some(true) => {}
                             Some(false) => continue 'arms,
@@ -386,9 +454,9 @@ impl Image {
                         }
                     }
                     #[cfg(test)]
-                    if let Some(log) = budget.selected {
+                    if let Some(log) = budget.events {
                         let index = arms.iter().position(|(a, _)| std::ptr::eq(a, arm)).unwrap();
-                        log.borrow_mut().push(index);
+                        log.borrow_mut().push(ReductionEvent::Commit(index));
                     }
                     return go(&body.sub(&subst));
                 }
@@ -449,7 +517,7 @@ impl Image {
         if !n.starts_with("builtin.") && !n.starts_with("numeric.") {
             return None;
         }
-        let go = |x: &T| self.head_step(x, budget);
+        let go = |x: &T| self.discriminate(x, budget);
         let base = |t: &T| {
             let x = go(t);
             if let Record(ty, fs) = &*x
@@ -688,7 +756,7 @@ impl Image {
                 let indices = self.case_arguments(ty);
                 for (n, p) in parts {
                     let value = &fields.iter().chain(&indices).find(|(k, _)| k == n)?.1;
-                    if !self.match_known(&self.head_step(value, fuel), p, s, fuel)? {
+                    if !self.match_known(&self.discriminate(value, fuel), p, s, fuel)? {
                         return Some(false);
                     }
                 }
@@ -731,6 +799,16 @@ pub(super) struct Visit {
     pub heads: [T; 2],
 }
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct ComparisonTrace {
+    pub visits: Vec<Visit>,
+    // A failed comparison may instead have run out of reduction fuel.
+    // Only the expansion guard starts a path, unwound innermost first.
+    // (visit, row) skips successful siblings of the exhausted branch.
+    pub cutoff: Option<Vec<(usize, usize)>>,
+}
+
 // The environment stays fixed for a conversion. A bare fact comparison
 // gets its own empty environment and never shares the caller's reductions.
 struct Conversion<'a> {
@@ -739,7 +817,7 @@ struct Conversion<'a> {
     exhausted: &'a Cell<bool>,
     heads: Option<&'a RefCell<ConversionHeads>>,
     #[cfg(test)]
-    visits: Option<RefCell<Vec<Visit>>>,
+    trace: Option<RefCell<ComparisonTrace>>,
 }
 
 impl<'a> Conversion<'a> {
@@ -754,7 +832,7 @@ impl<'a> Conversion<'a> {
             exhausted,
             heads,
             #[cfg(test)]
-            visits: None,
+            trace: None,
         }
     }
 }
@@ -1003,6 +1081,17 @@ impl Checker {
         self.reduce_in(&Conversion::new(env, None, &Cell::new(false)), t)
     }
 
+    // A partial head is still a reduct, but is not a stable key for
+    // later pattern tests. Keep the original call at the cutoff.
+    pub(super) fn pattern_subject(&self, env: &Env, t: T) -> T {
+        if !matches!(&*t, Call(..)) {
+            return t;
+        }
+        let exhausted = Cell::new(false);
+        let head = self.reduce_in(&Conversion::new(env, None, &exhausted), &t);
+        if exhausted.get() { t } else { head }
+    }
+
     fn reduce_in(&self, cx: &Conversion<'_>, t: &T) -> T {
         let env = cx.env;
         if env.facts.is_empty() {
@@ -1049,7 +1138,9 @@ impl Checker {
                     continue;
                 }
             }
-            value = y.clone();
+            if !executes(&value) {
+                value = y.clone();
+            }
             break;
         }
         self.report
@@ -1070,28 +1161,34 @@ impl Checker {
     // Observe the same pure head reduction on each demanded data
     // field. Record a row only after all its guards have succeeded.
     #[cfg(test)]
-    pub(super) fn observe_head(
-        &self,
-        env: &Env,
-        t: &T,
-        selected: &RefCell<Vec<usize>>,
-    ) -> Option<T> {
+    pub(super) fn observe_head(&self, env: &Env, t: &T, events: &ReductionLog) -> Option<T> {
         let exhausted = Cell::new(false);
         let locals = Subst::new();
         let mut budget = self.in_branch(env, &locals, &exhausted);
-        budget.selected = Some(selected);
+        budget.events = Some(events);
         let head = self.report.image.whnf_in(t, budget);
         (!exhausted.get() && head == self.reduce(env, t)).then_some(head)
     }
 
     #[cfg(test)]
     pub(super) fn observe_conversion(&self, env: &Env, x: &T, y: &T) -> Option<Vec<Visit>> {
+        let (decision, trace) = self.inspect_comparison(env, x, y);
+        (decision == Comparison::Equal).then_some(trace.visits)
+    }
+
+    #[cfg(test)]
+    pub(super) fn inspect_comparison(
+        &self,
+        env: &Env,
+        x: &T,
+        y: &T,
+    ) -> (Comparison, ComparisonTrace) {
         let cache = RefCell::new(ConversionHeads::default());
         let exhausted = Cell::new(false);
         let mut cx = Conversion::new(env, Some(&cache), &exhausted);
-        cx.visits = Some(RefCell::default());
-        (self.compare_in(&cx, x, y) == Comparison::Equal).then_some(())?;
-        Some(cx.visits?.into_inner())
+        cx.trace = Some(RefCell::default());
+        let result = self.compare_in(&cx, x, y);
+        (result, cx.trace.expect("active trace").into_inner())
     }
 
     fn compare_in(&self, cx: &Conversion<'_>, x: &T, y: &T) -> Comparison {
@@ -1116,6 +1213,10 @@ impl Checker {
             return true;
         }
         if guard.left == 0 && guard.right == 0 {
+            #[cfg(test)]
+            if let Some(log) = &cx.trace {
+                log.borrow_mut().cutoff = Some(vec![]);
+            }
             cx.exhausted.set(true);
             return false;
         }
@@ -1125,8 +1226,8 @@ impl Checker {
             None => (reduce(x), reduce(y)),
         };
         #[cfg(test)]
-        if let Some(log) = &cx.visits {
-            log.borrow_mut().push(Visit {
+        if let Some(log) = &cx.trace {
+            log.borrow_mut().visits.push(Visit {
                 credits: (guard.left, guard.right),
                 inputs: [x.clone(), y.clone()],
                 heads: [a.clone(), b.clone()],
@@ -1175,19 +1276,23 @@ impl Checker {
             (Global(x, l), Global(y, r)) | (Specialized(x, l, _), Specialized(y, r, _)) => {
                 x == y && all(l, r)
             }
-            (Select(x, k), Select(y, l)) => k == l && child(x, y),
+            (Select(x, k), Select(y, l)) if k == l => {
+                if projects_back(env, x, &k.name, &a) && projects_back(env, y, &l.name, &b) {
+                    // These receivers have already reached their tested
+                    // heads. Recurse on their strictly smaller spines.
+                    descend(|| {
+                        self.compare_heads(cx, (x.clone(), y.clone()), Some((x, y)), *children)
+                    })
+                } else {
+                    child(x, y)
+                }
+            }
             (Call(x, xs), Call(y, ys)) | (Instantiate(x, xs), Instantiate(y, ys)) => {
                 child(x, y) && all(xs, ys)
             }
-            (Lambda(xs, r), Lambda(ys, s)) | (Forall(xs, r), Forall(ys, s))
-                if xs.len() == ys.len() =>
-            {
-                let renaming = core::renaming(xs, ys);
-                xs.iter()
-                    .zip(ys)
-                    .all(|(x, y)| x.same_mode(y) && same(&x.ty.sub(&renaming), &y.ty))
-                    && same(&r.sub(&renaming), s)
-            }
+            (Lambda(xs, r), Lambda(ys, s)) | (Forall(xs, r), Forall(ys, s)) => self
+                .align_slots(xs, ys, same)
+                .is_some_and(|(left, right)| same(&r.sub(&left), &s.sub(&right))),
             // Contract a dimension eta expansion only for comparison.
             // Its projection may retain faces absent from the inferred type.
             (Lambda(ps, body), _) | (_, Lambda(ps, body)) if core::dimension_slots(ps) => {
@@ -1229,15 +1334,34 @@ impl Checker {
                 }
                 independent(fs).all(|(k, v)| same(v, &other.select(k)))
             }
-            (Predicate(xs), Predicate(ys)) => align_tests(xs, ys, &mut Subst::new(), same),
+            (Predicate(xs), Predicate(ys)) => self.alignment().tests(xs, ys, same),
             (Match(x, xs), Match(y, ys)) => {
+                #[cfg(test)]
+                let parent = cx
+                    .trace
+                    .as_ref()
+                    .and_then(|log| log.borrow().visits.len().checked_sub(1).map(|i| (log, i)));
+                #[cfg(test)]
+                let mut row = 0;
                 same(x, y)
                     && xs.len() == ys.len()
                     && xs.iter().zip(ys).all(|((a, left), (b, right))| {
-                        let mut rename = Subst::new();
-                        align_patterns(&a.pattern, &b.pattern, &mut rename)
-                            && align_tests(&a.guards, &b.guards, &mut rename, same)
-                            && same(&left.sub(&rename), right)
+                        let mut names = self.alignment();
+                        if !names.patterns(&a.pattern, &b.pattern)
+                            || !names.tests(&a.guards, &b.guards, same)
+                        {
+                            return false;
+                        }
+                        let ok = same(&left.sub(&names.left), &right.sub(&names.right));
+                        #[cfg(test)]
+                        if ok {
+                            row += 1;
+                        } else if let Some((log, visit)) = parent
+                            && let Some(path) = &mut log.borrow_mut().cutoff
+                        {
+                            path.push((visit, row));
+                        }
+                        ok
                     })
             }
             (At(p, is, _), At(q, js, _)) => is == js && child(p, q),
@@ -1249,34 +1373,83 @@ fn is_refl(t: &T, n: &str) -> bool {
     matches!(&**t,Call(f,_) if f.head()==Some(n) || matches!(&**f,Instantiate(g,_) if g.head()==Some(n)))
 }
 
-fn align_tests(
-    xs: &[(Pat, T)],
-    ys: &[(Pat, T)],
-    names: &mut Subst,
-    same: impl Fn(&T, &T) -> bool,
-) -> bool {
-    xs.len() == ys.len()
-        && xs
-            .iter()
-            .zip(ys)
-            .all(|((p, x), (q, y))| same(&x.sub(names), y) && align_patterns(p, q, names))
+// Open both binders with one new rigid local. Renaming only the
+// left side to the right binder is unsound: unfolding a recursive
+// call can reintroduce that binder and capture an outer argument.
+// This is the named counterpart of Congruence.fresh in the replay.
+struct Alignment<'a> {
+    supply: &'a Cell<usize>,
+    left: Subst,
+    right: Subst,
 }
 
-fn align_patterns(a: &Pat, b: &Pat, names: &mut Subst) -> bool {
-    match (a, b) {
-        (Pat::Bind(x), Pat::Bind(y)) => {
-            names.insert(x.clone(), T::local(y));
-            true
+impl Checker {
+    fn alignment(&self) -> Alignment<'_> {
+        Alignment {
+            supply: &self.comparison_locals,
+            left: Subst::new(),
+            right: Subst::new(),
         }
-        (Pat::Record(x, fs), Pat::Record(y, gs)) => {
-            x == y
-                && fs.len() == gs.len()
-                && fs
-                    .iter()
-                    .zip(gs)
-                    .all(|((k, x), (l, y))| k == l && align_patterns(x, y, names))
+    }
+
+    pub(super) fn align_slots(
+        &self,
+        xs: &[Slot],
+        ys: &[Slot],
+        mut domains: impl FnMut(&T, &T) -> bool,
+    ) -> Option<(Subst, Subst)> {
+        (xs.len() == ys.len()).then_some(())?;
+        let mut names = self.alignment();
+        for (x, y) in xs.iter().zip(ys) {
+            // A dependent domain sees exactly the preceding pairs.
+            if !x.same_mode(y) || !domains(&x.ty.sub(&names.left), &y.ty.sub(&names.right)) {
+                return None;
+            }
+            names.bind(&x.key, &y.key);
         }
-        _ => a == b,
+        Some((names.left, names.right))
+    }
+}
+
+impl Alignment<'_> {
+    fn bind(&mut self, x: &str, y: &str) {
+        if x == "_" && y == "_" {
+            return;
+        }
+        let id = self.supply.get();
+        self.supply.set(id + 1);
+        let value = T::local(&format!("#compare:{id}"));
+        if x != "_" {
+            self.left.insert(x.to_owned(), value.clone());
+        }
+        if y != "_" {
+            self.right.insert(y.to_owned(), value);
+        }
+    }
+
+    fn tests(&mut self, xs: &[(Pat, T)], ys: &[(Pat, T)], same: impl Fn(&T, &T) -> bool) -> bool {
+        xs.len() == ys.len()
+            && xs.iter().zip(ys).all(|((p, x), (q, y))| {
+                same(&x.sub(&self.left), &y.sub(&self.right)) && self.patterns(p, q)
+            })
+    }
+
+    fn patterns(&mut self, a: &Pat, b: &Pat) -> bool {
+        match (a, b) {
+            (Pat::Bind(x), Pat::Bind(y)) => {
+                self.bind(x, y);
+                true
+            }
+            (Pat::Record(x, fs), Pat::Record(y, gs)) => {
+                x == y
+                    && fs.len() == gs.len()
+                    && fs
+                        .iter()
+                        .zip(gs)
+                        .all(|((k, x), (l, y))| k == l && self.patterns(x, y))
+            }
+            _ => a == b,
+        }
     }
 }
 
@@ -1604,6 +1777,24 @@ mod tests {
         let block = T::from(Let("x".into(), effect, body.clone()));
         assert_eq!(image.whnf(&call), call);
         assert_eq!(image.whnf(&block), block);
+        // Even an exact match at the root or inside a consumer
+        // cannot turn an executing argument into a pure value.
+        let checker = Checker {
+            module: "#root".into(),
+            ..Checker::default()
+        };
+        let env = Env {
+            facts: vec![(call.clone(), body.clone()), (block.clone(), body.clone())],
+            ..Env::default()
+        };
+        let exhausted = Cell::new(false);
+        let cx = Conversion::new(&env, None, &exhausted);
+        let locals = Subst::new();
+        for term in [&call, &block] {
+            assert_eq!(&checker.reduce_in(&cx, term), term);
+            let budget = checker.in_branch(&env, &locals, &exhausted);
+            assert_eq!(&image.whnf_in(term, budget), term);
+        }
         assert_eq!(image.whnf(&drop.call(vec![Integer(1.into()).into()])), body);
     }
 }

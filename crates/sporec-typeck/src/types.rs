@@ -287,22 +287,6 @@ impl Checker {
     pub(super) fn directly_compatible(&self, env: &Env, actual: &T, expected: &T) -> bool {
         self.subtype(env, actual, expected, &mut BTreeSet::new(), false)
     }
-    fn contravariant_inputs(
-        &self,
-        env: &Env,
-        xs: &[Slot],
-        ys: &[Slot],
-        seen: &mut BTreeSet<(T, T)>,
-    ) -> Option<Subst> {
-        let mut names = Subst::new();
-        for (x, y) in xs.iter().zip(ys) {
-            if !x.same_mode(y) || !self.subtype(env, &y.ty, &x.align_to(y, &mut names), seen, true)
-            {
-                return None;
-            }
-        }
-        Some(names)
-    }
     fn subtype(&self, env: &Env, a: &T, b: &T, seen: &mut BTreeSet<(T, T)>, project: bool) -> bool {
         if a == b {
             return true;
@@ -330,24 +314,18 @@ impl Checker {
                         .iter()
                         .any(|(_, view)| self.subtype(env, view, &b, seen, true))
             }
-            (Pi(xs, e, r), Pi(ys, f, s)) => {
-                xs.len() == ys.len()
-                    && self
-                        .contravariant_inputs(env, xs, ys, seen)
-                        .is_some_and(|names| {
-                            e.sub(&names).is_subset(f)
-                                && self.subtype(env, &r.sub(&names), s, seen, true)
-                        })
-            }
-            (Forall(xs, r), Forall(ys, s)) if xs.len() == ys.len() => self
-                .contravariant_inputs(env, xs, ys, seen)
-                .is_some_and(|names| self.subtype(env, &r.sub(&names), s, seen, true)),
-            (Sigma(xs), Sigma(ys)) if xs.len() == ys.len() => {
-                let sub = core::renaming(xs, ys);
-                xs.iter()
-                    .zip(ys)
-                    .all(|(x, y)| self.subtype(env, &x.ty.sub(&sub), &y.ty, seen, true))
-            }
+            (Pi(xs, e, r), Pi(ys, f, s)) => self
+                .align_slots(xs, ys, |x, y| self.subtype(env, y, x, seen, true))
+                .is_some_and(|(l, h)| {
+                    e.sub(&l).is_subset(&f.sub(&h))
+                        && self.subtype(env, &r.sub(&l), &s.sub(&h), seen, true)
+                }),
+            (Forall(xs, r), Forall(ys, s)) => self
+                .align_slots(xs, ys, |x, y| self.subtype(env, y, x, seen, true))
+                .is_some_and(|(l, h)| self.subtype(env, &r.sub(&l), &s.sub(&h), seen, true)),
+            (Sigma(xs), Sigma(ys)) => self
+                .align_slots(xs, ys, |x, y| self.subtype(env, x, y, seen, true))
+                .is_some(),
             (Nominal(n, xs), Nominal(m, ys))
                 if n == m
                     && matches!(n.as_str(), "builtin.Id" | "builtin.Path")
