@@ -47,6 +47,13 @@ fn tested_recursive_calls_compare_their_receivers_without_reopening_the_same_fie
     assert!(evidence.contains("sameBranch = refl"));
 }
 
+fn access_log(output: &str) -> Vec<&str> {
+    output
+        .lines()
+        .filter(|l| l.starts_with("  access") && l.contains(" : "))
+        .collect()
+}
+
 #[test]
 fn a_public_wrapper_does_not_change_the_client_of_an_inner_request() {
     let src = "module nested {
@@ -58,14 +65,9 @@ fn a_public_wrapper_does_not_change_the_client_of_an_inner_request() {
     fn proof(n: Int) -> (nested.left(n) ~= nested.right(n)) { refl(nested.right(n)) }";
     let first = project(src, Convert).unwrap();
     let changed = project(&src.replace("{ n }", "{ 0 }"), Convert).unwrap();
-    let logs = |s: &str| {
-        s.lines()
-            .filter(|l| l.starts_with("  access") && l.contains(" : "))
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(logs(&first), logs(&changed));
-    let open = &logs(&first)[0];
+    let logs = access_log(&first);
+    assert_eq!(logs, access_log(&changed));
+    let open = logs[0];
     assert!(
         open.contains(
             "(inl (first , false)) ∷ (inl ((more first) , true)) ∷ (inl (first , false))"
@@ -74,6 +76,76 @@ fn a_public_wrapper_does_not_change_the_client_of_an_inner_request() {
     let bad = src.replace("refl(nested.right(n))", "refl(n)");
     assert!(project(&bad, LocalOnly).is_some());
     assert!(project(&bad.replace("fn hidden", "open fn hidden"), Convert).is_some());
+}
+
+#[test]
+fn a_private_update_preserves_the_client_log_across_different_results() {
+    let src = "module inner {
+        fn hidden() -> Int { 3 }
+        pub open fn via(x: Int) -> Int { hidden() }
+    }
+    fn proof(x: Int, y: Int) -> (inner.via(x) ~= inner.via(y)) { refl(inner.via(x)) }";
+    let original = project(src, Portable).unwrap();
+    let next = project(&src.replace("{ 3 }", "{ 8 }"), Replaced("accept/client")).unwrap();
+    let log = access_log(&original);
+    assert_eq!(
+        log[0].matches("ReadOpen.pending (global first) 0").count(),
+        3
+    );
+    assert_eq!(log, access_log(&next));
+    assert!(original.contains("fullValue ≡ (lit (pos 3))"));
+    assert!(next.contains("fullValue ≡ (lit (pos 8))"));
+    assert!(original.contains("change = OnCaller.transfer shared"));
+    assert!(next.contains("import ObservedProgram.accept.client as Prior"));
+    assert!(next.contains("Prior.replacement group edges Reader.boundary refl Open.typed"));
+    assert!(next.contains("replayedId = Reused.proof"));
+}
+
+#[test]
+fn equal_pending_heads_cannot_erase_the_argument_of_a_hidden_closure() {
+    let src = "module inner {
+        fn capture(x: Int) -> (Int -> Int) { (y: Int) => x }
+        pub open fn call(x: Int, y: Int) -> Int { capture(x)(y) }
+    }
+    fn proof(x: Int, y: Int) -> (inner.call(x, y) ~= inner.call(x, 0)) { refl(inner.call(x, y)) }";
+    let changed = src.replace("=> x", "=> y");
+    let first = project(src, ShapeOnly).unwrap();
+    let second = project(&changed, Separated("reject/client")).unwrap();
+    let log = access_log(&first);
+    assert_eq!(log, access_log(&second));
+    assert_eq!(
+        log[0].matches("ReadOpen.pending (global first) 2").count(),
+        3
+    );
+    assert!(first.contains("sameHeads = refl , refl"));
+    assert!(second.contains("noSharedReply together = invalid"));
+
+    // Exposing the definition makes the two calls reduce to x and x
+    // in the original program, but to y and 0 in the replacement.
+    let reveal = |s: &str| s.replace("fn capture", "open fn capture");
+    assert!(project(&reveal(src), Convert).is_some());
+    assert!(project(&reveal(&changed), Mismatch).is_some());
+}
+
+#[test]
+fn an_earlier_guard_can_hide_the_bad_leaf_from_every_ordered_run() {
+    let src = "module inner {
+        fn hidden(b: Bool) -> Bool { b }
+        pub open fn test(b: Bool) -> Bool { hidden(b) }
+    }
+    fn@<u> pick[C: Bool -> Type@<u>](b: Bool, k: (i: Bool) -> C(i)) -> C(b) {
+        match b {
+            _ when inner.test(b) => k(b),
+            _ => match b { Bool.True {} when inner.test(b) => k(false), _ => k(b), },
+        }
+    }";
+    let bad = project(src, Shadowed).unwrap();
+    assert!(bad.contains("failed-path localFailure ≡ (1 ∷ 0 ∷ [])"));
+    assert!(bad.contains("AtInput (Motive.typed-at tt)"));
+    assert!(bad.contains("separation = Motive.separates orderedResult counter"));
+    let fixed = project(&src.replace("k(false)", "k(b)"), Convert).unwrap();
+    assert!(fixed.contains("AtInput Open.typed"));
+    assert!(!fixed.contains("Motive.typed-at"));
 }
 
 #[test]
@@ -145,6 +217,90 @@ fn a_recursive_index_keeps_its_explicit_or_inferred_instance() {
     let explicit = src.replace("keep(a)", "keep[Int](a)");
     assert_eq!(project(&explicit, Convert).unwrap(), inferred);
     assert!(project(&src.replace("keep(a)", "keep[Bool](a)"), Convert).is_none());
+}
+
+#[test]
+fn a_guarded_result_keeps_pattern_and_guard_slots_local_to_their_arm() {
+    let src = "fn take(xs: List[Int], seed: Int) -> Int {
+        match xs {
+            List[Int].Item { value: let x, rest: let ys } when (let y = x) => take(ys, y),
+            _ => seed,
+        }
+    }
+    fn@<u> apply[C: Int -> Type@<u>](xs: List[Int], seed: Int, k: (i: Int) -> C(i))
+        -> C(match xs {
+            List[Int].Item { value: let x, rest: let ys } when (let y = x) => { let z = y; take(ys, z) },
+            _ => seed,
+        }) {
+        match xs {
+            List[Int].Item { value: let x, rest: let ys } => apply[C](ys, x, k),
+            List[Int].Empty {} => k(seed),
+        }
+    }";
+    let good = project(src, Convert).unwrap();
+    let renamed = src.replace(
+        "value: let x, rest: let ys } when (let y = x)",
+        "value: let n, rest: let ys } when (let y = n)",
+    );
+    assert_eq!(project(&renamed, Convert).unwrap(), good);
+    let wrong = src.replace("apply[C](ys, x, k)", "apply[C](ys, seed, k)");
+    assert!(project(&wrong, Mismatch).is_some());
+    // The wildcard supplies no constructor for the result match.
+    let fallback = src.replace("List[Int].Empty {} => k(seed)", "_ => k(seed)");
+    let trace = project(&fallback, Mismatch).unwrap();
+    assert!(trace.contains("failed-path localFailure ≡ (1 ∷ [])"));
+}
+
+#[test]
+fn a_recursive_actual_stays_free_under_tuple_and_lambda_binders() {
+    let src = "fn at(f: Int -> Int, i: Int) -> Int { f(i) }
+    fn@<u> retain[C: Int -> Type@<u>](
+        xs: List[Int], seed: Int, b: Bool, k: (i: Int) -> C(i),
+    ) -> C(if b { let (let x, let y) = (0, 1); at((x: Int) => seed, y) } else { 0 }) {
+        match xs {
+            List[Int].Empty {} => match b { Bool.True {} => k(seed), Bool.False {} => k(0) },
+            List[Int].Item { rest: let tail, ... } => { let x = seed; retain[C](tail, x, b, k) },
+        }
+    }";
+    // The recursive result replaces seed with the x bound in the
+    // caller. Both binders named x in the index must leave it free.
+    let good = project(src, Convert).unwrap();
+    let renamed = src.replace(
+        "let x = seed; retain[C](tail, x",
+        "let n = seed; retain[C](tail, n",
+    );
+    assert_eq!(project(&renamed, Convert).unwrap(), good);
+    let captured = src.replace("=> seed, y)", "=> x, y)");
+    assert!(project(&captured, Mismatch).is_some());
+}
+
+#[test]
+fn neutral_comparison_exhaustion_still_allows_a_checked_induction() {
+    let src = "fn keep(xs: List[Int], a: Int, b: Int) -> Int {
+        match xs {
+            List[Int].Empty {} => a,
+            List[Int].Item { rest: let tail, ... } => keep(tail, a, b),
+        }
+    }
+    fn proof(xs: List[Int], a: Int, b: Int) -> (keep(xs, a, b) ~= keep(xs, a, 0)) {
+        match xs {
+            List[Int].Empty {} => refl(a),
+            List[Int].Item { rest: let tail, ... } => proof(tail, a, b),
+        }
+    }";
+    let output = project(src, Convert).unwrap();
+    let comparison = output
+        .lines()
+        .find(|l| l.starts_with("  comparisonOpen :"))
+        .unwrap();
+    let budget = crate::normalize::EXPANSIONS;
+    assert!(comparison.contains(&format!("ReadOpen.cutoff-at (({budget} , {budget} , 1)")));
+    assert!(!comparison.contains("decided false"));
+    assert!(output.contains("full = Established.universal"));
+    let bare = src.replace("proof(tail, a, b)", "refl(keep(tail, a, b))");
+    let error = checked_module(&parse(&bare).unwrap()).err().unwrap();
+    assert_eq!(error.code, "type_mismatch");
+    assert!(project(&bare, Mismatch).is_none());
 }
 
 #[test]
