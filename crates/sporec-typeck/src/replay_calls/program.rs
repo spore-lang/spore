@@ -326,45 +326,63 @@ fn stalled(text: &str) -> Option<String> {
     Some(out)
 }
 
+struct Exposure {
+    term: T,
+    focus: String,
+    order: String,
+}
+
 // Expose exactly the arm named by the diagnostic, including every
 // enclosing match. The generated proof constructs the same path from
 // the unmodified syntax. An ordered run might never enter that arm.
-fn expose(body: &T, path: &[usize]) -> Option<(T, String)> {
+fn expose(body: &T, path: &[usize]) -> Option<Exposure> {
     let Some((&i, rest)) = path.split_first() else {
-        return Some((body.clone(), "Cases.original".into()));
+        return Some(Exposure {
+            term: body.clone(),
+            focus: "Cases.original".into(),
+            order: "[]".into(),
+        });
     };
     let body = body.unblock();
     if let Form::Let(k, x, b) = &**body {
-        let (new, inner) = expose(b, path)?;
-        return Some((
-            Form::Let(k.clone(), x.clone(), new).into(),
-            format!("(Cases.local {inner})"),
-        ));
+        let inner = expose(b, path)?;
+        return Some(Exposure {
+            term: Form::Let(k.clone(), x.clone(), inner.term).into(),
+            focus: format!("(Cases.local {})", inner.focus),
+            order: inner.order,
+        });
     }
     let Form::Match(x, arms) = &**body else {
         return None;
     };
     let (head, b) = arms.get(i)?;
-    let (new, inner) = expose(b, rest)?;
-    let mut rows = vec![];
-    if crate::patterns::wildcard(&head.pattern) {
-        rows.extend(
-            arms[..i]
-                .iter()
-                .filter(|(h, _)| {
-                    h.guards.is_empty() && matches!(h.pattern, Pat::Integer(_) | Pat::Bool(_))
-                })
-                .cloned(),
-        );
-    }
-    rows.push((head.clone(), new));
-    rows.extend_from_slice(arms);
-    let path = format!(
-        "(Cases.nested {}(Cases.this {inner}){})",
-        "(Cases.later ".repeat(i),
-        ")".repeat(i)
-    );
-    Some((Form::Match(x.clone(), rows).into(), path))
+    let inner = expose(b, rest)?;
+    // Carry the original number with each row. Earlier unguarded
+    // literal tests constrain a catch-all. All other retries retain
+    // their relative order after the selected row.
+    let catch_all = crate::patterns::wildcard(&head.pattern);
+    let (mut numbers, retry): (Vec<_>, Vec<_>) = (0..i).partition(|&j| {
+        let h = &arms[j].0;
+        catch_all && h.guards.is_empty() && matches!(h.pattern, Pat::Integer(_) | Pat::Bool(_))
+    });
+    let slot = numbers.len();
+    numbers.push(i);
+    numbers.extend(retry);
+    numbers.extend(i + 1..arms.len());
+
+    let mut terms: Vec<_> = numbers.iter().map(|&j| arms[j].clone()).collect();
+    terms[slot].1 = inner.term;
+    let order = seq(numbers.into_iter().map(|n| Some(n.to_string())))?;
+    Some(Exposure {
+        term: Form::Match(x.clone(), terms).into(),
+        focus: format!(
+            "(Cases.nested {}(Cases.this {}){})",
+            "(Cases.later ".repeat(i),
+            inner.focus,
+            ")".repeat(i)
+        ),
+        order: format!("({order} ∷ {})", inner.order),
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -712,9 +730,17 @@ impl Probe<'_> {
             Obligation::Counterexample(path) => path,
             _ => &[],
         };
-        let (witness, path) = expose(&observed[2], selected)?;
-        observed[2] = witness;
-        writeln!(out, "  module Motive = Cases.Branch {path}").ok()?;
+        let exposure = expose(&observed[2], selected)?;
+        observed[2] = exposure.term;
+        writeln!(out, "  module Motive = Cases.Branch {}", exposure.focus).ok()?;
+        if !selected.is_empty() {
+            writeln!(
+                out,
+                "  rowOrder : Motive.row-order ≡ {}\n  rowOrder = refl",
+                exposure.order
+            )
+            .ok()?;
+        }
         let mut rejected = None;
         for i in 0..4 {
             let mut sub = Subst::new();

@@ -376,6 +376,15 @@ the three executions. When they all agree, Agda must find a typed
 counterexample independently. For example, prefix lists of `[0, 1, 2]`
 miss a wrong constant second element of `1`. The list `[1, 0]` exposes it.
 
+For each enclosing match the reader moves the selected row together
+with its tests and body. A catch-all still follows any earlier
+unguarded integer or Boolean literal tests. The remaining rows keep
+their relative order. `rowOrder` records the original zero-based numbers
+used to build the reordered witness. Agda derives the permutation by
+adjacent swaps in `Exposure.reorders` and applies those same swaps to
+the numbers. Even if two branches return identical data, interchanging
+their reported positions fails the replay.
+
 The same rule applies inside a module boundary. In
 `match-private-repeated-guard`, the client cannot unfold the recursive
 `any` called by `flags.test`. In `match-private-shadowed-result`, the

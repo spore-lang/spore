@@ -749,6 +749,45 @@ fn nominal_inputs_keep_their_tag_and_independent_field_values() {
 }
 
 #[test]
+fn exposing_a_nested_arm_moves_each_guard_and_fallback_once() {
+    let src = "fn pick(x: Int, y: Int, b: Bool) -> Int {
+        match x {
+            0 when b => 0,
+            1 => 1,
+            2 when b => 2,
+            let n when b => match y { 0 when b => n, 1 => x, _ => y },
+            _ => x,
+        }
+    }";
+    let checked = checked_module(&parse(src).unwrap()).unwrap();
+    let (_, body, _) = function(&checked.report.image.definitions["#root.pick"]).unwrap();
+    let Form::Match(x, arms) = &**body else {
+        panic!()
+    };
+    let Form::Match(y, inner) = &**arms[3].1.unblock() else {
+        panic!()
+    };
+
+    // An already first row stays in place even if its guard can fail.
+    assert_eq!(expose(body, &[0]).unwrap().term, *body);
+    // Only the unguarded 1 excludes a value from n. The other tests
+    // are retried in source order if the selected guard fails.
+    let mut rows = arms.clone();
+    let (head, _) = rows.remove(3);
+    let mut nested = inner.clone();
+    nested.swap(0, 1);
+    rows.swap(0, 1);
+    rows.insert(1, (head, Form::Match(y.clone(), nested).into()));
+    let expected = Form::Match(x.clone(), rows);
+    let focused = expose(body, &[3, 1]).unwrap();
+    assert_eq!(focused.term, T::from(expected));
+    assert_eq!(
+        focused.order,
+        "((1 ∷ 3 ∷ 0 ∷ 2 ∷ 4 ∷ []) ∷ ((1 ∷ 0 ∷ 2 ∷ []) ∷ []))"
+    );
+}
+
+#[test]
 fn the_rejected_path_preserves_guards_and_reaches_a_shadowed_arm() {
     let src = "fn choose(b: Bool, x: Int) -> Int { x }
     fn proof(b: Bool, x: Int, y: Int) -> (choose(b, x) ~= x) {
@@ -760,6 +799,7 @@ fn the_rejected_path_preserves_guards_and_reaches_a_shadowed_arm() {
     let trace = project(src, Mismatch).unwrap();
     let path = trace.lines().find(|s| s.contains("Cases.Branch")).unwrap();
     assert_eq!(path.matches("Cases.later").count(), 2);
+    assert!(trace.contains("rowOrder : Motive.row-order ≡ ((1 ∷ 0 ∷ []) ∷ ((1 ∷ 0 ∷ []) ∷ []))"));
     assert!(trace.contains("(check (test true) (bit false) done)"));
     assert!(trace.contains("invalid = Test0.counterexample arguments0 evidence0 verdict0"));
     assert!(trace.contains("true , false , false)"));
