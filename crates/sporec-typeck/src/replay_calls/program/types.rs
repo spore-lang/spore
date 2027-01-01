@@ -24,7 +24,7 @@ fn binary(op: &str, parts: &[String], empty: &str) -> String {
     }
 }
 
-fn ordinary(x: &Item, k: Kind) -> bool {
+pub(super) fn ordinary(x: &Item, k: Kind) -> bool {
     x.kind == k
         && x.source == Source::Ordinary
         && !x.erased

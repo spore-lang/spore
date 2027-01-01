@@ -10,6 +10,37 @@ struct CallSite<'a> {
     principal: Vec<Value>,
 }
 
+impl Value {
+    // A call or tuple can use a saved value in later types. A pending
+    // action cannot stand for the value it will eventually produce.
+    pub(super) fn bind_argument(
+        &self,
+        sub: &mut Subst,
+        p: &Slot,
+        later: &[Slot],
+        output: Option<(&T, &Purity)>,
+        span: Span,
+    ) -> Result<()> {
+        if p.key == "_" {
+            return Ok(());
+        }
+        if !self.flow.is_pure()
+            && (later.iter().any(|slot| slot.ty.contains(&p.key))
+                || output.is_some_and(|(result, purity)| {
+                    result.contains(&p.key) || purity.iter().any(|l| l.contains(&p.key))
+                }))
+        {
+            return Err(error(
+                span,
+                "unstable_index",
+                "bind the result before using it as an index",
+            ));
+        }
+        sub.insert(p.key.clone(), self.term.clone());
+        Ok(())
+    }
+}
+
 impl Checker {
     pub(super) fn application(
         &mut self,
@@ -157,19 +188,13 @@ impl Checker {
             if p.erased && !v.flow.is_pure() && !env.static_position {
                 self.infer(env, a, Some(&pattern.solved(&constraints.terms)))?;
             }
-            if p.key != "_" {
-                let dependent = result.contains(&p.key)
-                    || purity.iter().any(|l| l.contains(&p.key))
-                    || slots[i + 1..].iter().any(|s| s.ty.contains(&p.key));
-                if dependent && !v.flow.is_pure() {
-                    return Err(error(
-                        a.span,
-                        "unstable_index",
-                        "bind the result before using it as an index",
-                    ));
-                }
-                subst.insert(p.key.clone(), v.term.clone());
-            }
+            v.bind_argument(
+                &mut subst,
+                p,
+                &slots[i + 1..],
+                Some((result, purity)),
+                a.span,
+            )?;
             flow.merge(v.flow.clone());
             values.push(v);
         }

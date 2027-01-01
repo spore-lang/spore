@@ -4,11 +4,14 @@ This directory holds the Rust compiler's black-box conformance runner and Agda
 observation replay harness against a local checkout of
 [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec).
 
-[Conformance CI](../../.github/workflows/ci-conformance.yml) runs the complete
-catalog with `observe` on pull requests, merge groups and pushes to `main`.
-Each push to `main` also runs `observe_native` (built with `--release`) against
-the same specification. Use `workflow_dispatch` to run either or both observers
-on demand.
+[CI - Tests](../../.github/workflows/ci-tests.yml) calls the
+[conformance workflow](../../.github/workflows/ci-conformance.yml) once per
+pull request or merge group. The test gate requires the complete catalog to
+pass with `observe`. On every push to `main`, CI - Tests runs `observe_native`
+(built with `--release`) against the same specification. After a queued merge
+it repeats `observe` only when Rust cache inputs change. Other pushes and
+manual runs of CI - Tests run both observers. Use the Conformance workflow
+to run either or both observers on demand.
 
 An empty catalog or any failed or uncovered claim fails the job. Download
 the `conformance-<observer>` artifact for individual observations. These jobs
@@ -434,10 +437,119 @@ For each later kernel substitution, `Mapped.commutes` recovers the same
 three encoded values. Replacing two calls to Boolean negation by one
 would change the result, as `recursive-callback-contracted` demonstrates.
 
-The projection omits general dependent fields, other result motives,
-explicit termination measures and runtime arrows. The replay checks selected
-observations. It does not verify the parser, the reader or all Rust
-executions.
+This recursive projection covers data identity motives. Explicit
+termination measures and runtime arrows remain outside it.
+
+### Dependent fields and motives
+
+The same task imports `ObservedEliminations.agda`. Its four modules
+cover products, alternatives, Boolean tags and tags with payloads. Each
+proof has the name of its `eliminate-*` case from
+[`dependent.rs`](../../crates/sporec-typeck/src/replay_calls/program/dependent.rs).
+The index checks that the closed examples in Spore Spec use the very
+same definitions. It also compares the full visit sequence for the
+reversed tuple call, including its captures and argument order.
+For example, a successful test of `p.tag` can change the type of the next
+field `p.value : F(p.tag)`. A binding can precede the test. A test of a
+literal in that field must already know the specialized type. A new
+runtime read cannot reuse a fact about an earlier saved value.
+
+The test reader uses two inputs from the same source.
+
+- The declaration gives the field order, each dependency on the previous
+  fields, the callback signature and the result family. The body gives
+  the order of tests and captures. Omitted fields keep their projections.
+- A test-only observer sees each checked operand and the branch result
+  immediately before `expect`. It reads the ordered local slots, constructor
+  equations and the inferred and expected types, and compares them in
+  the live branch environment. A failed visit must end at the reported
+  diagnostic span. Repeated visits must agree.
+
+Agda runs the existing program machine up to the selected application.
+`Compare.replay` rebuilds the report from this site alone, including the
+number and types of captured locals. `Audit.certify` checks the complete
+report and the remaining caller environment. This comparison is equivalent
+to checking the path, subject, field types, bindings, visits and decision
+individually. At most one report can agree with a given site, including
+when the call fails. The call solver independently derives or refutes
+the typing judgment. A successful definition also needs a
+certificate covering all constructor inputs and every result site.
+The certificate takes its rows directly from the matched observations.
+For readable field data, the same assignment specializes the source
+subject, the arguments and the result of the dependent call. A
+failed search, unknown comparison or unsupported projection fails the
+export. None of these is evidence of a negative conversion.
+
+The result expression is checked as a dependent call. Agda constructs
+the kernel arguments for the subject and its projections. It checks the
+application against the source positions, reduces the family and proves
+that the branch result still has the written type after substitution.
+For an identity result both endpoints retain their own positions.
+The result family can take the entire telescope without the record
+(`eliminate-record-values`). Parameters classified by the subject can
+also read fewer fields or read one twice (`eliminate-record-order`).
+Both positive and negative cases use the same trace comparison.
+
+When the result family takes projections alone, the reader also exports
+the Pi domains from the checker's local context before application.
+For example, `eliminate-record-prefix-repeat` and `eliminate-record-rebind`
+both return `C(p.T, p.y, p.T, p.x, p.y)`. The last two values are
+classified by the first type parameter in one declaration and the
+second in the other. Applying the family hides that difference.
+`Compare.Applied` compares the two readings of the declaration and
+specializes it at the selected positions. `Read.Declared` requires the
+same signature for the kernel context receiving those arguments.
+Each step names its substitution so later projections can reuse it.
+
+In `eliminate-tuple-inverse`, the body calls `k(y, x)`. The result
+family of `k` exchanges its independent inputs back to recover `C(p)`.
+In `eliminate-tuple-motive-inverse`, the required type also reads both
+projections. The callback must return `C((y, x), y, x)`. Returning
+`C((y, x), x, y)` passes both argument checks and rebuilds the original
+tuple, then fails the result comparison.
+
+In `eliminate-case-projections`, the type and value functions
+test the constructors in opposite orders. The observer visits both
+definitions. Each use of the type function is tied to the selection made
+when checking its own body. For a Boolean first field, the next domain
+is obtained from the family clauses before checking the actual field.
+Changing only the returned value or the index in the family changes the
+proof obligation even if all the local spellings stay the same.
+
+The checker also sees any trailing static assertions. They do not
+contribute extra match arms. For example, `eliminate-tuple-inverse`
+instantiates its function at `(true, false)` with a callback that returns
+its second argument. Both the Spore assertion and the closed machine
+calculation in `Order.Concrete` yield `true`.
+
+In `eliminate-tuple-inferred`, the first component determines the
+implicit parameter. The next component is a type, followed by a value
+of that type and a proof about the value. The checker uses the saved
+components in declaration order once it has solved the parameter.
+`Examples.Inferred` supplies the solution and the four inputs explicitly.
+It checks that the kernel returns `false` and that the machine produces
+its encoding. The replay compares the source query and field telescope.
+The final call, the wrong proof and the two runtime reads in
+`eliminate-tuple-reread` are checked independently by Spore.
+
+In `eliminate-case-tag-family`, the first field can be
+`From { T, sample }`. This determines the type of the next field,
+`value : T`. The observer reads a field such as `p.kind.sample` only at
+the tested receiver. All three arguments of `take(T, value, sample)`
+pass their domain checks. The result fails because the full input used
+by the callback has changed. In `eliminate-case-tag-value`, the type
+comes from the tag and the value comes from the enclosing record.
+The two matches share their input and use different row orders.
+
+Kernel elimination is parametric in the well-formed motive. The source
+projection covers explicit applications, projections, selected tuple
+and record matches, binary alternatives and Boolean tests. A tested
+first field may determine one later field through a transparent family
+selecting a constant or a small type in a constructor payload. It assumes
+the interpretation of external parameters and the behavior of callbacks
+on related inputs. Combining arbitrary nested dependent guards with the
+recursive program projection is still open. Neither reader certifies
+the parser, name resolution or all Rust executions.
 
 ## Standard library examples
 
