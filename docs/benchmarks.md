@@ -1,23 +1,30 @@
 # Pull request benchmarks
 
-Once enabled, [CE - Benchmark](../.github/workflows/ce-benchmark.yml) runs the
-[CodSpeed suite](../codspeed.yaml) in walltime mode on one isolated
-Apple Silicon VM at a time. A push to `main` records a baseline. For a
-same-repository pull request, the workflow measures the test merge. Check
-both revisions in the report before quoting a result. For a stack, compare
-each layer with its immediate base and the final layer with `main`. If the
-base is missing, report the measurements separately. Use the manual dispatch
-on `main` to refresh a missing baseline.
+[CE - Benchmark](../.github/workflows/ce-benchmark.yml) measures the test
+merge for same-repository pull requests. A push to `main` records a baseline.
+Two independent jobs contribute to one CodSpeed report.
+
+## CPU simulation on GitHub-hosted Linux
+
+The [three type checking benchmarks](../codspeed-simulation.yaml) measure
+CPU work in memory. The [driver](../crates/sporec-typeck/examples/check_edits.rs)
+parses 32 clients and a shared module, checks them, then applies and undoes
+an edit eight times with the same `CheckSession`. Each edit affects one
+expression, one callback choice, or the shared callback invocation.
+Each simulation covers one full session including the initial check.
+
+For a correctness check, run `cargo test --locked -p sporec-typeck --example check_edits`.
+It compares edited and restored signatures and definition bodies with fresh
+checks. The workflow runs this test outside the measured commands.
+
+## Walltime on Manifold macOS
+
+The [five elapsed-time benchmarks](../codspeed.yaml) run on an isolated
+Apple Silicon VM. Only this job waits for the exclusive Mac slot.
 
 - **CLI** starts a release process for each sample. It checks a small algebra
   example and the version comparison module with `SPORE_CACHE=off`. The
   operating system may already have the source files in memory.
-- **Type checking** starts one process per session. The
-  [driver](../crates/sporec-typeck/examples/check_edits.rs) parses 32 clients
-  and a shared module, checks them, then applies and undoes an edit eight
-  times with the same `CheckSession`. Each edit affects one expression, one
-  callback choice, or the shared callback invocation. The measurement covers
-  the whole session, including startup and the first check.
 - **Native execution** starts a prebuilt program for each sample. The
   [segment loop](../tools/benchmarks/segments.sp) advances a polyline 40,000
   times, passing records between functions. The [packet loop](../tools/benchmarks/snapshots.sp)
@@ -26,15 +33,21 @@ on `main` to refresh a missing baseline.
   runs its own application checks and exits with a failure on a wrong answer.
   The workflow builds and verifies all three programs before measurement.
 
-For a correctness check, run `cargo test --locked -p sporec-typeck --example check_edits`.
-It compares edited and restored signatures and definition bodies with fresh
-checks. Build time and this test are outside the measured commands. Use local
-measurements for focused experiments, coordinating one at a time on shared
-hardware. Use the CodSpeed comparison for PR performance claims.
+## Comparing results
+
+Check both revisions and compare each benchmark using the same instrument.
+The first simulation on `main` establishes a new type checking baseline.
+Earlier macOS times measure elapsed time and cannot serve as that baseline.
+For a stack, compare each layer with its immediate base and the final layer
+with `main`. If the base is missing, report the measurements separately.
+Use the manual dispatch on `main` to refresh a missing baseline.
+Use local measurements for focused experiments, coordinating one at a time
+on shared hardware. Use the CodSpeed comparison for PR performance claims.
 
 ## Runner setup
 
-Enable CodSpeed for `spore-lang/spore`. Configure Manifold for the exact
+Enable CodSpeed for `spore-lang/spore`. Linux simulation runs independently
+of `MANIFOLD_MACOS_BENCHMARKS`. For walltime, configure Manifold for the exact
 workflow path and `Spore benchmark` job. Allow `push` and `workflow_dispatch`
 on `main` and trusted, same-repository `pull_request` runs targeting `main`
 directly or through a GitHub stack rooted at `main`. Check the stack in
