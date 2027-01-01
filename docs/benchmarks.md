@@ -42,6 +42,10 @@ Apple Silicon VM. Only this job waits for the exclusive Mac slot.
 
 ## Comparing results
 
+Pull requests that only add or edit the top-level READMEs or Markdown guides
+directly under `docs/` skip both benchmark jobs. They do not reserve a Mac VM.
+Pushes to `main` and manual baseline runs keep both measurements.
+
 Check both revisions and compare each benchmark using the same instrument.
 The first simulation on `main` establishes a baseline for all five CPU benchmarks.
 CodSpeed may display the previous macOS results as skipped benchmarks.
