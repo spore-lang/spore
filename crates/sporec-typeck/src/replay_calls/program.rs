@@ -1,6 +1,7 @@
 //! Read a group of pure definitions and a caller proving an Id. The
 //! observers below use the real elaborator, termination graph, match
 //! reducer and comparison. Agda reconstructs the derivations separately.
+mod dependent;
 mod local;
 mod project;
 pub(crate) use local::LeafChecks;
@@ -486,7 +487,7 @@ fn project(text: &str, expected: Expect, index: usize) -> Option<String> {
     project::plain_fn(caller).then_some(())?;
     let name = format!("#root.{}", caller.name.node);
     let raw = syntax(caller)?;
-    let (checked, leaves) = LeafChecks::run(&module, &raw.leaves);
+    let (checked, leaves) = local::Trace::run(&module, &raw.leaves);
     let (obs, failure) = match checked {
         Ok(c) if accept => (accepted(c, &name)?, None),
         Err(e) if !accept && e.code == "type_mismatch" && e.file.is_none_or(|f| f == 0) => {
@@ -915,6 +916,7 @@ const CASES: &[(&str, Expect)] = &[
 ];
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
+    dependent::emit(root, dir);
     use std::fs;
     let mut out = String::from(
         "{-# OPTIONS --safe --without-K --two-level #-}

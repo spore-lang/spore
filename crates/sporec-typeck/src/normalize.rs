@@ -90,6 +90,16 @@ impl<'a> Reduction<'a> {
         }
     }
 
+    // A tested field can classify a later field underneath a call or
+    // match. Reveal only the demanded projection in this environment.
+    fn tested_field(&self, projection: &T) -> Option<T> {
+        self.facts.iter().rev().find_map(|(key, value)| {
+            (key == projection
+                && matches!(&**value, Bool(_) | Integer(_) | MachineInt(_) | Record(..)))
+            .then(|| value.clone())
+        })
+    }
+
     // A failed unguarded literal contributes precisely this negative
     // fact in patterns::assume. It can rule out one row of a later
     // match on the same neutral. Never infer a value for that local.
@@ -310,6 +320,9 @@ impl Image {
                 }
             }
             Select(obj, core::Projection { name: k, .. }) => {
+                if let Some(value) = budget.tested_field(t) {
+                    return value;
+                }
                 let root = go(obj);
                 let root = nat_spine(&root).unwrap_or(root);
                 if let Record(ty, fs) = &*root {
@@ -321,7 +334,13 @@ impl Image {
                         return t.clone();
                     }
                 } else {
-                    return root.select(k);
+                    // Unfolding the receiver may have reached the
+                    // tested local through any number of pure aliases.
+                    if &root == obj {
+                        return t.clone();
+                    }
+                    let field = root.select(k);
+                    return budget.tested_field(&field).unwrap_or(field);
                 }
             }
             Let(_, v, _) if matches!(&**v, Argument { execute: true, .. }) => return t.clone(),

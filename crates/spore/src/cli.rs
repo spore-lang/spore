@@ -387,18 +387,18 @@ fn build_parser() -> OptionParser<Cmd> {
     let publish_cmd = {
         use sporec_driver::platform::Publish;
         let preview = long("dry-run")
-            .help("Inspect committed inputs without creating a tag")
+            .help("Inspect committed inputs without creating a tag or submitting")
             .req_flag(Publish::Preview);
         let status = long("status")
-            .help("Check the index and submission status without signing or submitting")
+            .help("Check the index and submission status without submitting")
             .req_flag(Publish::Status);
         let mode = construct!([preview, status]).fallback(Publish::Submit);
         let json = json_flag();
         let file = project().fallback(".".to_owned());
         construct!(Cmd::Publish { mode, json, file })
             .to_options()
-            .descr("Sign, submit and wait for the registry to index the release at HEAD")
-            .footer("Register the source repository and signing key by registry PR first.\n  Exit 0: published or preview. Exit 3: not yet indexed. Exit 1: error or uncertain result.\n  After an interruption, run spore publish --status at the same commit before retrying.")
+            .descr("Prepare or submit an OIDC trusted-publishing release at HEAD")
+            .footer("Register the source repository and GitHub Actions workflow by registry PR first.\n  Exit 0: published or preview. Exit 3: not yet indexed. Exit 1: error or uncertain result.\n  After an interruption, run spore publish --status at the same commit before retrying.")
             .command("publish")
     };
     let test_cmd = {

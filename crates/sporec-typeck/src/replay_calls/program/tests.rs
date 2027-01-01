@@ -53,7 +53,7 @@ fn identical_types_still_require_the_source_binder_order() {
     }";
     let module = parse(src).unwrap();
     let source = syntax(&module.items[0]).unwrap();
-    let (checked, leaves) = LeafChecks::run(&module, &source.leaves);
+    let (checked, leaves) = local::Trace::run(&module, &source.leaves);
     assert!(checked.is_ok());
     let visits = leaves.validate(None).unwrap();
     let mut groups = source.leaves[0].groups.clone();
