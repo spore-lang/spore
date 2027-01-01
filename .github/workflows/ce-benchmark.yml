@@ -20,9 +20,16 @@ env:
   SPORE_CACHE: "off"
 
 jobs:
+  docs:
+    name: Benchmark scope
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    uses: ./.github/workflows/ci-docs.yml
+
   simulation:
+    needs: docs
     name: Type checking and native loops (CPU simulation)
     if: >-
+      !cancelled() && needs.docs.outputs.only != 'true' &&
       github.repository == 'spore-lang/spore' &&
       (github.ref == 'refs/heads/main' ||
        (github.event_name == 'pull_request' &&
@@ -58,9 +65,11 @@ jobs:
           config: codspeed-simulation.yaml
 
   benchmark:
+    needs: docs
     name: Spore benchmark
     # Enable only after the Manifold rule and isolated runner have been verified.
     if: >-
+      !cancelled() && needs.docs.outputs.only != 'true' &&
       github.repository == 'spore-lang/spore' &&
       vars.MANIFOLD_MACOS_BENCHMARKS == 'true' &&
       (github.ref == 'refs/heads/main' ||

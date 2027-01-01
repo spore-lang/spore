@@ -21,8 +21,14 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
+  docs:
+    name: Static analysis scope
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/ci-docs.yml
+
   codeql:
-    if: github.event_name != 'merge_group'
+    needs: docs
+    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.docs.outputs.only != 'true' }}
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -55,7 +61,7 @@ jobs:
 
   required:
     name: All Required Checks Passed (Static Checks)
-    needs: [codeql]
+    needs: [docs, codeql]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -64,4 +70,7 @@ jobs:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
-          allowed-skips: ${{ github.event_name == 'merge_group' && 'codeql' || '' }}
+          allowed-skips: >-
+            ${{ github.event_name == 'merge_group' && 'docs,codeql' ||
+                github.event_name == 'push' && 'docs' ||
+                needs.docs.outputs.only == 'true' && 'codeql' || '' }}

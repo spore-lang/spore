@@ -1,0 +1,34 @@
+name: CI - Documentation scope
+
+on:
+  workflow_call:
+    outputs:
+      only:
+        description: Only added or edited ordinary documentation files
+        value: ${{ jobs.diff.outputs.only }}
+
+permissions:
+  contents: read
+
+jobs:
+  diff:
+    name: Check documentation scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only: ${{ steps.paths.outputs.only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Compare the tested tree with the event base
+        id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        # A change to the classifier itself must use the full pipeline.
+        run: |
+          if git diff --quiet HEAD^ HEAD -- scripts/ci_docs.py; then
+            python3 -I scripts/ci_docs.py "$BASE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
