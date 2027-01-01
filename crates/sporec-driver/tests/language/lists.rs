@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn a_tested_call_keeps_its_computed_fields_and_its_own_saved_input() {
+    let known = "fn carry(xs: List[Int]) -> List[Int] { xs }
+        fn proof() -> (carry([7]) ~= [7]) {
+            match carry([7]) {
+                List[Int].Item { value: let x, rest: let tail } =>
+                    refl(List[Int].Item { value: x, rest: tail }),
+                _ => refl([7]),
+            }
+        }";
+    check(known);
+    reject(&known.replace("value: x,", "value: 8,"), "type_mismatch");
+
+    let saved = "fn view(xs: List[Int]) -> List[Int] { xs }
+        fn use[C: List[Int] -> Type@<0>](r: Ref[List[Int]], k: (v: List[Int]) -> C(v)) ~> Bool {
+            let xs = Ref.get(r);
+            match view(xs) {
+                List[Int].Item { value: let x, rest: let tail } => {
+                    let ys = xs;
+                    let _: C(view(ys)) = k(List[Int].Item { value: x, rest: tail });
+                    true
+                },
+                _ => false,
+            }
+        }";
+    check(saved);
+    reject(
+        &saved.replace("ys = xs", "ys = Ref.get(r)"),
+        "type_mismatch",
+    );
+}
+
+#[test]
 fn map_keeps_positions_and_requires_a_pure_callback() {
     check(
         r#"
@@ -107,6 +139,34 @@ fn split_input_carries_state_across_chunks_in_only_one_order() {
         &program.replace("scan(scan(s, xs), ys)", "scan(scan(s, ys), xs)"),
         "type_mismatch",
     );
+}
+
+#[test]
+fn unfolding_a_recursive_match_cannot_capture_an_earlier_element() {
+    let definition = "fn rotate(xs: List[Int], a: Int, b: Int) -> Int {
+        match xs {
+            List[Int].Empty {} => a,
+            List[Int].Item { value: let v, rest: let tail } => rotate(tail, b, v),
+        }
+    }";
+    let call = "rotate(xs, a, b)";
+    let twice = "match xs {
+        List[Int].Empty {} => a,
+        List[Int].Item { value: let x, rest: let rest } => match rest {
+            List[Int].Empty {} => b,
+            List[Int].Item { value: let y, rest: let tail } => rotate(tail, x, y),
+        },
+    }";
+    for (lhs, rhs) in [(call, twice), (twice, call)] {
+        let proof = format!(
+            "{definition}
+             fn step(xs: List[Int], a: Int, b: Int) -> ({lhs} ~= {rhs}) {{ refl({lhs}) }}"
+        );
+        check(&proof);
+        // On [1, 2], the correct result is 1. Rebinding x to the
+        // inner y would make the following equality prove 1 ~= 2.
+        reject(&proof.replace("tail, x, y", "tail, y, y"), "type_mismatch");
+    }
 }
 
 #[test]

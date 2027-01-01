@@ -1,6 +1,187 @@
 use super::*;
 
 #[test]
+fn the_index_and_dependent_application_must_agree_in_the_original_scope() {
+    let src = "fn step(i: Int) -> Int { i }
+        fn@<u> pick[F: Int -> Type@<u>](x: Int, y: Int, b: Bool, use: (a: Int) -> F(a)) -> F(step(x)) {
+            match b {
+                Bool.True {} when (b) => use(step(x)),
+                _ => use(x),
+            }
+        }";
+    assert!(project(src, Convert).is_some());
+    let mismatch = src.replace("use(x)", "use(y)");
+    assert!(project(&mismatch, Convert).is_none());
+    assert!(project(&mismatch, Mismatch).is_some());
+    // A constant family of results lets another argument typecheck,
+    // but supplies no evidence that this callback is indexed by it.
+    let constant = mismatch.replace("-> F(a)", "-> F(x)");
+    assert!(checked_module(&parse(&constant).unwrap()).is_ok());
+    assert!(project(&constant, Convert).is_none());
+}
+
+#[test]
+fn tested_recursive_calls_compare_their_receivers_without_reopening_the_same_field() {
+    let src = "fn head(xs: List[Int]) -> Int {
+        match xs { List[Int].Item { value: let v, ... } => v, _ => 0, }
+    }
+    fn skip(xs: List[Int]) -> List[Int] {
+        match xs {
+            List[Int].Item { value: 0, rest: let tail } => skip(tail),
+            _ => xs,
+        }
+    }
+    fn@<u> choose[C: Int -> Type@<u>](xs: List[Int], k: (i: Int) -> C(i)) -> C(head(skip(xs))) {
+        match skip(xs) {
+            List[Int].Item { value: let x, rest: let tail }
+                when (List[Int].Item { value: let y, ... } = skip(tail)) => k(x),
+            _ => k(head(skip(xs))),
+        }
+    }";
+    assert!(project(src, Convert).is_some());
+    // A comparison cutoff is not a mismatch. Both comparison directions
+    // must identify the bad argument before exporting this prefix.
+    let bad = src.replace("=> k(x)", "=> k(y)");
+    let evidence = project(&bad, Mismatch).unwrap();
+    assert!(evidence.contains("failed-path localFailure ≡ (0 ∷ [])"));
+    assert!(evidence.contains("sameBranch = refl"));
+}
+
+#[test]
+fn a_public_wrapper_does_not_change_the_client_of_an_inner_request() {
+    let src = "module nested {
+        fn hidden(n: Int) -> Int { n }
+        open fn retain(x: Int) -> Int { x }
+        pub open fn left(n: Int) -> Int { let x = hidden(n); retain(x) }
+        pub open fn right(n: Int) -> Int { hidden(n) }
+    }
+    fn proof(n: Int) -> (nested.left(n) ~= nested.right(n)) { refl(nested.right(n)) }";
+    let first = project(src, Convert).unwrap();
+    let changed = project(&src.replace("{ n }", "{ 0 }"), Convert).unwrap();
+    let logs = |s: &str| {
+        s.lines()
+            .filter(|l| l.starts_with("  access") && l.contains(" : "))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(logs(&first), logs(&changed));
+    let open = &logs(&first)[0];
+    assert!(
+        open.contains(
+            "(inl (first , false)) ∷ (inl ((more first) , true)) ∷ (inl (first , false))"
+        )
+    );
+    let bad = src.replace("refl(nested.right(n))", "refl(n)");
+    assert!(project(&bad, LocalOnly).is_some());
+    assert!(project(&bad.replace("fn hidden", "open fn hidden"), Convert).is_some());
+}
+
+#[test]
+fn a_dependent_prefix_uses_the_exact_fields_and_stops_at_the_bad_operand() {
+    let src = "fn@<u, v> relay[
+        B: Int -> Type@<u>, D: (i: Int, x: B(i)) -> Type@<v + 1>,
+        C: (i: Int, x: B(i), y: D(i, x)) -> Type@<u>,
+    ](a: Int, b: Int, p: B(a), q: D(a, p),
+      k: (i: Int, x: B(i), y: D(i, x)) -> C(i, x, y)) -> C(a, p, q) {
+        k(a, p, q)
+    }";
+    let good = project(src, Convert).unwrap();
+    assert!(good.contains("Parameters.Trace (((0 , ([]) , true) ∷ (1 , (0 ∷ []) , true) ∷ (2 , (0 ∷ 1 ∷ []) , true) ∷ []) ∷ [])"));
+    assert!(good.contains("fieldCount = 2"));
+    assert!(good.contains("Family.WithFields fieldCount refl"));
+    let bad = src.replace("k(a, p, q)", "k(b, p, q)");
+    let failure = project(&bad, Mismatch).unwrap();
+    assert!(failure.contains("Parameters.Trace (((0 , ([]) , false) ∷ []) ∷ [])"));
+    assert!(!failure.contains("fieldChecks = Parameters.complete-check"));
+
+    // A locally rebound p can have the same name and a convertible
+    // type. The forwarding result requires the original slot.
+    let rebound = src.replace("k(a, p, q)", "let p = p; k(a, p, q)");
+    assert!(checked_module(&parse(&rebound).unwrap()).is_ok());
+    assert!(project(&rebound, Convert).is_none());
+
+    // Two well-formed telescopes need not describe the same header.
+    let module = parse(src).unwrap();
+    let checker = checked_module(&module).unwrap();
+    let altered = parse(&src.replace("v + 1", "v")).unwrap();
+    assert!(checked_module(&altered).is_ok());
+    let changed = syntax(altered.items.last().unwrap()).unwrap();
+    assert!(changed.indexed.unwrap().header(&checker).is_none());
+}
+
+#[test]
+fn an_unvisited_recursive_call_has_no_transfer() {
+    let src = "fn@<u> relay[C: Int -> Type@<u>](
+        xs: List[Int], a: Int, b: Int, k: (i: Int) -> C(i),
+    ) -> C(a) {
+        match xs {
+            List[Int].Empty {} => k(a),
+            List[Int].Item { rest: let ys, ... } => relay[C](ys, a, b, k),
+        }
+    }";
+    let good = project(src, Convert).unwrap();
+    assert!(good.contains("Positions.again ((var 0) ∷ (var 2) ∷ (var 3) ∷ [])"));
+    assert!(good.contains("fieldCount = 0"));
+    assert!(good.contains("Recursion.with-fields fieldCount"));
+    let bad = project(&src.replace("=> k(a)", "=> k(b)"), Mismatch).unwrap();
+    assert!(bad.contains("Positions.deferred"));
+    assert!(!bad.contains("Transfers.Verified"));
+    let changed = src.replace("ys, a, b, k)", "ys, a, b, n => k(n))");
+    assert!(syntax(parse(&changed).unwrap().items.last().unwrap()).is_none());
+}
+
+#[test]
+fn a_recursive_index_keeps_its_explicit_or_inferred_instance() {
+    let src = "fn keep[A: Type@<0>](x: A) -> A { x }
+        fn@<u> relay[C: Int -> Type@<u>](
+            xs: List[Int], a: Int, k: (i: Int) -> C(i),
+        ) -> C(keep(a)) {
+            match xs {
+                List[Int].Empty {} => k(a),
+                List[Int].Item { rest: let ys, ... } => relay[C](ys, a, k),
+            }
+        }";
+    let inferred = project(src, Convert).unwrap();
+    let explicit = src.replace("keep(a)", "keep[Int](a)");
+    assert_eq!(project(&explicit, Convert).unwrap(), inferred);
+    assert!(project(&src.replace("keep(a)", "keep[Bool](a)"), Convert).is_none());
+}
+
+#[test]
+fn the_second_endpoint_follows_the_actual_recursive_arguments() {
+    let src = "fn hold(xs: List[Int], seed: Int, spare: Int) -> Int {
+        match xs {
+            List[Int].Empty {} => seed,
+            List[Int].Item { rest: let tail, ... } => hold(tail, seed, spare),
+        }
+    }
+    fn proof(xs: List[Int], seed: Int, spare: Int) -> (seed ~= hold(xs, seed, spare)) {
+        match xs {
+            List[Int].Empty {} => refl(seed),
+            List[Int].Item { rest: let tail, ... } => proof(tail, seed, spare),
+        }
+    }";
+    let good = project(src, Convert).unwrap();
+    assert!(good.contains("Endpoint.Proven (Open.other-end resultTyping)"));
+    // On a neutral tail, comparing the two recursive hold bodies
+    // consumes the comparison budget. A diagnostic by itself cannot
+    // certify either endpoint as unequal.
+    let changed = src.replace("proof(tail, seed, spare)", "proof(tail, seed, 0)");
+    let module = parse(&changed).unwrap();
+    let source = syntax(module.items.last().unwrap()).unwrap();
+    let (checked, trace) = local::Trace::run(&module, &source);
+    assert_eq!(checked.err().unwrap().code, "type_mismatch");
+    assert!(trace.validate(Some(1)).is_none());
+
+    // If hold actually returns spare in this arm the comparison is
+    // decisive. Only the right endpoint disagrees.
+    let reads_spare = changed.replace("=> hold(tail, seed, spare)", "=> spare");
+    let bad = project(&reads_spare, Mismatch).unwrap();
+    assert!(bad.contains("true , false) ∷ [])"));
+    assert!(bad.contains("badResult = Return.denied localFailure"));
+}
+
+#[test]
 fn tuple_views_must_project_both_fields_of_the_same_literal_in_order() {
     let pair = |a, b| {
         T::from(Form::Record(
@@ -18,8 +199,8 @@ fn tuple_views_must_project_both_fields_of_the_same_literal_in_order() {
     };
     let (first, second) = (v.select("0"), v.select("1"));
     assert_eq!(
-        project::tuple(&view(first.clone(), second.clone())),
-        Some((&x, &y))
+        project::tuple(&view(first.clone(), second.clone()), 2),
+        Some([("0".into(), x.clone()), ("1".into(), y.clone())].as_slice())
     );
     for bad in [
         view(second.clone(), first.clone()),
@@ -28,7 +209,7 @@ fn tuple_views_must_project_both_fields_of_the_same_literal_in_order() {
         view(first.clone(), second.call(vec![y.clone()])),
         Form::Let("v".into(), x, pair(first, second)).into(),
     ] {
-        assert!(project::tuple(&bad).is_none());
+        assert!(project::tuple(&bad, 2).is_none());
     }
 }
 
@@ -40,9 +221,9 @@ fn tuple_refinement_preserves_field_positions() {
     fn proof(p: (: Int, : Int)) -> (first(p) ~= first(p)) {
         match p { (let x, let y) => refl(x) }
     }";
-    assert!(project(src, Convert, 0).is_some());
+    assert!(project(src, Convert).is_some());
     let second = src.replace("refl(x)", "refl(y)");
-    assert!(project(&second, Mismatch, 0).is_some());
+    assert!(project(&second, Mismatch).is_some());
 }
 
 #[test]
@@ -53,14 +234,16 @@ fn identical_types_still_require_the_source_binder_order() {
     }";
     let module = parse(src).unwrap();
     let source = syntax(&module.items[0]).unwrap();
-    let (checked, leaves) = local::Trace::run(&module, &source.leaves);
+    let (checked, leaves) = local::Trace::run(&module, &source);
     assert!(checked.is_ok());
     let visits = leaves.validate(None).unwrap();
     let mut groups = source.leaves[0].groups.clone();
     let int = T::builtin("Int");
     let bool_ty = T::builtin("Bool");
     assert_eq!(
-        visits[0].telescope(&groups),
+        visits[0]
+            .telescope(&groups)
+            .map(|ts| ts.into_iter().map(|(_, t)| t).collect::<Vec<_>>()),
         Some(vec![&int, &int, &bool_ty, &int, &int])
     );
     assert!(visits[0].telescope(&groups[1..]).is_none());
@@ -81,7 +264,7 @@ fn only_direct_reads_of_captured_inputs_get_a_closure_descent() {
     }";
     let module = parse(src).unwrap();
     let image = checked_module(&module).unwrap();
-    let group = program(&module.items, &image, 0).unwrap();
+    let group = program(&module.items, &image, []).unwrap();
     // The inner f shadows a parameter. saved was captured but is an alias.
     assert_eq!(group.graph.captures, [vec![Some(1), None, None, Some(0)]]);
 }
@@ -96,7 +279,7 @@ fn a_solved_cycle_keeps_the_inputs_of_both_captured_calls() {
     }";
     let module = parse(src).unwrap();
     let image = checked_module(&module).unwrap();
-    let group = program(&module.items, &image, 0).unwrap();
+    let group = program(&module.items, &image, []).unwrap();
     let [cycle] = group.graph.cycles.as_slice() else {
         panic!("expected a single closure cycle")
     };
@@ -122,7 +305,7 @@ fn a_solved_cycle_keeps_the_inputs_of_both_captured_calls() {
     );
     let module = parse(&repeated).unwrap();
     let image = checked_module(&module).unwrap();
-    let group = program(&module.items, &image, 0).unwrap();
+    let group = program(&module.items, &image, []).unwrap();
     let cycles = group.graph.cycles;
     assert_eq!(cycles.len(), 1);
     let [edge] = cycles[0].edges.as_slice() else {
@@ -141,14 +324,14 @@ fn a_destructuring_let_preserves_outer_positions_and_the_error_path() {
         let (let x, let y) = pair;
         refl(y)
     }";
-    let trace = project(src, Convert, 0).unwrap();
+    let trace = project(src, Convert).unwrap();
     assert!(trace.contains("(let-in (put tuple (var 1) (var 0))"));
     assert!(trace.contains("(arm (fields tuple bind bind) done (var 1) end)"));
     let wrong = src.replace("refl(y)", "refl(x)");
-    let trace = project(&wrong, Mismatch, 0).unwrap();
+    let trace = project(&wrong, Mismatch).unwrap();
     assert!(trace.contains("Cases.local (Cases.nested (Cases.this Cases.original))"));
     assert!(trace.contains("(arm (fields tuple bind bind) done (var 0) end)"));
-    assert!(trace.contains("Motive.find"));
+    assert!(trace.contains("invalid = Test0.counterexample arguments0 evidence0 verdict0"));
 }
 
 #[test]
@@ -167,9 +350,9 @@ fn a_nested_case_refines_only_the_scrutinized_local() {
     }";
     let check = |s: &str| checked_module(&parse(s).unwrap());
     assert!(
-        project(src, Convert, 0)
+        project(src, Convert)
             .unwrap()
-            .contains("Family.Ordered.proof")
+            .contains("Family.Ordered using (proof")
     );
     for bad in [
         src.replace("refl(x)", "refl(9)"),
@@ -185,7 +368,7 @@ fn a_nested_case_refines_only_the_scrutinized_local() {
     // a rejected arm requires an independent counterexample in Agda.
     for (i, witness) in ["refl(x)", "refl(single(xs))"].into_iter().enumerate() {
         let wrong = src.replace(witness, "refl(single(ys))");
-        let trace = project(&wrong, Mismatch, 0).unwrap();
+        let trace = project(&wrong, Mismatch).unwrap();
         assert_eq!(trace.matches(".accept evidence").count(), 4);
         assert!(trace.contains(&format!("failed-path localFailure ≡ ({i} ∷ [])")));
         assert!(trace.contains("Motive.find"));
@@ -193,7 +376,7 @@ fn a_nested_case_refines_only_the_scrutinized_local() {
     // Failure of an unrelated declaration must never discharge a
     // negative conversion obligation in the observer.
     let unrelated = src.replace("=> x,", "=> false,");
-    assert!(project(&unrelated, Mismatch, 0).is_none());
+    assert!(project(&unrelated, Mismatch).is_none());
 }
 
 #[test]
@@ -207,9 +390,9 @@ fn residual_integer_facts_are_local_to_the_failed_test() {
     let check = |s: &str| checked_module(&parse(s).unwrap());
     let named = src.replace("_ => refl(x)", "let rest => refl(rest)");
     for text in [src, &named] {
-        assert!(project(text, Convert, 0).unwrap().contains("Cases.verify"));
+        assert!(project(text, Convert).unwrap().contains("Cases.verify"));
         let guarded = text.replace("0 => refl(42)", "0 when false => refl(42)");
-        let trace = project(&guarded, Mismatch, 0).unwrap();
+        let trace = project(&guarded, Mismatch).unwrap();
         // The failed guard leaves 0 available to the last row. The
         // unguarded 2 stays excluded, even in the focused check.
         assert!(trace.contains("verdict0 = Test0.reject"));
@@ -233,12 +416,12 @@ fn one_unknown_test_blocks_the_entire_match() {
         match xs { List[Int].Item { value: 3, ... } => 8, _ => 2 }
     }
     fn proof(x: Int) -> (tag([x]) ~= 2) { refl(2) }";
-    let open = project(src, Blocked, 0).unwrap();
+    let open = project(src, Blocked).unwrap();
     assert!(open.contains("Test.blocked-left"));
-    assert!(project(src, Mismatch, 0).is_none());
+    assert!(project(src, Mismatch).is_none());
     let closed = src.replace("[x]", "[3]");
-    assert!(project(&closed, Blocked, 0).is_none());
-    let mismatch = project(&closed, Mismatch, 0).unwrap();
+    assert!(project(&closed, Blocked).is_none());
+    let mismatch = project(&closed, Mismatch).unwrap();
     assert!(mismatch.contains("false , false , true)"));
     assert!(mismatch.contains("headRefutation"));
 }
@@ -252,12 +435,16 @@ fn a_later_mismatch_cannot_rescue_a_blocked_first_test() {
     }}
     fn proof(x: Int) -> (test([x, 1]) ~= 2) {{ refl(2) }}"
     );
-    let trace = project(&src, Convert, 0).unwrap();
+    let trace = project(&src, Convert).unwrap();
     assert!(trace.contains("(swapped item (annotated (list int) empty) (number (pos 0)))"));
-    assert!(trace.contains("observed0 : Test.report evidence0 ≡ (((1 ∷ [])"));
+    assert!(
+        trace.contains(
+            "observed0 : Test.report evidence0 ≡ ((((inl (first , true)) ∷ (inr 1) ∷ [])"
+        )
+    );
     let blocked = src.replace(fields, "value: 0, rest: List[Int].Empty {}");
-    assert!(project(&blocked, Convert, 0).is_none());
-    let trace = project(&blocked, PointwiseOnly, 0).unwrap();
+    assert!(project(&blocked, Convert).is_none());
+    let trace = project(&blocked, PointwiseOnly).unwrap();
     assert!(trace.contains("(fields item (number (pos 0)) (annotated (list int) empty))"));
     assert!(trace.contains("Test.blocked-left"));
     assert!(trace.contains("instantiated = General.pointwise tt"));
@@ -265,8 +452,12 @@ fn a_later_mismatch_cannot_rescue_a_blocked_first_test() {
     assert!(!trace.contains("actual : K.Tm"));
     // Now substituting zero genuinely changes the outcome.
     let wrong = blocked.replace("[x, 1]", "[x]");
-    assert!(project(&wrong, PointwiseOnly, 0).is_none());
-    assert!(project(&wrong, Blocked, 0).unwrap().contains("Motive.find"));
+    assert!(project(&wrong, PointwiseOnly).is_none());
+    assert!(
+        project(&wrong, Blocked)
+            .unwrap()
+            .contains("invalid = Test0.counterexample arguments0 evidence0 verdict0")
+    );
 }
 
 #[test]
@@ -289,19 +480,19 @@ fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
             }}
         }}"
     );
-    let good = project(&src, Convert, 0).unwrap();
-    assert!(good.contains("Cases.checked symbolic 4096 tt localProof"));
+    let good = project(&src, Convert).unwrap();
+    assert!(good.contains("Checking.immediate 4096 tt localProof tt"));
     assert!(good.contains("Open.report localProof"));
-    assert!(good.contains("At leaf Open.leaves"));
-    assert!(good.contains("sites i = Family.AtSite.proof i"));
-    assert!(good.contains("instances i = Family.examples tt i"));
+    assert!(good.contains("module Chosen = Family.Selected"));
+    assert!(good.contains("module Branch = Family.AtSite using (proof"));
+    assert!(good.contains("module Samples = Family.Examples tt"));
     let blocked = src.replacen(
         fields,
         "items: List[Int].Item { ... }, enabled: Bool.True {}",
         1,
     );
-    assert!(project(&blocked, Convert, 0).is_none());
-    let trace = project(&blocked, BlockedArm, 0).unwrap();
+    assert!(project(&blocked, Convert).is_none());
+    let trace = project(&blocked, BlockedArm).unwrap();
     assert!(
         trace.contains(
             "sourcePaths : Open.paths ≡ ((0 ∷ []) ∷ (1 ∷ []) ∷ (2 ∷ []) ∷ (3 ∷ []) ∷ [])"
@@ -313,9 +504,9 @@ fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
         "failed-report localFailure ≡ (({scope} , true , true) ∷ ({scope} , false , false) ∷ [])"
     )));
     assert!(trace.contains("Open.stuck (there here) tt"));
-    assert!(!trace.contains("Family.Ordered.proof"));
-    assert!(!trace.contains("Family.AtSite.proof"));
-    assert!(!trace.contains("Family.examples"));
+    assert!(!trace.contains("Family.Ordered using (proof"));
+    assert!(!trace.contains("Family.AtSite using (proof"));
+    assert!(!trace.contains("Family.Examples"));
 }
 
 #[test]
@@ -360,11 +551,11 @@ fn written_bindings_reconstruct_fields_in_declaration_order() {
         ),
     ] {
         let source = src.replace("c: let z, b: let y, a: let x", written);
-        let trace = project(&source, Convert, 0).unwrap();
+        let trace = project(&source, Convert).unwrap();
         assert!(trace.contains(&format!("({first} tuple bind ({then} tuple bind bind))")));
         assert!(trace.contains(&format!("done (var {x})")));
     }
-    assert!(project(&src.replace("=> x,", "=> z,"), Mismatch, 0).is_some());
+    assert!(project(&src.replace("=> x,", "=> z,"), Mismatch).is_some());
 }
 
 #[test]
@@ -388,16 +579,17 @@ fn nominal_inputs_keep_their_tag_and_independent_field_values() {
             Index.Batch { b: let y, a: let x, ... } => refl(x),
         }
     }";
-    let trace = project(src, Convert, 0).unwrap();
+    let trace = project(src, Convert).unwrap();
     assert!(trace.contains("Motive.Sample ((wrap left one)"));
     assert!(trace.contains("Motive.Sample ((wrap right (wrap left (lit (neg 0)))"));
     assert!(trace.contains("Motive.Sample ((wrap right (wrap right (pack tuple (lit (pos 2))"));
     assert!(trace.contains("(pack item (flag true) (pack item (flag false) none)) (lit (pos 4))"));
     let bad = src.replace("refl(x)", "refl(y)");
-    let trace = project(&bad, Mismatch, 0).unwrap();
+    let trace = project(&bad, Mismatch).unwrap();
     assert!(trace.contains("verdict1 = Test1.accept"));
     assert!(trace.contains("verdict2 = Test2.reject"));
-    assert!(trace.contains("counter = Motive.find Cases.bound"));
+    assert!(trace.contains("sameBranch : Motive.selected-path ≡ Open.failed-path localFailure"));
+    assert!(trace.contains("invalid = Test2.counterexample arguments2 evidence2 verdict2"));
 }
 
 #[test]
@@ -409,11 +601,11 @@ fn the_rejected_path_preserves_guards_and_reaches_a_shadowed_arm() {
             Bool.True {} => match y { 0 when false => refl(x), _ => refl(y) },
         }
     }";
-    let trace = project(src, Mismatch, 0).unwrap();
+    let trace = project(src, Mismatch).unwrap();
     let path = trace.lines().find(|s| s.contains("Cases.Branch")).unwrap();
     assert_eq!(path.matches("Cases.later").count(), 2);
     assert!(trace.contains("(check (test true) (bit false) done)"));
-    assert!(trace.contains("Motive.find"));
+    assert!(trace.contains("invalid = Test0.counterexample arguments0 evidence0 verdict0"));
     assert!(trace.contains("true , false , false)"));
 }
 
@@ -436,10 +628,10 @@ fn failed_guards_discard_bindings_and_record_only_committed_rows() {
         [read(Token.One { x: x, keep: false }), read(Token.One { x: x, keep: true }),
          read(Token.Many { xs: [x] }), read(Token.Missing {})] ~= [7, x, x, 0]
     ) { refl([7, x, x, 0]) }";
-    let trace = project(src, Convert, 0).unwrap();
+    let trace = project(src, Convert).unwrap();
     assert!(trace.contains("(fields tuple omitted omitted)"));
     assert!(trace.contains("(let-in (var 0) (var 0))"));
-    assert!(trace.contains("((1 ∷ 0 ∷ 2 ∷ 3 ∷ []) , (pack item"));
+    assert!(trace.contains("(((inl (first , true)) ∷ (inr 1) ∷ (inl (first , true)) ∷ (inr 0) ∷ (inl (first , true)) ∷ (inr 2) ∷ (inl (first , true)) ∷ (inr 3) ∷ []) , (pack item"));
 }
 
 #[test]
@@ -458,14 +650,14 @@ fn applying_a_branch_field_reaches_a_subtree_but_reusing_the_root_does_not() {
             refl(x)
         }}"
     );
-    let trace = project(&pass, Convert, 0).unwrap();
+    let trace = project(&pass, Convert).unwrap();
     assert!(trace.contains("(grow int int right"));
     assert!(trace.contains("calls first first = ((cell (cell strong end-row) end-row) ∷ [])"));
     let cycle = program.replace("read(f(1))", "read(t)");
-    let trace = project(&cycle, Stalled, 0).unwrap();
+    let trace = project(&cycle, Stalled).unwrap();
     assert!(trace.contains("calls first first = ((cell (cell weak end-row) end-row) ∷ [])"));
     assert!(trace.contains("Refusal.fails"));
-    assert!(project(&cycle.replace("=> x,", "=> false,"), Stalled, 0).is_none());
+    assert!(project(&cycle.replace("=> x,", "=> false,"), Stalled).is_none());
 }
 
 #[test]
@@ -483,7 +675,7 @@ fn forwarding_retains_the_body_and_instance_edges() {
         walk({arg})(x) ~= direct({arg})(x)
     ) {{ refl(x) }}"
     );
-    let trace = project(&src, Forward, 0).unwrap();
+    let trace = project(&src, Forward).unwrap();
     let (named, closures) = trace.split_once("  closures0 :").unwrap();
     assert_eq!(named.matches("cell strong").count(), 2);
     assert_eq!(closures.matches("cell strong").count(), 1);
@@ -508,7 +700,7 @@ fn passing_a_named_callback_records_the_edge_from_its_actual_application() {
     fn proof(x: Int) -> ([walk([], y => x), walk([x], y => x)] ~= [x, 7]) {
         refl([x, 7])
     }";
-    let trace = project(src, Convert, 0).unwrap();
+    let trace = project(src, Convert).unwrap();
     assert!(trace.contains("(invoke (more first) ((var 0) ∷ (entry first) ∷ []))"));
     let mut edge = vec![vec![None; 2]; 2];
     assert!(trace.contains(&format!(
@@ -521,7 +713,7 @@ fn passing_a_named_callback_records_the_edge_from_its_actual_application() {
         matrix(&edge)
     )));
     let wrong = src.replace("refl([x, 7])", "refl([x, x])");
-    assert!(project(&wrong, Mismatch, 0).is_some());
+    assert!(project(&wrong, Mismatch).is_some());
 }
 
 #[test]
@@ -538,14 +730,14 @@ fn a_tail_can_move_to_the_other_slot_before_the_next_call() {
     );
     let checker = checked_module(&parse(&accepted).unwrap()).unwrap();
     assert!(termination::structural_inputs(&checker, &["#root.weave".into()], &[1]).is_none());
-    let trace = project(&accepted, Convert, 0).unwrap();
+    let trace = project(&accepted, Convert).unwrap();
     assert!(trace.contains("(invoke first ((var 2) ∷ (var 1) ∷ []))"));
     // Row 0 supplies its tail at column 1. Row 1 survives at column 0.
     assert!(trace.contains(
         "(cell (cell unknown (cell strong end-row)) (cell (cell weak (cell unknown end-row)) end-row))"
     ));
     let unchanged = src.replace("weave(ys, tail)", "weave(ys, xs)");
-    let cycle = project(&unchanged, Stalled, 0).unwrap();
+    let cycle = project(&unchanged, Stalled).unwrap();
     assert_eq!(cycle.matches("cell weak").count(), 4);
     assert!(cycle.contains("impossibleClosure = Refusal.refute (cell (cell weak"));
     assert!(!cycle.contains("cell strong"));
@@ -553,7 +745,7 @@ fn a_tail_can_move_to_the_other_slot_before_the_next_call() {
     // The only strict edge goes from input 0 to input 1. No input 1
     // is read by the next call. The reported loop must be the square.
     let reset = src.replace("weave(ys, tail)", "weave([x], tail)");
-    let broken = project(&reset, Stalled, 0).unwrap();
+    let broken = project(&reset, Stalled).unwrap();
     assert!(broken.contains("calls first first = ((cell (cell unknown (cell strong end-row))"));
     let empty = matrix(&[vec![None; 2], vec![None; 2]]);
     assert!(broken.contains(&format!("impossibleClosure = Refusal.refute {empty} tt")));
@@ -569,13 +761,13 @@ fn a_function_argument_keeps_its_declaration_and_the_chosen_tuple_slot() {
         match p { (_, let last) => f(last) }
     }
     fn proof(x: Int, y: Int) -> (read(wrap, (x, y)) ~= [y]) { refl([y]) }";
-    let trace = project(src, Convert, 0).unwrap();
+    let trace = project(src, Convert).unwrap();
     assert!(trace.contains("(put item (var 0) (nil int))"));
     assert!(
         trace.contains("(invoke (more first) ((entry first) ∷ (put tuple (var 0) (var 1)) ∷ []))")
     );
     let swapped = src.replace("(x, y)", "(y, x)");
-    let trace = project(&swapped, Mismatch, 0).unwrap();
+    let trace = project(&swapped, Mismatch).unwrap();
     assert!(trace.contains("false , false , true)"));
 }
 
@@ -586,7 +778,7 @@ fn the_reader_rejects_swapped_binders_and_nominal_lookalikes() {
         fn pick(a: A, b: A) -> A { a }";
     let module = parse(src).unwrap();
     let image = checked_module(&module).unwrap();
-    assert!(program(&module.items, &image, 0).is_some());
+    assert!(program(&module.items, &image, []).is_some());
     for modified in [
         src.replace("{ a }", "{ b }"),
         src.replace("b: A", "b: B"),
@@ -594,6 +786,42 @@ fn the_reader_rejects_swapped_binders_and_nominal_lookalikes() {
     ] {
         let changed = parse(&modified).unwrap();
         assert!(checked_module(&changed).is_ok());
-        assert!(program(&changed.items, &image, 0).is_none());
+        assert!(program(&changed.items, &image, []).is_none());
     }
+}
+#[test]
+fn a_shared_body_checks_binders_before_instantiating_them() {
+    let src = "fn take[A: Type@<0>, B: Type@<0>](x: A, y: B) -> A { x }
+        fn tag[T: Type@<0>](x: Int) -> Int { x }
+        fn use(x: Int) -> Int { tag[Int](take[Int, Int](x, x)) }";
+    let module = parse(src).unwrap();
+    let image = checked_module(&module).unwrap();
+    assert!(program(&module.items, &image, []).is_some());
+    // Both changed declarations are legal and yield the same Int at
+    // the use site. Neither is the declaration in this checked image.
+    for changed in [
+        src.replace("y: B", "y: A"),
+        src.replace("tag[Int]", "tag[Bool]"),
+    ] {
+        let altered = parse(&changed).unwrap();
+        assert!(checked_module(&altered).is_ok());
+        assert!(program(&altered.items, &image, []).is_none());
+    }
+}
+
+#[test]
+fn both_instances_unfold_the_same_generic_body() {
+    let src = "fn keep[A: Type@<0>](x: A) -> A { x }
+        fn relay[B: Type@<0>](x: B) -> B { keep[B](x) }
+        fn test(b: Bool, x: Int) -> Int {
+            match b { Bool.True {} when relay(b) => relay[Int](x), _ => 0, }
+        }
+        fn law(x: Int) -> (test(true, x) ~= x) { refl(x) }";
+    let trace = project(src, Convert).unwrap();
+    assert_eq!(trace.matches("template1 param0 ref0 =").count(), 1);
+    assert!(trace.contains("Targets.Link first (param0 ∷ [])"));
+    for ty in ["bool", "int"] {
+        assert!(trace.contains(&format!("(template1 {ty} (Targets.link ")));
+    }
+    assert!(trace.contains("calls = λ i j → declaredCalls (instanceOf i) (instanceOf j)"));
 }

@@ -27,7 +27,12 @@ pub(super) fn wildcard(p: &Pat) -> bool {
     matches!(p, Pat::Any | Pat::Bind(_))
 }
 
-// A saved local or a field of it can discriminate a dependent type.
+// Only stable subjects may enter the conversion environment. Effectful
+// tests have already been replaced by fresh slots (see stable below).
+fn refinable(t: &T) -> bool {
+    matches!(&**t, Local(_) | Select(..) | Call(..) | Match(..))
+}
+
 // An erased component can bind a name but must never be inspected.
 #[derive(Clone, Copy)]
 enum Scrutiny {
@@ -98,18 +103,21 @@ impl Checker {
         seen: &mut BTreeSet<String>,
         span: Span,
     ) -> Result<Pat> {
-        // A pure alias tests the original local or projection. Keep
-        // both names on the same constructor in this arm.
-        let alias = match (&*input.term, p) {
-            (Local(_) | Select(..), Pattern::Tuple(_) | Pattern::Record(..) | Pattern::Default) => {
-                let t = env.test_subject(&input.term);
-                (matches!(&*t, Local(_) | Select(..)) && t != input.term)
-                    .then(|| Value::new(t, input.ty.clone()))
+        // Use the same subject below a transparent wrapper and at
+        // its call site. If the call already returned a constructor,
+        // keep its real fields instead of synthetic projections.
+        let alias = match p {
+            Pattern::Tuple(_) | Pattern::Record(..) | Pattern::Default
+                if !erased && refinable(&input.term) && input.flow.is_pure() =>
+            {
+                let subject = self.pattern_subject(env, env.test_subject(&input.term));
+                (subject != input.term && (refinable(&subject) || matches!(&*subject, Record(..))))
+                    .then(|| Value::new(subject, input.ty.clone()))
             }
             _ => None,
         };
         let input = alias.as_ref().unwrap_or(input);
-        let mode = Scrutiny::new(erased, matches!(&*input.term, Local(_) | Select(..)));
+        let mode = Scrutiny::new(erased, refinable(&input.term));
         let (pat, case) = self.checked_pattern(env, p, input, mode, seen, span)?;
         if let Some(concrete) = case {
             env.refine_subject(&input.term, concrete);
@@ -243,7 +251,7 @@ impl Checker {
                 for (i, (pat, slot)) in xs.iter().zip(slots).enumerate() {
                     let name = i.to_string();
                     let v = subject.select(&name);
-                    // Keep the origin of a local or projection packed in
+                    // Keep the origin of a stable subject packed in
                     // a tuple. An action already has a fresh saved slot.
                     let (p, nested) = if let Record(tag, parts) = &*known
                         && tag.is("#tuple")
@@ -253,7 +261,7 @@ impl Checker {
                             pat,
                             Pattern::Tuple(_) | Pattern::Record(..) | Pattern::Default
                         )
-                        && matches!(&**part, Local(_) | Select(..) | Record(..))
+                        && (refinable(part) || matches!(&**part, Record(..)))
                     {
                         let input = Value::new(part.clone(), slot.ty.sub(&sub));
                         (
@@ -480,7 +488,7 @@ impl Checker {
             }
         }
         let value = T::from(data::constructor(view, parts));
-        env.refine_projection(subject, &value);
+        env.refine_case(subject, &value);
         value
     }
     fn pattern_head(
@@ -971,8 +979,8 @@ impl Env {
     // field already has an equation x = s.k. Storing s = C { k: x }
     // would make conversion chase a cycle. Leave every payload as its
     // original projection, using further tests only on demand.
-    fn refine_projection(&mut self, subject: &T, case: &T) {
-        let (Select(..), Record(tag, fields)) = (&**subject, &**case) else {
+    fn refine_case(&mut self, subject: &T, case: &T) {
+        let (Select(..) | Call(..) | Match(..), Record(tag, fields)) = (&**subject, &**case) else {
             return;
         };
         let parts = fields
@@ -1075,7 +1083,7 @@ impl Env {
             {
                 return value.clone();
             }
-            if follow_projections && matches!(&*saved, Local(_) | Select(..)) && saved != *root {
+            if follow_projections && refinable(&saved) && saved != *root {
                 return Select(saved, projection.clone()).into();
             }
         }
