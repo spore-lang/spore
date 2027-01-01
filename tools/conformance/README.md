@@ -614,17 +614,40 @@ open term.
 
 In `conversion-nullary-opaque`, both endpoints and the witness
 stop at the same private `hidden()` under the public `via` wrapper.
-`conversion-replaced-private-body` changes that implementation and a
-visible helper that the client never requested. Agda uses the first
-module's `Written.transfer` for the second module. The projected names
-and query stay fixed. The new group supplies its own typing and descent
-evidence, including its changed call graph. Only the answers to recorded
-requests must agree, down to the actual body on a successful lookup.
-The proof needs no conversion premise for the new group. Unrestricted
-reduction separately checks that the answers changed from 11 to 17.
-`ProgramFields.Whole` builds a kernel `Id` for the second program directly
-from the transferred proof. It uses the same fields and substitution
-theorem as the ordered program and inductive proofs.
+`Written.reuse` compares replies from the same projected names and
+query across definitions. The left endpoint, right endpoint and
+operand must agree after resolving saved variables. All three replies
+must survive the change under that same comparison. The new group
+supplies typing and descent, including its own call graph. No conversion
+premise for the new group is needed.
+
+- `conversion-replaced-private-body` changes the hidden implementation
+  and a visible helper the client never requested. `Written.transfer`
+  obtains the replies by replaying the original lookup answers.
+- `conversion-replaced-public-body` also changes the public wrapper.
+  It matches on `select([])` before reaching the private call. The
+  proof rules out the old lookup condition and uses `recorded` from
+  the newly checked observation instead. The extra requests and branch
+  decisions do not affect the three complete replies.
+
+In these two cases unrestricted reduction checks the change from
+11 to 17. `ProgramFields.Whole` builds the new kernel `Id` using the
+same fields and substitution theorem as for the ordered program.
+
+`conversion-same-private-call` saves the result of `hidden(n)` on one
+side. `conversion-replaced-saved-call` moves the binding to the other
+side and makes the private function return 17. Both the lookups and the
+raw replies change. `HeadSyntax.Aliases` follows each delayed variable
+in its own bindings, recursively inside arguments, fields and closures.
+`ClientSound.same-value` proves that this preserves the strict result
+for any later assignment. Other suspended terms keep their code and
+environment. The same transfer now applies with the new call graph.
+
+`conversion-replaced-private-argument` saves `hidden(0)` instead of
+`hidden(n)` on the original left side.
+All three printed heads and logs agree with their previous versions.
+Any allowance retaining the original replies would let `reuse` prove
+the new equation, contradicting the checked counterexample.
 
 For `conversion-hidden-argument-erasure`, the two applications
 `captured(x)(y)` and `captured(x)(0)` share the printed head and

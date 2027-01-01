@@ -389,13 +389,11 @@ fn expose(body: &T, path: &[usize]) -> Option<Exposure> {
 enum Expect {
     Convert,
     Forward,
-    // The source exports its equality for any implementation agreeing on
-    // the requested bodies. The second source applies that very theorem.
-    Portable,
-    Replaced(&'static str),
+    // Replacement is checked against the source's complete open replies.
+    Portable(Transfer),
     // Matching displays without identical suspended arguments.
     ShapeOnly,
-    Separated(&'static str),
+    Separated(Difference),
     Mismatch,
     // The original tree is pointwise valid. Exposing the failing
     // branch yields a different result on a checked input.
@@ -424,7 +422,7 @@ fn project(text: &str, expected: Expect) -> Option<String> {
     }
     let accept = matches!(
         expected,
-        Expect::Convert | Expect::Forward | Expect::Portable | Expect::Replaced(_)
+        Expect::Convert | Expect::Forward | Expect::Portable(_)
     );
     let module = parse(text).ok()?;
     let (caller, declarations) = module.items.split_last()?;
@@ -600,10 +598,9 @@ fn project(text: &str, expected: Expect) -> Option<String> {
   separation = Motive.separates orderedResult counter\n",
             );
         }
-        Expect::Portable => run.replacement(&mut out, None)?,
-        Expect::Replaced(path) => run.replacement(&mut out, Some(path))?,
+        Expect::Portable(basis) => run.replacement(&mut out, basis)?,
         Expect::ShapeOnly => run.hidden_arguments(&mut out, None)?,
-        Expect::Separated(path) => run.hidden_arguments(&mut out, Some(path))?,
+        Expect::Separated(change) => run.hidden_arguments(&mut out, Some(change))?,
         _ => (),
     }
     Some(out)
@@ -985,6 +982,7 @@ const PAIRED: &str = "
 ";
 
 use Expect::*;
+use visibility::{Difference, Transfer};
 
 const CASES: &[(&str, Expect)] = &[
     ("accept/match-residual-literal-motive", Convert),
@@ -1060,7 +1058,18 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/recursive-unused-argument-other", Mismatch),
     ("accept/match-open-nested-helper", Convert),
     ("reject/match-private-nested-helper", LocalOnly),
-    ("accept/conversion-same-private-call", Convert),
+    (
+        "accept/conversion-same-private-call",
+        Portable(Transfer::Source),
+    ),
+    (
+        "accept/conversion-replaced-saved-call",
+        Portable(Transfer::Aliases("accept/conversion-same-private-call")),
+    ),
+    (
+        "reject/conversion-replaced-private-argument",
+        Separated(Difference::Argument("accept/conversion-same-private-call")),
+    ),
     ("reject/conversion-private-call-result", LocalOnly),
     ("accept/match-private-recursive-guard", Convert),
     ("accept/match-private-repeated-guard", Convert),
@@ -1101,10 +1110,17 @@ const CASES: &[(&str, Expect)] = &[
     ("accept/recursive-dependent-open-helper", Convert),
     ("reject/recursive-dependent-hidden-helper", LocalOnly),
     ("accept/conversion-nullary-branch", Convert),
-    ("accept/conversion-nullary-opaque", Portable),
+    (
+        "accept/conversion-nullary-opaque",
+        Portable(Transfer::Source),
+    ),
     (
         "accept/conversion-replaced-private-body",
-        Replaced("accept/conversion-nullary-opaque"),
+        Portable(Transfer::SameLookups("accept/conversion-nullary-opaque")),
+    ),
+    (
+        "accept/conversion-replaced-public-body",
+        Portable(Transfer::SameReplies("accept/conversion-nullary-opaque")),
     ),
     ("accept/conversion-nullary-open", Convert),
     ("reject/conversion-nullary-private", LocalOnly),
@@ -1137,7 +1153,9 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/conversion-hidden-argument-erasure", ShapeOnly),
     (
         "reject/conversion-replaced-hidden-argument",
-        Separated("reject/conversion-hidden-argument-erasure"),
+        Separated(Difference::Body(
+            "reject/conversion-hidden-argument-erasure",
+        )),
     ),
     ("accept/conversion-hidden-multiple-arguments", Convert),
     ("accept/conversion-unforced-list-field", Convert),

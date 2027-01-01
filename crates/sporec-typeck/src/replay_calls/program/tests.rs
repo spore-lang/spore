@@ -85,8 +85,12 @@ fn a_private_update_preserves_the_client_log_across_different_results() {
         pub open fn via(x: Int) -> Int { hidden() }
     }
     fn proof(x: Int, y: Int) -> (inner.via(x) ~= inner.via(y)) { refl(inner.via(x)) }";
-    let original = project(src, Portable).unwrap();
-    let next = project(&src.replace("{ 3 }", "{ 8 }"), Replaced("accept/client")).unwrap();
+    let original = project(src, Portable(Transfer::Source)).unwrap();
+    let next = project(
+        &src.replace("{ 3 }", "{ 8 }"),
+        Portable(Transfer::SameLookups("accept/client")),
+    )
+    .unwrap();
     let log = access_log(&original);
     assert_eq!(
         log[0].matches("ReadOpen.pending (global first) 0").count(),
@@ -99,6 +103,61 @@ fn a_private_update_preserves_the_client_log_across_different_results() {
     assert!(next.contains("import ObservedProgram.accept.client as Prior"));
     assert!(next.contains("Prior.replacement group edges Reader.boundary refl Open.typed"));
     assert!(next.contains("replayedId = Reused.proof"));
+    assert!(original.contains("byReplies = Example.Saved.reuse Example.shared"));
+
+    let public = src
+        .replace("{ 3 }", "{ 8 }")
+        .replace("{ hidden() }", "{ match 1 { 0 => 0, _ => hidden(), } }");
+    let updated = project(&public, Portable(Transfer::SameReplies("accept/client"))).unwrap();
+    assert_ne!(log[0], access_log(&updated)[0]);
+    assert!(updated.contains("differentBody : ¬ Prior.sameAnswers"));
+    assert!(
+        updated
+            .contains("Prior.byReplies group edges Reader.boundary Saved.allowance Saved.recorded")
+    );
+    assert!(updated.contains("rawAgreement = refl"));
+    assert!(!updated.contains("Prior.replacement "));
+    assert!(updated.contains("replayedId = Reused.proof"));
+}
+
+#[test]
+fn resolving_a_saved_variable_preserves_its_argument() {
+    let observe = |left: &str, right: &str, body: &str, test| {
+        let src = format!(
+            "module saved {{
+                fn hold(x: Int) -> Int {{ {body} }}
+                open fn keep(x: Int) -> Int {{ x }}
+                pub open fn left(n: Int) -> Int {{ {left} }}
+                pub open fn right(n: Int) -> Int {{ {right} }}
+            }}
+            fn proof(n: Int) -> (saved.left(n) ~= saved.right(n)) {{ refl(saved.right(n)) }}"
+        );
+        project(&src, test).unwrap()
+    };
+    let direct = "hold(n)";
+    let saved = "let y = hold(n); keep(y)";
+    let original = observe(saved, direct, "x", Portable(Transfer::Source));
+    let swapped = observe(
+        direct,
+        saved,
+        "17",
+        Portable(Transfer::Aliases("accept/client")),
+    );
+    assert_ne!(access_log(&original)[0], access_log(&swapped)[0]);
+    assert!(swapped.contains("changedArgs : ¬ (Prior.rawReplies ≡ Saved.saved-replies)"));
+    assert!(!swapped.contains("rawAgreement"));
+    assert!(swapped.contains("replayedId = Reused.proof"));
+
+    let changed = observe(
+        "let y = hold(0); keep(y)",
+        direct,
+        "x",
+        Separated(Difference::Argument("accept/client")),
+    );
+    assert_eq!(access_log(&original)[0], access_log(&changed)[0]);
+    assert!(changed.contains("sameDisplay = refl"));
+    assert!(changed.contains("changedArgument : ∀ n → ¬ Prior.Retains"));
+    assert!(changed.contains("Prior.byReplies group edges Reader.boundary n same Open.typed"));
 }
 
 #[test]
@@ -110,7 +169,7 @@ fn equal_pending_heads_cannot_erase_the_argument_of_a_hidden_closure() {
     fn proof(x: Int, y: Int) -> (inner.call(x, y) ~= inner.call(x, 0)) { refl(inner.call(x, y)) }";
     let changed = src.replace("=> x", "=> y");
     let first = project(src, ShapeOnly).unwrap();
-    let second = project(&changed, Separated("reject/client")).unwrap();
+    let second = project(&changed, Separated(Difference::Body("reject/client"))).unwrap();
     let log = access_log(&first);
     assert_eq!(log, access_log(&second));
     assert_eq!(

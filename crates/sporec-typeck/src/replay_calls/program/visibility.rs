@@ -36,6 +36,20 @@ pub(super) fn declarations(items: &[Item]) -> Option<(Vec<String>, Vec<&Item>)> 
     Some((names, defs))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Transfer {
+    Source,
+    SameLookups(&'static str),
+    SameReplies(&'static str),
+    Aliases(&'static str),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Difference {
+    Body(&'static str),
+    Argument(&'static str),
+}
+
 impl Probe<'_> {
     // Keep body requests and committed arms in one order, whether
     // the caller reads data fields or stops at a suspended head.
@@ -164,7 +178,7 @@ impl Probe<'_> {
     // A client cannot discharge an equality by reading a private body.
     // Use the unrestricted image separately to check that the value
     // really changed even though the client's proof still applies.
-    pub(super) fn replacement(&self, out: &mut String, original: Option<&str>) -> Option<()> {
+    pub(super) fn replacement(&self, out: &mut String, basis: Transfer) -> Option<()> {
         self.foreign().then_some(())?;
         let witness = self.ends.checker.report.image.whnf(&self.ends.terms[2]);
         writeln!(
@@ -176,42 +190,83 @@ impl Probe<'_> {
             self.scalar(&witness)?
         )
         .ok()?;
-        match original {
-            None => out.push_str(
-                "  shared : OnCaller.Shared
+        let (case, evidence) = match basis {
+            Transfer::Source => {
+                out.push_str(
+                    "  shared : OnCaller.Shared
   shared = refl , refl
   change = OnCaller.transfer shared
+  module Saved = Arms.For.Client.Observation OnCaller.observation
+  display = ReadOpen.report 4096 tt
 
+publicView = Example.display
+Retains = Example.Saved.Retains
 replacement = Example.change
 originalValue = Example.fullValue
+byReplies = Example.Saved.reuse Example.shared
+sameAnswers = Example.Saved.AgreesOn
+rawReplies = Example.Saved.saved-replies
+",
+                );
+                return Some(());
+            }
+            Transfer::SameLookups(case) => (
+                case,
+                "  transferred = Prior.replacement group edges Reader.boundary refl Open.typed",
+            ),
+            Transfer::SameReplies(case) | Transfer::Aliases(case) => (
+                case,
+                "  module Saved = Arms.For.Client.Observation OnCaller.observation
+  differentBody : ¬ Prior.sameAnswers (Transparency.Access.lookup Reader.boundary)
+  differentBody ()
+  transferred = Prior.byReplies group edges Reader.boundary Saved.allowance Saved.recorded Open.typed",
+            ),
+        };
+        writeln!(
+            out,
+            "  import ObservedProgram.{} as Prior\n{evidence}",
+            case.replace('/', ".")
+        )
+        .ok()?;
+        match basis {
+            Transfer::Aliases(_) => out.push_str(
+                "  changedArgs : ¬ (Prior.rawReplies ≡ Saved.saved-replies)
+  changedArgs ()
 ",
             ),
-            Some(case) => writeln!(
-                out,
-                "  import ObservedProgram.{} as Prior
-  transferred = Prior.replacement group edges Reader.boundary refl Open.typed
-  module UnderChange = OnCaller.Converted transferred
+            Transfer::SameReplies(_) => out.push_str(
+                "  rawAgreement : Prior.rawReplies ≡ Saved.saved-replies
+  rawAgreement = refl
+",
+            ),
+            _ => {}
+        }
+        out.push_str(
+            "  module UnderChange = OnCaller.Converted transferred
   import Cartesian.ProgramFields as Fields
   module Reused = Fields.Whole group edges problem Open.typed transferred using (Δ; target; proof; module Natural)
   replayedId : K.Tm Reused.Δ Reused.target
   replayedId = Reused.proof
   different : ¬ (Prior.originalValue ≡ fullValue)
-  different ()",
-                case.replace('/', ".")
-            )
-            .ok()?,
-        }
+  different ()
+",
+        );
         Some(())
     }
 
-    // Equal reports erase the actual arguments still held by a private
-    // closure. Reuse the same transfer theorem to disprove equality of
-    // the full replies when changing just that closure breaks the goal.
-    pub(super) fn hidden_arguments(&self, out: &mut String, original: Option<&str>) -> Option<()> {
+    // A private application can show the same head and access log
+    // while retaining different arguments, either between endpoints
+    // of one query or before and after changing a wrapper.
+    pub(super) fn hidden_arguments(
+        &self,
+        out: &mut String,
+        change: Option<Difference>,
+    ) -> Option<()> {
         self.foreign().then_some(())?;
-        match original {
-            None => out.push_str(
-                "  display = ReadOpen.report 4096 tt
+        let (case, refutation) = match change {
+            None => {
+                out.push_str(
+                    "  display = ReadOpen.report 4096 tt
   sameHeads : let a , b , c = display in (a ≡ c) × (b ≡ c)
   sameHeads = refl , refl
 
@@ -219,20 +274,31 @@ publicView = Example.display
 Shared = Example.OnCaller.Shared
 transfer = Example.OnCaller.transfer
 ",
-            ),
-            Some(case) => writeln!(
-                out,
-                "  import ObservedProgram.{} as Prior
-  sameDisplay : ReadOpen.report 4096 tt ≡ Prior.publicView
-  sameDisplay = refl
-  noSharedReply : ¬ Prior.Shared
+                );
+                return Some(());
+            }
+            Some(Difference::Body(case)) => (
+                case,
+                "  noSharedReply : ¬ Prior.Shared
   noSharedReply together = invalid
     (Families.valid group edges problem (Prior.transfer together group edges Reader.boundary refl Open.typed))",
-                case.replace('/', ".")
-            )
-            .ok()?,
-        }
-        Some(())
+            ),
+            Some(Difference::Argument(case)) => (
+                case,
+                "  changedArgument : ∀ n → ¬ Prior.Retains (Transparency.Access.lookup Reader.boundary) n
+  changedArgument n same = invalid
+    (Families.valid group edges problem (Prior.byReplies group edges Reader.boundary n same Open.typed))",
+            ),
+        };
+        writeln!(
+            out,
+            "  import ObservedProgram.{} as Prior
+  sameDisplay : ReadOpen.report 4096 tt ≡ Prior.publicView
+  sameDisplay = refl
+{refutation}",
+            case.replace('/', ".")
+        )
+        .ok()
     }
 
     // Observe three ordinary head reductions and the three comparisons.
