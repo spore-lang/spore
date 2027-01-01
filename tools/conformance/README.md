@@ -227,12 +227,19 @@ the independent head reduction limit, remain outside this correspondence.
 
 ### Pattern matching and higher-order recursion
 
+The reader writes a module for each source. Programs with the same
+number of concrete declaration slots share `ObservedScope/Size*.agda`.
+It instantiates the replay vocabulary and return syntax at that size.
+Each program still provides its own definitions, matrices, observations
+and proofs. It imports only the parts of the branch and result modules
+needed for replay.
+
 Checking every program in one process keeps all their specialized
-proofs in memory. The reader writes a module for each source and splits
-the same list of imports into `ObservedPrograms/Batch*.agda`, with
-up to 40 cases per batch. A fresh process checks each batch, including
-its rejection cases. Finally, `ObservedPrograms.agda` imports the
-complete list using the interfaces from those runs.
+proofs in memory. The reader splits the list of imports into
+`ObservedPrograms/Batch*.agda`, with up to 40 cases per batch. A fresh
+process checks each batch, including its rejection cases. Finally,
+`ObservedPrograms.agda` imports the complete list using the interfaces
+from those runs.
 
 The [program reader](../../crates/sporec-typeck/src/replay_calls/program.rs)
 pairs parsed declarations with elaborated definitions. It checks nominal
@@ -588,6 +595,51 @@ following the recorded source sites in Agda.
 The general proof in `Invocation` uses the termination argument for each
 typed input, independently of the sample calls.
 
+The [return reader](../../crates/sporec-typeck/src/replay_calls/program/indexed/continuation.rs)
+keeps the recursive result available while checking subsequent pure
+applications. In `recursive-return-chain`, `y` is the recursive result,
+`d = prove(n, p, y)` and `e` has type `E(n, p, y, d)`. The final call can
+use the expansion of `d`. Switching to `choose(n, p, y)` in
+`recursive-return-stale-index` leaves the previously checked `e` at the
+wrong index. The reader uses the inferred type even for an unannotated
+initializer. It checks the resolved let key, its type and its equation
+in the live environment. It then specializes each following domain with
+the operands actually seen. `post-at` gives the first failing statement
+and the path of argument positions within it. An unused binding still
+has to typecheck.
+
+In `recursive-return-direct`, the second argument of `step` must have
+type `C(n)`. Passing `1` to the recursive call changes it to `C(1)`.
+In `recursive-return-wrong-index`, `Open.refute` checks this leading
+index failure at the child. Only disagreements in the later family or
+field arguments go through `Suffix.refute` for a continuation.
+
+For an inline child, the recorder sees earlier siblings first. In
+`recursive-return-inline` two applications enclose the child. Both
+must receive a result at `next(n)`, even though the enclosing branch
+returns a value at `first(n)`. The reader pairs the source with the
+published body independently, including the exact location of the call.
+An inline result has one written occurrence. A let-bound result may be
+reused.
+
+A second projection of the checked body preserves the data lets,
+matches and guards. At each terminal it pairs a branch number with the
+checked call. Reducing the pair to its head selects the branch without
+forcing the call. Its actual implicit and explicit arguments specialize
+both the declared result type and the next invocation. The checker
+reduces the child itself, even if its result will be discarded.
+For the original call and each child, the reader rebuilds the target
+and the returned term from the positional expressions sent to Agda.
+The checker must convert them to the instantiated declaration and the
+original call in both directions. A cutoff prevents export.
+
+Agda checks the ordered paths and caller data in `visits`, each child's
+specialized indices and returned expression in `children`, and the
+original result in `answer`. All three use one `CallTrace.Chain`.
+Repeated visits to a branch can have different callbacks and results.
+The limit on sample generation can only prevent export. It supplies no
+termination evidence.
+
 The [flow projection](../../crates/sporec-typeck/src/termination/flow/replay.rs)
 recovers each captured call from the body in lexical order, skipping
 parameter annotations. It retains the implicit group behind the explicit
@@ -644,12 +696,13 @@ applies typed arguments to the same callback. `Supply.After.same-result`
 shows that assigning those arguments to the variables gives the same
 result in the dependent target type.
 
-Every accepted indexed replay uses `Family.Recursive`. The ordinary
+Every accepted indexed replay uses `BranchKernel.Recursive`. The ordinary
 forwarding case has the identity substitution. With no recursive call,
 the same derivation ends after one site. `AtStep.domains` maps every
 well-typed prefix of every family back through the preceding calls.
-`same-motive` relates their result types and `same-result` compares
-resuming at this point with running from the caller. In
+`same-motive` identifies the two targets when the preceding calls
+all forward their results. `same-result` compares resuming the pending
+computations with running from the caller. In
 `recursive-dependent-captured-fields` an outer field and a fresh
 argument can have different values in this very frame.
 `recursive-dependent-rebound-fields` checks the distinction inside the
@@ -657,8 +710,10 @@ last callback.
 
 `from-source` substitutes the actual inputs into the typing of the
 expanded source. Independently, `preserves` derives the result typing at
-each recursive call. At any visit, `from-here` types the remaining source
-in the current frame and `same-source` compares its value with the entire
+each recursive call. At any visit, `at-child` types the residual source
+at the current target. `ContextAt.body-typed` types the pending source
+with a free variable for that result. `from-here` restores the initial
+target and `same-source` identifies the resumed value with the entire
 expansion in the initial frame. `Kernel.After` interprets both typings
 and the identity between the results under further substitution.
 
@@ -666,9 +721,13 @@ The fragment has an ordered sequence of field families over the leading
 index and all preceding fields. A result family may use a prefix. Each
 family may recompute its arguments using declared pure operations and
 fields. The common leading index can follow the data or stay at the
-caller's index. Arbitrary replacements of the type constructors,
-non-tail recursion, explicit termination measures and runtime arrows
-remain outside this proof.
+caller's index. Each selected branch may make one recursive call
+followed by a sequence of dependent let bindings and applications.
+Later families can depend on the whole prefix including the returned
+value, even when the result family only uses part of it. Several
+independent recursive calls in one branch, matching on the result,
+arbitrary replacements of the type constructors, explicit termination
+measures and runtime arrows remain outside this proof.
 
 In `recursive-dependent-guarded-reindex` one recursive arm passes new
 fields and another also rebuilds the third family. Both use a transparent

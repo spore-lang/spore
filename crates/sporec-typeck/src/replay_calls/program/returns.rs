@@ -1,15 +1,15 @@
 //! Keep source scopes, terminal application positions, and their checked
 //! counterparts together. The two result forms share the same traversal.
-use super::recursion::{Caller, specialize};
+use super::recursion::Caller;
 use super::{
     bare, global,
-    indexed::{Callee, Indexed, Transfer},
+    indexed::{Callee, Continuation, Indexed, Transfer},
     instances::Instance,
     local::Visit,
     project, seq,
     types::Types,
 };
-use crate::core::{Form, Slot, Subst, T};
+use crate::core::{Form, Subst, T};
 use sporec_parser::{Expr, Item, Pattern, Span, Statement, Term};
 use std::cell::RefCell;
 
@@ -32,9 +32,16 @@ pub(super) struct Leaf {
     pub(super) hidden: Vec<Span>,
     pub(super) operands: Vec<OperandSite>,
     pub(super) transfer: Option<Transfer>,
+    pub(super) post: Option<Continuation>,
     pub(super) span: Span,
     pub(super) path: Vec<usize>,
     pub(super) groups: Vec<Vec<String>>,
+}
+
+impl Leaf {
+    pub(super) fn path(&self) -> Option<String> {
+        seq(self.path.iter().map(|i| Some(i.to_string())))
+    }
 }
 
 pub(super) fn bindings(p: &Pattern) -> Vec<String> {
@@ -49,7 +56,7 @@ pub(super) fn bindings(p: &Pattern) -> Vec<String> {
 // Keep the positions of the actual terminal applications. In
 // particular k(if b { x } else { y }) contributes exactly one site.
 pub(super) enum Returns {
-    Site,
+    Site(usize),
     Again(usize),
     Binding(Box<Self>),
     Rows(Vec<Self>),
@@ -58,7 +65,7 @@ pub(super) enum Returns {
 impl Returns {
     fn encode(&self, calls: &[Option<String>]) -> Option<String> {
         Some(match self {
-            Self::Site => "Positions.site".into(),
+            Self::Site(_) => "Positions.site".into(),
             Self::Again(i) => match calls.get(*i) {
                 Some(args) => args.clone()?,
                 None => "Positions.deferred".into(),
@@ -75,6 +82,33 @@ impl Returns {
     }
 }
 
+fn contains_child(e: &Expr, name: &str) -> bool {
+    let Term::Apply(f, xs) = &e.node else {
+        return false;
+    };
+    matches!(&f.node,Term::Specialize(target,_) if bare(target)==Some(name))
+        || xs.iter().any(|x| contains_child(x, name))
+}
+
+fn continued(
+    caller: &Caller<'_>,
+    post: &[Statement],
+    last: &Expr,
+    path: &mut Vec<usize>,
+    groups: &mut Vec<Vec<String>>,
+    leaves: &mut Vec<Leaf>,
+) -> Option<(Expr, Returns)> {
+    let (child, after) = Continuation::read(caller.indexed?, caller.goal, post, last)?;
+    let (value, shape) = witnesses(caller, child, path, groups, leaves)?;
+    let Returns::Again(i) = shape else {
+        return None;
+    };
+    let leaf = leaves.get_mut(i)?;
+    leaf.post.is_none().then_some(())?;
+    leaf.post = Some(after);
+    Some((value, shape))
+}
+
 fn witnesses(
     caller: &Caller<'_>,
     e: &Expr,
@@ -84,6 +118,17 @@ fn witnesses(
 ) -> Option<(Expr, Returns)> {
     match &e.node {
         Term::Block(ss, Some(last)) => {
+            // Keep the ordinary lexical prefix. Once the child is
+            // bound, the remaining computations belong to its return
+            // path and must be checked with that binder in scope.
+            let start = ss
+                .iter()
+                .position(|s| {
+                    matches!(s,Statement::Let {initializer:Some(x),..}
+                if contains_child(x,caller.name))
+                })
+                .unwrap_or(ss.len());
+            let (ss, post) = ss.split_at(start);
             let depth = path.len();
             let outer = groups.len();
             for s in ss {
@@ -96,7 +141,11 @@ fn witnesses(
                     path.push(0);
                 }
             }
-            let (value, mut returns) = witnesses(caller, last, path, groups, leaves)?;
+            let (value, mut returns) = if post.is_empty() {
+                witnesses(caller, last, path, groups, leaves)?
+            } else {
+                continued(caller, post, last, path, groups, leaves)?
+            };
             for s in ss.iter().rev() {
                 let Statement::Let { pattern, .. } = s else {
                     return None;
@@ -113,7 +162,7 @@ fn witnesses(
                 return Some((value, returns));
             }
             Some((
-                sporec_parser::expr(Term::Block(ss.clone(), Some(value)), e.span),
+                sporec_parser::expr(Term::Block(ss.to_vec(), Some(value)), e.span),
                 returns,
             ))
         }
@@ -140,6 +189,9 @@ fn witnesses(
             ))
         }
         Term::Apply(f, xs) => {
+            if bare(f).is_some() && contains_child(e, caller.name) {
+                return continued(caller, &[], e, path, groups, leaves);
+            }
             let (index, arguments, transfer, terminal) =
                 if bare(f) == Some(caller.indexed.map_or("refl", |i| i.callback())) {
                     let x = match caller.indexed {
@@ -149,7 +201,7 @@ fn witnesses(
                             x
                         }
                     };
-                    (x.clone(), None, None, Returns::Site)
+                    (x.clone(), None, None, Returns::Site(leaves.len()))
                 } else {
                     let (goal, inputs, transfer) = caller.recursive(f, xs)?;
                     (goal, Some(inputs), transfer, Returns::Again(leaves.len()))
@@ -177,6 +229,7 @@ fn witnesses(
             };
             leaves.push(Leaf {
                 transfer,
+                post: None,
                 hidden,
                 operands,
                 arguments,
@@ -190,18 +243,7 @@ fn witnesses(
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Head<'a> {
-    Callback(Callee<'a>, &'a [Leaf]),
-    Identity {
-        owner: &'a str,
-        slots: &'a [Slot],
-        ty: &'a T,
-        left: &'a T,
-    },
-}
-
-fn refl_argument<'a>(t: &'a T, ty: &T, expected: &str) -> Option<&'a T> {
+pub(super) fn refl_argument<'a>(t: &'a T, ty: &T, expected: &str) -> Option<&'a T> {
     let Form::Call(f, args) = &**t else {
         return None;
     };
@@ -212,40 +254,30 @@ fn refl_argument<'a>(t: &'a T, ty: &T, expected: &str) -> Option<&'a T> {
     (name == expected && u == ty).then_some(z)
 }
 
-pub(super) fn checked_witness(body: &T, head: Head<'_>, layout: &Returns) -> Option<T> {
-    match (&**body.unblock(), layout) {
-        (Form::Let(k, x, b), Returns::Binding(next)) => {
-            Some(Form::Let(k.clone(), x.clone(), checked_witness(b, head, next)?).into())
+// Substitute at exactly the terminal positions. Witnesses and
+// selectors share every checked let, scrutinee, guard and row.
+impl Returns {
+    pub(super) fn project(
+        &self,
+        body: &T,
+        terminal: &impl Fn(&T, usize, bool) -> Option<T>,
+    ) -> Option<T> {
+        let body = body.unblock();
+        match (self, &**body) {
+            (Self::Binding(next), Form::Let(k, x, b)) => {
+                Some(Form::Let(k.clone(), x.clone(), next.project(b, terminal)?).into())
+            }
+            (Self::Rows(rows), Form::Match(x, bs)) if rows.len() == bs.len() => {
+                let mut arms = bs.clone();
+                for ((_, b), shape) in arms.iter_mut().zip(rows) {
+                    *b = shape.project(b, terminal)?;
+                }
+                Some(Form::Match(x.clone(), arms).into())
+            }
+            (Self::Site(i), _) => terminal(body, *i, false),
+            (Self::Again(i), _) => terminal(body, *i, true),
+            _ => None,
         }
-        (Form::Match(x, bs), Returns::Rows(rows)) if rows.len() == bs.len() => {
-            let mut arms = bs.clone();
-            for ((_, b), shape) in arms.iter_mut().zip(rows) {
-                *b = checked_witness(b, head, shape)?;
-            }
-            Some(Form::Match(x.clone(), arms).into())
-        }
-        (Form::Call(f, args), Returns::Site | Returns::Again(_)) => match head {
-            Head::Callback(c, sites) => {
-                let transfer = match layout {
-                    Returns::Site => None,
-                    Returns::Again(i) => Some(sites.get(*i)?.transfer.as_ref()?),
-                    _ => return None,
-                };
-                let (_, index) = c.index(body.unblock(), transfer)?;
-                Some(index)
-            }
-            Head::Identity {
-                owner, slots, left, ..
-            } if matches!(layout, Returns::Again(_)) => {
-                let (name, [], []) = global(f, 0)? else {
-                    return None;
-                };
-                (name == owner).then_some(())?;
-                Some(left.sub(&specialize(slots, args)?))
-            }
-            Head::Identity { ty, .. } => refl_argument(body.unblock(), ty, "builtin.refl").cloned(),
-        },
-        _ => None,
     }
 }
 
@@ -259,13 +291,74 @@ pub(super) struct Source {
 }
 
 impl Source {
+    pub(super) fn indexed_return(
+        &self,
+        c: Callee<'_>,
+        body: &T,
+        output: impl Fn(usize, &T, T) -> Option<T>,
+    ) -> Option<T> {
+        self.returns.project(body, &|t, i, recursive| {
+            let site = self.leaves.get(i)?;
+            (recursive == site.transfer.is_some()).then_some(())?;
+            let call = match &site.post {
+                Some(post) => post.checked(c, t)?,
+                None => t,
+            };
+            let (_, index) = c.index(call, site.transfer.as_ref())?;
+            output(i, call, index)
+        })
+    }
+
     pub(super) fn changing(&self) -> bool {
         self.indexed.as_ref().is_some_and(|i| !i.standard())
-            || self
-                .leaves
+            || self.leaves.iter().any(|site| {
+                site.post.is_some() || site.transfer.as_ref().is_some_and(|t| !t.identity())
+            })
+    }
+
+    // A weak-head trace of the result may force the child zero or many
+    // times. Follow the actual child one step at a time instead.
+    // This cap is only for generating closed examples. Exhaustion emits
+    // no certificate; the open proof derives the chain by termination.
+    pub(super) fn itinerary(
+        &self,
+        run: &super::Probe<'_>,
+        selector: &T,
+        input: &Subst,
+        goal: &T,
+    ) -> Option<(String, String)> {
+        let callee = self.indexed.as_ref()?.header(&run.ends.checker)?;
+        let mut sub = input.clone();
+        let mut visits = Vec::new();
+        let mut children = Vec::new();
+        let slots = &run.ends.slots;
+        for _ in 0..4096 {
+            let step =
+                run.ends
+                    .checker
+                    .observe_head(run.env, &selector.sub(&sub), &RefCell::default())?;
+            let [(_, tag), (_, call)] = project::tuple(&step, 2)? else {
+                return None;
+            };
+            let Form::Integer(j) = &**tag else {
+                return None;
+            };
+            let site = self.leaves.get(usize::try_from(j).ok()?)?;
+            let args = seq(slots
                 .iter()
-                .filter_map(|site| site.transfer.as_ref())
-                .any(|t| !t.identity())
+                .map(|s| run.value(sub.get(&s.key)?, &RefCell::default())))?;
+            visits.push(format!("({} , {args})", site.path()?));
+            if site.arguments.is_none() {
+                return Some((
+                    seq(visits.into_iter().map(Some))?,
+                    seq(children.into_iter().map(Some))?,
+                ));
+            }
+            let (next, observation) = callee.child(run, goal, call)?;
+            children.push(observation);
+            sub = next;
+        }
+        None
     }
 
     // Reduce the actual declaration to its final head, including
@@ -318,14 +411,16 @@ impl Source {
                     let scope = project::Scope::lexical(schema, &locals)?;
                     let data = seq(xs.iter().zip(ts).map(|(x, t)| scope.term(names, x, t)))?;
                     Some(match &site.transfer {
-                        Some(transfer) if !transfer.identity() => transfer.code(Some(&data))?,
+                        Some(transfer) if !transfer.identity() || site.post.is_some() => {
+                            transfer.code(Some(&data), site.post.as_ref())?
+                        }
                         _ => format!("(Positions.again {data})"),
                     })
                 }
                 // The expressions are present in the source, but
                 // there are no checked data operands at this position.
                 (Some(_), None) if visit.pair == (false, false) => {
-                    Some(site.transfer.as_ref()?.code(None)?)
+                    Some(site.transfer.as_ref()?.code(None, None)?)
                 }
                 _ => return None,
             });
@@ -368,7 +463,7 @@ pub(super) fn syntax(caller: &Item) -> Option<Source> {
         owner: format!("#root.{}", caller.name.node),
         terms: [left, right, witness],
         leaves,
-        dependent: indexed.is_some() || !matches!(returns, Returns::Site),
+        dependent: indexed.is_some() || !matches!(returns, Returns::Site(_)),
         returns,
         indexed,
     })

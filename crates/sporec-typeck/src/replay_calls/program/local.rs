@@ -10,7 +10,7 @@ use crate::{
 use sporec_parser::{Module, Span};
 use std::{cell::RefCell, fmt::Write, rc::Rc};
 
-pub(crate) type LeafChecks = Rc<dyn Fn(&Checker, &Env, Span, &T, &Value)>;
+pub(crate) type LeafChecks = Rc<dyn Fn(&Checker, &Env, Span, Option<&T>, &Value)>;
 
 fn observe(module: &Module, checks: LeafChecks) -> crate::Result<Checker> {
     let mut world = World::package(std::slice::from_ref(module), &["input".into()])?;
@@ -104,6 +104,17 @@ impl<V: Clone + PartialEq + 'static> Trace<V> {
         sites: Vec<Span>,
         read: impl Fn(usize, &Checker, &Env, &T, &Value) -> Option<V> + 'static,
     ) -> (crate::Result<Checker>, Self) {
+        Self::inferences(module, sites, false, move |i, c, env, t, v| {
+            read(i, c, env, t?, v)
+        })
+    }
+
+    fn inferences(
+        module: &Module,
+        sites: Vec<Span>,
+        inferred: bool,
+        read: impl Fn(usize, &Checker, &Env, Option<&T>, &Value) -> Option<V> + 'static,
+    ) -> (crate::Result<Checker>, Self) {
         let trace = Rc::new(RefCell::new(Self {
             sites,
             prefix: Vec::new(),
@@ -114,7 +125,9 @@ impl<V: Clone + PartialEq + 'static> Trace<V> {
             module,
             Rc::new(move |c, env, span, target, value| {
                 let mut log = recorder.borrow_mut();
-                if let Some(i) = log.sites.iter().position(|s| *s == span) {
+                if (inferred || target.is_some())
+                    && let Some(i) = log.sites.iter().position(|s| *s == span)
+                {
                     log.visit(i, read(i, c, env, target, value));
                 }
             }),
@@ -216,14 +229,21 @@ impl Trace {
     }
 }
 
-fn path(site: &Leaf) -> Option<String> {
-    seq(site.path.iter().map(|i| Some(i.to_string())))
-}
-
 #[derive(Clone, Copy)]
-pub(super) enum Failure {
+pub(super) enum Failure<'a> {
     Family(usize),
     Operand(usize),
+    Post(usize, &'a [usize]),
+}
+
+// Include the rejected expression's synthesized type, but never
+// pretend to have observed a later argument or an enclosing call.
+fn field_checks(v: &Visit) -> Option<String> {
+    seq(v.parameters.iter().enumerate().map(|(i, p)| {
+        let fields = seq(p.fields.iter().map(super::indexed::Operand::code))?;
+        (p.equal == (v.pair.0 || i + 1 < v.parameters.len()))
+            .then(|| format!("({} , {fields})", p.family))
+    }))
 }
 
 // Agda computes every source path independently. It must reproduce
@@ -234,7 +254,7 @@ pub(super) fn emit(
     source: &Source,
     prefix: &[Visit],
     failed: Option<usize>,
-    rejected_operand: Option<Failure>,
+    rejected_operand: Option<Failure<'_>>,
 ) -> Option<()> {
     let sites = &source.leaves;
     let (judgment, result) = if source.recursive_id() {
@@ -248,16 +268,13 @@ pub(super) fn emit(
         )
         .ok()?;
         (
-            "Checking.Local.Sites 4096 tt",
-            "Open.Return (Checking.Local.indexed (O.result-arity signature) refl)",
+            "Local.Sites 4096 tt",
+            "Open.Return (Local.indexed (O.result-arity signature) refl)",
         )
     } else {
-        (
-            "Checking.Local.Sites 4096 tt",
-            "Open.Return Checking.Local.identity",
-        )
+        ("Local.Sites 4096 tt", "Open.Return Local.identity")
     };
-    let paths = seq(sites.iter().map(path))?;
+    let paths = seq(sites.iter().map(Leaf::path))?;
     let report = seq(prefix.iter().zip(sites).map(|(visit, site)| {
         let telescope = visit.telescope(&site.groups)?;
         let (x, y) = visit.pair;
@@ -277,11 +294,15 @@ pub(super) fn emit(
     )
     .ok()?;
     if let Some(i) = failed {
-        let at = path(sites.get(i)?)?;
+        let at = sites.get(i)?.path()?;
         if let Some(failure) = rejected_operand {
             let j = match failure {
                 Failure::Family(i) => format!("(O.family-at {i})"),
                 Failure::Operand(i) => format!("(O.operand-at {i})"),
+                Failure::Post(i, path) => format!(
+                    "(O.post-at {i} {})",
+                    seq(path.iter().map(|x| Some(x.to_string())))?
+                ),
             };
             // The independent data query still checks. Do not
             // synthesize the unvisited suffix or run a failed caller.
@@ -295,6 +316,16 @@ pub(super) fn emit(
   noTransfer = Suffix.refute {at} {j} failedOperand"
             )
             .ok()?;
+            if matches!(failure, Failure::Post(..)) {
+                let visit = prefix.get(i)?;
+                // Suffix ignores the leading data index. A disagreement
+                // only there must go through Open.reject instead.
+                if visit.parameters.last()?.same_family_and_fields {
+                    return None;
+                }
+                let checks = field_checks(visit)?;
+                writeln!(out,"  throughError : Suffix.through-error failedOperand ≡ {checks}\n  throughError = refl").ok()?;
+            }
             if let Failure::Family(i) = failure {
                 writeln!(
                     out,
@@ -330,13 +361,18 @@ pub(super) fn emit(
         .ok()
     }?;
     if source.changing() {
-        failed.is_none().then_some(())?;
-        let log = seq(prefix.iter().map(|v| {
-            seq(v.parameters.iter().map(|p| {
-                let fields = seq(p.fields.iter().map(super::indexed::Operand::code))?;
-                p.equal.then(|| format!("({} , {fields})", p.family))
-            }))
-        }))?;
+        if let Some(i) = failed {
+            // A nested child can fail on the leading index itself.
+            // Only that exact occurrence is covered by the data
+            // refutation above. A different suffix needs Suffix.refute.
+            let earlier = sites.get(i)?.post.as_ref()?.inserted?;
+            let (child, prior) = prefix.get(i)?.parameters.split_last()?;
+            return (prior.len() == source.indexed.as_ref()?.count() + earlier
+                && child.same_family_and_fields
+                && !child.equal)
+                .then_some(());
+        }
+        let log = seq(prefix.iter().map(field_checks))?;
         writeln!(
             out,
             "  fieldChecks : Positions.Suffix.report signature layout ≡ {log}\n  fieldChecks = refl"

@@ -101,13 +101,23 @@ impl Transfer {
                 .all(|(j, f)| *f == Body::Reference(j))
     }
 
-    pub(in super::super) fn code(&self, data: Option<&str>) -> Option<String> {
+    pub(in super::super) fn code(
+        &self,
+        data: Option<&str>,
+        post: Option<&super::Continuation>,
+    ) -> Option<String> {
         let fields = seq(self.fields.iter().map(Operand::code))?;
         let functions = seq(self.functions.iter().map(|body| match body {
             Body::Reference(j) => Some(format!("(O.ref {j})")),
             Body::Lambda(t) => Some(format!("(O.lambda {})", t.code()?)),
         }))?;
+        let form = if post.is_some_and(|k| k.inserted.is_some()) {
+            "Positions.inside"
+        } else {
+            "Positions.followed"
+        };
         let head = match &self.families {
+            Families::Retain if post.is_some() => format!("{form} {} O.retain", data?),
             Families::Retain => format!("Positions.passing {}", data?),
             Families::Reindex(p, rows) => {
                 let leading = match p {
@@ -122,12 +132,19 @@ impl Transfer {
                     )),
                 }))?;
                 match data {
+                    Some(d) if post.is_some() => {
+                        format!("{form} {d} (O.redirect {leading} {ts})")
+                    }
                     Some(d) => format!("Positions.reindex {d} {leading} {ts}"),
                     None => format!("Positions.preparing {leading} {ts}"),
                 }
             }
         };
-        Some(format!("({head} {fields} {functions})"))
+        let suffix = match post {
+            Some(k) if data.is_some() => k.code()?,
+            _ => String::new(),
+        };
+        Some(format!("({head} {fields} {functions}{suffix})"))
     }
 }
 
@@ -206,7 +223,7 @@ impl Scope<'_> {
         goal: &E,
     ) -> Option<Families> {
         let n = self.fields.len();
-        (hidden.len() == n + 1 && families.len() == hidden.len()).then_some(())?;
+        (families.len() == hidden.len() && hidden.len() > n).then_some(())?;
         let mut leading = None;
         let mut rows = Vec::new();
         for (j, (arg, name)) in hidden.iter().zip(families).enumerate() {
@@ -256,9 +273,16 @@ impl Scope<'_> {
         let row = ts
             .iter()
             .map(|x| {
-                self.term(x, vars, pull == Pull::Constant, &|x| {
-                    x.local() == Some(expected)
-                })
+                self.term(
+                    x,
+                    vars,
+                    if pull == Pull::Constant {
+                        &self.fields
+                    } else {
+                        &[]
+                    },
+                    &|x| x.local() == Some(expected),
+                )
             })
             .collect::<Option<_>>()?;
         Some((pull, FamilyBody::Computed(row)))
@@ -268,27 +292,48 @@ impl Scope<'_> {
         self.functions.iter().position(|k| *k == name)
     }
 
-    fn term<E: Node>(
+    pub(super) fn term<E: Node>(
         &self,
         t: &E,
         fields: &[&str],
-        capture: bool,
+        saved: &[&str],
         index: &impl Fn(&E) -> bool,
+    ) -> Option<Operand> {
+        self.expression(
+            t,
+            fields,
+            &|k| saved.iter().position(|x| *x == k),
+            index,
+            &mut |_| None,
+        )
+    }
+
+    // The regular operand language has only rigid local heads. For a
+    // nested result the source and the image each locate the one
+    // remaining subterm and check its full recursive call separately.
+    pub(super) fn expression<'e, E: Node>(
+        &self,
+        t: &'e E,
+        fields: &[&str],
+        saved: &impl Fn(&str) -> Option<usize>,
+        index: &impl Fn(&E) -> bool,
+        other: &mut impl FnMut(&'e E) -> Option<Operand>,
     ) -> Option<Operand> {
         if let Some(k) = t.local() {
             if let Some(j) = fields.iter().position(|x| *x == k) {
                 return Some(Operand::Arg(j));
             }
-            capture.then_some(())?;
-            return self.fields.iter().position(|x| *x == k).map(Operand::Saved);
+            return saved(k).map(Operand::Saved);
         }
-        let (head, args) = t.application()?;
+        let Some((head, args)) = t.application() else {
+            return other(t);
+        };
         let (i, xs) = args.split_first()?;
-        (index(i) && !fields.contains(&head)).then_some(())?;
+        (index(i) && !fields.contains(&head) && saved(head).is_none()).then_some(())?;
         Some(Operand::Use(
             self.function(head)?,
             xs.iter()
-                .map(|x| self.term(x, fields, capture, index))
+                .map(|x| self.expression(x, fields, saved, index, other))
                 .collect::<Option<_>>()?,
         ))
     }
@@ -299,7 +344,7 @@ impl Scope<'_> {
         index: impl Fn(&E) -> bool,
     ) -> Option<Vec<Operand>> {
         ts.iter()
-            .map(|t| self.term(t, &self.fields, false, &index))
+            .map(|t| self.term(t, &self.fields, &[], &index))
             .collect()
     }
 
@@ -327,9 +372,12 @@ impl Scope<'_> {
             }
             None => *i,
         };
-        self.term(body, fields, saved.is_some(), &|x| {
-            x.local() == Some(expected)
-        })
+        self.term(
+            body,
+            fields,
+            if saved.is_some() { &self.fields } else { &[] },
+            &|x| x.local() == Some(expected),
+        )
         .map(Body::Lambda)
     }
 

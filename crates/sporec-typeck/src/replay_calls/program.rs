@@ -13,7 +13,7 @@ mod types;
 mod visibility;
 
 pub(crate) use local::LeafChecks;
-use returns::{Leaf, Returns, Source, bindings, checked_witness, syntax};
+use returns::{Leaf, Returns, Source, bindings, syntax};
 
 use super::{
     checked_module,
@@ -52,26 +52,31 @@ struct Endpoints {
     slots: Vec<Slot>,
     ty: T,
     terms: [T; 3],
+    selector: Option<T>,
 }
 
 fn accepted(c: Checker, name: &str, layout: &Returns) -> Option<Endpoints> {
     let (slots, body, goal) = function(c.report.image.definitions.get(name)?)?;
     let [ty, x, y] = goal.args() else { return None };
     goal.is("builtin.Id").then_some(())?;
-    let z = checked_witness(
-        body,
-        returns::Head::Identity {
-            owner: name,
-            slots,
-            ty,
-            left: x,
-        },
-        layout,
-    )?;
+    let z = layout.project(body, &|t, _, recursive| {
+        if !recursive {
+            return returns::refl_argument(t, ty, "builtin.refl").cloned();
+        }
+        let Form::Call(f, args) = &**t else {
+            return None;
+        };
+        let (target, [], []) = global(f, 0)? else {
+            return None;
+        };
+        (target == name).then_some(())?;
+        Some(x.sub(&recursion::specialize(slots, args)?))
+    })?;
     Some(Endpoints {
         slots: slots.to_vec(),
         ty: ty.clone(),
         terms: [x.clone(), y.clone(), z],
+        selector: None,
         checker: c,
     })
 }
@@ -127,6 +132,7 @@ fn rejected(module: &Module, source: &Source) -> Option<Endpoints> {
         slots: slots.to_vec(),
         ty: ty.clone(),
         terms: terms.try_into().ok()?,
+        selector: None,
         checker: c,
     })
 }
@@ -299,7 +305,7 @@ fn cycles(
 // A failed check normally returns no image. Retain the very same
 // state at the failing termination pass, and require the same diagnostic
 // from the public check. Never run or register a rejected definition.
-fn stalled(text: &str) -> Option<String> {
+fn stalled(text: &str) -> Option<(usize, String)> {
     let module = parse(text).ok()?;
     let error = checked_module(&module).err()?;
     let mut checker = Checker {
@@ -343,7 +349,7 @@ fn stalled(text: &str) -> Option<String> {
         )
         .ok()?;
     }
-    Some(out)
+    Some((names.len(), out))
 }
 
 struct Exposure {
@@ -439,7 +445,7 @@ enum Obligation<'a> {
     BlockedVia(usize, &'static str),
 }
 
-fn project(text: &str, expected: Expect) -> Option<String> {
+fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
     if expected == Expect::Stalled {
         return stalled(text);
     }
@@ -462,10 +468,12 @@ fn project(text: &str, expected: Expect) -> Option<String> {
             None,
         ),
         Err(e) if !accept && e.code == "type_mismatch" && e.file.is_none_or(|f| f == 0) => {
-            let i = raw
-                .leaves
-                .iter()
-                .position(|l| l.span.start <= e.span.start && e.span.end <= l.span.end)?;
+            let i = raw.leaves.iter().position(|l| {
+                (l.span.start <= e.span.start && e.span.end <= l.span.end)
+                    || l.post
+                        .as_ref()
+                        .is_some_and(|k| k.sites.iter().any(|s| s.span == e.span))
+            })?;
             (rejected(&module, &raw)?, Some(i))
         }
         _ => return None,
@@ -511,11 +519,9 @@ fn project(text: &str, expected: Expect) -> Option<String> {
     // the integer goals with an additional open kernel realization below.
     writeln!(
         out,
-        "  module Positions = Returns (Fin {})
-  layout : Positions.Shape (Query.witness problem)
+        "  layout : Positions.Shape (Query.witness problem)
   layout = {}
-  module Cases = Arms.For group edges problem layout using (Proof; module Branch; original; this; later; nested; local; verify; bound; module Sound)",
-        names.len(),
+  module Cases = Arms.For group edges problem layout using (Proof; original; this; later; nested; local; verify; bound)",
         raw.layout(&schema, &names, &prefix)?
     )
     .ok()?;
@@ -528,7 +534,8 @@ fn project(text: &str, expected: Expect) -> Option<String> {
         )
         .ok()?;
     } else {
-        writeln!(out, "  module Checking = Arms.For.Client group edges problem layout {access} using (module Local; module Probe; checked; immediate; module Written)").ok()?;
+        writeln!(out, "  module Checking = Arms.For.Client group edges problem layout {access} using (module Probe; checked; immediate; module Written)
+  module Local = Arms.For.Client.Local group edges problem layout {access} using (identity; indexed; module Sites)").ok()?;
     }
     run.probe(
         &mut out,
@@ -544,6 +551,12 @@ fn project(text: &str, expected: Expect) -> Option<String> {
         let span = diagnostic?;
         let ordinal = if let Some(j) = site.hidden.iter().position(|s| *s == span) {
             local::Failure::Family(j)
+        } else if let Some(s) = site
+            .post
+            .as_ref()
+            .and_then(|k| k.sites.iter().find(|s| s.span == span))
+        {
+            local::Failure::Post(s.step, &s.path)
         } else if span == site.span {
             local::Failure::Operand(operands.len())
         } else {
@@ -556,7 +569,7 @@ fn project(text: &str, expected: Expect) -> Option<String> {
     };
     local::emit(&mut out, &schema, &raw, &prefix, failure, suffix)?;
     if suffix.is_some() {
-        return Some(out);
+        return Some((names.len(), out));
     }
     // Keep the report tied to the original query, including on the
     // recursive Id path where the inductive pass projects the left side.
@@ -647,7 +660,7 @@ fn project(text: &str, expected: Expect) -> Option<String> {
         Expect::Separated(change) => run.hidden_arguments(&mut out, Some(change))?,
         _ => (),
     }
-    Some(out)
+    Some((names.len(), out))
 }
 
 fn both_ways(c: &Checker, env: &Env, a: &T, b: &T) -> Option<Comparison> {
@@ -778,7 +791,12 @@ impl Probe<'_> {
         };
         let exposure = expose(&observed[2], selected)?;
         observed[2] = exposure.term;
-        writeln!(out, "  module Motive = Cases.Branch {}", exposure.focus).ok()?;
+        writeln!(
+            out,
+            "  module Motive = Arms.For.Branch group edges problem layout {}",
+            exposure.focus
+        )
+        .ok()?;
         if !selected.is_empty() {
             writeln!(
                 out,
@@ -839,11 +857,26 @@ impl Probe<'_> {
                 if let Some(t) = expression {
                     writeln!(
                         returned,
-                        "  module Final{i} = Tail.Given arguments{i}
+                        "  module Final{i} = Results.Sample arguments{i}
   returnedIndex{i} : Final{i}.output-index ≡ {value}
-  returnedIndex{i} = refl
-  answer{i} : Final{i}.actual ≡ {t}
-  answer{i} = refl"
+  returnedIndex{i} = refl"
+                    )
+                    .ok()?;
+                    if let Some(selector) = &self.ends.selector {
+                        let (steps, children) =
+                            source.itinerary(self, selector, &sub, &terms[0])?;
+                        writeln!(
+                            returned,
+                            "  visits{i} : Final{i}.visits ≡ {steps}
+  visits{i} = refl
+  children{i} : Final{i}.children ≡ {children}
+  children{i} = refl"
+                        )
+                        .ok()?;
+                    }
+                    writeln!(
+                        returned,
+                        "  answer{i} : Final{i}.actual ≡ {t}\n  answer{i} = refl"
                     )
                     .ok()?;
                 }
@@ -882,7 +915,7 @@ impl Probe<'_> {
   full = Established.universal
   module Agreement = OnCaller.Converted full
   module General = Families.Sound group edges problem full using (all-inputs; related; head-result; pointwise)
-  module Family = BranchKernel group edges Checking.projection certified
+  module Family = BranchKernel group edges Checking.projection certified using (module Equation; module Examples)
   module Result = Family.Equation (Query.right-end problem) full using (proof; module Natural; module Chosen)
   module Chosen = Result.Chosen OnCaller.observation
   module Samples = Family.Examples tt
@@ -916,7 +949,7 @@ certificate = Example.full\n");
             writeln!(
                 out,
                 "  exposures = Cases.verify Cases.bound 4096 tt
-  module General = Cases.Sound exposures using (all-inputs; related; branch-body; head-result; pointwise)"
+  module General = Arms.For.Sound group edges problem layout exposures using (all-inputs; related; branch-body; head-result; pointwise)"
             )
             .ok()?;
             if matches!(obligation, Obligation::Pointwise) {
@@ -958,7 +991,7 @@ certificate = Example.full\n");
                 }
                 out.push_str(
                     "  module Agreement = OnCaller.Converted (Open.Sound.universal localProof)
-  module Family = BranchKernel group edges problem certified
+  module Family = BranchKernel group edges problem certified using (module AtArm; module Chosen; module Examples; module Ordered; module AtSite; module Application; module WithFields)
   module Exposed = Family.AtArm exposures
   module Chosen = Family.Chosen OnCaller.observation
   module Samples = Family.Examples tt\n",
@@ -972,7 +1005,11 @@ certificate = Example.full\n");
                     } else {
                         "(Positions.Suffix.verify signature layout tt)"
                     };
-                    writeln!(out,"  module Tail = Family.Recursive signature {suffix} using (module Given; module AtCaller; module Kernel; module Replay)").ok()?;
+                    writeln!(
+                        out,
+                        "  module Results = BranchKernel.Recursive group edges problem certified signature {suffix} using (module Sample)"
+                    )
+                    .ok()?;
                     out.push_str(&returned);
                     if !source.changing() {
                         out.push_str(indexed::KERNEL);
@@ -1178,6 +1215,20 @@ const CASES: &[(&str, Expect)] = &[
     ("accept/recursive-dependent-guarded-reindex", Convert),
     ("accept/recursive-dependent-substitution", Convert),
     ("accept/recursive-dependent-composition", Convert),
+    ("accept/recursive-return-direct", Convert),
+    ("reject/recursive-return-wrong-index", Mismatch),
+    ("accept/recursive-return-short-prefix", Convert),
+    ("reject/recursive-return-stale-prefix", BadSubstitution),
+    ("accept/recursive-return-guarded", Convert),
+    ("accept/recursive-return-pullback", Convert),
+    ("accept/recursive-return-inline", Convert),
+    ("reject/recursive-return-inline-domain", BadSubstitution),
+    ("accept/recursive-return-chain", Convert),
+    ("reject/recursive-return-stale-index", BadSubstitution),
+    ("accept/recursive-return-changed-motive", Convert),
+    ("reject/recursive-return-inner-domain", BadSubstitution),
+    ("reject/recursive-return-final", BadSubstitution),
+    ("reject/recursive-return-unused", BadSubstitution),
     ("reject/recursive-dependent-stale-family", BadSubstitution),
     ("accept/recursive-dependent-mixed-families", Convert),
     ("reject/recursive-dependent-stale-domain", BadSubstitution),
@@ -1270,25 +1321,28 @@ const CASES: &[(&str, Expect)] = &[
 const PROGRAMS_PER_BATCH: usize = 40;
 
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
-    use std::{fs, io::Write as _};
+    use std::{collections::BTreeSet, fs, io::Write as _};
     dependent::emit(root, dir);
     const OPTIONS: &str = "{-# OPTIONS --safe --without-K --two-level #-}";
+    let write_module = |name: &str, body: &str| {
+        let path = dir.join(name.replace('.', "/")).with_extension("agda");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut file = fs::File::create_new(path).unwrap();
+        write!(file, "{OPTIONS}\nmodule {name} where\n{body}").unwrap();
+    };
+    let mut sizes = BTreeSet::new();
     let mut imports = Vec::with_capacity(CASES.len());
-    let programs = dir.join("ObservedProgram");
     for &(case, expected) in CASES {
         let src = fs::read_to_string(root.join(case).with_extension("sp"))
             .unwrap_or_else(|e| panic!("reading {case}: {e}"));
-        let replay = project(&src, expected)
+        let (size, replay) = projection(&src, expected)
             .unwrap_or_else(|| panic!("unsupported or divergent program in {case}"));
-        let module = case.replace('/', ".");
-        let path = programs.join(case).with_extension("agda");
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut file = fs::File::create_new(path).unwrap();
-        writeln!(
-            file,
-            "{OPTIONS}
-module ObservedProgram.{module} where
-import Inference.Program.Replay as Program
+        sizes.insert(size);
+        let module = format!("ObservedProgram.{}", case.replace('/', "."));
+        write_module(
+            &module,
+            &format!(
+                "import ObservedScope.Size{size} as Scope
 import Cartesian.ProgramData
 import Cartesian.ProgramKernel as Kernel
 import Cartesian.ProgramMotive as BranchKernel
@@ -1297,25 +1351,37 @@ import Inference.Program.Iteration as Iteration
 import Inference.Program.Identity as Induction
 import Inference.Program.Family as Families
 import Inference.Program.Transparency as Transparency
-import Inference.Program.Returns as Returns
 import Inference.Program.Operands as O
 import Inference.Program.OperandFlow as OperandFlow
 import Syntax as K
-{replay}"
-        )
-        .unwrap();
-        imports.push(format!("import ObservedProgram.{module}\n"));
+
+private module Example where
+  open Scope
+
+{replay}\n"
+            ),
+        );
+        imports.push(format!("import {module}\n"));
     }
 
-    fs::create_dir(dir.join("ObservedPrograms")).unwrap();
-    let driver = |name: &str, group: &[String]| {
-        let path = dir.join(name.replace('.', "/")).with_extension("agda");
-        let mut file = fs::File::create_new(path).unwrap();
-        write!(file, "{OPTIONS}\nmodule {name} where\n{}", group.concat()).unwrap();
-    };
-    for (i, group) in imports.chunks(PROGRAMS_PER_BATCH).enumerate() {
-        driver(&format!("ObservedPrograms.Batch{i}"), group);
+    // Only the finite names and return syntax depend on the number of
+    // concrete slots alone. Each source retains its own definitions,
+    // matrices and evidence when the complete index loads the interfaces.
+    for n in sizes {
+        write_module(
+            &format!("ObservedScope.Size{n}"),
+            &format!(
+                "import Inference.Program.Replay as Program
+import Inference.Program.Returns as Returns
+
+open Program {n} public
+module Positions = Returns (Fin {n})\n"
+            ),
+        );
     }
-    driver("ObservedPrograms", &imports);
+    for (i, group) in imports.chunks(PROGRAMS_PER_BATCH).enumerate() {
+        write_module(&format!("ObservedPrograms.Batch{i}"), &group.concat());
+    }
+    write_module("ObservedPrograms", &imports.concat());
     eprintln!("Exported {} checked program groups", CASES.len());
 }

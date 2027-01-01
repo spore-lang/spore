@@ -33,7 +33,8 @@ fn arrow<'a>(p: &'a Param, families: &[Param]) -> Option<(&'a Param, &'a [Param]
     let (i, fields) = params.split_first()?;
     (fields.len() == families.len()).then_some(())?;
     for (j, (x, f)) in fields.iter().zip(families).enumerate() {
-        (bare(operand(plain(x)?, f, &fields[..j])?)? == i.name.node).then_some(())?;
+        let prefix = fields.get(..j)?.get(..arity(f)?)?;
+        (bare(operand(plain(x)?, f, prefix)?)? == i.name.node).then_some(())?;
     }
     Some((i, fields, result))
 }
@@ -61,7 +62,12 @@ fn family<'a>(expr: &'a Expr, families: &[Param]) -> Option<(usize, &'a Expr, &'
 impl Indexed {
     pub(in super::super) fn read(item: &Item) -> Option<(Self, Expr)> {
         let gs = &item.generics;
-        let (result, families) = gs.split_last()?;
+        // The return type selects C. Later families can quantify over
+        // its values, without adding arguments to the recursive call.
+        let (count, goal, args) = family(item.annotation.as_ref()?, gs)?;
+        let families = gs.get(..count)?;
+        let result_arity = arity(gs.get(count)?)?;
+        (result_arity <= count).then_some(())?;
         (ordinary_at_levels(item)
             && item.kind == Kind::Fn
             && item.decreases.is_none()
@@ -78,15 +84,9 @@ impl Indexed {
         let mut levels = Checker::default();
         let mut declared = vec![];
         let mut domains = vec![];
-        let mut result_arity = 0;
         for (j, f) in gs.iter().enumerate() {
-            let n = if j == families.len() {
-                result_arity = arity(f)?;
-                result_arity
-            } else {
-                j
-            };
-            let (i, _, u) = arrow(f, families.get(..n)?)?;
+            let n = if j == count { result_arity } else { j };
+            let (i, _, u) = arrow(f, gs.get(..n)?)?;
             let Term::Name(name, ls) = &u.node else {
                 return None;
             };
@@ -98,7 +98,7 @@ impl Indexed {
         }
         let (_, params) = item.params.split_last()?;
         // B₀ marks the start of the dependent telescope. With no
-        // fields take the trailing operations returning C.
+        // fields take the trailing operations returning a declared family.
         let start = if let Some(first) = families.first() {
             params
                 .iter()
@@ -110,7 +110,10 @@ impl Indexed {
                     .iter()
                     .rev()
                     .take_while(|p| {
-                        arrow(p, &[]).is_some_and(|(_, _, out)| operand(out, result, &[]).is_some())
+                        arity(p)
+                            .and_then(|a| arrow(p, gs.get(..a)?))
+                            .and_then(|(_, _, out)| family(out, gs))
+                            .is_some()
                     })
                     .count()
         };
@@ -118,7 +121,7 @@ impl Indexed {
         let mut ops = Vec::new();
         for (j, p) in functions.iter().enumerate() {
             let a = arity(p)?;
-            let (i, xs, output) = arrow(p, families.get(..a)?)?;
+            let (i, xs, output) = arrow(p, gs.get(..a)?)?;
             domains.push(plain(i)?.clone());
             let (f, index, actuals) = family(output, gs)?;
             (user_name(&i.name.node) && bare(index)? == i.name.node).then_some(())?;
@@ -134,14 +137,12 @@ impl Indexed {
             });
         }
         let last = ops.last()?;
-        let (f, goal, args) = family(item.annotation.as_ref()?, gs)?;
         let scope = Scope {
             fields: names(fields),
             functions: names(functions),
         };
-        (f == families.len()
-            && last.arity == f
-            && last.family == f
+        (last.arity == count
+            && last.family == count
             && last.indices == scope.indices(args, |x| x == goal)?)
         .then_some(())?;
         let mut indices = Vec::new();
@@ -177,7 +178,7 @@ impl Indexed {
             .then_some(i)
     }
 
-    fn scope(&self) -> Scope<'_> {
+    pub(super) fn scope(&self) -> Scope<'_> {
         Scope {
             fields: self.fields.iter().map(String::as_str).collect(),
             functions: self.functions.iter().map(String::as_str).collect(),

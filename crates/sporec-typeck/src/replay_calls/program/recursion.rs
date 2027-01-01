@@ -165,7 +165,7 @@ impl Source {
             &run.ends.checker,
             std::slice::from_ref(&self.owner),
             &[width],
-            1 + self.indexed.as_ref().map_or(0, Indexed::count),
+            self.indexed.as_ref().map_or(1, Indexed::closure_inputs),
         )?;
         let [callbacks] = calls.captures.as_slice() else {
             return None;

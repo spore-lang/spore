@@ -1,13 +1,15 @@
 //! A checked family may depend on the selected index and on every
 //! preceding field. Validate the telescope in source, in the live
 //! header, and again in the published definition on acceptance.
+mod continuation;
 mod spine;
 mod syntax;
-use super::{Endpoints, Probe, Source, checked_witness, compare, recursion, seq, types::Types};
+use super::{Endpoints, Probe, Source, compare, recursion, seq, types::Types};
 use crate::{
     Checker, Env, Value,
     core::{Form, Height, Slot, Subst, T, bind},
 };
+pub(super) use continuation::{Continuation, ReturnState};
 use spine::{Body, Operation, Scope};
 pub(super) use spine::{Families, Operand, Transfer};
 use sporec_parser::Expr;
@@ -20,6 +22,7 @@ pub(super) struct Parameter {
     pub(super) family: usize,
     pub(super) fields: Vec<Operand>,
     pub(super) equal: bool,
+    pub(super) same_family_and_fields: bool,
 }
 
 #[derive(Clone)]
@@ -52,6 +55,15 @@ impl Actuals {
         }
         Some(())
     }
+}
+
+// Keep the actual arguments for the next call. Its result may have
+// different field indices under the same leading data index.
+struct Response {
+    substitution: Subst,
+    leading: T,
+    indices: Vec<Operand>,
+    value: Operand,
 }
 
 #[derive(Clone, Copy)]
@@ -91,7 +103,9 @@ fn parameters<'a>(
     let (i, fields) = params.split_first()?;
     (&i.ty == domain && fields.len() == families.len()).then_some(())?;
     for (j, (x, g)) in fields.iter().zip(families).enumerate() {
-        (application(&x.ty, g, &fields[..j])? == &i.term()).then_some(())?;
+        let count = pi(&g.ty)?.0.len().checked_sub(1)?;
+        let prefix = fields.get(..j)?.get(..count)?;
+        (application(&x.ty, g, prefix)? == &i.term()).then_some(())?;
     }
     Some((i, fields, result))
 }
@@ -126,6 +140,15 @@ impl Indexed {
     pub(super) fn count(&self) -> usize {
         self.fields.len()
     }
+
+    // Include the leading index, then pad every closure to the
+    // widest prefix bound by a family or an operation.
+    pub(super) fn closure_inputs(&self) -> usize {
+        self.ops
+            .iter()
+            .fold(self.families.len(), |n, op| n.max(1 + op.arity))
+    }
+
     pub(super) fn domain(&self) -> &Expr {
         &self.domains[0]
     }
@@ -165,13 +188,18 @@ impl Indexed {
     pub(super) fn standard(&self) -> bool {
         matches!(self.ops.as_slice(), [k] if k.indices.iter().enumerate().all(|(j,t)| *t==Operand::Arg(j)))
             && self.result_arity == self.count()
+            && self.families.len() == self.count() + 1
     }
 
     pub(super) fn signature_code(&self) -> Option<String> {
         let (k, ops) = self.ops.split_last()?;
+        let r = self.result_arity;
+        let header = match self.families.len().checked_sub(self.count() + 1)? {
+            0 => format!("O.signature fieldCount {r}"),
+            extra => format!("O.telescope fieldCount {r} {extra}"),
+        };
         Some(format!(
-            "(O.signature fieldCount {} {} {})",
-            self.result_arity,
+            "({header} {} {})",
             seq(ops.iter().map(Operation::code))?,
             seq(k.indices.iter().map(Operand::code))?
         ))
@@ -183,7 +211,8 @@ impl Indexed {
         params: &'a [Slot],
         result: &'a T,
     ) -> Option<Callee<'a>> {
-        let (family, prior) = gs.split_last()?;
+        let prior = gs.get(..self.count())?;
+        let family = gs.get(self.count())?;
         let (formals, tail) = params.split_at_checked(params.len().checked_sub(self.width())?)?;
         let (fields, functions) = tail.split_at_checked(self.count())?;
         (gs.len() == self.families.len()).then_some(())?;
@@ -198,7 +227,7 @@ impl Indexed {
             (named(g, name) && matches!(&**u,Form::Universe(l) if l==level)).then_some(())?;
         }
         for (j, (f, op)) in functions.iter().zip(&self.ops).enumerate() {
-            let (i, xs, ty) = parameters(f, prior.get(..op.arity)?, domain)?;
+            let (i, xs, ty) = parameters(f, gs.get(..op.arity)?, domain)?;
             (named(f, &self.functions[j])
                 && output(ty, gs.get(op.family)?, xs, &functions[..j], &op.indices)? == &i.term())
                 .then_some(())?;
@@ -237,15 +266,25 @@ impl Indexed {
         };
         (def.levels == self.levels && fs == gs && xs == params).then_some(())?;
         let caller = self.signature(gs, params, result)?;
-        let z = checked_witness(
-            body,
-            super::returns::Head::Callback(caller, &source.leaves),
-            &source.returns,
-        )?;
+        let z = source.indexed_return(caller, body, |_, _, index| Some(index))?;
+        // Keep the checked terminal call intact behind the tag. Taking
+        // the head of this pair selects the branch without forcing it.
+        let selector = if source.leaves.iter().any(|l| l.post.is_some()) {
+            Some(source.indexed_return(caller, body, |i, call, _| {
+                let fields = vec![
+                    ("0".into(), Form::Integer(i.into()).into()),
+                    ("1".into(), call.clone()),
+                ];
+                Some(Form::Record(T::named("#tuple"), fields).into())
+            })?)
+        } else {
+            None
+        };
         Some(Endpoints {
             slots: caller.formals.to_vec(),
             ty: caller.domain.clone(),
             terms: [caller.goal.clone(), caller.goal.clone(), z],
+            selector,
             checker: c,
         })
     }
@@ -262,12 +301,8 @@ impl Indexed {
         let call = T::from(Form::Global(self.owner.clone(), self.levels()))
             .instantiate(actual.families.iter().map(Slot::term).collect())
             .call(values);
-        let head = c.observe_head(run.env, &call, &RefCell::default())?;
-        let Form::Call(_, args) = &*head else {
-            return None;
-        };
-        let result = actual.read(c, run.env, goal, &head)?;
-        Some((args.first()?.clone(), result))
+        let response = actual.response(run, goal, &call)?;
+        Some((response.leading, response.value))
     }
 }
 
@@ -292,6 +327,20 @@ impl<'a> Callee<'a> {
     // Force beta redexes down to the actual rigid head. Check every
     // nested leading index against the same result independently.
     fn read(&self, c: &Checker, env: &Env, goal: &T, t: &T) -> Option<Operand> {
+        self.read_at(c, env, goal, t, &[])
+    }
+
+    fn read_at(
+        &self,
+        c: &Checker,
+        env: &Env,
+        goal: &T,
+        t: &T,
+        bound: &[(T, &Operand)],
+    ) -> Option<Operand> {
+        if let Some((_, operand)) = bound.iter().find(|(key, _)| key == t) {
+            return Some((*operand).clone());
+        }
         // A rigid head is already the source operand. Forcing its
         // arguments here could rewrite an open index with branch facts.
         // Compare each index in the branch and force only actual redexes.
@@ -316,9 +365,82 @@ impl<'a> Callee<'a> {
         Some(Operand::Use(
             j,
             xs.iter()
-                .map(|x| self.read(c, env, goal, x))
+                .map(|x| self.read_at(c, env, goal, x, bound))
                 .collect::<Option<_>>()?,
         ))
+    }
+
+    fn invocation<'t>(&self, value: &'t T) -> Option<(&'t [T], &'t [T])> {
+        let Form::Call(fun, args) = &**value else {
+            return None;
+        };
+        let Form::Instantiate(target, hidden) = &**fun else {
+            return None;
+        };
+        let Form::Global(q, levels) = &**target else {
+            return None;
+        };
+        (q == &self.source.owner && levels == &self.source.levels()).then_some((hidden, args))
+    }
+
+    fn substitution(&self, hidden: &[T], args: &[T]) -> Option<Subst> {
+        let mut sub = recursion::specialize(self.params, args)?;
+        sub.extend(recursion::specialize(self.families, hidden)?);
+        Some(sub)
+    }
+
+    // Reconstruct an application from the same positional syntax Agda
+    // receives. A completed result cannot depend on an unfilled slot.
+    fn apply_at(&self, goal: &T, f: &Slot, args: &[Operand]) -> Option<T> {
+        let mut xs = Vec::with_capacity(args.len() + 1);
+        xs.push(goal.clone());
+        for arg in args {
+            xs.push(match arg {
+                Operand::Arg(i) => self.fields.get(*i)?.term(),
+                Operand::Saved(_) => return None,
+                Operand::Use(i, ts) => self.apply_at(goal, self.functions.get(*i)?, ts)?,
+            });
+        }
+        Some(f.term().call(xs))
+    }
+
+    // Each projection must convert back to the original call and its
+    // declared type, in both directions. This also checks a child whose
+    // value the caller discards before producing the final result.
+    fn response(&self, run: &Probe<'_>, goal: &T, call: &T) -> Option<Response> {
+        let c = &run.ends.checker;
+        let (hidden, args) = self.invocation(call)?;
+        let substitution = self.substitution(hidden, args)?;
+        let declared = self.result.sub(&substitution);
+        let ty = c.observe_head(run.env, &declared, &RefCell::default())?;
+        let (family, index, indices) = self.projected(c, run.env, &ty, &[])?;
+        (family == self.fields.len() && run.compare(goal, &index)?).then_some(())?;
+        let target = self.apply_at(goal, self.families.get(family)?, &indices)?;
+        run.compare(&declared, &target)?.then_some(())?;
+
+        let head = c.observe_head(run.env, call, &RefCell::default())?;
+        let Form::Call(_, actual) = &*head else {
+            return None;
+        };
+        let value = self.read(c, run.env, goal, &head)?;
+        let Operand::Use(i, ts) = &value else {
+            return None;
+        };
+        let term = self.apply_at(goal, self.functions.get(*i)?, ts)?;
+        run.compare(call, &term)?.then_some(())?;
+        Some(Response {
+            substitution,
+            leading: actual.first()?.clone(),
+            indices,
+            value,
+        })
+    }
+
+    pub(super) fn child(&self, run: &Probe<'_>, goal: &T, call: &T) -> Option<(Subst, String)> {
+        let response = self.response(run, goal, call)?;
+        let indices = seq(response.indices.iter().map(Operand::code))?;
+        let value = response.value.code()?;
+        Some((response.substitution, format!("({indices} , {value})")))
     }
 
     pub(super) fn index(
@@ -332,16 +454,7 @@ impl<'a> Callee<'a> {
                 application(value, self.callback(), self.fields)?.clone(),
             ));
         };
-        let Form::Call(fun, args) = &**value else {
-            return None;
-        };
-        let Form::Instantiate(target, hidden) = &**fun else {
-            return None;
-        };
-        let Form::Global(q, levels) = &**target else {
-            return None;
-        };
-        (q == &self.source.owner && levels == &self.source.levels()).then_some(())?;
+        let (hidden, args) = self.invocation(value)?;
         let families = self.reindex(hidden)?;
         let (xs, rest) = args.split_at_checked(self.formals.len())?;
         let goal = if families.constant() {
@@ -420,6 +533,52 @@ impl<'a> Callee<'a> {
         }
     }
 
+    fn projected(
+        &self,
+        c: &Checker,
+        env: &Env,
+        ty: &T,
+        bound: &[(T, &Operand)],
+    ) -> Option<(usize, T, Vec<Operand>)> {
+        let Form::Call(f, xs) = &*Self::expose(ty)? else {
+            return None;
+        };
+        let (index, args) = xs.split_first()?;
+        let family = self.families.iter().position(|s| s.term() == *f)?;
+        let fields = args
+            .iter()
+            .map(|x| self.read_at(c, env, index, x, bound))
+            .collect::<Option<_>>()?;
+        Some((family, index.clone(), fields))
+    }
+
+    fn classified(
+        &self,
+        c: &Checker,
+        env: &Env,
+        v: &Value,
+        expected: &T,
+        bound: &[(T, &Operand)],
+    ) -> Option<(Parameter, usize)> {
+        let (family, index, fields) = self.projected(c, env, &v.ty, bound)?;
+        let (wanted, goal, target) = self.projected(c, env, expected, bound)?;
+        let equal = compare(c, env, &v.ty, expected)?;
+        // A rigid dependent application agrees exactly when the family,
+        // leading index and all normalized arguments agree.
+        let same_family_and_fields = family == wanted && fields == target;
+        let same_index = family == wanted && compare(c, env, &index, &goal)?;
+        (equal == (same_family_and_fields && same_index)).then_some(())?;
+        Some((
+            Parameter {
+                family,
+                fields,
+                equal,
+                same_family_and_fields,
+            },
+            wanted,
+        ))
+    }
+
     fn family(
         &self,
         c: &Checker,
@@ -428,33 +587,8 @@ impl<'a> Callee<'a> {
         expected: &T,
         j: usize,
     ) -> Option<Parameter> {
-        let Form::Call(f, xs) = &*Self::expose(&v.ty)? else {
-            return None;
-        };
-        let (index, args) = xs.split_first()?;
-        let family = self.families.iter().position(|s| s.term() == *f)?;
-        let Form::Call(g, ys) = &*Self::expose(expected)? else {
-            return None;
-        };
-        let (goal, wanted) = ys.split_first()?;
-        (j == family && f == g).then_some(())?;
-        let fields = args
-            .iter()
-            .map(|x| self.read(c, env, index, x))
-            .collect::<Option<Vec<_>>>()?;
-        let target = wanted
-            .iter()
-            .map(|x| self.read(c, env, goal, x))
-            .collect::<Option<Vec<_>>>()?;
-        let equal = compare(c, env, &v.ty, expected)?;
-        // A rigid dependent application agrees exactly when its
-        // leading index and all of its normalized arguments agree.
-        (equal == (compare(c, env, index, goal)? && fields == target)).then_some(())?;
-        Some(Parameter {
-            family,
-            fields,
-            equal,
-        })
+        let (value, wanted) = self.classified(c, env, v, expected, &[])?;
+        (value.family == j && wanted == j).then_some(value)
     }
 
     fn expected(&self, site: Option<&Transfer>, actual: &Actuals) -> Option<(usize, T)> {
@@ -572,7 +706,7 @@ impl<'a> Callee<'a> {
         env: &Env,
         site: Option<&Transfer>,
         args: &Actuals,
-        expected: &T,
+        expected: Option<&T>,
         v: &Value,
     ) -> Option<(Option<Vec<T>>, Parameter)> {
         let resolved = c.resolve_levels(&v.term);
@@ -598,8 +732,21 @@ impl<'a> Callee<'a> {
         let Form::Call(_, xs) = &*Self::expose(&v.ty)? else {
             return None;
         };
-        (xs.first()? == &index && compare(c, env, self.result, expected)?).then_some(())?;
-        let parameter = self.family(c, env, v, expected, self.fields.len())?;
+        (xs.first()? == &index).then_some(())?;
+        // Reconstruct the child type from both groups, even without
+        // a target. Imposing the caller's motive here would lose the
+        // very difference the continuation is meant to eliminate.
+        let declared = if site.is_some() {
+            self.result.sub(&self.substitution(&args.hidden, supplied)?)
+        } else {
+            let (ps, out) = pi(&self.callback().ty)?;
+            out.sub(&recursion::specialize(ps, supplied)?)
+        };
+        compare(c, env, &declared, &v.ty)?.then_some(())?;
+        if let Some(target) = expected {
+            compare(c, env, self.result, target)?.then_some(())?;
+        }
+        let parameter = self.family(c, env, v, expected.unwrap_or(&declared), self.fields.len())?;
         Some((data, parameter))
     }
 }
