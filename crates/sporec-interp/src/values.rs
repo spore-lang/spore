@@ -42,7 +42,7 @@ pub(super) enum Data {
         step: Value,
         children: Value,
     },
-    Reference(usize),
+    Reference(std::cell::RefCell<Value>),
     Handle(sporec_exec::platform::Handle),
     // A compact List[Byte] spine for arbitrarily long host buffers.
     Bytes(Rc<Vec<u8>>, usize),
@@ -57,14 +57,35 @@ pub(super) enum Data {
 impl Drop for Data {
     fn drop(&mut self) {
         // User-defined trees can be as deep as lists. Drain only uniquely owned
-        // records, visiting heads before tails so long lists need constant space.
-        let Data::Record(_, pending) = self else {
-            return;
-        };
-        pending.reverse();
-        while let Some((_, mut child)) = pending.pop() {
-            if let Some(Data::Record(_, fields)) = Rc::get_mut(&mut child.0) {
-                pending.extend(fields.drain(..).rev());
+        // records and mutable cells, visiting heads before tails so long lists
+        // need constant space.
+        let mut pending = Vec::new();
+        match self {
+            Self::Record(_, fields) => {
+                pending.extend(fields.drain(..).rev().map(|(_, v)| v));
+            }
+            Self::Reference(cell) => {
+                pending.push(std::mem::replace(
+                    cell.get_mut(),
+                    Self::Atom(Unit.into()).into(),
+                ));
+            }
+            _ => return,
+        }
+        while let Some(mut child) = pending.pop() {
+            if let Some(data) = Rc::get_mut(&mut child.0) {
+                match data {
+                    Self::Record(_, fields) => {
+                        pending.extend(fields.drain(..).rev().map(|(_, v)| v));
+                    }
+                    Self::Reference(cell) => {
+                        pending.push(std::mem::replace(
+                            cell.get_mut(),
+                            Self::Atom(Unit.into()).into(),
+                        ));
+                    }
+                    _ => {}
+                }
             }
         }
     }

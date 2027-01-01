@@ -256,3 +256,86 @@ fn byte_buffers_are_opaque_and_may_only_be_accessed_at_runtime() {
         reject(source, code);
     }
 }
+
+#[test]
+fn ref_requires_acyclic_element_types() {
+    check(
+        r#"
+        import task;
+        fn Reply(code: Int) -> Type { Int }
+        type Witnessed {
+            pub field n: Int;
+            pub erased field proof: (x: Int) -> (x ~= x);
+        }
+        type Doc {
+            pub field words: List[Str];
+        }
+        type Group[A: Type] {
+            pub field items: List[A];
+        }
+        type Rose {
+            pub field children: List[Rose];
+            pub field tags: List[Str];
+        }
+        fn accepted(
+            a: Ref[Int],
+            b: Ref[List[Byte]],
+            c: Ref[ByteBuffer],
+            d: Ref[HostHandle],
+            e: Ref[Option[Int]],
+            f: Ref[Type@<0>],
+            g: Ref[Witnessed],
+            h: Ref[List[task.Ticket[Int, Reply]]],
+            i: Ref[List[Doc]],
+            j: Ref[List[Group[Int]]],
+            k: Ref[List[Rose]],
+        ) -> Unit {
+            ()
+        }
+        fn predicate_ref(b: Bool, r: Ref[when (b)]) ~> when (b) {
+            match Ref.get(r) { let h => h }
+        }
+        fn round_trip() ~> Int {
+            let cell = Ref.new[Option[Int]](Option[Int].None {});
+            Ref.set(cell, Option[Int].Some { value: 42 });
+            match Ref.get(cell) {
+                Option.None {} => 0,
+                Option.Some { value: let n } => n,
+            }
+        }
+        "#,
+    );
+    for source in [
+        "fn bad() ~> Ref[Int -> Int] { Ref.new(x => x) }",
+        "fn bad() ~> Unit { Ref.new((x: Int) => x); () }",
+        "fn bad(r: Ref[Int ~> Int]) -> Unit { () }",
+        "fn bad(r: Ref[Ref[Int]]) -> Unit { () }",
+        "fn bad() ~> Ref[Array[Int]] { Ref.new(Array.from_list[Int]([1])) }",
+        "type Wrapper { pub field f: Int -> Int; } fn bad(r: Ref[Wrapper]) -> Unit { () }",
+        "fn bad() ~> Ref[Option[Int -> Int]] { Ref.new[Option[Int -> Int]](Option[Int -> Int].None {}) }",
+        "fn bad(r: Ref[0 ~~ 0]) -> Unit { () }",
+        "type Hide { cases { Pack[A: Type] { pub field v: A; } } } fn bad(r: Ref[Hide]) -> Unit { () }",
+        "fn wrap[A: Type](x: A) ~> Ref[A] { Ref.new(x) } fn bad() ~> Ref[Int -> Int] { wrap(x => x) }",
+        "fn bad[p: Purity](r: Ref[Int -[p]-> Int]) -> Unit { () }",
+        "type Group[A: Type] { pub field items: List[A]; } fn bad(r: Ref[List[Group[Ref[Int]]]]) -> Unit { () }",
+        "type Nest[A: Type] { cases { End; More { pub field next: Nest[List[A]]; } } } fn bad(r: Ref[Nest[Int]]) -> Unit { () }",
+    ] {
+        reject(source, "non_acyclic_ref");
+    }
+
+    let loop_prog = check(
+        r#"
+        fn sum(n: Int, acc: Int) ~> Int {
+            if n <= 0 {
+                acc
+            } else {
+                let cell = Ref.new(n);
+                Ref.set(cell, Ref.get(cell) + acc);
+                sum(n - 1, Ref.get(cell))
+            }
+        }
+        fn main() ~> Int { sum(20, 0) }
+        "#,
+    );
+    assert_eq!(loop_prog.run().unwrap(), "210");
+}

@@ -141,9 +141,9 @@ impl Value {
         }
     }
 
-    fn reference(&self) -> Result<usize> {
+    fn reference(&self) -> Result<&std::cell::RefCell<Value>> {
         match &**self {
-            Data::Reference(i) => Ok(*i),
+            Data::Reference(cell) => Ok(cell),
             _ => Err("invalid reference".into()),
         }
     }
@@ -479,14 +479,12 @@ impl Machine<'_> {
             return Ok(Return(file_read::request(op, &args)?));
         }
         let out = match (name, args.as_slice()) {
-            ("builtin.Ref.new", [v]) => {
-                let slot = self.heap.len();
-                self.heap.push(v.clone());
-                Data::Reference(slot).into()
-            }
-            ("builtin.Ref.get", [r]) => self.heap[r.reference()?].clone(),
+            ("builtin.Ref.new", [v]) => Data::Reference(std::cell::RefCell::new(v.clone())).into(),
+            ("builtin.Ref.get", [r]) => r.reference()?.borrow().clone(),
             ("builtin.Ref.set", [r, v]) => {
-                self.heap[r.reference()?] = v.clone();
+                // Drop the previous value only after releasing the RefCell borrow.
+                let old = r.reference()?.replace(v.clone());
+                drop(old);
                 Value::unit()
             }
             ("builtin.ByteBuffer.new", [n]) => {

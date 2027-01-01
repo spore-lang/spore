@@ -55,10 +55,115 @@ fn spine(t: &T) -> impl Iterator<Item = &core::Form> {
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum CarrierKind {
+    Kan,
+    Acyclic,
+}
+
+#[derive(Default)]
+struct Active {
+    families: BTreeSet<String>,
+    nominals: BTreeMap<String, Vec<T>>,
+}
+
+fn embeds(left: &T, right: &T) -> bool {
+    let mut memo = BTreeMap::new();
+    embeds_in(left, right, &mut memo)
+}
+
+fn embeds_in(left: &T, right: &T, memo: &mut BTreeMap<(usize, usize), bool>) -> bool {
+    if Rc::ptr_eq(&left.0, &right.0) {
+        return true;
+    }
+    let key = (Rc::as_ptr(&left.0) as usize, Rc::as_ptr(&right.0) as usize);
+    if let Some(&cached) = memo.get(&key) {
+        return cached;
+    }
+    let result = descend(|| {
+        let right_children = form_children(right);
+        if right_children
+            .iter()
+            .any(|child| embeds_in(left, child, memo))
+        {
+            return true;
+        }
+        if !same_head(left, right) {
+            return false;
+        }
+        let left_children = form_children(left);
+        let mut right_idx = 0;
+        for lc in left_children {
+            let mut matched = false;
+            while right_idx < right_children.len() {
+                let rc = right_children[right_idx];
+                right_idx += 1;
+                if embeds_in(lc, rc, memo) {
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                return false;
+            }
+        }
+        true
+    });
+    memo.insert(key, result);
+    result
+}
+
+fn same_head(left: &core::Form, right: &core::Form) -> bool {
+    match (left, right) {
+        (Nominal(a, _), Nominal(b, _))
+        | (Global(a, _), Global(b, _))
+        | (Specialized(a, ..), Specialized(b, ..)) => a == b,
+        (Select(_, a), Select(_, b)) => a.name == b.name,
+        (Bool(a), Bool(b)) => a == b,
+        (Natural(a), Natural(b)) => a <= b,
+        _ => std::mem::discriminant(left) == std::mem::discriminant(right),
+    }
+}
+
+fn form_children(form: &core::Form) -> Vec<&T> {
+    match form {
+        Universe(_) | Local(_) | Meta(_) | Integer(_) | Rational(_) | Scalar(_) | MachineInt(_)
+        | Float(_) | Text(_) | Bool(_) | Unit | Natural(_) => vec![],
+        Nominal(_, args) | Global(_, args) | Witness(args) | Impossible(args) => {
+            args.iter().collect()
+        }
+        Pi(slots, _, out) | Forall(slots, out) | Lambda(slots, out) => slots
+            .iter()
+            .map(|s| &s.ty)
+            .chain(std::iter::once(out))
+            .collect(),
+        Sigma(slots) => slots.iter().map(|s| &s.ty).collect(),
+        Predicate(arms) => arms.iter().map(|(_, t)| t).collect(),
+        Argument { value, .. } | Select(value, _) | Block(value) => vec![value],
+        Instantiate(f, args) | Call(f, args) => std::iter::once(f).chain(args.iter()).collect(),
+        Record(ty, fields) => std::iter::once(ty)
+            .chain(fields.iter().map(|(_, v)| v))
+            .collect(),
+        Match(scrutinee, arms) => std::iter::once(scrutinee)
+            .chain(arms.iter().map(|(_, b)| b))
+            .collect(),
+        Rebuild { body, value, .. } | Let(_, body, value) | At(body, _, value) => {
+            vec![body, value]
+        }
+        AtLevels(base, sub) => std::iter::once(base).chain(sub.values()).collect(),
+        Cube(_, body, faces) => std::iter::once(body)
+            .chain(faces.iter().map(|(_, t)| t))
+            .collect(),
+        Specialized(_, args, body) => args.iter().chain(std::iter::once(body)).collect(),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Obligations {
     carriers: Vec<(Origin, T)>,
-    checked: BTreeSet<(String, T)>,
+    acyclic_carriers: Vec<(Origin, T)>,
+    checked: BTreeSet<(CarrierKind, String, T)>,
+    expanded_locals: BTreeSet<(CarrierKind, String)>,
     instances: BTreeMap<String, Vec<Site>>,
     callbacks: Vec<Callback>,
     pub(super) lambda_inputs: BTreeSet<String>,
@@ -85,6 +190,12 @@ impl Checker {
         // A signature can refer to records whose fields have not been checked yet.
         let ty = self.kan_term(env, ty);
         self.kan.carriers.push((Origin::new(env, span), ty));
+    }
+
+    pub(super) fn require_acyclic(&mut self, env: &Env, ty: &T, span: Span) {
+        // Enforce acyclic carriers for Ref without blocking forward declarations.
+        let ty = self.kan_term(env, ty);
+        self.kan.acyclic_carriers.push((Origin::new(env, span), ty));
     }
 
     pub(super) fn kan_member(
@@ -314,9 +425,14 @@ impl Checker {
             "builtin.Path.induct",
             "builtin.Path.induct_refl",
         ];
-        // Dispatch only populates instances. Without a carrier or a loaded
-        // primitive motive there is no consumer, even via a forwarded call.
-        if self.kan.carriers.is_empty() && !MOTIVES.iter().any(|q| self.headers.contains_key(*q)) {
+        const REF_OPS: [&str; 3] = ["builtin.Ref.new", "builtin.Ref.get", "builtin.Ref.set"];
+        // Dispatch only populates instances. Without a carrier, Ref element,
+        // or loaded primitive motive/op there is no consumer, even via forwarding.
+        if self.kan.carriers.is_empty()
+            && self.kan.acyclic_carriers.is_empty()
+            && !MOTIVES.iter().any(|q| self.headers.contains_key(*q))
+            && !REF_OPS.iter().any(|q| self.headers.contains_key(*q))
+        {
             return Ok(());
         }
         let mut calls = BTreeMap::new();
@@ -335,7 +451,7 @@ impl Checker {
         // endpoints coincide. Only traverse the finite primitive telescope.
         for name in MOTIVES {
             if let Some(p) = self.headers.get(name).and_then(|h| h.params.first())
-                && let Some(sites) = self.kan.instances.remove(&p.key)
+                && let Some(sites) = self.kan.instances.get(&p.key).cloned()
             {
                 let signature = p.ty.clone();
                 let key = p.key.clone();
@@ -363,13 +479,28 @@ impl Checker {
                 }
             }
         }
+        for name in REF_OPS {
+            if let Some(p) = self.headers.get(name).and_then(|h| h.generics.first())
+                && let Some(sites) = self.kan.instances.get(&p.key).cloned()
+            {
+                let key = p.key.clone();
+                self.kan.acyclic_carriers.extend(
+                    sites
+                        .into_iter()
+                        .map(|site| (site.0.clone(), site.1[&key].clone())),
+                );
+            }
+        }
         while let Some((origin, ty)) = self.kan.carriers.pop() {
-            self.kan_at(&origin, &ty)?;
+            self.check_carrier_at(&origin, &ty, CarrierKind::Kan)?;
+        }
+        while let Some((origin, ty)) = self.kan.acyclic_carriers.pop() {
+            self.check_carrier_at(&origin, &ty, CarrierKind::Acyclic)?;
         }
         Ok(())
     }
 
-    fn kan_at(&mut self, origin: &Origin, ty: &T) -> Result<()> {
+    fn check_carrier_at(&mut self, origin: &Origin, ty: &T, mode: CarrierKind) -> Result<()> {
         // Local facts were substituted at collection. Delayed reductions still
         // belong to the module that formed the type or supplied the argument.
         let env = Env {
@@ -378,22 +509,27 @@ impl Checker {
             ..Env::default()
         };
         self.in_scope(&origin.scope, |c| {
-            c.kan(&env, ty, origin.span, &mut BTreeMap::new())
+            c.check_carrier(&env, ty, origin.span, &mut Active::default(), mode)
         })
         .map_err(|p| p.at(origin.file))
     }
 
-    fn kan(
+    fn check_carrier(
         &mut self,
         env: &Env,
         input: &T,
         span: Span,
-        active: &mut BTreeMap<String, T>,
+        active: &mut Active,
+        mode: CarrierKind,
     ) -> Result<()> {
         let ty = self.reduce(env, input);
         // A structurally recursive type family can expose the same neutral
         // match again under a constructor arm, even without a nominal cycle.
-        if !self.kan.checked.insert((env.scope.clone(), ty.clone())) {
+        if !self
+            .kan
+            .checked
+            .insert((mode, env.scope.clone(), ty.clone()))
+        {
             return Ok(());
         }
         // Termination on concrete indices does not imply that unfolding a
@@ -403,19 +539,25 @@ impl Checker {
             _ => None,
         };
         if let Some(q) = family
-            && active.insert(q.clone(), ty.clone()).is_some()
+            && !active.families.insert(q.clone())
         {
-            return Err(error(
-                span,
-                "non_kan_carrier",
-                "cannot establish Kan structure for a changing recursive family",
-            ));
+            let (code, message) = match mode {
+                CarrierKind::Kan => (
+                    "non_kan_carrier",
+                    "cannot establish Kan structure for a changing recursive family",
+                ),
+                CarrierKind::Acyclic => (
+                    "non_acyclic_ref",
+                    "cannot establish acyclicity for a changing recursive family",
+                ),
+            };
+            return Err(error(span, code, message));
         }
-        descend(|| self.kan_shape(env, &ty, span, active))?;
+        let result = descend(|| self.check_carrier_shape(env, &ty, span, active, mode));
         if let Some(q) = family {
-            active.remove(q);
+            active.families.remove(q);
         }
-        Ok(())
+        result
     }
 
     // Only formal inputs can defer a projected constraint to their callers.
@@ -431,14 +573,22 @@ impl Checker {
             })
     }
 
-    fn kan_shape(
+    fn check_carrier_shape(
         &mut self,
         env: &Env,
         ty: &T,
         span: Span,
-        active: &mut BTreeMap<String, T>,
+        active: &mut Active,
+        mode: CarrierKind,
     ) -> Result<()> {
-        let invalid = || error(span, "non_kan_carrier", format!("{ty} is not a Kan type"));
+        let invalid = || match mode {
+            CarrierKind::Kan => error(span, "non_kan_carrier", format!("{ty} is not a Kan type")),
+            CarrierKind::Acyclic => error(
+                span,
+                "non_acyclic_ref",
+                format!("{ty} cannot be stored in a Ref (may introduce reference cycles)"),
+            ),
+        };
         match &**ty {
             Universe(_) | Predicate(_) => {}
             Local(_) | Call(..) | Instantiate(..) | At(..) | Select(..) => {
@@ -446,11 +596,16 @@ impl Checker {
                     return Err(invalid());
                 };
                 if self.kan.arbitrary.contains(key) {
-                    return Err(error(
-                        span,
-                        "non_kan_carrier",
-                        "an arbitrary type need not be Kan",
-                    ));
+                    let (code, message) = match mode {
+                        CarrierKind::Kan => {
+                            ("non_kan_carrier", "an arbitrary type need not be Kan")
+                        }
+                        CarrierKind::Acyclic => (
+                            "non_acyclic_ref",
+                            "an arbitrary type cannot be proven acyclic for Ref",
+                        ),
+                    };
+                    return Err(error(span, code, message));
                 }
                 if self.kan.expanding.contains(key) {
                     return Err(invalid());
@@ -460,10 +615,10 @@ impl Checker {
                 for part in spine(ty) {
                     let At(_, coords, view) = part else { continue };
                     for sub in Self::boundary_cases(view, coords) {
-                        self.kan(env, &ty.sub(&sub), span, active)?;
+                        self.check_carrier(env, &ty.sub(&sub), span, active, mode)?;
                     }
                 }
-                let Some(sites) = self.kan.instances.remove(key) else {
+                let Some(sites) = self.kan.instances.get(key).cloned() else {
                     if spine(ty).any(|part| matches!(part, Select(..)))
                         && !self.tuple_parameter(key)
                     {
@@ -472,88 +627,137 @@ impl Checker {
                     return Ok(());
                 };
                 if matches!(&**ty, Local(_)) {
-                    self.kan.carriers.extend(
-                        sites
-                            .into_iter()
-                            .map(|site| (site.0.clone(), site.1[key].clone())),
-                    );
+                    if self.kan.expanded_locals.insert((mode, key.clone())) {
+                        let queue = match mode {
+                            CarrierKind::Kan => &mut self.kan.carriers,
+                            CarrierKind::Acyclic => &mut self.kan.acyclic_carriers,
+                        };
+                        queue.extend(
+                            sites
+                                .into_iter()
+                                .map(|site| (site.0.clone(), site.1[key].clone())),
+                        );
+                    }
                     return Ok(());
                 }
                 // Distinct uses of the same family can have different fibres.
                 // Instantiating F in Box[F(x)] is not recursion on Box.
                 self.kan.expanding.insert(key.clone());
                 for site in &sites {
-                    self.kan_at(&site.0, &ty.sub(&site.1))?;
+                    self.check_carrier_at(&site.0, &ty.sub(&site.1), mode)?;
                 }
                 self.kan.expanding.remove(key);
-                self.kan.instances.insert(key.clone(), sites);
             }
-            Pi(_, purity, _) if !purity.is_pure() => return Err(invalid()),
+            Pi(_, purity, _) if mode == CarrierKind::Kan && !purity.is_pure() => {
+                return Err(invalid());
+            }
+            Pi(..) | Forall(..) if mode == CarrierKind::Acyclic => return Err(invalid()),
             Pi(ps, _, body) | Forall(ps, body) => {
                 for p in ps {
-                    self.kan(env, &p.ty, span, active)?;
+                    self.check_carrier(env, &p.ty, span, active, mode)?;
                 }
-                self.kan(env, body, span, active)?;
+                self.check_carrier(env, body, span, active, mode)?;
             }
             Sigma(ps) => {
                 for p in ps {
-                    self.kan(env, &p.ty, span, active)?;
+                    if mode == CarrierKind::Acyclic && p.erased {
+                        continue;
+                    }
+                    self.check_carrier(env, &p.ty, span, active, mode)?;
                 }
             }
-            Cube(_, body, _) => self.kan(env, body, span, active)?,
+            Cube(..) if mode == CarrierKind::Acyclic => return Err(invalid()),
+            Cube(_, body, _) => self.check_carrier(env, body, span, active, mode)?,
             Match(_, arms) => {
                 for (_, body) in arms {
-                    self.kan(env, body, span, active)?;
+                    self.check_carrier(env, body, span, active, mode)?;
                 }
             }
             Nominal(q, args) => {
-                match q.as_str() {
-                    "builtin.Ref" | "builtin.HostHandle" | "builtin.ByteBuffer" => {
+                match (mode, q.as_str()) {
+                    (
+                        CarrierKind::Kan,
+                        "builtin.Ref" | "builtin.HostHandle" | "builtin.ByteBuffer",
+                    ) => {
                         return Err(invalid());
                     }
-                    "builtin.Id" => return Ok(()),
-                    "builtin.Path" => return self.kan(env, &args[0], span, active),
+                    (CarrierKind::Acyclic, "builtin.Ref" | "builtin.Path") => {
+                        return Err(invalid());
+                    }
+                    (
+                        CarrierKind::Acyclic,
+                        "builtin.Id" | "builtin.ByteBuffer" | "builtin.HostHandle",
+                    )
+                    | (CarrierKind::Kan, "builtin.Id") => return Ok(()),
+                    (CarrierKind::Kan, "builtin.Path") => {
+                        return self.check_carrier(env, &args[0], span, active, mode);
+                    }
                     _ => {}
                 }
-                if let Some(previous) = active.get(q)
-                    && !self.descending(env, previous, ty)
+                if args.is_empty() {
+                    let mut fresh = Active::default();
+                    return self.check_nominal_body(env, ty, span, &mut fresh, mode);
+                }
+                if active
+                    .nominals
+                    .get(q)
+                    .is_some_and(|stack| stack.iter().any(|prev| embeds(prev, ty)))
                 {
                     return Err(invalid());
                 }
-                let previous = active.insert(q.clone(), ty.clone());
-                let mut views = vec![ty.clone()];
-                while let Some(view) = views.pop() {
-                    let name = view.head().unwrap();
-                    if let Some(cases) = self.world.branches.get(name).cloned() {
-                        for case in cases {
-                            if let Some(branch) = self.possible_case(env, &view, &case)? {
-                                // An existential may hide any type, including a runtime arrow.
-                                for arg in
-                                    branch.args().iter().skip(self.headers[name].generics.len())
-                                {
-                                    if let Local(k) = &**arg
-                                        && !view.contains(k)
-                                    {
-                                        self.kan.arbitrary.insert(k.clone());
-                                    }
-                                }
-                                views.push(branch);
-                            }
-                        }
-                    }
-                    for (_, key, owner) in self.fields(&view) {
-                        let field =
-                            self.member_type_at(env, &key, &owner, &T::local("#kan-self"), &view)?;
-                        self.kan(env, &field, span, active)?;
+                active
+                    .nominals
+                    .entry(q.clone())
+                    .or_default()
+                    .push(ty.clone());
+                let result = self.check_nominal_body(env, ty, span, active, mode);
+                if let Some(stack) = active.nominals.get_mut(q) {
+                    stack.pop();
+                    if stack.is_empty() {
+                        active.nominals.remove(q);
                     }
                 }
-                if let Some(old) = previous {
-                    active.insert(q.clone(), old);
-                } else {
-                    active.remove(q);
-                }
+                result?;
             }
             _ => return Err(invalid()),
+        }
+        Ok(())
+    }
+
+    fn check_nominal_body(
+        &mut self,
+        env: &Env,
+        ty: &T,
+        span: Span,
+        active: &mut Active,
+        mode: CarrierKind,
+    ) -> Result<()> {
+        let mut views = vec![ty.clone()];
+        while let Some(view) = views.pop() {
+            let name = view.head().unwrap();
+            if let Some(cases) = self.world.branches.get(name).cloned() {
+                for case in cases {
+                    if let Some(branch) = self.possible_case(env, &view, &case)? {
+                        // An existential may hide any type, including a runtime arrow.
+                        for arg in branch.args().iter().skip(self.headers[name].generics.len()) {
+                            if let Local(k) = &**arg
+                                && !view.contains(k)
+                            {
+                                self.kan.arbitrary.insert(k.clone());
+                            }
+                        }
+                        views.push(branch);
+                    }
+                }
+            }
+            for (_, key, owner) in self.fields(&view) {
+                if mode == CarrierKind::Acyclic && self.world.defs[&key].item.erased {
+                    continue;
+                }
+                let field =
+                    self.member_type_at(env, &key, &owner, &T::local("#kan-self"), &view)?;
+                self.check_carrier(env, &field, span, active, mode)?;
+            }
         }
         Ok(())
     }
@@ -589,5 +793,36 @@ mod tests {
         );
         assert_eq!(calls.len(), 11);
         assert!(calls.values().all(|uses| uses.len() == 1));
+    }
+
+    #[test]
+    fn homeomorphic_embedding_distinguishes_nested_containers_from_growth() {
+        let int = T::builtin("Int");
+        let bool_ty = T::builtin("Bool");
+        let str_ty = T::builtin("Str");
+        let entry = T::from(Nominal("Entry".into(), vec![]));
+        let list = |elem: T| T::from(Nominal("builtin.List".into(), vec![elem]));
+        let group = |elem: T| T::from(Nominal("Group".into(), vec![elem]));
+        let nest = |elem: T| T::from(Nominal("Nest".into(), vec![elem]));
+
+        assert!(!embeds(&list(entry), &list(str_ty)));
+        assert!(!embeds(&list(group(int.clone())), &list(int.clone())));
+        assert!(embeds(&nest(int.clone()), &nest(list(int.clone()))));
+
+        let n1 = T::from(Natural(num_bigint::BigInt::from(1)));
+        let n2 = T::from(Natural(num_bigint::BigInt::from(2)));
+        assert!(!embeds(&n2, &n1));
+        assert!(embeds(&n1, &n2));
+
+        let two = T::from(Sigma(vec![
+            Slot::unnamed(int.clone()),
+            Slot::unnamed(int.clone()),
+        ]));
+        let three = T::from(Sigma(vec![
+            Slot::unnamed(int.clone()),
+            Slot::unnamed(bool_ty),
+            Slot::unnamed(int),
+        ]));
+        assert!(embeds(&two, &three));
     }
 }

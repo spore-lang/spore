@@ -531,7 +531,8 @@ pub open static false: Bool = Bool.False {};
 ## The preloaded value `Bool.True {}`.
 pub open static true: Bool = Bool.True {};
 
-## A runtime mutable cell holding one value of type `A`. Operations on `Ref` require the runtime arrow `~>`.
+## A runtime mutable cell holding one acyclic value of type `A`. Operations on `Ref` require the runtime arrow `~>`.
+## Non-erased fields of `A` must not contain `Ref`, function arrows, or paths.
 @doc.example("ref-basic#isolated")
 pub primitive type@<u> Ref[A: Type@<u>] {
     ## Allocates a fresh mutable cell initialized with `initial`.

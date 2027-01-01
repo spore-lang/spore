@@ -16,7 +16,7 @@ pub mod task;
 pub use integer::*;
 pub use levels::Label;
 use num_bigint::BigInt;
-use std::rc::Rc;
+use std::{cell::RefCell, rc::Rc};
 
 pub type Result<T> = std::result::Result<T, String>;
 pub type Code = fn(&mut Runtime, &[Value], Vec<Value>) -> Result<Next>;
@@ -55,7 +55,7 @@ enum Node {
     Bytes(Rc<Vec<u8>>, usize),
     Buffer(buffer::ByteBuffer),
     Handle(Box<dyn std::any::Any>),
-    Reference(usize),
+    Reference(RefCell<Value>),
     Ticket {
         id: BigInt,
         request: Value,
@@ -83,6 +83,12 @@ impl Node {
                 pending.extend(captures.drain(..).filter(unique))
             }
             Self::Ticket { request, .. } => pending.push(std::mem::replace(request, Value::unit())),
+            Self::Reference(cell) => {
+                let value = std::mem::replace(cell.get_mut(), Value::unit());
+                if unique(&value) {
+                    pending.push(value);
+                }
+            }
             _ => {}
         }
     }
@@ -143,6 +149,24 @@ impl Value {
     }
     pub fn handle<T: 'static>(h: T) -> Self {
         Self(Rc::new(Node::Handle(Box::new(h))))
+    }
+    pub fn reference(initial: Self) -> Self {
+        Self(Rc::new(Node::Reference(RefCell::new(initial))))
+    }
+    pub fn get_ref(&self) -> Result<Self> {
+        let Node::Reference(cell) = &*self.0 else {
+            return Err("invalid reference".into());
+        };
+        Ok(cell.borrow().clone())
+    }
+    pub fn set_ref(&self, value: Self) -> Result<()> {
+        let Node::Reference(cell) = &*self.0 else {
+            return Err("invalid reference".into());
+        };
+        // Drop the previous value only after releasing the RefCell borrow.
+        let old = cell.replace(value);
+        drop(old);
+        Ok(())
     }
     pub fn as_handle<T: 'static>(&self) -> Result<&T> {
         let Node::Handle(h) = &*self.0 else {
@@ -347,7 +371,6 @@ pub struct Runtime {
     closed_functions: Vec<Option<Value>>,
     constants: aot::Constants,
     scratch: aot::Scratch,
-    heap: Vec<Value>,
     next_ticket: BigInt,
 }
 

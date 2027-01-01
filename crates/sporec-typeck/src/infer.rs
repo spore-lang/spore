@@ -515,6 +515,8 @@ impl Checker {
                     };
                     if q == "builtin.Path" {
                         self.require_kan(env, &t.args()[0], x.span);
+                    } else if q == "builtin.Ref" {
+                        self.require_acyclic(env, &t.args()[0], x.span);
                     } else if !d.trusted {
                         self.kan_arguments(env, &h.generics, t.args(), x.span);
                     }
