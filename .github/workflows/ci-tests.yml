@@ -212,27 +212,37 @@ jobs:
           use_oidc: true
           fail_ci_if_error: true
 
-  # Keep the existing required context. A skipped dependency must not count
-  # as a pass on a PR or merge group.
+  conformance:
+    name: Spec observers
+    needs: changes
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/ci-conformance.yml
+    with:
+      observer: >-
+        ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'observe'
+            || (needs.changes.outputs.skip_rust == 'true' && 'observe_native' || 'all') }}
+
   required:
-    name: Tests
-    needs: [prek, msrv, test, native]
-    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    name: All Required Checks Passed (Tests)
+    needs: [prek, dependencies, native, msrv, test, conformance]
+    if: ${{ always() && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Require all four checks to succeed
-        env:
-          CHECKS: ${{ toJSON(needs) }}
-        run: |
-          jq 'map_values(.result)' <<< "$CHECKS"
-          jq -e 'length == 4 and all(.[]; .result == "success")' <<< "$CHECKS"
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
 
-  conformance:
-    name: Main observers
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-    uses: ./.github/workflows/ci-conformance.yml
-    with:
-      observer: ${{ needs.changes.outputs.skip_rust == 'true' && 'observe_native' || 'all' }}
+  # Keep the original branch rule on the same verdict throughout the migration.
+  tests:
+    name: Tests
+    needs: [required]
+    if: ${{ always() && github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
