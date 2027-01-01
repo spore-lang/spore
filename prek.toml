@@ -122,11 +122,11 @@ hooks = [
     pass_filenames = false,
   },
   {
-    id = "ci-docs-tests",
+    id = "detect-changes-tests",
     name = "Documentation CI scope",
-    entry = "python3 -I scripts/test_ci_docs.py",
+    entry = "python3 -I .github/actions/detect-changes/test_detect.py",
     language = "system",
-    files = '^scripts/(test_)?ci_docs\.py$',
+    files = '^\.github/actions/detect-changes/',
     pass_filenames = false,
   },
   {

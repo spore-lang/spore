@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).with_name("ci_docs.py").resolve()
+SCRIPT = Path(__file__).with_name("detect.py").resolve()
 
 
 class DocumentationScope(unittest.TestCase):
