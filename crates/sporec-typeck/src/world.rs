@@ -86,8 +86,18 @@ pub(super) struct World {
     pub files: BTreeSet<String>,
     pub(super) single: Option<String>,
     assembly: Option<Rc<platform::Assembly>>,
+    #[cfg(test)]
+    pub(super) leaf_checks: Option<crate::replay_calls::LeafChecks>,
 }
 impl World {
+    fn standard() -> Result<Self> {
+        let mut table = Self::default();
+        for lib in sporec_stdlib::MODULES {
+            let module = ast::parse(lib.source).expect("invalid embedded standard module");
+            table.collect_scope(lib.logical_name, &module.items, 0, true)?;
+        }
+        Ok(table)
+    }
     pub fn collect(modules: &[ast::Module]) -> Result<Self> {
         Self::package(modules, &[])
     }
@@ -99,14 +109,13 @@ impl World {
         names: &[String],
         assembly: Option<platform::Assembly>,
     ) -> Result<Self> {
-        let mut table = Self {
-            assembly: assembly.map(Rc::new),
-            ..Self::default()
-        };
-        for lib in sporec_stdlib::MODULES {
-            let module = ast::parse(lib.source).expect("invalid embedded standard module");
-            table.collect_scope(lib.logical_name, &module.items, 0, true)?;
+        // Embedded modules are immutable for the lifetime of this binary.
+        // The cached declarations never see a package or its platform host.
+        thread_local! {
+            static STANDARD: Result<World> = World::standard();
         }
+        let mut table = STANDARD.with(Clone::clone)?;
+        table.assembly = assembly.map(Rc::new);
         for (i, m) in modules.iter().enumerate() {
             if let Some(op) = &m.conflict {
                 return Err(error(
@@ -123,7 +132,7 @@ impl World {
                 names.get(i).cloned().unwrap_or_else(|| format!("#file{i}"))
             };
             if !table.files.insert(root.clone())
-                || matches!(root.as_str(), "builtin" | "os" | "task")
+                || matches!(root.as_str(), "builtin" | "os" | "task" | "numeric")
             {
                 return Err(error(
                     Span::new(0, 0),
@@ -143,7 +152,7 @@ impl World {
         Ok(table)
     }
     pub(super) fn is_file(&self, q: &str) -> bool {
-        matches!(q, "builtin" | "os" | "task") || self.files.contains(q)
+        matches!(q, "builtin" | "os" | "task" | "numeric") || self.files.contains(q)
     }
 
     pub(super) fn module<'a>(&self, mut scope: &'a str) -> &'a str {
@@ -219,8 +228,20 @@ impl World {
                 self.assertions.push(d);
                 continue;
             }
+            if item.source == Source::Extern
+                && self.assembly.as_ref().is_none_or(|a| a.host != scope)
+            {
+                return Err(d.error(
+                    "platform_host",
+                    "extern fn requires the selected platform's private host module",
+                ));
+            }
             if item.source == Source::Primitive
-                && (!trusted || !(scope == "builtin" || scope.starts_with("builtin.")))
+                && (!trusted
+                    || !(scope == "builtin"
+                        || scope.starts_with("builtin.")
+                        || scope == "numeric"
+                        || scope.starts_with("numeric.")))
             {
                 return Err(d.error(
                     "unknown_primitive",
@@ -327,7 +348,7 @@ impl World {
             let candidate = join(path, n);
             if let Some(d) = self.defs.get(&candidate)
                 && !instance(d.item.kind)
-                && !(matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload)
+                && !(d.item.kind.is_associated_value()
                     && self
                         .defs
                         .get(path)

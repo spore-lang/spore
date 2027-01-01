@@ -4,170 +4,313 @@
   "title": "Spore Package Manifest",
   "description": "Structure of spore.toml for Spore applications, packages, and platforms.",
   "type": "object",
-  "required": ["package"],
-  "additionalProperties": false,
-  "properties": {
-    "package": {
-      "type": "object",
-      "required": ["name", "version", "type"],
+  "oneOf": [
+    {
+      "required": ["package"],
       "additionalProperties": false,
       "properties": {
-        "name": {
-          "type": "string",
-          "pattern": "^[A-Za-z0-9_-]+$",
-          "description": "Package identifier."
+        "package": {
+          "type": "object",
+          "required": ["name", "version", "type"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "description": "Package identifier."
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Package version string."
+            },
+            "type": {
+              "enum": ["application", "package", "platform"],
+              "description": "Package role in the module graph."
+            },
+            "requires-spore": {
+              "type": "string",
+              "minLength": 1,
+              "description": "SemVer requirement checked against the installed Spore toolchain version."
+            }
+          }
         },
-        "version": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Package version string."
+        "project": {
+          "type": "object",
+          "required": ["platform"],
+          "additionalProperties": false,
+          "properties": {
+            "platform": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Direct dependency name of the selected platform."
+            },
+            "default-entry": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Key in [entries] used when building or running the application."
+            },
+            "platform-packages": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "description": "Platform-specific library dependencies explicitly granted access to the selected platform."
+            }
+          }
         },
-        "type": {
-          "enum": ["application", "package", "platform"],
-          "description": "Package role in the module graph."
-        },
-        "requires-spore": {
-          "type": "string",
-          "minLength": 1,
-          "description": "SemVer requirement checked against the installed Spore toolchain version."
-        }
-      }
-    },
-    "project": {
-      "type": "object",
-      "required": ["platform"],
-      "additionalProperties": false,
-      "properties": {
         "platform": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Direct dependency name of the selected platform."
+          "type": "object",
+          "required": [
+            "contract-module",
+            "adapter-function",
+            "host-module",
+            "target",
+            "exposes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "contract-module": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Module defining the platform adapter function."
+            },
+            "adapter-function": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Pure function connecting the application entry to host exports."
+            },
+            "host-module": {
+              "type": "string",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+              "description": "Private module declaring host-provided runtime operations."
+            },
+            "target": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Host protocol target identifier."
+            },
+            "exposes": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "description": "Public platform modules exposed to applications."
+            }
+          }
         },
-        "default-entry": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Key in [entries] used when building or running the application."
+        "entries": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["path", "binding"],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.sp$",
+                "description": "Module file under src/ containing the entry binding."
+              },
+              "binding": {
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+                "description": "Top-level binding passed to the platform adapter."
+              }
+            }
+          }
         },
-        "platform-packages": {
-          "type": "array",
-          "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "description": "Platform-specific library dependencies explicitly granted access to the selected platform."
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/dependency"
+          }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "package": {
+                "properties": {
+                  "type": {
+                    "const": "platform"
+                  }
+                },
+                "required": ["type"]
+              }
+            }
+          },
+          "then": {
+            "required": ["platform"],
+            "not": {
+              "required": ["project"]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "package": {
+                "properties": {
+                  "type": {
+                    "const": "application"
+                  }
+                },
+                "required": ["type"]
+              }
+            }
+          },
+          "then": {
+            "required": ["project", "entries"],
+            "not": {
+              "required": ["platform"]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "package": {
+                "properties": {
+                  "type": {
+                    "const": "package"
+                  }
+                },
+                "required": ["type"]
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": ["platform"]
+            }
+          }
+        }
+      ]
     },
-    "platform": {
+    {
       "type": "object",
-      "required": [
-        "contract-module",
-        "adapter-function",
-        "host-module",
-        "target",
-        "exposes"
-      ],
+      "required": ["package"],
       "additionalProperties": false,
       "properties": {
-        "contract-module": {
-          "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-          "description": "Module defining the platform adapter function."
-        },
-        "adapter-function": {
-          "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-          "description": "Pure function connecting the application entry to host exports."
-        },
-        "host-module": {
-          "type": "string",
-          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-          "description": "Private module declaring host-provided runtime operations."
-        },
-        "target": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Host protocol target identifier."
-        },
-        "exposes": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-          },
-          "description": "Public platform modules exposed to applications."
-        }
-      }
-    },
-    "entries": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "required": ["path", "binding"],
-        "additionalProperties": false,
-        "properties": {
-          "path": {
-            "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.sp$",
-            "description": "Module file under src/ containing the entry binding."
-          },
-          "binding": {
-            "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-            "description": "Top-level binding passed to the platform adapter."
+        "package": {
+          "type": "object",
+          "required": ["name", "version"],
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "$ref": "#/$defs/registryName"
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1
+            }
           }
-        }
-      }
-    },
-    "dependencies": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/dependency"
-      }
-    }
-  },
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "package": {
-            "properties": { "type": { "const": "platform" } },
-            "required": ["type"]
+        },
+        "library": {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": {
+            "requires-spore": {
+              "type": "string",
+              "minLength": 1
+            },
+            "dependencies": {
+              "$ref": "#/$defs/requirements"
+            },
+            "path": {
+              "$ref": "#/$defs/directory"
+            },
+            "exposes": {
+              "$ref": "#/$defs/exports"
+            }
+          }
+        },
+        "tool": {
+          "type": "object",
+          "required": ["entry", "platform"],
+          "additionalProperties": false,
+          "properties": {
+            "requires-spore": {
+              "type": "string",
+              "minLength": 1
+            },
+            "dependencies": {
+              "$ref": "#/$defs/requirements"
+            },
+            "binding": {
+              "type": "string",
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+            },
+            "entry": {
+              "type": "string",
+              "pattern": "^([A-Za-z0-9_-]+/)+[a-zA-Z_][a-zA-Z0-9_]*\\.sp$"
+            },
+            "platform": {
+              "type": "object",
+              "required": ["name", "version"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "$ref": "#/$defs/registryName"
+                },
+                "version": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "platform": {
+          "type": "object",
+          "required": [
+            "path",
+            "exposes",
+            "target",
+            "adapter-function",
+            "contract-module",
+            "host-module"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "requires-spore": {
+              "type": "string",
+              "minLength": 1
+            },
+            "dependencies": {
+              "$ref": "#/$defs/requirements"
+            },
+            "path": {
+              "$ref": "#/$defs/directory"
+            },
+            "exposes": {
+              "$ref": "#/$defs/exports"
+            },
+            "target": {
+              "type": "string",
+              "pattern": "^[!-~]+$"
+            },
+            "adapter-function": {
+              "type": "string",
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+            },
+            "contract-module": {
+              "type": "string",
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+            },
+            "host-module": {
+              "type": "string",
+              "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+            }
           }
         }
       },
-      "then": {
-        "required": ["platform"],
-        "not": { "required": ["project"] }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "package": {
-            "properties": { "type": { "const": "application" } },
-            "required": ["type"]
-          }
-        }
-      },
-      "then": {
-        "required": ["project", "entries"],
-        "not": { "required": ["platform"] }
-      }
-    },
-    {
-      "if": {
-        "properties": {
-          "package": {
-            "properties": { "type": { "const": "package" } },
-            "required": ["type"]
-          }
-        }
-      },
-      "then": {
-        "not": { "required": ["platform"] }
-      }
+      "minProperties": 2
     }
   ],
   "$defs": {
@@ -205,6 +348,32 @@
           }
         }
       ]
+    },
+    "registryName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "directory": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+    },
+    "exports": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+      }
+    },
+    "requirements": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/registryName"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      }
     }
   }
 }

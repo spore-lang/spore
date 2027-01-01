@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
   merge_group:
     branches: [main]
     types: [checks_requested]
@@ -21,7 +22,107 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
+  # 118344674 is github-merge-queue[bot]. Other events leave the outputs
+  # empty, so PRs, merge groups and manual rebuilds run every check.
+  changes:
+    name: Check cache inputs
+    if: github.event_name == 'push' && github.actor_id == '118344674' && !github.event.forced
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      queued: ${{ steps.diff.outputs.queued }}
+      skip_rust: ${{ steps.diff.outputs.skip_rust }}
+      skip_prek: ${{ steps.diff.outputs.skip_prek }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Compare the merged tree with the previous main
+        id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if ! parent=$(git rev-parse --verify HEAD^) || [[ "$parent" != "$BEFORE" ]]; then
+            exit 0
+          fi
+          rust=$(git diff --name-only --no-renames "$parent" HEAD -- \
+            ':(glob)**/Cargo.toml' ':(glob)**/Cargo.lock' \
+            ':(glob)**/rust-toolchain' ':(glob)**/rust-toolchain.toml' \
+            .cargo/ '.github/workflows/ci-*.yml' '.github/workflows/ci-*.yaml') || exit 0
+          hooks=$(git diff --name-only --no-renames "$parent" HEAD -- mise.toml mise.lock prek.toml) || exit 0
+
+          # MSRV and observe warm Rust caches. Pre-commit also warms Python hooks.
+          echo 'queued=true' >> "$GITHUB_OUTPUT"
+          if [[ -z "$rust" ]]; then
+            echo 'skip_rust=true' >> "$GITHUB_OUTPUT"
+            if [[ -z "$hooks" ]]; then
+              echo 'skip_prek=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+  prek:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.skip_prek != 'true' }}
+    name: Pre-commit Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+
+      - name: Restore Python and hook caches
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/uv
+            ~/.cache/prek
+          key: python-hooks-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'mise.lock', 'prek.toml') }}
+
+      - name: Run repository static checks
+        run: mise run check
+
+      - name: Lint GitHub Actions workflows
+        uses: jdx/arbitre@e96132ce6c8d7f0053b56b652f86d8b5ae3e8ef5 # v3.1.0
+        with:
+          online: "false"
+
+  dependencies:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
+    name: Rust Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install --no-self-update
+
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-deny,cargo-machete
+
+      - name: Check unused Rust dependencies
+        run: cargo machete
+
+      - name: Check Rust security advisories
+        run: cargo deny check advisories
+
   native:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
     name: Native applications
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -42,6 +143,8 @@ jobs:
           cargo test --release --locked -p spore --test applications --test semver
 
   msrv:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.skip_rust != 'true' }}
     name: MSRV (Rust 1.95)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -59,7 +162,7 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
   test:
-    name: Tests
+    name: Workspace tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -108,3 +211,38 @@ jobs:
           disable_search: true
           use_oidc: true
           fail_ci_if_error: true
+
+  conformance:
+    name: Spec observers
+    needs: changes
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/ci-conformance.yml
+    with:
+      observer: >-
+        ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'observe'
+            || (needs.changes.outputs.skip_rust == 'true' && 'observe_native' || 'all') }}
+
+  required:
+    name: All Required Checks Passed (Tests)
+    needs: [prek, dependencies, native, msrv, test, conformance]
+    if: ${{ always() && github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+
+  # Keep the original branch rule on the same verdict throughout the migration.
+  tests:
+    name: Tests
+    needs: [required]
+    if: ${{ always() && github.event_name != 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}

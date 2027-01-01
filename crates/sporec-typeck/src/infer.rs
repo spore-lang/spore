@@ -1,25 +1,6 @@
 use super::*;
-use num_bigint::BigInt;
 use world::{instance, join, outer};
 
-pub(super) fn integer(s: &str, span: Span) -> Result<BigInt> {
-    let (radix, digits) = if let Some(rest) = s.strip_prefix("0x") {
-        (16, rest)
-    } else if let Some(rest) = s.strip_prefix("0o") {
-        (8, rest)
-    } else if let Some(rest) = s.strip_prefix("0b") {
-        (2, rest)
-    } else {
-        (10, s)
-    };
-    BigInt::parse_bytes(digits.replace('_', "").as_bytes(), radix).ok_or_else(|| {
-        error(
-            span,
-            "unsupported_literal",
-            "expected an unsuffixed integer",
-        )
-    })
-}
 fn string(s: &str, span: Span) -> Result<String> {
     if !s.starts_with('"') {
         return Err(error(
@@ -55,7 +36,49 @@ fn string(s: &str, span: Span) -> Result<String> {
     }
     Ok(text)
 }
+
+impl Value {
+    // Only an independently synthesized literal has one type per
+    // component. Keep its execution markers. An executed component's
+    // effect is bounded by the tuple's join, which we restore on packing.
+    pub(super) fn tuple_components(
+        &self,
+        arity: usize,
+    ) -> Option<impl Iterator<Item = Value> + '_> {
+        let (Record(tag, fields), Sigma(types)) = (&*self.term, &*self.ty) else {
+            return None;
+        };
+        if !tag.is("#tuple")
+            || arity != fields.len()
+            || arity != types.len()
+            || types.iter().any(|p| p.key != "_")
+        {
+            return None;
+        }
+        Some(fields.iter().zip(types).map(|((_, t), p)| match &**t {
+            Argument {
+                value,
+                execute: true,
+                erased: false,
+            } => Value::new(value.clone(), p.ty.clone()).with(self.flow.clone()),
+            _ => Value::new(t.clone(), p.ty.clone()),
+        }))
+    }
+}
+
 impl Checker {
+    // Conversion resolves levels before substituting local facts. Reintroducing
+    // solved holes through a binding can make identical recursive calls unfold
+    // down to the depth limit. Even an effectful tuple can contribute pure fields.
+    pub(super) fn infer_subject(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
+        let solved = self.level_solutions.len();
+        let mut v = self.infer(env, x, want)?;
+        if self.level_solutions.len() > solved {
+            v.term = self.resolve_levels(&v.term);
+        }
+        Ok(v)
+    }
+
     pub(super) fn infer(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
         descend(|| {
             if let Some(expected) = want
@@ -100,6 +123,13 @@ impl Checker {
                     self.input_kinds.insert(k.clone(), t.clone());
                     v.ty = t.clone();
                 }
+                #[cfg(test)]
+                if let Some(checks) = &self.world.leaf_checks
+                    && !env.trusted
+                    && env.file == 0
+                {
+                    checks(self, env, x.span, t, &v);
+                }
                 self.expect(env, v, t, x)
             } else {
                 Ok(v)
@@ -108,7 +138,14 @@ impl Checker {
     }
     pub(super) fn synth(&mut self, env: &Env, x: &Expr, want: Option<&T>) -> Result<Value> {
         match &x.node {
-            Term::Number(n) => Ok(Value::new(Integer(integer(n, x.span)?), T::builtin("Int"))),
+            Term::Number(n) => Ok(match numeric::parse_number_literal(n, false, x.span)? {
+                numeric::ParsedLiteral::Int(k) => Value::new(Integer(k), T::builtin("Int")),
+                numeric::ParsedLiteral::Rat(r) => Value::new(Rational(r), T::builtin("Rat")),
+                numeric::ParsedLiteral::MachineInt(m) => {
+                    Value::new(MachineInt(m), T::named(m.ty_name()))
+                }
+                numeric::ParsedLiteral::Float(f) => Value::new(Float(f), T::named(f.ty_name())),
+            }),
             Term::Str(s) => Ok(Value::new(Text(string(s, x.span)?), T::builtin("Str"))),
             Term::Hole(false) if want.is_some() => {
                 let ty = want.unwrap();
@@ -176,35 +213,10 @@ impl Checker {
                 self.construct(env, x, &ty, fields)
             }
             Term::List(xs) => self.list_literal(env, x, xs, want),
+            Term::Tuple(xs) if xs.is_empty() => Ok(Value::new(Unit, T::builtin("Unit"))),
             Term::Tuple(xs) => {
-                if xs.is_empty() {
-                    return Ok(Value::new(Unit, T::builtin("Unit")));
-                }
                 let expected = want.map(|t| self.whnf(t));
-                let ps = match expected.as_deref() {
-                    Some(Sigma(ps)) if ps.len() == xs.len() => ps.as_slice(),
-                    _ => &[],
-                };
-                let mut slots = vec![];
-                let mut values = vec![];
-                let mut subst = Subst::new();
-                let mut flow = Purity::default();
-                for (i, e) in xs.iter().enumerate() {
-                    let expected = ps.get(i).map(|p| p.ty.sub(&subst));
-                    let v = self.infer(env, e, expected.as_ref())?;
-                    if let Some(p) = ps.get(i) {
-                        subst.insert(p.key.clone(), v.term.clone());
-                    }
-                    values.push((i.to_string(), v.term.argument(!v.flow.is_pure(), false)));
-                    slots.push(Slot::unnamed(v.ty));
-                    flow.merge(v.flow);
-                }
-                let ty = if ps.is_empty() {
-                    Sigma(slots).into()
-                } else {
-                    expected.unwrap()
-                };
-                Ok(Value::new(Record(T::named("#tuple"), values), ty).with(flow))
+                self.tuple_literal(env, xs, expected, std::iter::empty())
             }
             Term::Arrow { .. }
             | Term::TupleType(_)
@@ -237,7 +249,7 @@ impl Checker {
                     s.term = s.term.argument(execute, true);
                     s
                 } else {
-                    self.infer(env, subject, None)?
+                    self.infer_subject(env, subject, None)?
                 };
                 let (arms, ty, flow) = self.branches(env, &s, branches, want, subject.span)?;
                 Ok(Value::new(Match(s.term, arms), ty).with(s.flow).with(flow))
@@ -377,7 +389,7 @@ impl Checker {
         let local_alias = parent
             .name()
             .and_then(|n| env.locals.get(n))
-            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains_key(key)));
+            .is_some_and(|v| matches!(&*v.term, Local(key) if self.let_bindings.contains(key)));
         if !local_alias
             && !self.path(env, parent).is_some_and(|alias| {
                 self.world
@@ -401,7 +413,7 @@ impl Checker {
             .world
             .defs
             .get(&member)
-            .filter(|d| matches!(d.item.kind, Kind::Fn | Kind::Static | Kind::Overload))
+            .filter(|d| d.item.kind.is_associated_value())
             .map(|_| (member, Some(view))))
     }
 
@@ -526,6 +538,7 @@ impl Checker {
                     let owner_name = outer(&q);
                     if let Some(owner) = self.headers.get(owner_name).cloned() {
                         let owner_levels = self.level_parameters(owner_name, &owner);
+                        let parameterized = !owner.generics.is_empty() || !owner_levels.is_empty();
                         let mut instance = None;
                         if let Some(view) = self.applied_owner(env, head, alias)? {
                             self.kan_member(env, &q, view.args(), None, x.span);
@@ -538,8 +551,12 @@ impl Checker {
                                 }
                             }
                             ty = self.resolve_levels(&self.resolve_levels(&ty).sub(&sub));
-                            instance = Some((view, sub));
-                        } else if (!owner.generics.is_empty() || !owner_levels.is_empty())
+                            // A plain primitive has no body to specialize. Keep
+                            // the same resolved head through a type alias.
+                            if parameterized || d.item.source != Source::Primitive {
+                                instance = Some((view, sub));
+                            }
+                        } else if parameterized
                             && self.owner_dependency(
                                 &q,
                                 &owner.generics,
@@ -578,6 +595,14 @@ impl Checker {
                             args.extend(levels);
                             t = Specialized(q.clone(), args, body).into();
                         }
+                    }
+                    // A primitive bound has no definition to unfold. Resolve it
+                    // once, including when an alias supplied the owner view.
+                    if d.item.kind == Kind::Static
+                        && d.item.source == Source::Primitive
+                        && let Some(m) = numeric::static_machine_constant(&q)
+                    {
+                        t = MachineInt(m).into();
                     }
                     let value = Value::new(t, ty);
                     return if explicit.is_empty() {
@@ -736,6 +761,45 @@ impl Checker {
             self.partial_lambdas.insert(term.clone());
         }
         Ok(Value::new(term, ty))
+    }
+
+    // A call can determine the tuple's family after synthesizing its
+    // elements. Reuse those values and the same left-to-right substitution
+    // as for a literal checked against a known family.
+    pub(super) fn tuple_literal(
+        &mut self,
+        env: &Env,
+        xs: &[Expr],
+        expected: Option<T>,
+        mut prepared: impl Iterator<Item = Value>,
+    ) -> Result<Value> {
+        let ps = match expected.as_deref() {
+            Some(Sigma(ps)) if ps.len() == xs.len() => ps.as_slice(),
+            _ => &[],
+        };
+        let mut slots = vec![];
+        let mut values = vec![];
+        let mut subst = Subst::new();
+        let mut flow = Purity::default();
+        for (i, e) in xs.iter().enumerate() {
+            let expected = ps.get(i).map(|p| p.ty.sub(&subst));
+            let v = match (expected.as_ref(), prepared.next()) {
+                (Some(ty), Some(value)) => self.expect(env, value, ty, e)?,
+                _ => self.infer(env, e, expected.as_ref())?,
+            };
+            if let Some(p) = ps.get(i) {
+                v.bind_argument(&mut subst, p, &ps[i + 1..], None, e.span)?;
+            }
+            values.push((i.to_string(), v.term.argument(!v.flow.is_pure(), false)));
+            slots.push(Slot::unnamed(v.ty));
+            flow.merge(v.flow);
+        }
+        let ty = if ps.is_empty() {
+            Sigma(slots).into()
+        } else {
+            expected.unwrap()
+        };
+        Ok(Value::new(Record(T::named("#tuple"), values), ty).with(flow))
     }
 
     fn list_literal(

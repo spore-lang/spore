@@ -33,9 +33,9 @@ pub fn key(token: lex.Token, json: Bool) -> text.Result[text.Text] {
 }
 
 fn literal(raw: text.Text, span: text.Span, json: Bool) -> Parsed {
-    if text.compare(raw, Str.scalars("true")) == 0 { text.ok[Value](Value.Flag { value: true }) }
-    else if text.compare(raw, Str.scalars("false")) == 0 { text.ok[Value](Value.Flag { value: false }) }
-    else if json, text.compare(raw, Str.scalars("null")) == 0 { text.ok[Value](Value.Null {}) }
+    if text.compare(raw, text.of_str("true")) == 0 { text.ok[Value](Value.Flag { value: true }) }
+    else if text.compare(raw, text.of_str("false")) == 0 { text.ok[Value](Value.Flag { value: false }) }
+    else if json, text.compare(raw, text.of_str("null")) == 0 { text.ok[Value](Value.Null {}) }
     else {
         match number.parse(raw, span, json) {
             text.Result.Ok { value: let n } => text.ok[Value](Value.Number { value: n }),

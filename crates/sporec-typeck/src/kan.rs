@@ -42,6 +42,15 @@ fn local_root(mut t: &T) -> Option<&str> {
 fn spine(t: &T) -> impl Iterator<Item = &core::Form> {
     std::iter::successors(Some(&**t), |part| match part {
         Call(f, _) | Instantiate(f, _) | At(f, ..) => Some(&**f),
+        // Only tuple inputs are tracked as aggregates. A nominal field
+        // can hide an arbitrary type and cannot be followed this way.
+        Select(f, field)
+            if matches!(&**f, Local(_) | Select(..))
+                && field.owner.is_none()
+                && field.name.parse::<usize>().is_ok() =>
+        {
+            Some(&**f)
+        }
         _ => None,
     })
 }
@@ -53,6 +62,7 @@ pub(super) struct Obligations {
     instances: BTreeMap<String, Vec<Site>>,
     callbacks: Vec<Callback>,
     pub(super) lambda_inputs: BTreeSet<String>,
+    tuple_aliases: BTreeSet<String>,
     arbitrary: BTreeSet<String>,
     expanding: BTreeSet<String>,
 }
@@ -105,8 +115,13 @@ impl Checker {
 
     pub(super) fn kan_input(&self, p: &Slot) -> bool {
         let ty = self.whnf(&p.ty);
+        // A tuple can supply both a callback and its carrier. Keep the
+        // whole argument so both projections use the same call site.
         p.upper
-            || matches!(&*ty, Universe(_) | Pi(..) | Forall(..) | Cube(..))
+            || matches!(
+                &*ty,
+                Universe(_) | Pi(..) | Forall(..) | Cube(..) | Sigma(..)
+            )
             || ty.is("builtin.Path")
     }
 
@@ -145,20 +160,22 @@ impl Checker {
         sub
     }
 
-    // Several unrelated values can have the very same arrow alias. If we
-    // know which function is called, use its binders, not the alias's.
-    fn kan_params<'a>(&'a self, target: &'a T, implicit: bool) -> Option<&'a [Slot]> {
-        let term = match &**target {
-            Global(q, _) | Specialized(q, _, _) => {
-                let h = self.headers.get(q)?;
-                if self.world.defs[q].item.kind == Kind::Fn {
-                    return Some(if implicit { &h.generics } else { &h.params });
-                }
-                &self.report.image.definitions.get(q)?.body
+    // Unrelated callbacks can share an arrow alias. Follow a chain of
+    // named statics to the implementation's binders, without exposing
+    // any of these definitions to conversion.
+    fn kan_params<'a>(&'a self, mut target: &'a T, implicit: bool) -> Option<&'a [Slot]> {
+        let mut seen = BTreeSet::new();
+        while let Global(q, _) | Specialized(q, _, _) = &**target {
+            let h = self.headers.get(q)?;
+            if self.world.defs[q].item.kind == Kind::Fn {
+                return Some(if implicit { &h.generics } else { &h.params });
             }
-            _ => target,
-        };
-        if let Lambda(ps, _) = &**term {
+            if !seen.insert(q) {
+                return None;
+            }
+            target = &self.report.image.definitions.get(q)?.body;
+        }
+        if let Lambda(ps, _) = &**target {
             Some(ps)
         } else {
             None
@@ -209,6 +226,9 @@ impl Checker {
                 let args = qs.iter().map(Slot::term).collect::<Vec<_>>();
                 self.kan_arguments(env, ps, &args, span);
                 for (p, q) in ps.iter().zip(qs) {
+                    if q.key != "_" && matches!(&*self.whnf(&q.ty), Sigma(..)) {
+                        self.kan.tuple_aliases.insert(q.key.clone());
+                    }
                     self.kan_alias(env, &q.ty, &p.ty, span);
                 }
                 self.kan_alias(env, &a.sub(&bind(ps, &args)), b, span);
@@ -398,6 +418,19 @@ impl Checker {
         Ok(())
     }
 
+    // Only formal inputs can defer a projected constraint to their callers.
+    // A local tuple returned by a runtime action has no such guarantee.
+    fn tuple_parameter(&self, key: &str) -> bool {
+        self.kan.tuple_aliases.contains(key)
+            || self.kan.lambda_inputs.contains(key)
+            || self.headers.values().any(|h| {
+                h.params
+                    .iter()
+                    .chain(&h.generics)
+                    .any(|p| p.key == key && self.kan_input(p))
+            })
+    }
+
     fn kan_shape(
         &mut self,
         env: &Env,
@@ -408,7 +441,7 @@ impl Checker {
         let invalid = || error(span, "non_kan_carrier", format!("{ty} is not a Kan type"));
         match &**ty {
             Universe(_) | Predicate(_) => {}
-            Local(_) | Call(..) | Instantiate(..) | At(..) => {
+            Local(_) | Call(..) | Instantiate(..) | At(..) | Select(..) => {
                 let Some(Local(key)) = spine(ty).last() else {
                     return Err(invalid());
                 };
@@ -431,6 +464,11 @@ impl Checker {
                     }
                 }
                 let Some(sites) = self.kan.instances.remove(key) else {
+                    if spine(ty).any(|part| matches!(part, Select(..)))
+                        && !self.tuple_parameter(key)
+                    {
+                        return Err(invalid());
+                    }
                     return Ok(());
                 };
                 if matches!(&**ty, Local(_)) {
@@ -470,7 +508,9 @@ impl Checker {
             }
             Nominal(q, args) => {
                 match q.as_str() {
-                    "builtin.Ref" | "builtin.HostHandle" => return Err(invalid()),
+                    "builtin.Ref" | "builtin.HostHandle" | "builtin.ByteBuffer" => {
+                        return Err(invalid());
+                    }
                     "builtin.Id" => return Ok(()),
                     "builtin.Path" => return self.kan(env, &args[0], span, active),
                     _ => {}

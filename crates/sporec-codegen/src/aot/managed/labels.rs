@@ -1,13 +1,114 @@
 //! Compile one display rule per type head, not per instantiation.
 use super::{Api, BTreeMap, BTreeSet, Function, Image, Lower, Scope, T, constructor};
+use num_bigint::BigUint;
 use spore_rt::display::{Rule, Template, View};
 use sporec_typeck::core::{
     Form::{Nominal, Sigma, Universe},
     Height,
 };
 
+pub(super) enum Origin {
+    Source,
+    Runtime,
+}
+
 impl Lower<'_> {
+    // Records constructed inside the runtime have no source Record node.
+    // Include their tags so inferred display types can supply aliases, too.
+    pub(super) fn primitive_records(&mut self, name: &str) {
+        let opt_inner = match name {
+            "builtin.ByteBuffer.new" => T::builtin("ByteBuffer"),
+            "builtin.ByteBuffer.snapshot" => {
+                let byte = T::global("builtin.Byte");
+                for tag in ["builtin.List.Empty", "builtin.List.Item"] {
+                    self.records.insert(
+                        Nominal(tag.into(), vec![byte.clone()]).into(),
+                        Origin::Runtime,
+                    );
+                }
+                Nominal("builtin.List".into(), vec![byte]).into()
+            }
+            "builtin.ByteBuffer.read_u8" => T::global("builtin.Byte"),
+            "builtin.ByteBuffer.read_u16_le" | "builtin.ByteBuffer.read_u16_be" => {
+                T::named("numeric.U16")
+            }
+            "builtin.ByteBuffer.read_u32_le" | "builtin.ByteBuffer.read_u32_be" => {
+                T::named("numeric.U32")
+            }
+            "builtin.ByteBuffer.read_u64_le" | "builtin.ByteBuffer.read_u64_be" => {
+                T::named("numeric.U64")
+            }
+            "builtin.ByteBuffer.read_f32_le" | "builtin.ByteBuffer.read_f32_be" => {
+                T::named("numeric.F32")
+            }
+            "builtin.ByteBuffer.read_f64_le" | "builtin.ByteBuffer.read_f64_be" => {
+                T::named("numeric.F64")
+            }
+            "builtin.Scalar.try_from_int" | "builtin.Scalar.try_from_u32" => T::builtin("Scalar"),
+            "numeric.F32.to_rat" | "numeric.F64.to_rat" => T::builtin("Rat"),
+            "numeric.F32.to_int_trunc" | "numeric.F64.to_int_trunc" => T::builtin("Int"),
+            "builtin.Str.scalars" => {
+                let scalar = T::builtin("Scalar");
+                for tag in ["builtin.List.Empty", "builtin.List.Item"] {
+                    self.records.insert(
+                        Nominal(tag.into(), vec![scalar.clone()]).into(),
+                        Origin::Runtime,
+                    );
+                }
+                return;
+            }
+            _ => {
+                if let Some((ty_name, method)) = name.rsplit_once('.')
+                    && sporec_typeck::numeric::Width::from_type_name(ty_name).is_some()
+                {
+                    if matches!(method, "to_le_bytes" | "to_be_bytes") {
+                        let byte = T::named("numeric.U8");
+                        for tag in ["builtin.List.Empty", "builtin.List.Item"] {
+                            self.records.insert(
+                                Nominal(tag.into(), vec![byte.clone()]).into(),
+                                Origin::Runtime,
+                            );
+                        }
+                        return;
+                    }
+                    if matches!(
+                        method,
+                        "try_from_int"
+                            | "add_checked"
+                            | "subtract_checked"
+                            | "multiply_checked"
+                            | "negate_checked"
+                            | "divide_checked"
+                            | "from_le_bytes"
+                            | "from_be_bytes"
+                    ) {
+                        T::named(ty_name)
+                    } else {
+                        return;
+                    }
+                } else {
+                    return;
+                }
+            }
+        };
+        for tag in ["builtin.Option.None", "builtin.Option.Some"] {
+            self.records.insert(
+                Nominal(tag.into(), vec![opt_inner.clone()]).into(),
+                Origin::Runtime,
+            );
+        }
+    }
+
     pub(super) fn level(&mut self, h: &Height, scope: &Scope, out: &mut Function) -> u32 {
+        // A bare parameter already holds the caller's level, which can
+        // itself be a shift or a join.
+        if h.0 == BigUint::ZERO
+            && h.1.len() == 1
+            && let Some((key, offset)) = h.1.first_key_value()
+            && *offset == BigUint::ZERO
+        {
+            return scope[key];
+        }
         let mut offsets = vec![];
         for (key, n) in &h.1 {
             offsets.push(self.string(&n.to_string()));
@@ -106,7 +207,7 @@ pub(super) fn compile(lower: &Lower<'_>, result: &T) -> View {
     while let Some(hint) = rules.pending.pop() {
         let id = rules.ids[&hint];
         let mut emitted = BTreeSet::new();
-        for tag in &lower.records {
+        for (tag, origin) in &lower.records {
             let Some(q) = tag.head() else { continue };
             if !hint.is(q) && !image.case_families.get(q).is_some_and(|p| hint.is(p)) {
                 continue;
@@ -121,7 +222,9 @@ pub(super) fn compile(lower: &Lower<'_>, result: &T) -> View {
                 .get(q)
                 .into_iter()
                 .flatten()
-                .filter(|(key, _)| lower.layout.keeps(tag, key))
+                .filter(|(key, _)| {
+                    matches!(origin, Origin::Runtime) || lower.layout.keeps(tag, key)
+                })
                 .map(|(key, ty)| (key.clone(), rules.hint(image, &ty.sub(&sub))))
                 .collect();
             view.rules.entry(id).or_default().push(Rule {

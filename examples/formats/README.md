@@ -14,7 +14,7 @@ The [embedding example](../../crates/sporec-driver/examples/formats.rs) checks a
 `byte-filter-v1`, not the console platform. It reads stdin and, only for `audit`, the
 UTF-8 files named by the caller. It does not open files mentioned in a manifest.
 The [adapter](filter/src/bridge.sp) exposes one conversion and can report a failure.
-The four library packages have no platform dependency, no native declarations and
+The five library packages have no platform dependency, no native declarations and
 no file access. They use the compiler's core library but are not preloaded or shipped
 as extra core modules. Their interfaces are experimental.
 
@@ -24,6 +24,7 @@ Declare the packages you import as direct dependencies. For a sibling of `format
 
 ```toml
 [dependencies]
+binary = { path = "../formats/binary" }
 text = { path = "../formats/text" }
 data = { path = "../formats/data" }
 toml = { path = "../formats/toml" }
@@ -36,13 +37,15 @@ import toml;
 import json;
 
 fn convert(source: Str) -> text.Result[text.Text] {
-    match toml.parse(Str.scalars(source)) {
+    match toml.parse(text.of_str(source)) {
         text.Result.Err { error: let e } => text.err[text.Text](e),
         text.Result.Ok { value: let v } => text.ok[text.Text](json.render(v)),
     }
 }
 ```
 
+- [binary](binary/src/binary.sp) provides [unsigned fields](#read-and-write-unsigned-fields)
+  for byte lists, including checked shifts and little-endian prefix reads.
 - [text](text/src/text.sp) uses scalar lists, not byte lists, as `Text`. For arbitrary input use
   [utf8.decode](text/src/utf8.sp) first. Pass each chunk to `utf8.feed` starting at `utf8.initial`;
   call `utf8.finish` only at EOF. `utf8.chunks` proves that splitting the input preserves the
@@ -67,9 +70,48 @@ fn convert(source: Str) -> text.Result[text.Text] {
   mode). Integers use decimal digits without separators or negative zero. Fractional and
   exponent spellings stay intact. This is not a general numeric canonicalization scheme.
 
+## Read and write unsigned fields
+
+The [binary package](binary/src/binary.sp) represents `U32` and `U64` as bounded
+`Int` values. [u32](binary/src/u32.sp) and [u64](binary/src/u64.sp) expose the same
+operations. Each `Byte` is a `numeric.U8`. A prefix read consumes four
+or eight little-endian bytes. Keep
+`read.rest` for the next field. For a field supplied on its own, check that the
+suffix is empty.
+
+```spore
+import binary;
+import u32;
+
+fn test_count() -> Bool {
+    match u32.read_le([160u8, 134u8, 1u8, 0u8]) {
+        Either.Right { value: let read } when (List.Empty {} = read.rest) => {
+            let bytes = u32.write_le(read.value);
+            if read.value.value == 100000, List.length[Byte](bytes) == 4 { true } else { false }
+        },
+        _ => false,
+    }
+}
+```
+
+The [tests](src/binary_test.sp) compare the encoded bytes and check the count
+against the size of a binary STL file. After the 80-byte header and the count,
+each triangle occupies 50 bytes. Compute lengths as `Int` to retain every bit.
+
+- `checked` reports `OutOfRange` for negative or oversized integers.
+  `wrapping` keeps the low bits by Euclidean remainder. For example,
+  `u32.wrapping(-1).value` is 4294967295.
+- `read_le` reports `ShortInput` on a truncated field. It does not scan
+  the suffix. The caller can keep the original bytes for a retry.
+- `bit_and`, `bit_or`, `bit_xor` and `bit_not` preserve the width. The logical
+  shifts `shift_left` and `shift_right` fill with zeros. Both report
+  `InvalidShift` if the count is negative or reaches or exceeds the word width.
+  These pure Spore operations use bounded loops and mathematical integers.
+
 ## Check the real inputs
 
 ```sh
+spore test examples/formats
 cargo test --locked -p sporec-driver --example formats
 python3 examples/formats/differential.py
 ```

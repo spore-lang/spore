@@ -1,0 +1,11 @@
+[package]
+name = "write-cli"
+version = "0.0.1-alpha.1"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = ["cli"]
+target = "write-cli-v1"

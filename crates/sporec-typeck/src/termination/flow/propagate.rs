@@ -1,6 +1,9 @@
 //! Propagate callable values to applications and record projections.
 //! Each active scope starts with a fresh solution over the same static inputs.
 use super::*;
+mod incremental;
+pub(super) use incremental::History;
+use incremental::{Links, Trace};
 
 #[derive(Clone, Copy)]
 enum Use<'a> {
@@ -25,6 +28,7 @@ enum Event<'a> {
 
 #[derive(Default)]
 pub(super) struct Resolution<'a> {
+    trace: Option<Trace>,
     states: Vec<Option<Box<State<'a>>>>,
     events: Vec<Event<'a>>,
     pub(super) links: BTreeSet<(Point, Point)>,
@@ -72,12 +76,7 @@ impl<'a> Resolution<'a> {
                 self.observe(step, Use::SignBranch(site));
             }
         }
-        let Object::Function {
-            name,
-            params,
-            result,
-        } = object
-        else {
+        let Object::Function { params, result, .. } = object else {
             return None;
         };
         if !branch {
@@ -86,16 +85,24 @@ impl<'a> Resolution<'a> {
             }
         }
         self.link(*result, site.result);
-        let to = name.as_ref()?;
+        site.edge(object, branch)
+    }
+}
+
+impl Apply {
+    fn edge(&self, object: &Object, branch: bool) -> Option<Edge> {
+        let Object::Function { name: Some(to), .. } = object else {
+            return None;
+        };
         Some(Edge {
-            from: site.caller.clone(),
+            from: self.caller.clone(),
             to: to.clone(),
             pairs: if branch {
                 Changes::new()
             } else {
-                site.pairs
+                self.pairs
                     .iter()
-                    .filter(|((source, _), _)| *source != Parameter::Fold || *to == site.caller)
+                    .filter(|((source, _), _)| *source != Parameter::Fold || *to == self.caller)
                     .map(|(&k, &v)| (k, v))
                     .collect()
             },
@@ -106,12 +113,13 @@ impl<'a> Resolution<'a> {
 impl Graph {
     fn resolve<'a>(
         &'a self,
+        r: &mut Resolution<'a>,
         inputs: &[Vec<(Point, Use<'a>)>],
         mut sites: impl Iterator<Item = &'a Apply>,
         safety: bool,
+        extra: Option<&Links>,
         mut done: impl FnMut(Edge) -> bool,
-    ) -> Resolution<'a> {
-        let mut r = Resolution::default();
+    ) {
         r.states.resize_with(self.points, || None);
         // A premise can use a field even if no application reads it. Preserve
         // all links for safety analysis, including unused projections.
@@ -136,6 +144,11 @@ impl Graph {
                             r.observe(source, usage);
                         }
                     }
+                    if let Some(extra) = extra {
+                        for source in extra.from(p) {
+                            r.observe(source, Use::Forward(p));
+                        }
+                    }
                     for source in std::mem::take(&mut r.states[p].as_mut().unwrap().sources) {
                         r.observe(source, Use::Forward(p));
                     }
@@ -152,12 +165,21 @@ impl Graph {
                     if let Object::Record(fields) = &self.objects[&tag]
                         && let Some(&field) = fields.get(key)
                     {
+                        if let Some(trace) = &mut r.trace {
+                            trace.project(field, out);
+                        }
                         r.link(field, out);
                     }
                 }
                 Event::Deliver(usage @ (Use::Apply(site) | Use::SignBranch(site)), tag) => {
                     let branch = matches!(usage, Use::SignBranch(_));
-                    if let Some(edge) = r.apply(site, &self.objects[&tag], branch)
+                    let object = &self.objects[&tag];
+                    if let Some(trace) = &mut r.trace
+                        && !matches!(object, Object::Record(_))
+                    {
+                        trace.call(site.result, tag, branch);
+                    }
+                    if let Some(edge) = r.apply(site, object, branch)
                         && done(edge)
                     {
                         break;
@@ -165,10 +187,18 @@ impl Graph {
                 }
             }
         }
-        r
     }
 
-    pub(super) fn solve(mut self, checker: &Checker) -> Calls {
+    pub(super) fn solve(self, checker: &Checker) -> Calls {
+        self.solve_with(checker, &[], None).0
+    }
+
+    pub(super) fn solve_with(
+        mut self,
+        checker: &Checker,
+        roots: &[Point],
+        old: Option<(&History, &[u8])>,
+    ) -> (Calls, Option<History>) {
         let immediate = std::mem::take(&mut self.calls.edges);
         let mut inputs = vec![vec![]; self.points];
         for &(from, to) in &self.links {
@@ -179,13 +209,26 @@ impl Graph {
             inputs[*out].push((*obj, Use::Project(key, *out)));
         }
         let mut edges = immediate.clone();
-        self.calls.unsafe_owner = {
-            let full = self.resolve(&inputs, self.sites.iter(), safety, |edge| {
-                edges.insert(edge);
-                false
-            });
-            self.check_premises(checker, &full)
+        let history = if !safety && !roots.is_empty() {
+            self.update(&inputs, roots, old, &mut edges)
+        } else {
+            None
         };
+        if history.is_none() {
+            let mut full = Resolution::default();
+            self.resolve(
+                &mut full,
+                &inputs,
+                self.sites.iter(),
+                safety,
+                None,
+                |edge| {
+                    edges.insert(edge);
+                    false
+                },
+            );
+            self.calls.unsafe_owner = self.check_premises(checker, &full);
+        }
         self.calls.edges = edges;
         let mut scopes = BTreeMap::<_, BTreeSet<_>>::new();
         for mut group in self.calls.components().groups {
@@ -225,14 +268,21 @@ impl Graph {
                 .filter_map(|n| by_owner.get(n))
                 .flatten()
                 .copied();
-            self.resolve(&inputs, sites, false, |edge| {
-                missing.remove(&edge);
-                missing.is_empty()
-            });
+            self.resolve(
+                &mut Resolution::default(),
+                &inputs,
+                sites,
+                false,
+                None,
+                |edge| {
+                    missing.remove(&edge);
+                    missing.is_empty()
+                },
+            );
             for edge in missing {
                 self.calls.edges.remove(&edge);
             }
         }
-        self.calls
+        (self.calls, history)
     }
 }

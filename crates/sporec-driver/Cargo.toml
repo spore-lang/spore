@@ -23,6 +23,7 @@ test = true
 [dependencies]
 blake3 = "1.8"
 bpaf = { workspace = true }
+flate2 = "1"
 semver = { version = "1", features = ["serde"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -34,6 +35,7 @@ sporec-exec = { path = "../sporec-exec" }
 sporec-interp = { path = "../sporec-interp" }
 sporec-parser = { path = "../sporec-parser" }
 sporec-typeck = { path = "../sporec-typeck" }
+tar = { version = "0.4", default-features = false }
 tempfile = "3"
 toml = { workspace = true, features = ["display"] }
 toml_edit = "0.25"
@@ -49,4 +51,6 @@ rustix = { version = "1", features = ["process"], optional = true }
 
 [features]
 default = ["native"]
-native = ["dep:rustix", "dep:sporec-codegen"]
+# build.rs links spore-app offline. Resolve its verifier here as well so
+# a driver-only build fetches the same dependencies before linking.
+native = ["dep:rustix", "dep:sporec-codegen", "spore-rt/parallel-verification"]

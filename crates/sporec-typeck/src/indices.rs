@@ -16,6 +16,13 @@ fn view_key(index: &str, i: usize) -> String {
     format!("{index}:view:{i}")
 }
 
+// A declared default already has its resolved constructor identity.
+// Open its indices at the use site without looking up any names there.
+pub(super) enum CaseHead<'a> {
+    Written(&'a Expr),
+    Declared(Span),
+}
+
 impl Header {
     fn index_bounds<'a>(&'a self, p: &'a Slot) -> impl Iterator<Item = &'a T> {
         p.upper
@@ -163,6 +170,26 @@ impl Checker {
         hint: Option<&T>,
         bindings: Option<&mut Vec<(String, Pat)>>,
     ) -> Result<T> {
+        self.open_case(env, CaseHead::Written(x), q, hint, bindings)?
+            .ok_or_else(|| {
+                error(
+                    x.span,
+                    "case_index",
+                    format!("'{q}' cannot match this instance"),
+                )
+            })
+    }
+
+    // A fixed default pattern can be used at a narrower instance than
+    // its declaration. Only a rigid clash makes that test always fail.
+    pub(super) fn open_case(
+        &mut self,
+        env: &mut Env,
+        head: CaseHead<'_>,
+        q: &str,
+        hint: Option<&T>,
+        bindings: Option<&mut Vec<(String, Pat)>>,
+    ) -> Result<Option<T>> {
         let pattern = bindings.is_some();
         if !self.rebuilding.contains(q) {
             self.layout(q)?;
@@ -171,13 +198,19 @@ impl Checker {
         let h = self.header(q)?;
         let parent = self.header(&d.scope)?;
         let count = parent.generics.len();
-        let (head, args) = data::split_args(x);
-        let (root, levels) = match &head.node {
-            Term::Member(obj, _, ls) => (Some(obj), ls),
-            Term::Name(_, ls) => (None, ls),
-            _ => return Err(error(x.span, "case_index", "expected a branch name")),
+        let (root, levels, args, span) = match head {
+            CaseHead::Written(x) => {
+                let (base, args) = data::split_args(x);
+                let (root, levels) = match &base.node {
+                    Term::Member(obj, _, ls) => (Some(obj), ls),
+                    Term::Name(_, ls) => (None, ls),
+                    _ => return Err(error(x.span, "case_index", "expected a branch name")),
+                };
+                (root, levels.as_slice(), args, x.span)
+            }
+            CaseHead::Declared(span) => (None, &[][..], &[][..], span),
         };
-        let mut sub = self.level_instance(env, q, levels, x.span)?;
+        let mut sub = self.level_instance(env, q, levels, span)?;
         let explicit = if let Some(root) = root
             && supplied(root)
         {
@@ -220,7 +253,7 @@ impl Checker {
         }
         sub.extend(bind(&parent.generics, &inherited));
         let own = self.sub_level_slots(&h.generics[count..], &sub);
-        let actual = self.static_args(env, &own, args, x.span, false)?;
+        let actual = self.static_args(env, &own, args, span, false)?;
         let mut check = vec![];
         for (i, p) in own.iter().enumerate() {
             let value = if let Some(t) = hint
@@ -245,7 +278,7 @@ impl Checker {
             .unwrap_or_else(|| self.nominal(&d.scope, inherited.clone(), &sub));
         let mut solutions = Subst::new();
         if let Some(t) = fixed.filter(|ty| ty.is(&d.scope)) {
-            self.constrain(env, &owner, t, &mut solutions, x.span)?;
+            self.constrain(env, &owner, t, &mut solutions, span)?;
         }
         if let Some(bindings) = bindings {
             let mut params = Subst::new();
@@ -279,7 +312,7 @@ impl Checker {
         let owner = owner.solved(&solutions);
         let problem = || {
             error(
-                x.span,
+                span,
                 "case_index",
                 format!("'{q}' injects into {owner}, incompatible with this instance"),
             )
@@ -290,12 +323,13 @@ impl Checker {
             let current = current.solved(&solutions);
             if current.open() && target.open() {
                 return Err(error(
-                    x.span,
+                    span,
                     "generic_arity",
                     "the family index needs an explicit argument",
                 ));
             }
-            if !current.open()
+            if matches!(head, CaseHead::Written(_))
+                && !current.open()
                 && !self.equal(env, &current, target)
                 && (!pattern || !self.assume_index(env, &current, target))
             {
@@ -312,7 +346,7 @@ impl Checker {
             let v = value.solved(&solutions);
             if v.open() {
                 return Err(error(
-                    x.span,
+                    span,
                     "generic_arity",
                     "a branch argument is not determined by its injection",
                 ));
@@ -324,7 +358,9 @@ impl Checker {
         }
         // An unapplied pattern eliminates a value whose constructor
         // already discharged these obligations.
-        if !pattern || !args.is_empty() {
+        if let CaseHead::Written(x) = head
+            && (!pattern || !args.is_empty())
+        {
             self.check_premises(env, &h, count, &values, &sub, x)?;
         }
         let tag = self.nominal(q, values, &sub);
@@ -337,10 +373,17 @@ impl Checker {
                 view = base;
             }
             if !self.assume_index(env, ty, &view) {
-                return Err(problem());
+                if matches!(head, CaseHead::Written(_)) {
+                    return Err(problem());
+                }
+                if self.disjoint(env, ty, &view) {
+                    return Ok(None);
+                }
+                // A neutral index keeps the declared test. The tag is
+                // known on success, its index function need not be injective.
             }
         }
-        Ok(tag)
+        Ok(Some(tag))
     }
 
     /// Only injective constructors decompose. A neutral family application
@@ -421,6 +464,10 @@ impl Checker {
         match (&*a, &*b) {
             (Bool(_), Bool(_))
             | (Integer(_), Integer(_))
+            | (Rational(_), Rational(_))
+            | (Scalar(_), Scalar(_))
+            | (MachineInt(_), MachineInt(_))
+            | (Float(_), Float(_))
             | (Natural(_), Natural(_))
             | (Text(_), Text(_)) => a != b,
             (Nominal(x, xs), Nominal(y, ys)) => {

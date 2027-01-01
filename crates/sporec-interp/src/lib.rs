@@ -12,6 +12,7 @@ use Control::{Apply, Eval, Return};
 use spore_rt::{
     Result,
     aot::Script,
+    buffer::{ByteBuffer, ByteList},
     task::{After, Executor, TaskValue},
 };
 use sporec_exec::{
@@ -27,7 +28,26 @@ use values::{Bindings, Data, Value};
 
 #[derive(Default, Clone)]
 struct Context {
-    locals: Bindings,
+    // Saved frames share a lexical snapshot until one scope binds a name.
+    locals: Rc<Bindings>,
+}
+
+impl Context {
+    fn new(locals: Bindings) -> Self {
+        Self {
+            locals: Rc::new(locals),
+        }
+    }
+
+    fn locals_mut(&mut self) -> &mut Bindings {
+        Rc::make_mut(&mut self.locals)
+    }
+
+    fn extend(&mut self, bindings: Bindings) {
+        if !bindings.is_empty() {
+            self.locals_mut().extend(bindings);
+        }
+    }
 }
 
 enum Boundary {
@@ -56,6 +76,7 @@ enum Frame {
     Let(String, T, Context),
     Guard(Box<Guard>),
     AtLevels(Subst),
+    ArrayIndex(String),
     Select(String),
     Match(Alternatives, Context),
     Callee(Vec<T>, Context, Convention),
@@ -84,6 +105,7 @@ struct Guard {
 struct Machine<'a> {
     image: &'a Image,
     layout: &'a Layout,
+    instances: BTreeMap<&'a str, (Vec<T>, T)>,
     stack: Vec<Frame>,
     heap: Vec<Value>,
     next_ticket: num_bigint::BigInt,
@@ -101,14 +123,7 @@ pub fn run_with(image: &Image, entry: &str, host: Host) -> Result<String> {
 }
 
 pub fn run_test(image: &Image, entry: &str) -> Result<bool> {
-    let definition = image
-        .definitions
-        .get(entry)
-        .ok_or_else(|| format!("missing test '{entry}'"))?;
-    if !matches!(&*definition.ty, Pi(params, purity, ty) if params.is_empty() && purity.is_pure() && ty.is("builtin.Bool"))
-    {
-        return Err("a test must have type () -> Bool".into());
-    }
+    sporec_exec::test_entry(image, entry)?;
     let (value, _) = evaluate(image, entry, Host::Pure)?;
     if let Data::Atom(t) = &*value
         && let Bool(result) = &**t
@@ -129,7 +144,9 @@ fn evaluate<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Value, &'a
         #[cfg(unix)]
         Script::FileRead => {
             let mut initial = Context::default();
-            initial.locals.insert("#fs".into(), file_read::capability());
+            initial
+                .locals_mut()
+                .insert("#fs".into(), file_read::capability());
             Eval(term.call(vec![T::local("#fs")]), initial)
         }
     };
@@ -145,6 +162,7 @@ impl<'a> Machine<'a> {
         Self {
             image,
             layout,
+            instances: BTreeMap::new(),
             stack: vec![],
             heap: vec![],
             next_ticket: 0.into(),
@@ -166,7 +184,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    fn eval(&mut self, t: T, mut env: Context) -> Result<Control> {
+    fn eval(&mut self, t: T, env: Context) -> Result<Control> {
         Ok(match &*t {
             Natural(n) => Return(Data::Natural(n.clone()).into()),
             Local(n) => Return(
@@ -178,8 +196,8 @@ impl<'a> Machine<'a> {
             Global(n, levels) => {
                 if accelerated(n) {
                     Return(Data::Native(n.clone(), vec![]).into())
-                } else if let Some(def) = self.image.definitions.get(n) {
-                    Eval(def.at_levels(levels), Context::default())
+                } else if let Some(body) = self.global_body(n, levels) {
+                    Eval(body, Context::default())
                 } else if self.image.assumptions.contains(n) {
                     return Err(format!("attempted to evaluate axiom '{n}'"));
                 } else {
@@ -187,9 +205,9 @@ impl<'a> Machine<'a> {
                 }
             }
             Lambda(ps, b) => {
-                env.locals
-                    .retain(|k, _| self.layout.variables.contains(k) && t.contains(k));
-                Return(Data::Closure(ps.clone(), b.clone(), env.locals).into())
+                let mut closed = Rc::unwrap_or_clone(env.locals);
+                closed.retain(|k, _| self.layout.variables.contains(k) && t.contains(k));
+                Return(Data::Closure(ps.clone(), b.clone(), closed).into())
             }
             Argument {
                 execute: false,
@@ -217,16 +235,27 @@ impl<'a> Machine<'a> {
                 }
             }
             Select(x, key) => {
-                self.stack.push(Frame::Select(key.clone()));
+                self.stack.push(Frame::Select(key.name.clone()));
                 Eval(x.clone(), env)
             }
             Call(f, args) | Instantiate(f, args) => {
+                let direct = self.image.direct_parameters(f, accelerated);
+                let implicit = matches!(&*t, Instantiate(..));
+                // Let the source helper determine which captures and fields
+                // survive erasure. Index its result only after the call.
+                if !implicit
+                    && let Instantiate(g, _) = &**f
+                    && matches!(&**g, Global(q, _) if q == "builtin.Array.index")
+                    && let Some([xs]) = direct
+                {
+                    self.stack.push(Frame::ArrayIndex(xs.key.clone()));
+                }
                 self.stack.push(Frame::Callee(
                     args.clone(),
                     env.clone(),
                     Convention {
-                        direct: self.image.direct_parameters(f, accelerated).is_some(),
-                        implicit: matches!(&*t, Instantiate(..)),
+                        direct: direct.is_some(),
+                        implicit,
                     },
                 ));
                 Eval(f.clone(), env)
@@ -260,7 +289,7 @@ impl<'a> Machine<'a> {
                     recur: recur.clone(),
                     input: input.clone(),
                     body: body.clone(),
-                    closed: env.locals.clone(),
+                    closed: (*env.locals).clone(),
                 };
                 self.stack.push(Frame::ApplyTo(fun.into()));
                 Eval(value.clone(), env)
@@ -281,6 +310,24 @@ impl<'a> Machine<'a> {
         })
     }
 
+    // Retain only the last level substitution per declaration. Its checked
+    // body can be shared, but each reference still evaluates it afresh.
+    fn global_body(&mut self, name: &str, levels: &[T]) -> Option<T> {
+        let (key, def) = self.image.definitions.get_key_value(name)?;
+        if levels.is_empty() {
+            return Some(def.body.clone());
+        }
+        let (previous, body) = self
+            .instances
+            .entry(key)
+            .or_insert_with(|| (vec![], def.body.clone()));
+        if previous != levels {
+            levels.clone_into(previous);
+            *body = def.at_levels(levels);
+        }
+        Some(body.clone())
+    }
+
     fn next(&mut self, frame: Frame, value: Value) -> Result<Control> {
         Ok(match frame {
             Frame::Task(mut executor, after) => {
@@ -288,8 +335,9 @@ impl<'a> Machine<'a> {
                 self.advance_task(executor)?
             }
             Frame::AtLevels(levels) => Return(value.at_levels(&levels)),
+            Frame::ArrayIndex(xs) => Return(value.indexed(xs)),
             Frame::Let(n, b, mut env) => {
-                env.locals.insert(n, value);
+                env.locals_mut().insert(n, value);
                 Eval(b, env)
             }
             Frame::ApplyTo(f) => Apply(f, vec![value], Convention::default()),
@@ -313,7 +361,8 @@ impl<'a> Machine<'a> {
             Frame::Match(arms, env) => self.choose(value, arms, env)?,
             Frame::Guard(mut guard) => {
                 let (pattern, _) = guard.tests.pop_front().unwrap();
-                if value.matches(&pattern, &mut guard.scope.locals, self.image, self.layout) {
+                if let Some(bindings) = self.bindings(&value, &pattern) {
+                    guard.scope.extend(bindings);
                     self.next_guard(guard)
                 } else {
                     self.choose(guard.subject, guard.remaining, guard.outer)?
@@ -397,16 +446,22 @@ impl<'a> Machine<'a> {
         step
     }
 
+    fn bindings(&self, value: &Value, pattern: &Pat) -> Option<Bindings> {
+        let mut bindings = Bindings::new();
+        value
+            .matches(pattern, &mut bindings, self.image, self.layout)
+            .then_some(bindings)
+    }
+
     fn choose(&mut self, value: Value, arms: Alternatives, mut env: Context) -> Result<Control> {
         let mut arms = arms.into_iter();
         while let Some((arm, body)) = arms.next() {
-            let mut bindings = Bindings::new();
-            if !value.matches(&arm.pattern, &mut bindings, self.image, self.layout) {
+            let Some(bindings) = self.bindings(&value, &arm.pattern) else {
                 continue;
-            }
+            };
             if !arm.guards.is_empty() {
                 let mut scope = env.clone();
-                scope.locals.extend(bindings);
+                scope.extend(bindings);
                 return Ok(self.next_guard(Box::new(Guard {
                     subject: value,
                     remaining: arms.collect(),
@@ -416,7 +471,7 @@ impl<'a> Machine<'a> {
                     body,
                 })));
             }
-            env.locals.extend(bindings);
+            env.extend(bindings);
             return Ok(Eval(body, env));
         }
         Err("no arm covers this value".into())

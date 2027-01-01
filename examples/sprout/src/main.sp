@@ -10,6 +10,10 @@ static Job = task.Task[Q, P, jobs.Outcome];
 static Results = List[jobs.Outcome];
 open static Args = List[Str];
 
+fn codes(text: Str) -> List[Int] {
+    List.map[Scalar, Int](Scalar.to_int, Str.scalars(text))
+}
+
 fn seconds(xs: List[Int], n: Int) -> Int {
     match xs {
         List[Int].Empty {} => n,
@@ -40,7 +44,7 @@ fn valid(groups: List[Args], remaining: Int) -> Bool {
         List[Args].Item { value: let cmd, rest: let tail } => {
             match cmd {
                 List[Str].Item { value: let tool, ... }
-                    when (remaining > 0, List[Int].Item { value: 47, ... } = Str.scalars(tool)) => valid(tail, remaining - 1),
+                    when (remaining > 0, List[Int].Item { value: 47, ... } = codes(tool)) => valid(tail, remaining - 1),
                 _ => false,
             }
         },
@@ -127,7 +131,7 @@ fn usage() ~> cli.Exit {
 fn main(args: Args) ~> cli.Exit {
     match args {
         List[Str].Item { rest: List[Str].Item { value: let text, rest: let commands }, ... } => {
-            let timeout = seconds(Str.scalars(text), 0);
+            let timeout = seconds(codes(text), 0);
             let groups = split(commands);
             if timeout > 0, valid(groups, 8) { batch(timeout, groups) } else { usage() }
         },
@@ -142,6 +146,6 @@ fn test_reject_malformed_groups() -> Bool {
 }
 
 fn test_deadline_bounds() -> Bool {
-    if seconds(Str.scalars("86400"), 0) == 86400, seconds(Str.scalars("86401"), 0) == 0,
-    seconds(Str.scalars("-1"), 0) == 0 { true } else { false }
+    if seconds(codes("86400"), 0) == 86400, seconds(codes("86401"), 0) == 0,
+    seconds(codes("-1"), 0) == 0 { true } else { false }
 }

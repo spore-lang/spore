@@ -138,24 +138,51 @@ impl Checker {
             }
         }
         for (pat, test) in &mut tests {
-            if *pat == Pat::Bool(true)
-                && let Match(first, _) = &*self.whnf(test)
-                && let Call(_, args) = &**first
-                && let [n, literal] = args.as_slice()
-                && let Integer(k) = &*self.reduce(env, literal)
-                && self
-                    .world
-                    .defs
-                    .get("builtin.Int.same")
-                    .is_some_and(|d| d.trusted)
-                && self.equal(
-                    &Env::default(),
-                    test,
-                    &T::global("builtin.Int.same").call(args.clone()),
-                )
-            {
-                *pat = Pat::Integer(k.clone());
-                *test = n.clone();
+            if *pat == Pat::Bool(true) {
+                let reduced = self.whnf(test);
+                if let Match(first, _) = &*reduced
+                    && let Call(_, args) = &**first
+                    && let [n, literal] = args.as_slice()
+                    && let Integer(k) = &*self.reduce(env, literal)
+                    && self
+                        .world
+                        .defs
+                        .get("builtin.Int.same")
+                        .is_some_and(|d| d.trusted)
+                    && self.equal(
+                        &Env::default(),
+                        test,
+                        &T::global("builtin.Int.same").call(args.clone()),
+                    )
+                {
+                    *pat = Pat::Integer(k.clone());
+                    *test = n.clone();
+                } else if let Call(f, args) = &*reduced
+                    && let Global(q, _) = &**f
+                    && let Some(owner) = q.strip_suffix(".same")
+                    && let [a, b] = args.as_slice()
+                    && self
+                        .world
+                        .defs
+                        .get(q)
+                        .is_some_and(|d| d.item.source == Source::Primitive)
+                {
+                    if numeric::Width::from_type_name(owner).is_some() {
+                        if let MachineInt(k) = &*self.reduce(env, b) {
+                            *pat = Pat::MachineInt(*k);
+                            *test = a.clone();
+                        } else if let MachineInt(k) = &*self.reduce(env, a) {
+                            *pat = Pat::MachineInt(*k);
+                            *test = b.clone();
+                        }
+                    } else if matches!(owner, "builtin.Rat" | "builtin.Scalar") {
+                        let ra = self.reduce(env, a);
+                        let rb = self.reduce(env, b);
+                        if rb < ra {
+                            *test = f.clone().call(vec![b.clone(), a.clone()]);
+                        }
+                    }
+                }
             }
         }
         Some((Predicate(tests).into(), negative))
@@ -214,7 +241,7 @@ impl Checker {
             }
             let term = self.whnf(&env.subject(&t));
             match &*term {
-                Select(root, k) => {
+                Select(root, core::Projection { name: k, .. }) => {
                     used.push((root.clone(), k.clone()));
                     stack.push(root.clone());
                 }
@@ -226,10 +253,7 @@ impl Checker {
                 Lambda(..) | Record(..) | Witness(..) => {}
                 _ => {
                     let start = stack.len();
-                    term.map(&mut |x| {
-                        stack.push(x.clone());
-                        x.clone()
-                    });
+                    term.for_each_child(|child| stack.push(child.clone()));
                     stack[start..].reverse();
                 }
             }
@@ -339,6 +363,25 @@ impl Checker {
     }
 
     fn search(&mut self, env: &Env, want: &T, span: Span) -> Result<T> {
+        // Standard bodies are lazy. Conversion must not depend on whether
+        // another declaration happened to force either decision first.
+        for q in [
+            "builtin.Int.same",
+            "builtin.Int.is_nonzero",
+            "builtin.Rat.is_nonzero",
+            "numeric.U8.is_nonzero",
+            "numeric.U16.is_nonzero",
+            "numeric.U32.is_nonzero",
+            "numeric.U64.is_nonzero",
+            "numeric.I8.is_nonzero",
+            "numeric.I16.is_nonzero",
+            "numeric.I32.is_nonzero",
+            "numeric.I64.is_nonzero",
+        ] {
+            if self.world.defs.get(q).is_some_and(|d| d.trusted) {
+                self.definition(q)?;
+            }
+        }
         let goal = self.reduce(env, want);
         if goal.is("builtin.Unit") {
             return Ok(Unit.into());
@@ -370,13 +413,6 @@ impl Checker {
         let fields = self.projected_proofs(env, want)?;
         if let Some(t) = self.first_proof(env, &goal, &fields) {
             return Ok(t);
-        }
-        // Standard bodies are lazy. Conversion must not depend on whether
-        // another declaration happened to force either decision first.
-        for q in ["builtin.Int.same", "builtin.Int.is_nonzero"] {
-            if self.world.defs.get(q).is_some_and(|d| d.trusted) {
-                self.definition(q)?;
-            }
         }
         let facts = self.components(env, &locals);
         let projected = self.components(env, &fields);

@@ -47,8 +47,12 @@ spore run --allow-argv-exec '1,:::' examples/sprout -- 5 /bin/echo hello
 
 ## Build machine code
 
-The commands above already build machine code. Compare the two execution
-paths with the same source and permissions:
+`spore build` produces a native executable. The application selects a platform
+that defines its interface to the host. The launcher chooses a provider and
+grants access to host resources. [Follow one write](write-cli/README.md#follow-one-write)
+to see how the pieces fit together.
+
+Run the same source with the same permissions in both modes.
 
 ```sh
 spore run examples/semver -- compare 1.0.0-rc.2 1.0.0-rc.10
@@ -59,10 +63,11 @@ spore run --interpret examples/semver -- compare 1.0.0-rc.2 1.0.0-rc.10
 [lowering the program](../crates/sporec-codegen/src/aot/managed.rs). Cranelift
 emits functions for the current machine. They call a [prelinked runtime](../crates/spore-batch/src/app/main.rs)
 for arbitrary-precision integers, closures, tasks and host operations. The
-application contains machine code and constants, not checked core. The header,
-code and constants must fit a fixed 4 MiB text reservation, even for a small
-application. Overflow or unsupported code fails the build. There is no
-interpreter fallback. The [native cache](../README.md#sharing-native-builds-across-checkouts)
+application contains machine code and constants. The compiler selects the
+smallest prelinked runtime whose text reservation fits the header, code and
+constants. The available sizes are 256 KiB, 4 MiB, 16 MiB and 32 MiB. A build that
+exceeds 32 MiB or uses unsupported code fails without falling back to the
+interpreter. The [native cache](../README.md#sharing-native-builds-across-checkouts)
 is on by default on Unix and can reuse a warning-free build across checkouts
 before type checking. Spore
 fingerprints the toolchain at build time. Each invocation still reads the
@@ -71,11 +76,37 @@ against the cache key. `spore run` keeps the verified entry in use until the
 child exits. `spore build` always writes an
 independent file, so editing the output cannot change a later run.
 
-### Export a scalar function to C
+### Map independent byte chunks
 
-For compiler development, the separate `sporec` binary also exposes an
-experimental scalar backend. This is **not** the default `spore` backend.
-Use fresh output paths:
+Use `List.map(step, xs)` for ordinary list transformations. For expensive
+independent work, `List.parallel_map(step, xs)` has the same pure definition
+and returns results in input order. Both reject effectful callbacks. The
+interpreter evaluates the source definition. Native code can run a direct
+call on separate workers when `step` is a compiled function with no captures
+and both element types are `List[Byte]`. Each worker has a private runtime
+without host capabilities. Calls inside a worker run sequentially.
+
+The current implementation considers 2 to 128 chunks totaling at least 64 KiB.
+The runtime checks available parallelism once and uses at most eight workers
+or one per chunk, whichever is smaller. In each direction the transfer limit
+per call is 8 MiB of compact bytes plus 131,072 linked list cells. Workers
+split the output allowance evenly. These limits cover data transfer only.
+The callback can allocate more memory while computing a result.
+
+With one slot, unsupported representations, or insufficient transfer space,
+the call uses the source definition. A fallback can repeat pure work after
+the workers finish. Errors follow the same right-to-left evaluation order
+as `List.fold_right`.
+
+## Export a pure function
+
+The experimental `sporec` commands below export a single pure function for
+another program to call. They support first-order `Int`, `Bool` and `Unit`
+computations with checked signed 64-bit arithmetic and no platform I/O.
+
+### Call a native scalar function from C
+
+Use fresh output paths for the native object and the standalone example.
 
 ```sh
 cargo build --locked -p spore --bin sporec
@@ -84,19 +115,95 @@ target/debug/sporec build examples/calendar.sp -o target/calendar
 target/calendar
 ```
 
-`--object` emits a host object without calling `cc`. For a two-argument
-`fn main(x: Int, y: Int) -> Int`, call `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`
-with a writable result slot. Status 0 means success (`Bool` uses 0/1 and
-`Unit` uses 0); status 1 means arithmetic failure. Ignore the slot on failure.
-See the [external caller tests](../crates/spore/tests/native.rs).
-Without `--object`, `cc` links a no-argument entry. The scalar cache reuses
-individual functions and resolves relocations for each new object.
+`--object` emits a relocatable object containing machine code for the current
+host. It exports `spore_main` with the C ABI. The compiler generates no C
+source for the function and needs no `cc` for this step.
 
-Only pure first-order `Int`, `Bool` and `Unit` computations are supported.
-Out-of-range signed 64-bit constants fail compilation; out-of-range intermediate
+For `calendar.o`, declare `int32_t spore_main(int64_t *out)` in the caller
+and link it with the object. A successful call stores `146097` in `*out`.
+For a two-argument `fn main(x: Int, y: Int) -> Int`, call `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`
+with a writable result slot. Status 0 means success (`Bool` uses 0/1 and
+`Unit` uses 0). Status 1 means arithmetic failure. Ignore the slot on failure.
+See the [external caller tests](../crates/spore/tests/native.rs).
+
+Without a target flag, `sporec build` uses `cc` to link its object with a
+[small C launcher](../crates/sporec-driver/src/entry.c) for a no-argument
+entry. The scalar cache reuses individual functions and resolves relocations
+for each new object.
+
+Out-of-range signed 64-bit constants fail compilation. Out-of-range intermediate
 results fail at runtime. Remainders remain nonnegative. For unbounded integers
 use `spore build` or `sporec build --managed` for a script. `sporec run` is
 the reference evaluator.
+
+### Export a scalar function to WebAssembly
+
+`sporec build --wasm` uses the same pure scalar subset and checked arithmetic
+as `--object`. It emits a standalone module without imports, linear memory or
+a host linker. No Spore installation is needed to run the result.
+
+```sh
+target/debug/sporec build --wasm examples/calendar.sp -o target/calendar.wasm
+node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+const { instance } = await WebAssembly.instantiate(await readFile("target/calendar.wasm"))
+const [status, days] = instance.exports.spore_main()
+if (status !== 0) throw new Error("arithmetic failure")
+console.log(days.toString()) // 146097
+JS
+```
+
+The only export, `spore_main`, takes one `i64` for each explicit `Int` input
+and returns two values `(i32 status, i64 result)`. In JavaScript, pass
+`BigInt` inputs in the signed 64-bit range. Check the status before reading
+the result. On success (0), `Bool` uses 0 or 1 and `Unit` uses 0. Overflow
+returns status 1, including inside a helper or a comparison. This target
+does not compile managed applications or expose platform capabilities.
+
+### Process columns of inputs in WebAssembly
+
+Use `sporec build --wasm-batch` for multiple calls to the same checked
+function. It retains `spore_main` and adds two exports, `memory` and
+`spore_batch(n: i32) -> i32`. This target can emit standard WebAssembly
+SIMD instructions. Use `--wasm` for a scalar-only host.
+
+The caller owns memory, initially one 64 KiB page. Starting at byte zero,
+store one column per argument, followed by a status column and a result
+column. Each column contains `n` little-endian signed 64-bit words. Grow
+memory before creating views. Refresh them after any further growth.
+
+```sh
+echo 'fn main(x: Int, y: Int) -> Int { x + y }' > target/add.sp
+target/debug/sporec build --wasm-batch target/add.sp -o target/add.wasm
+node --input-type=module <<'JS'
+import { readFile } from 'node:fs/promises'
+const { instance } = await WebAssembly.instantiate(await readFile("target/add.wasm"))
+const { memory, spore_batch } = instance.exports
+const n = 3
+const view = new DataView(memory.buffer)
+const get = i => view.getBigInt64(8 * i, true)
+const inputs = [1n, (1n << 63n) - 1n, -5n, 2n, 1n, 4n]
+inputs.forEach((v, i) => view.setBigInt64(8 * i, v, true))
+if (spore_batch(n) !== 0) throw new Error("batch exceeds memory")
+for (let i = 0; i < n; ++i) {
+  console.log(get(2 * n + i) === 0n ? get(3 * n + i) : "overflow")
+}
+// 3n, overflow, -1n
+JS
+```
+
+The count is an unsigned memory32 length. A return value of 1 means the
+layout does not fit. Memory is unchanged. Zero rows succeed. On success
+(0), check each row's status independently. Arithmetic failure sets the
+row's status to 1 and its result to 0. All other rows keep their own values.
+
+The compiler can combine two rows of a bounded pure expression using
+`i64x2`. It checks signed addition and subtraction and only multiplies
+lanes whose inputs fit in signed 32 bits. A range check failure resumes
+scalar evaluation at the same row. Division, remainder and expressions
+exceeding the compiler's inlining budget use the scalar loop throughout.
+After a scalar fallback the next row can pair with its successor.
+A single remaining row always uses the scalar entry.
 
 ## SemVer
 

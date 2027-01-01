@@ -7,6 +7,7 @@ use sporec_parser::{
     CONTEXTUAL_KEYWORDS, Expr, HARD_KEYWORDS, Item, Kind, Module, Pattern, Span, Statement, Term,
     is_identifier_part,
 };
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ struct DeclEntry {
     name: String,
     qualified: String,
     kind: Kind,
+    needs_qualifier: bool,
     span: Span,
     doc: Option<String>,
 }
@@ -33,7 +35,9 @@ struct DocumentState {
     uri: String,
     version: Option<i64>,
     source: SourceFile,
+    imports: BTreeSet<PathBuf>,
     hole: Option<Box<HoleReport>>,
+    implicit_hole_id: Option<String>,
     module: Option<Module>,
     decls: Vec<DeclEntry>,
     checked_ok: bool,
@@ -41,9 +45,15 @@ struct DocumentState {
     instance_members: BTreeMap<usize, InstanceTarget>,
 }
 
+enum Update {
+    Edit,
+    Import { implicit_hole_id: Option<String> },
+}
+
 #[derive(Debug, Default)]
 pub struct Server {
-    documents: BTreeMap<String, DocumentState>,
+    session: sporec_driver::CheckSession,
+    documents: BTreeMap<PathBuf, DocumentState>,
     stdlib_index: BTreeMap<String, Vec<DeclEntry>>,
     shutdown_requested: bool,
     exited: bool,
@@ -59,6 +69,7 @@ impl Server {
                 collect_decls(
                     module.source,
                     module.logical_name,
+                    Kind::Module,
                     &parsed.items,
                     true,
                     &mut decls,
@@ -85,6 +96,7 @@ impl Server {
         let method = msg.get("method").and_then(Value::as_str);
         let id = msg.get("id").cloned();
         let params = msg.get("params").unwrap_or(&Value::Null);
+        let uri = params.pointer("/textDocument/uri").and_then(Value::as_str);
         let version = params
             .pointer("/textDocument/version")
             .and_then(Value::as_i64);
@@ -120,51 +132,42 @@ impl Server {
                 self.exit_code = if self.shutdown_requested { 0 } else { 1 };
                 Vec::new()
             }
-            Some("textDocument/didOpen") => {
-                if let Some(td) = params.get("textDocument")
-                    && let (Some(uri), Some(text)) = (
-                        td.get("uri").and_then(Value::as_str),
-                        td.get("text").and_then(Value::as_str),
-                    )
-                {
-                    return self.update_document(uri.to_owned(), text.to_owned(), version);
-                }
-                Vec::new()
-            }
+            Some("textDocument/didOpen") => self.update_document(
+                uri,
+                params["textDocument"]["text"].as_str().map(str::to_owned),
+                version,
+            ),
             Some("textDocument/didChange") => {
-                if let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str)
-                    && let Some(text) = params
-                        .get("contentChanges")
-                        .and_then(Value::as_array)
-                        .and_then(|changes| changes.last())
-                        .and_then(|change| change.get("text"))
-                        .and_then(Value::as_str)
-                {
-                    return self.update_document(uri.to_owned(), text.to_owned(), version);
-                }
-                Vec::new()
+                let text = params["contentChanges"]
+                    .as_array()
+                    .and_then(|changes| changes.last())
+                    .and_then(|change| change["text"].as_str());
+                self.update_document(uri, text.map(str::to_owned), version)
             }
             Some("textDocument/didSave") => {
-                if let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str)
-                    && let Some(text) = params
-                        .get("text")
-                        .and_then(Value::as_str)
-                        .map(ToOwned::to_owned)
-                        .or_else(|| {
-                            self.documents
-                                .get(uri)
-                                .map(|d| d.source.contents().to_owned())
-                        })
-                {
-                    let version = self.documents.get(uri).and_then(|doc| doc.version);
-                    return self.update_document(uri.to_owned(), text, version);
-                }
-                Vec::new()
+                let open = self.document(params);
+                let text = params["text"]
+                    .as_str()
+                    .or_else(|| open.map(|doc| doc.source.contents()));
+                self.update_document(
+                    uri,
+                    text.map(str::to_owned),
+                    open.and_then(|doc| doc.version),
+                )
             }
             Some("textDocument/didClose") => {
-                if let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) {
-                    self.documents.remove(uri);
-                    return vec![publish_diagnostics(uri, Vec::new())];
+                if let Some(uri) = uri {
+                    let mut messages = vec![publish_diagnostics(uri, Vec::new())];
+                    let path = uri_to_display_path(uri);
+                    let path = Path::new(&path);
+                    if self.documents.get(path).is_some_and(|doc| doc.uri == uri) {
+                        self.documents.remove(path);
+                        self.refresh_importers(path, &mut messages);
+                    }
+                    if self.documents.is_empty() {
+                        self.session = Default::default();
+                    }
+                    return messages;
                 }
                 Vec::new()
             }
@@ -199,71 +202,89 @@ impl Server {
         }
     }
 
-    fn overlay(&self, path: &Path) -> Option<SourceFile> {
+    fn document(&self, params: &Value) -> Option<&DocumentState> {
+        let uri = params["textDocument"]["uri"].as_str()?;
         self.documents
-            .values()
-            .find(|doc| Path::new(doc.source.name()) == path)
-            .map(|doc| doc.source.clone())
+            .get(Path::new(&uri_to_display_path(uri)))
+            .filter(|doc| doc.uri == uri)
     }
 
-    fn update_document(&mut self, uri: String, text: String, version: Option<i64>) -> Vec<Value> {
-        let source = source_file(uri_to_display_path(&uri), text);
-        let (module, checked) =
-            CheckedFiles::check_document(source.clone(), |path| self.overlay(path));
-        let mut decls = Vec::new();
-        if let Some(parsed) = &module {
-            collect_decls(
-                source.contents(),
-                &module_stem(source.name()),
-                &parsed.items,
-                false,
-                &mut decls,
-            );
+    fn update_document(
+        &mut self,
+        uri: Option<&str>,
+        text: Option<String>,
+        version: Option<i64>,
+    ) -> Vec<Value> {
+        let (Some(uri), Some(text)) = (uri, text) else {
+            return Vec::new();
+        };
+        let path = uri_to_display_path(uri);
+        let changed = self
+            .documents
+            .get(Path::new(&path))
+            .is_none_or(|doc| doc.source.contents() != text || doc.uri != uri);
+        let source = source_file(&path, text);
+        let mut messages = vec![self.check_document(uri.to_owned(), source, version, Update::Edit)];
+        if changed {
+            self.refresh_importers(Path::new(&path), &mut messages);
         }
-        let mut checked_ok = false;
+        messages
+    }
+
+    fn refresh_importers(&mut self, path: &Path, messages: &mut Vec<Value>) {
+        // Every check visits transitive imports, so one pass covers chains and cycles.
+        let affected: Vec<_> = self
+            .documents
+            .iter()
+            .filter(|(_, doc)| doc.imports.contains(path))
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in affected {
+            let old = self.documents.remove(&key).unwrap();
+            let update = Update::Import {
+                implicit_hole_id: old.implicit_hole_id,
+            };
+            messages.push(self.check_document(old.uri, old.source, old.version, update));
+        }
+    }
+
+    fn check_document(
+        &mut self,
+        uri: String,
+        source: SourceFile,
+        version: Option<i64>,
+        update: Update,
+    ) -> Value {
+        let mut imports = BTreeSet::new();
+        let (module, checked) = CheckedFiles::check_document_with(
+            source.clone(),
+            |path| {
+                imports.insert(path.to_owned());
+                self.documents.get(path).map(|doc| doc.source.clone())
+            },
+            // Background checks must not evict the active editor's one-entry solver cache.
+            matches!(update, Update::Edit).then_some(&mut self.session),
+        );
+        let decls = file_declarations(&source, module.as_ref());
+        let checked_ok = checked.is_ok();
         let mut signatures = BTreeMap::new();
         let mut instance_members = BTreeMap::new();
         let mut diagnostics = match checked {
             Ok(checked) => {
-                checked_ok = true;
-                let mut file_decls: BTreeMap<usize, (String, Vec<DeclEntry>)> = BTreeMap::new();
+                let mut files =
+                    BTreeMap::from([(0, (uri.clone(), Cow::Borrowed(decls.as_slice())))]);
                 for ((file, end), member) in checked.instance_members {
                     if file != 0 {
                         continue;
                     }
                     let (location, decl) = match member.target {
-                        Some((0, span)) => (
-                            Some((uri.clone(), source.lsp_range(span.start..span.end))),
-                            decls.iter().find(|d| d.span == span).cloned(),
-                        ),
-                        Some((target_file, span)) => {
-                            let target_source = &checked.sources[target_file];
-                            let (target_uri, target_decls) =
-                                file_decls.entry(target_file).or_insert_with(|| {
-                                    if let Some(open) = self
-                                        .documents
-                                        .values()
-                                        .find(|doc| doc.source.name() == target_source.name())
-                                    {
-                                        (open.uri.clone(), open.decls.clone())
-                                    } else {
-                                        let mut collected = Vec::new();
-                                        if let Ok(parsed) =
-                                            sporec_parser::parse(target_source.contents())
-                                        {
-                                            collect_decls(
-                                                target_source.contents(),
-                                                &module_stem(target_source.name()),
-                                                &parsed.items,
-                                                false,
-                                                &mut collected,
-                                            );
-                                        }
-                                        (display_path_to_uri(target_source.name()), collected)
-                                    }
-                                });
-                            let range = target_source.lsp_range(span.start..span.end);
-                            let entry = target_decls.iter().find(|d| d.span == span).cloned();
+                        Some((index, span)) => {
+                            let target = &checked.sources[index];
+                            let (target_uri, entries) = files
+                                .entry(index)
+                                .or_insert_with(|| self.import_declarations(target));
+                            let range = target.lsp_range(span.start..span.end);
+                            let entry = entries.iter().find(|d| d.span == span).cloned();
                             (Some((target_uri.clone(), range)), entry)
                         }
                         None => (None, self.stdlib_instance_decl(&member.key).cloned()),
@@ -294,29 +315,43 @@ impl Server {
         diagnostics.retain(|d| diagnostic_matches_file(d, source.name()));
         let diagnostics = lsp_diagnostics_for_source(&source, &diagnostics, &uri);
 
-        self.documents.insert(
-            uri.clone(),
-            DocumentState {
-                uri: uri.clone(),
-                version,
-                source,
-                hole: diagnostics.iter().find_map(|d| d.data.clone()),
-                module,
-                decls,
-                checked_ok,
-                signatures,
-                instance_members,
-            },
-        );
+        let hole = diagnostics.iter().find_map(|d| d.data.clone());
+        // Only a direct edit binds a new hole snapshot to the client document version.
+        let implicit_hole_id = match update {
+            Update::Edit => hole.as_ref().map(|h| h.id.clone()),
+            Update::Import { implicit_hole_id } => implicit_hole_id,
+        };
+        let message = publish_diagnostics(&uri, diagnostics);
+        let doc = DocumentState {
+            uri,
+            version,
+            source,
+            imports,
+            implicit_hole_id,
+            hole,
+            module,
+            decls,
+            checked_ok,
+            signatures,
+            instance_members,
+        };
+        self.documents.insert(PathBuf::from(doc.source.name()), doc);
+        message
+    }
 
-        vec![publish_diagnostics(&uri, diagnostics)]
+    fn import_declarations(&self, source: &SourceFile) -> (String, Cow<'_, [DeclEntry]>) {
+        if let Some(open) = self.documents.get(Path::new(source.name())) {
+            return (open.uri.clone(), Cow::Borrowed(&open.decls));
+        }
+        let module = sporec_parser::parse(source.contents()).ok();
+        (
+            display_path_to_uri(source.name()),
+            Cow::Owned(file_declarations(source, module.as_ref())),
+        )
     }
 
     fn document_symbols(&self, params: &Value) -> Value {
-        let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
-            return json!([]);
-        };
-        let Some(doc) = self.documents.get(uri) else {
+        let Some(doc) = self.document(params) else {
             return json!([]);
         };
         let Some(module) = &doc.module else {
@@ -380,7 +415,7 @@ impl Server {
             } else {
                 format!(
                     "```spore\n{} {}\n```",
-                    kind_label(entry.kind),
+                    lsp_kind(entry.kind).label,
                     entry.qualified
                 )
             });
@@ -409,19 +444,24 @@ impl Server {
         {
             return None;
         }
-        let doc = self
-            .documents
-            .get(params.pointer("/textDocument/uri")?.as_str()?)?;
+        let doc = self.document(params)?;
         let version = doc.version?;
         let hole = doc.hole.as_ref()?;
-        if let Some(diagnostics) = params
+        let mut confirmed = doc.implicit_hole_id.as_ref() == Some(&hole.id);
+        for id in params
             .pointer("/context/diagnostics")
             .and_then(Value::as_array)
-            && diagnostics.iter().any(|d| {
-                d["code"] == "unsolved_hole"
-                    && d.pointer("/data/id").is_some_and(|id| id != &hole.id)
-            })
+            .into_iter()
+            .flatten()
+            .filter(|d| d["code"] == "unsolved_hole")
+            .filter_map(|d| d.pointer("/data/id"))
         {
+            if id != &hole.id {
+                return None;
+            }
+            confirmed = true;
+        }
+        if !confirmed {
             return None;
         }
         let start = offset(&doc.source, params.pointer("/range/start")?)?;
@@ -446,7 +486,7 @@ impl Server {
         };
         let edit = CheckedFiles::check_document_fill(
             doc.source.clone(),
-            |path| self.overlay(path),
+            |path| self.documents.get(path).map(|doc| doc.source.clone()),
             &hole.id,
             candidate,
         )
@@ -495,63 +535,53 @@ impl Server {
         let mut items = Vec::new();
         let mut seen = BTreeSet::new();
 
-        if let Some(qualifier) = dot_qualifier_before(doc.source.contents(), offset) {
-            // Member completions from current document declarations.
-            for decl in &doc.decls {
-                if !decl.kind.is_instance()
-                    && let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
-                    && seen.insert(member.to_owned())
-                {
-                    items.push(completion_item(
-                        member,
-                        lsp_completion_kind(decl.kind),
-                        lookup_signature(doc, &decl.qualified)
-                            .or_else(|| Some(kind_label(decl.kind).to_owned())),
-                        decl.doc.as_deref(),
-                    ));
-                }
+        let qualifier = dot_qualifier_before(doc.source.contents(), offset)
+            .map(|name| local_container(doc, offset, name).unwrap_or(name));
+        let mut offer = |decl: &DeclEntry, library: bool| {
+            if decl.kind.is_instance() {
+                return;
             }
-            // Member completions from bundled stdlib modules (`builtin`, `os`, `task`).
-            for entries in self.stdlib_index.values() {
-                for decl in entries {
-                    if !decl.kind.is_instance()
-                        && let Some(member) = member_of_qualifier(&decl.qualified, qualifier)
-                        && seen.insert(member.to_owned())
-                    {
-                        items.push(completion_item(
-                            member,
-                            lsp_completion_kind(decl.kind),
-                            Some(decl.qualified.clone()),
-                            decl.doc.as_deref(),
-                        ));
-                    }
+            let label = match qualifier {
+                Some(owner) => {
+                    let Some(member) = member_of_qualifier(&decl.qualified, owner) else {
+                        return;
+                    };
+                    member
                 }
+                None if decl.needs_qualifier => return,
+                None => &decl.name,
+            };
+            if !seen.insert(label.to_owned()) {
+                return;
+            }
+            let kind = lsp_kind(decl.kind);
+            let detail = if library {
+                Some(decl.qualified.clone())
+            } else {
+                lookup_signature(doc, &decl.qualified)
+                    .or_else(|| qualifier.map(|_| kind.label.to_owned()))
+            };
+            items.push(completion_item(
+                label,
+                kind.completion,
+                detail,
+                decl.doc.as_deref(),
+            ));
+        };
+
+        for decl in &doc.decls {
+            offer(decl, false);
+        }
+        if qualifier.is_some() {
+            for decl in self.stdlib_index.values().flatten() {
+                offer(decl, true);
             }
             return Value::Array(items);
         }
-
-        // In-file declarations.
-        for decl in &doc.decls {
-            if !decl.kind.is_instance() && !decl.name.is_empty() && seen.insert(decl.name.clone()) {
-                items.push(completion_item(
-                    &decl.name,
-                    lsp_completion_kind(decl.kind),
-                    lookup_signature(doc, &decl.qualified),
-                    decl.doc.as_deref(),
-                ));
-            }
-        }
-
-        // Preloaded builtin top-level symbols.
         if let Some(builtins) = self.stdlib_index.get("builtin") {
             for decl in builtins {
-                if decl.qualified.matches('.').count() == 1 && seen.insert(decl.name.clone()) {
-                    items.push(completion_item(
-                        &decl.name,
-                        lsp_completion_kind(decl.kind),
-                        Some(decl.qualified.clone()),
-                        decl.doc.as_deref(),
-                    ));
+                if decl.qualified.matches('.').count() == 1 {
+                    offer(decl, true);
                 }
             }
         }
@@ -570,10 +600,7 @@ impl Server {
     }
 
     fn formatting(&self, params: &Value) -> Value {
-        let Some(uri) = params.pointer("/textDocument/uri").and_then(Value::as_str) else {
-            return json!([]);
-        };
-        let Some(doc) = self.documents.get(uri) else {
+        let Some(doc) = self.document(params) else {
             return json!([]);
         };
         let text = doc.source.contents();
@@ -590,8 +617,7 @@ impl Server {
     }
 
     fn doc_and_offset(&self, params: &Value) -> Option<(&DocumentState, usize)> {
-        let uri = params.pointer("/textDocument/uri")?.as_str()?;
-        let doc = self.documents.get(uri)?;
+        let doc = self.document(params)?;
         Some((doc, offset(&doc.source, params.get("position")?)?))
     }
 
@@ -618,25 +644,16 @@ impl Server {
             .find(|d| d.kind.is_instance() && d.qualified == normalized)
     }
 
-    fn is_container_qualifier(&self, doc: &DocumentState, qualifier: &str) -> bool {
-        let local = format!("{}.{qualifier}", module_stem(doc.source.name()));
-        if doc.decls.iter().any(|d| {
-            matches!(
-                d.kind,
-                Kind::Type | Kind::Case | Kind::Module | Kind::Import
-            ) && (d.qualified == local || ends_with_segment(&d.qualified, qualifier))
-        }) {
-            return true;
-        }
-        if self.stdlib_index.contains_key(qualifier) {
-            return true;
-        }
-        self.stdlib_index.values().flatten().any(|d| {
-            matches!(d.kind, Kind::Type | Kind::Case | Kind::Module)
-                && (d.qualified == qualifier
-                    || d.qualified.strip_prefix("builtin.") == Some(qualifier)
-                    || ends_with_segment(&d.qualified, qualifier))
-        })
+    fn is_external_qualifier(&self, doc: &DocumentState, qualifier: &str) -> bool {
+        self.stdlib_index.contains_key(qualifier)
+            || doc
+                .decls
+                .iter()
+                .any(|d| d.kind == Kind::Import && ends_with_segment(&d.qualified, qualifier))
+            || self.stdlib_index.values().flatten().any(|d| {
+                matches!(d.kind, Kind::Type | Kind::Case | Kind::Module)
+                    && ends_with_segment(&d.qualified, qualifier)
+            })
     }
 
     fn resolve_declaration<'a>(
@@ -649,7 +666,14 @@ impl Server {
             return Some(entry);
         }
         let stem = module_stem(doc.source.name());
-        let mut skip_owner: Option<String> = None;
+
+        if let Some((qualifier, member)) = symbol.rsplit_once('.')
+            && let Some(owner) = local_container(doc, range.start, qualifier)
+        {
+            return doc.decls.iter().find(|d| {
+                !d.kind.is_instance() && d.qualified.rsplit_once('.') == Some((owner, member))
+            });
+        }
 
         if !doc.checked_ok {
             let field_owner = doc
@@ -664,7 +688,7 @@ impl Server {
                 return find_instance_decl(&doc.decls, symbol, owner.as_deref(), true);
             }
             if let Some((qualifier, member)) = symbol.rsplit_once('.') {
-                if !self.is_container_qualifier(doc, qualifier) {
+                if !self.is_external_qualifier(doc, qualifier) {
                     let owner = doc
                         .module
                         .as_ref()
@@ -676,28 +700,17 @@ impl Server {
                 .ends_with('.')
             {
                 return find_instance_decl(&doc.decls, symbol, None, false);
-            } else if let Some(owner) = doc
-                .module
-                .as_ref()
-                .and_then(|m| enclosing_receiver_owner(m, &stem, range.start))
+            } else if let Some(owner) = enclosing_owner(doc, range.start, true)
+                && let Some(entry) = doc.decls.iter().find(|d| {
+                    d.kind.is_instance() && member_of_qualifier(&d.qualified, owner) == Some(symbol)
+                })
             {
-                if let Some(entry) = doc.decls.iter().find(|d| {
-                    d.kind.is_instance()
-                        && member_of_qualifier(&d.qualified, &owner) == Some(symbol)
-                }) {
-                    return Some(entry);
-                }
-                skip_owner = Some(owner);
+                return Some(entry);
             }
         }
 
-        let allowed = |d: &&DeclEntry| {
-            !d.kind.is_instance()
-                && skip_owner.as_deref().is_none_or(|owner| {
-                    !(matches!(d.kind, Kind::Fn | Kind::Static | Kind::Overload)
-                        && member_of_qualifier(&d.qualified, owner) == Some(symbol))
-                })
-        };
+        let qualified = symbol.contains('.');
+        let allowed = |d: &&DeclEntry| !d.kind.is_instance() && (qualified || !d.needs_qualifier);
         let local = format!("{stem}.{symbol}");
         doc.decls
             .iter()
@@ -858,9 +871,25 @@ fn diagnostic_matches_file(diag: &sporec_diagnostics::Diagnostic, file_name: &st
         .is_none_or(|span| span.file == file_name || span.file == "<batch>")
 }
 
+fn file_declarations(source: &SourceFile, module: Option<&Module>) -> Vec<DeclEntry> {
+    let mut decls = Vec::new();
+    if let Some(parsed) = module {
+        collect_decls(
+            source.contents(),
+            &module_stem(source.name()),
+            Kind::Module,
+            &parsed.items,
+            false,
+            &mut decls,
+        );
+    }
+    decls
+}
+
 fn collect_decls(
     source: &str,
     prefix: &str,
+    owner: Kind,
     items: &[Item],
     public_only: bool,
     out: &mut Vec<DeclEntry>,
@@ -883,12 +912,21 @@ fn collect_decls(
                 name: item.name.node.clone(),
                 qualified: qualified.clone(),
                 kind: item.kind,
+                needs_qualifier: matches!(owner, Kind::Type | Kind::Case)
+                    && item.kind.is_associated_value(),
                 span: item.name.span,
                 doc,
             });
-            collect_decls(source, &qualified, &item.members, public_only, out);
+            collect_decls(
+                source,
+                &qualified,
+                item.kind,
+                &item.members,
+                public_only,
+                out,
+            );
         } else {
-            collect_decls(source, prefix, &item.members, public_only, out);
+            collect_decls(source, prefix, owner, &item.members, public_only, out);
         }
     }
 }
@@ -963,7 +1001,7 @@ fn item_to_document_symbol(sf: &SourceFile, item: &Item) -> Option<Value> {
         .collect();
     Some(json!({
         "name": item.name.node,
-        "kind": lsp_symbol_kind(item.kind),
+        "kind": lsp_kind(item.kind).symbol,
         "range": selection,
         "selectionRange": selection,
         "children": children
@@ -976,29 +1014,11 @@ fn find_instance_decl<'a>(
     owner: Option<&str>,
     prefer_field: bool,
 ) -> Option<&'a DeclEntry> {
-    let matches_owner = |d: &&DeclEntry| {
-        owner.is_some_and(|qual| member_of_qualifier(&d.qualified, qual) == Some(name))
-    };
-    if prefer_field
-        && let Some(found) = decls
-            .iter()
-            .find(|d| d.kind == Kind::Field && matches_owner(d))
-            .or_else(|| {
-                decls
-                    .iter()
-                    .find(|d| d.kind == Kind::Field && d.name == name)
-            })
-    {
-        return Some(found);
-    }
     decls
         .iter()
-        .find(|d| d.kind.is_instance() && matches_owner(d))
-        .or_else(|| {
-            decls
-                .iter()
-                .find(|d| d.kind.is_instance() && d.name == name)
-        })
+        .filter(|d| d.kind.is_instance() && d.name == name)
+        .filter(|d| owner.is_none_or(|qual| member_of_qualifier(&d.qualified, qual).is_some()))
+        .min_by_key(|d| prefer_field && d.kind != Kind::Field)
 }
 
 fn syntactic_record_field(text: &str, range: &std::ops::Range<usize>) -> bool {
@@ -1054,16 +1074,16 @@ fn record_field_owner(module: &Module, end: usize) -> Option<Option<String>> {
                 .iter()
                 .filter_map(|p| p.ty.as_ref())
                 .find_map(|t| in_expr(t, end)),
-            Term::Lambda { params, body, .. } => params
+            Term::Lambda { params, body, .. }
+            | Term::Arrow {
+                params,
+                result: body,
+                ..
+            } => params
                 .iter()
                 .filter_map(|p| p.ty.as_ref())
                 .find_map(|t| in_expr(t, end))
                 .or_else(|| in_expr(body, end)),
-            Term::Arrow { params, result, .. } => params
-                .iter()
-                .filter_map(|p| p.ty.as_ref())
-                .find_map(|t| in_expr(t, end))
-                .or_else(|| in_expr(result, end)),
             Term::Dimension { body, boundary, .. } => {
                 in_expr(body, end).or_else(|| boundary.iter().find_map(|(_, b)| in_expr(b, end)))
             }
@@ -1117,61 +1137,43 @@ fn record_field_owner(module: &Module, end: usize) -> Option<Option<String>> {
     module.items.iter().find_map(|item| in_item(item, end))
 }
 
-fn enclosing_receiver_owner(module: &Module, stem: &str, offset: usize) -> Option<String> {
-    fn span_contains(span: Span, offset: usize) -> bool {
-        span.start <= offset && offset <= span.end
+fn enclosing_owner(doc: &DocumentState, offset: usize, receiver: bool) -> Option<&str> {
+    fn find(items: &[Item], owner: Option<Span>, offset: usize, receiver: bool) -> Option<Span> {
+        let contains = |expr: &Expr| (expr.span.start..=expr.span.end).contains(&offset);
+        items.iter().find_map(|item| match item.kind {
+            Kind::Cases => find(&item.members, owner, offset, receiver),
+            Kind::Type | Kind::Case | Kind::Module => {
+                let owner = (!receiver || item.kind != Kind::Module).then_some(item.name.span);
+                find(&item.members, owner, offset, receiver)
+            }
+            kind if !receiver || kind.is_instance() => {
+                (item.annotation.as_ref().is_some_and(contains)
+                    || kind != Kind::Field && item.body.as_ref().is_some_and(contains))
+                .then_some(owner)
+                .flatten()
+            }
+            _ => None,
+        })
     }
-    fn walk_items(
-        items: &[Item],
-        prefix: &str,
-        owner: Option<&str>,
-        offset: usize,
-    ) -> Option<String> {
-        for item in items {
-            if item.kind == Kind::Cases {
-                if let Some(found) = walk_items(&item.members, prefix, owner, offset) {
-                    return Some(found);
-                }
-                continue;
-            }
-            let qualified = if item.name.node.is_empty() {
-                prefix.to_owned()
-            } else if prefix.is_empty() {
-                item.name.node.clone()
-            } else {
-                format!("{prefix}.{}", item.name.node)
-            };
-            if matches!(item.kind, Kind::Type | Kind::Case) {
-                if let Some(found) = walk_items(&item.members, &qualified, Some(&qualified), offset)
-                {
-                    return Some(found);
-                }
-            } else if item.kind == Kind::Module {
-                if let Some(found) = walk_items(&item.members, &qualified, None, offset) {
-                    return Some(found);
-                }
-            } else if let Some(owner_qual) = owner {
-                let in_annotation = item
-                    .annotation
-                    .as_ref()
-                    .is_some_and(|e| span_contains(e.span, offset));
-                let in_body = item
-                    .body
-                    .as_ref()
-                    .is_some_and(|e| span_contains(e.span, offset));
-                if item.kind == Kind::Field && in_annotation
-                    || matches!(
-                        item.kind,
-                        Kind::Property | Kind::Method | Kind::AsType | Kind::AsFn
-                    ) && (in_annotation || in_body)
-                {
-                    return Some(owner_qual.to_owned());
-                }
-            }
+    let span = find(&doc.module.as_ref()?.items, None, offset, receiver)?;
+    doc.decls
+        .iter()
+        .find(|d| d.span == span)
+        .map(|d| d.qualified.as_str())
+}
+
+fn local_container<'a>(doc: &'a DocumentState, offset: usize, name: &str) -> Option<&'a str> {
+    let stem = module_stem(doc.source.name());
+    let mut scope = enclosing_owner(doc, offset, false).unwrap_or(&stem);
+    loop {
+        let path = format!("{scope}.{name}");
+        if let Some(owner) = doc.decls.iter().find(|d| {
+            d.qualified == path && matches!(d.kind, Kind::Type | Kind::Case | Kind::Module)
+        }) {
+            return Some(&owner.qualified);
         }
-        None
+        scope = scope.rsplit_once('.')?.0;
     }
-    walk_items(&module.items, stem, None, offset)
 }
 
 fn receiver_param_type(module: &Module, name: &str, offset: usize) -> Option<String> {
@@ -1221,21 +1223,8 @@ fn dot_qualifier_before(text: &str, offset: usize) -> Option<&str> {
 }
 
 fn member_of_qualifier<'a>(qualified: &'a str, qualifier: &str) -> Option<&'a str> {
-    if let Some(rest) = qualified
-        .strip_prefix(qualifier)
-        .and_then(|s| s.strip_prefix('.'))
-        && !rest.contains('.')
-    {
-        return Some(rest);
-    }
-    // Also match `module.Qualifier.member` (e.g. `builtin.Int.add` for `Int.`).
-    let needle = format!(".{qualifier}.");
-    let (_, rest) = qualified.split_once(&needle)?;
-    if !rest.contains('.') {
-        Some(rest)
-    } else {
-        None
-    }
+    let (owner, member) = qualified.rsplit_once('.')?;
+    ends_with_segment(owner, qualifier).then_some(member)
 }
 
 fn lookup_signature(doc: &DocumentState, symbol: &str) -> Option<String> {
@@ -1265,57 +1254,38 @@ fn ends_with_segment(qualified: &str, symbol: &str) -> bool {
             .is_some_and(|prefix| prefix.ends_with('.'))
 }
 
-fn kind_label(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Module => "module",
-        Kind::Type => "type",
-        Kind::Case => "case",
-        Kind::Cases => "cases",
-        Kind::Fn => "fn",
-        Kind::Static => "static",
-        Kind::Method => "method",
-        Kind::Field => "field",
-        Kind::Property => "property",
-        Kind::AsType => "as type",
-        Kind::AsFn => "as fn",
-        Kind::AsSuper => "as super",
-        Kind::Refines => "refines",
-        Kind::DefaultMatch => "match",
-        Kind::Import => "import",
-        Kind::Assertion => "assertion",
-        Kind::Overload => "overload",
-        Kind::Operator => "operator",
-    }
+struct LspKind {
+    label: &'static str,
+    symbol: u32,
+    completion: u32,
 }
 
-fn lsp_symbol_kind(kind: Kind) -> u32 {
-    match kind {
-        Kind::Module | Kind::Import => 2,
-        Kind::Type => 23,
-        Kind::Case => 22,
-        Kind::Fn => 12,
-        Kind::Method => 6,
-        Kind::Static => 14,
-        Kind::Field => 8,
-        Kind::Property => 7,
-        Kind::Operator => 25,
-        Kind::Overload => 12,
-        _ => 13,
-    }
-}
-
-fn lsp_completion_kind(kind: Kind) -> u32 {
-    match kind {
-        Kind::Module | Kind::Import => 9,
-        Kind::Type => 22,
-        Kind::Case => 20,
-        Kind::Fn | Kind::Overload => 3,
-        Kind::Method => 2,
-        Kind::Static => 21,
-        Kind::Field => 5,
-        Kind::Property => 10,
-        Kind::Operator => 24,
-        _ => 6,
+fn lsp_kind(kind: Kind) -> LspKind {
+    // SymbolKind and CompletionItemKind use different protocol numbers.
+    let (label, symbol, completion) = match kind {
+        Kind::Module => ("module", 2, 9),
+        Kind::Type => ("type", 23, 22),
+        Kind::Case => ("case", 22, 20),
+        Kind::Cases => ("cases", 13, 6),
+        Kind::Fn => ("fn", 12, 3),
+        Kind::Static => ("static", 14, 21),
+        Kind::Method => ("method", 6, 2),
+        Kind::Field => ("field", 8, 5),
+        Kind::Property => ("property", 7, 10),
+        Kind::AsType => ("as type", 13, 6),
+        Kind::AsFn => ("as fn", 13, 6),
+        Kind::AsSuper => ("as super", 13, 6),
+        Kind::Refines => ("refines", 13, 6),
+        Kind::DefaultMatch => ("match", 13, 6),
+        Kind::Import => ("import", 2, 9),
+        Kind::Assertion => ("assertion", 13, 6),
+        Kind::Overload => ("overload", 12, 3),
+        Kind::Operator => ("operator", 25, 24),
+    };
+    LspKind {
+        label,
+        symbol,
+        completion,
     }
 }
 

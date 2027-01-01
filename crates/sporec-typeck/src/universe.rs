@@ -5,6 +5,10 @@ use super::*;
 use ast::Level;
 use num_bigint::BigUint;
 
+fn has_flexible_levels(t: &T) -> bool {
+    t.any(&|f| matches!(f, Universe(h) if h.flexible()))
+}
+
 impl Height {
     pub(super) fn flexible(&self) -> bool {
         self.1.keys().any(|k| k.starts_with('?'))
@@ -33,7 +37,7 @@ impl Checker {
     }
 
     pub(super) fn resolve_levels(&self, t: &T) -> T {
-        if self.level_solutions.is_empty() || !t.any(&|f| matches!(f,Universe(h) if h.flexible())) {
+        if self.level_solutions.is_empty() || !has_flexible_levels(t) {
             return t.clone();
         }
         let mut cur = t.clone();
@@ -47,13 +51,7 @@ impl Checker {
         cur
     }
     pub(super) fn sub_level_slots(&self, slots: &[Slot], sub: &Subst) -> Vec<Slot> {
-        slots
-            .iter()
-            .map(|p| Slot {
-                ty: self.resolve_levels(&p.ty).sub(sub),
-                ..p.clone()
-            })
-            .collect()
+        core::map_slots(slots, |p| self.resolve_levels(&p.ty).sub(sub))
     }
     pub(super) fn resolve_height(&self, h: &Height) -> Height {
         if !h.flexible() {
@@ -323,15 +321,12 @@ impl Checker {
                         self.match_height(level, &self.height(env, arg), &mut sub);
                     }
                 }
-                let pat = self
-                    .resolve_levels(&p.ty.solved(&self.input_kinds))
-                    .sub(&sub);
-                if pat.any(&|f| matches!(f, Universe(u) if u.flexible())) {
-                    self.match_bound_levels(env, &pat, arg, &mut sub);
-                }
-                for (_, bound) in h.env.other_bounds(&p.key) {
+                let primary = p.ty.solved(&self.input_kinds);
+                for bound in std::iter::once(&primary)
+                    .chain(h.env.other_bounds(&p.key).iter().map(|(_, t)| t))
+                {
                     let pat = self.resolve_levels(bound).sub(&sub);
-                    if pat.any(&|f| matches!(f, Universe(u) if u.flexible())) {
+                    if has_flexible_levels(&pat) {
                         self.match_bound_levels(env, &pat, arg, &mut sub);
                     }
                 }
@@ -349,10 +344,12 @@ impl Checker {
                     let mut under = env.clone();
                     let mut names = Subst::new();
                     for (x, param) in xs.iter().zip(ps) {
-                        self.match_type_levels(&under, &x.ty.sub(&names), &param.ty, &mut sub);
-                        if x.key != "_" {
-                            names.insert(x.key.clone(), param.term());
-                        }
+                        self.match_type_levels(
+                            &under,
+                            &x.align_to(param, &mut names),
+                            &param.ty,
+                            &mut sub,
+                        );
                         under.insert(&param.key, param);
                     }
                     let expected = r.sub(&names).sub(&sub);
@@ -387,42 +384,20 @@ impl Checker {
         }
     }
     fn match_type_levels(&self, env: &Env, pat: &T, actual: &T, sub: &mut Subst) {
-        if pat == actual || !pat.any(&|f| matches!(f, Universe(h) if h.flexible())) {
+        if pat == actual || !has_flexible_levels(pat) {
             return;
         }
         let left = self.reduce(env, pat);
         let right = self.reduce(env, actual);
-        match (&*left, &*right) {
-            (Universe(l), Universe(r)) if l.flexible() => self.match_height(l, r, sub),
-            (Nominal(q, xs), Nominal(p, ys)) if q == p && xs.len() == ys.len() => {
-                for (x, y) in xs.iter().zip(ys) {
-                    self.match_type_levels(env, x, y, sub);
-                }
+        if let (Universe(l), Universe(r)) = (&*left, &*right) {
+            if l.flexible() {
+                self.match_height(l, r, sub);
             }
-            (Pi(xs, _, a), Pi(ys, _, b))
-            | (Forall(xs, a), Forall(ys, b))
-            | (Lambda(xs, a), Lambda(ys, b))
-                if xs.len() == ys.len() =>
-            {
-                let mut names = Subst::new();
-                for (x, y) in xs.iter().zip(ys) {
-                    self.match_type_levels(env, &x.ty.sub(&names), &y.ty, sub);
-                    if x.key != "_" {
-                        names.insert(x.key.clone(), y.term());
-                    }
-                }
-                self.match_type_levels(env, &a.sub(&names), b, sub);
-            }
-            (Sigma(xs), Sigma(ys)) if xs.len() == ys.len() => {
-                let mut names = Subst::new();
-                for (x, y) in xs.iter().zip(ys) {
-                    self.match_type_levels(env, &x.ty.sub(&names), &y.ty, sub);
-                    if x.key != "_" {
-                        names.insert(x.key.clone(), y.term());
-                    }
-                }
-            }
-            _ => {}
+        } else {
+            let Ok(()) = level_children(&left, &right, |x, y| {
+                self.match_type_levels(env, x, y, sub);
+                Ok::<_, std::convert::Infallible>(())
+            });
         }
     }
     fn match_bound_levels(&self, env: &Env, bound: &T, actual: &T, sub: &mut Subst) {
@@ -500,7 +475,7 @@ impl Checker {
                 let (owner, rest) = args.split_first()?;
                 self.neutral_signature(env, n, Some(owner), rest)
             }
-            Select(v, k) => {
+            Select(v, core::Projection { name: k, .. }) => {
                 let owner = self.reduce(env, &self.neutral_type(env, v)?);
                 if let Sigma(fields) = &*owner {
                     return v.tuple_field_type(fields, k.parse().ok()?);
@@ -526,6 +501,10 @@ impl Checker {
             Argument { value, .. } | Block(value) => self.neutral_type(env, value),
             Bool(_) => Some(T::builtin("Bool")),
             Integer(_) => Some(T::builtin("Int")),
+            Rational(_) => Some(T::builtin("Rat")),
+            Scalar(_) => Some(T::builtin("Scalar")),
+            MachineInt(m) => Some(T::named(m.ty_name())),
+            Float(f) => Some(T::named(f.ty_name())),
             Natural(_) => Some(T::builtin("Nat")),
             Text(_) => Some(T::builtin("Str")),
             Unit => Some(T::builtin("Unit")),
@@ -564,6 +543,7 @@ impl Checker {
                     q.as_str(),
                     "builtin.Ref"
                         | "builtin.List"
+                        | "builtin.Option"
                         | "builtin.Refined"
                         | "builtin.Either"
                         | "builtin.Id"
@@ -627,7 +607,7 @@ impl Checker {
                 let mut scope = env.clone();
                 scope.receiver = Some(Value::new(T::local(&format!("{root}#self")), owner.clone()));
                 let resolved = self.resolve_levels(r);
-                let subst = if resolved.any(&|f| matches!(f, Universe(u) if u.flexible())) {
+                let subst = if has_flexible_levels(&resolved) {
                     self.member_subst_in(&scope, root, &owner)
                 } else {
                     self.member_subst(root, &owner)
@@ -652,8 +632,7 @@ impl Checker {
     /// before subtyping. A speculative comparison must never treat two
     /// inconsistent uses of the same unknown as independently compatible.
     pub(super) fn unify_levels(&mut self, env: &Env, a: &T, b: &T, span: Span) -> Result<()> {
-        let flexible = |f: &core::Form| matches!(f, Universe(h) if h.flexible());
-        if a != b && (a.any(&flexible) || b.any(&flexible)) {
+        if a != b && (has_flexible_levels(a) || has_flexible_levels(b)) {
             self.level_equations(env, a, b, span)?;
         }
         Ok(())
@@ -665,60 +644,55 @@ impl Checker {
         }
         let left = self.reduce(env, a);
         let right = self.reduce(env, b);
-        match (&*left, &*right) {
-            (Universe(l), Universe(r)) if l.flexible() || r.flexible() => {
-                self.equate_levels(l, r, span)?
+        if let (Universe(l), Universe(r)) = (&*left, &*right) {
+            if l.flexible() || r.flexible() {
+                self.equate_levels(l, r, span)?;
             }
-            (Nominal(q, xs), Nominal(p, ys)) if q == p && xs.len() == ys.len() => {
-                for (x, y) in xs.iter().zip(ys) {
-                    self.level_equations(env, x, y, span)?;
-                }
-            }
-            (Pi(xs, _, a), Pi(ys, _, b))
-            | (Forall(xs, a), Forall(ys, b))
-            | (Lambda(xs, a), Lambda(ys, b))
-                if xs.len() == ys.len() =>
-            {
-                let renaming = self.level_telescope(env, xs, ys, span)?;
-                self.level_equations(env, &a.sub(&renaming), b, span)?;
-            }
-            (Sigma(xs), Sigma(ys)) if xs.len() == ys.len() => {
-                self.level_telescope(env, xs, ys, span)?;
-            }
-            _ => {}
+            return Ok(());
         }
-        Ok(())
-    }
-
-    fn level_telescope(
-        &mut self,
-        env: &Env,
-        xs: &[Slot],
-        ys: &[Slot],
-        span: Span,
-    ) -> Result<Subst> {
-        let mut names = Subst::new();
-        for (x, y) in xs.iter().zip(ys) {
-            self.level_equations(env, &x.ty.sub(&names), &y.ty, span)?;
-            if x.key != "_" {
-                names.insert(x.key.clone(), y.term());
-            }
-        }
-        Ok(names)
+        level_children(&left, &right, |x, y| self.level_equations(env, x, y, span))
     }
 }
 
+// Matching collects candidates; unification commits equations and may fail.
+// Both traverse exactly the same shapes in dependency order.
+fn level_children<E>(
+    a: &T,
+    b: &T,
+    mut visit: impl FnMut(&T, &T) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    let (xs, ys, result) = match (&**a, &**b) {
+        (Nominal(q, xs), Nominal(p, ys)) if q == p && xs.len() == ys.len() => {
+            return xs.iter().zip(ys).try_for_each(|(x, y)| visit(x, y));
+        }
+        (Pi(xs, _, a), Pi(ys, _, b))
+        | (Forall(xs, a), Forall(ys, b))
+        | (Lambda(xs, a), Lambda(ys, b)) => (xs, ys, Some((a, b))),
+        (Sigma(xs), Sigma(ys)) => (xs, ys, None),
+        _ => return Ok(()),
+    };
+    if xs.len() != ys.len() {
+        return Ok(());
+    }
+    let mut names = Subst::new();
+    for (x, y) in xs.iter().zip(ys) {
+        visit(&x.align_to(y, &mut names), &y.ty)?;
+    }
+    if let Some((a, b)) = result {
+        visit(&a.sub(&names), b)?;
+    }
+    Ok(())
+}
+
 fn flexible_names(t: &T, names: &mut Vec<String>) {
-    if let Universe(h) = &**t {
-        for n in h.1.keys() {
-            if n.starts_with('?') && !names.contains(n) {
-                names.push(n.clone());
+    t.for_each(|node| {
+        if let Universe(h) = node {
+            for n in h.1.keys() {
+                if n.starts_with('?') && !names.contains(n) {
+                    names.push(n.clone());
+                }
             }
         }
-    }
-    t.map(&mut |x| {
-        flexible_names(x, names);
-        x.clone()
     });
 }
 

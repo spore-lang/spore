@@ -3,6 +3,8 @@ Experimental. Spore preloads these basic types, dependent eliminators, identity 
 Write `a ~= b` for `Id` and `a ~~ b` for `Path`.
 """)
 
+import numeric;
+
 ## Mathematical integers, including negative values.
 pub primitive type Int {
     ## Embeds a natural number as a nonnegative integer.
@@ -256,10 +258,10 @@ pub primitive type Int {
         if (x == d.value * (x / d) + x % d,
             x % d >= 0,
             x % d < (if d.value < 0 { -d.value } else { d.value })) {
-            true
-        } else {
-            false
-        }
+                true
+            } else {
+                false
+            }
     }
 
     ## Extracts the equation from evidence of a successful division check.
@@ -271,123 +273,120 @@ pub primitive type Int {
     pub fn remainder_bounds(
         x: Int, d: Int.NonZero, erased h: when (Int.division_valid(x, d))
     ) -> when (x % d >= 0, x % d < (if d.value < 0 { -d.value } else { d.value })) { _ }
-}
 
-## A byte value from zero up to but excluding 256. Host byte channels carry `List[Byte]`.
-pub open static Byte: Type@<0> = Int when (Int.le(0, self), Int.lt(self, 256));
-
-## IEEE 754 binary32 values. Use `bits` to observe the representation, including NaN payloads.
-pub primitive type F32 {
-    ## Interprets the low 32 bits of any integer as a binary32 encoding.
-    pub primitive fn from_bits(bits: Int) -> F32;
-
-    ## Returns the unsigned 32-bit encoding, including the sign of zero.
-    pub primitive fn bits(x: F32) -> Int;
-
-    ## Rounds an integer to the nearest binary32 value, breaking ties to even.
-    pub primitive fn from_int(x: Int) -> F32;
-
-    ## Rounds to binary32 with ties to even. A NaN becomes the canonical quiet NaN.
-    pub primitive fn from_f64(x: F64) -> F32;
-
-    ## Adds with one rounding to nearest, ties to even.
-    pub primitive fn add(x: F32, y: F32) -> F32;
-
-    ## Subtracts with one rounding to nearest, ties to even.
-    pub primitive fn subtract(x: F32, y: F32) -> F32;
-
-    ## Multiplies with one rounding to nearest, ties to even.
-    pub primitive fn multiply(x: F32, y: F32) -> F32;
-
-    ## Divides with one rounding to nearest, ties to even. Zero divisors follow IEEE 754.
-    pub primitive fn divide(x: F32, y: F32) -> F32;
-
-    ## Returns the correctly rounded square root, preserving signed zeros.
-    pub primitive fn sqrt(x: F32) -> F32;
-
-    ## Flips only the sign bit, even for a NaN.
-    pub primitive fn negate(x: F32) -> F32;
-
-    ## Steps toward positive infinity. A NaN becomes the canonical quiet NaN.
-    pub primitive fn next_up(x: F32) -> F32;
-
-    ## Steps toward negative infinity. A NaN becomes the canonical quiet NaN.
-    pub primitive fn next_down(x: F32) -> F32;
-
-    ## Compares numerically. Signed zeros compare equal. A NaN never compares equal.
-    pub primitive fn same(x: F32, y: F32) -> Bool;
-
-    ## Tests strict numerical order. Returns false if either operand is a NaN.
-    pub primitive fn lt(x: F32, y: F32) -> Bool;
-
-    ## Tests non-strict numerical order. Returns false if either operand is a NaN.
-    pub primitive fn le(x: F32, y: F32) -> Bool;
-
-    ## Returns false for infinities and NaNs, true for all other values.
-    pub primitive fn is_finite(x: F32) -> Bool;
-
-    ## Rounds toward negative infinity. A NaN becomes the canonical quiet NaN.
-    pub fn from_f64_down(x: F64) -> F32 {
-        let nearest = F32.from_f64(x);
-        if F64.lt(x, F64.from_f32(nearest)) { F32.next_down(nearest) } else { nearest }
+    ## Returns the nonnegative magnitude of an integer.
+    pub open fn abs(x: Int) -> Int {
+        if Int.lt(x, 0) { Int.negate(x) } else { x }
     }
 
-    ## Rounds toward positive infinity. A NaN becomes the canonical quiet NaN.
-    pub fn from_f64_up(x: F64) -> F32 {
-        let nearest = F32.from_f64(x);
-        if F64.lt(F64.from_f32(nearest), x) { F32.next_up(nearest) } else { nearest }
+    ## Converts a nonnegative integer to `Nat`, returning `None` for negative values.
+    pub open fn to_nat(x: Int) -> Option[Nat] {
+        Int.induct(
+            _ => Option[Nat],
+            n => Option[Nat].Some { value: n },
+            _ => Option[Nat].None {},
+            x
+        )
     }
 }
 
-## IEEE 754 binary64 values. Use `bits` to observe the representation, including NaN payloads.
-pub primitive type F64 {
-    ## Interprets the low 64 bits of any integer as a binary64 encoding.
-    pub primitive fn from_bits(bits: Int) -> F64;
+## Exact rational numbers in canonical reduced form (`denominator > 0`).
+pub primitive type Rat {
+    ## Embeds an integer as an exact rational with denominator `1`.
+    pub primitive fn of_int(n: Int) -> Rat;
 
-    ## Returns the unsigned 64-bit encoding, including the sign of zero.
-    pub primitive fn bits(x: F64) -> Int;
+    ## Constructs the reduced rational `num / den` for a nonzero integer denominator.
+    pub primitive fn of_pair(num: Int, den: Int.NonZero) -> Rat;
 
-    ## Rounds an integer to the nearest binary64 value, breaking ties to even.
-    pub primitive fn from_int(x: Int) -> F64;
+    ## Returns the signed canonical numerator (`0` for zero).
+    pub primitive fn numerator(x: Rat) -> Int;
 
-    ## Widens exactly except that a NaN becomes the canonical quiet NaN.
-    pub primitive fn from_f32(x: F32) -> F64;
+    ## Returns the strictly positive canonical denominator (`1` for zero).
+    pub primitive fn denominator(x: Rat) -> Int;
 
-    ## Adds with one rounding to nearest, ties to even.
-    pub primitive fn add(x: F64, y: F64) -> F64;
+    ## Adds two exact rationals.
+    pub primitive fn add(x: Rat, y: Rat) -> Rat;
 
-    ## Subtracts with one rounding to nearest, ties to even.
-    pub primitive fn subtract(x: F64, y: F64) -> F64;
+    ## Returns the additive inverse of an exact rational.
+    pub primitive fn negate(x: Rat) -> Rat;
 
-    ## Multiplies with one rounding to nearest, ties to even.
-    pub primitive fn multiply(x: F64, y: F64) -> F64;
+    ## Subtracts the second exact rational from the first.
+    pub primitive fn subtract(x: Rat, y: Rat) -> Rat;
 
-    ## Divides with one rounding to nearest, ties to even. Zero divisors follow IEEE 754.
-    pub primitive fn divide(x: F64, y: F64) -> F64;
+    ## Multiplies two exact rationals.
+    pub primitive fn multiply(x: Rat, y: Rat) -> Rat;
 
-    ## Returns the correctly rounded square root, preserving signed zeros.
-    pub primitive fn sqrt(x: F64) -> F64;
+    ## Tests whether the first rational is less than or equal to the second.
+    pub primitive fn le(x: Rat, y: Rat) -> Bool;
 
-    ## Flips only the sign bit, even for a NaN.
-    pub primitive fn negate(x: F64) -> F64;
+    ## Tests strict rational order.
+    pub open fn lt(x: Rat, y: Rat) -> Bool {
+        if Rat.le(y, x) { false } else { true }
+    }
 
-    ## Steps toward positive infinity. A NaN becomes the canonical quiet NaN.
-    pub primitive fn next_up(x: F64) -> F64;
+    ## Tests whether the first rational is greater than or equal to the second.
+    pub open fn ge(x: Rat, y: Rat) -> Bool { Rat.le(y, x) }
 
-    ## Steps toward negative infinity. A NaN becomes the canonical quiet NaN.
-    pub primitive fn next_down(x: F64) -> F64;
+    ## Tests whether the first rational is greater than the second.
+    pub open fn gt(x: Rat, y: Rat) -> Bool { Rat.lt(y, x) }
 
-    ## Compares numerically. Signed zeros compare equal. A NaN never compares equal.
-    pub primitive fn same(x: F64, y: F64) -> Bool;
+    ## Tests canonical rational equality.
+    pub primitive fn same(x: Rat, y: Rat) -> Bool;
 
-    ## Tests strict numerical order. Returns false if either operand is a NaN.
-    pub primitive fn lt(x: F64, y: F64) -> Bool;
+    ## Returns `false` for zero and `true` for every other rational.
+    pub open fn is_nonzero(x: Rat) -> Bool {
+        if Rat.same(0.0, x) { false } else { true }
+    }
 
-    ## Tests non-strict numerical order. Returns false if either operand is a NaN.
-    pub primitive fn le(x: F64, y: F64) -> Bool;
+    ## A rational with evidence that `Rat.is_nonzero` holds.
+    pub open static NonZero: Type@<0> = Rat when Rat.is_nonzero(self);
 
-    ## Returns false for infinities and NaNs, true for all other values.
-    pub primitive fn is_finite(x: F64) -> Bool;
+    ## Divides two exact rationals using a nonzero divisor.
+    pub primitive fn divide(x: Rat, y: Rat.NonZero) -> Rat;
+
+    ## Rounds toward negative infinity to the greatest integer not exceeding `x`.
+    pub primitive fn floor(x: Rat) -> Int;
+
+    ## Rounds toward positive infinity to the least integer not less than `x`.
+    pub primitive fn ceil(x: Rat) -> Int;
+
+    ## Truncates toward zero to the nearest integer between `0` and `x`.
+    pub primitive fn trunc(x: Rat) -> Int;
+}
+
+## An 8-bit unsigned machine byte (`numeric.U8`). Host byte channels carry `List[Byte]`.
+pub open static Byte: Type@<0> = numeric.U8;
+
+## A Unicode scalar value (`0x0000..=0xD7FF` or `0xE000..=0x10FFFF`).
+pub primitive type Scalar {
+    ## Returns the Unicode scalar code point as a mathematical integer.
+    pub primitive fn to_int(c: Scalar) -> Int;
+
+    ## Returns the Unicode scalar code point as an unsigned 32-bit machine integer.
+    pub primitive fn to_u32(c: Scalar) -> numeric.U32;
+
+    ## Converts an integer to `Scalar` when it is a valid Unicode scalar value.
+    pub primitive fn try_from_int(n: Int) -> Option[Scalar];
+
+    ## Converts a `U32` to `Scalar` when it is a valid Unicode scalar value.
+    pub primitive fn try_from_u32(n: numeric.U32) -> Option[Scalar];
+
+    ## Tests equality of two Unicode scalar values.
+    pub primitive fn same(x: Scalar, y: Scalar) -> Bool;
+
+    ## Tests code-point order `x <= y`.
+    pub primitive fn le(x: Scalar, y: Scalar) -> Bool;
+
+    ## Tests strict code-point order `x < y`.
+    pub open fn lt(x: Scalar, y: Scalar) -> Bool {
+        if Scalar.le(y, x) { false } else { true }
+    }
+
+    ## Tests code-point order `x >= y`.
+    pub open fn ge(x: Scalar, y: Scalar) -> Bool { Scalar.le(y, x) }
+
+    ## Tests strict code-point order `x > y`.
+    pub open fn gt(x: Scalar, y: Scalar) -> Bool { Scalar.lt(y, x) }
 }
 
 ## Unicode strings.
@@ -398,7 +397,10 @@ pub primitive type Str {
 
     ## Returns the Unicode scalar values in order, preserving NUL and combining characters.
     @doc.example("scalar-utf8#middle")
-    pub primitive fn scalars(text: Str) -> List[Int];
+    pub primitive fn scalars(text: Str) -> List[Scalar];
+
+    ## Constructs a Unicode string from an ordered list of Unicode scalar values without normalization.
+    pub primitive fn from_scalars(xs: List[Scalar]) -> Str;
 }
 
 ## An opaque reference issued by a host. Each operation checks its owner, generation and liveness.
@@ -445,6 +447,32 @@ pub type@<u, v> Refined[A: Type@<u>, P: A -> Type@<v>] {
     pub erased field valid: P(value);
 
     refines value;
+}
+
+## An optional value that is either `None` or `Some` carrying a payload of type `A`.
+pub type@<u> Option[A: Type@<u>] {
+    cases {
+        ## Represents the absence of a value.
+        None;
+        ## Wraps a present value of type `A`.
+        Some {
+            ## The payload value carried when present.
+            pub field value: A;
+        }
+    }
+
+    ## Eliminates an optional value into a dependent motive `C`.
+    pub open fn@<i, v> induct[X: Type@<i>](
+        C: Option[X] -> Type@<v>,
+        at_none: C(Option[X].None {}),
+        at_some: (x: X) -> C(Option[X].Some { value: x }),
+        opt: Option[X]
+    ) -> C(opt) {
+        match opt {
+            Option[X].None {} => at_none,
+            Option[X].Some { value: let x } => at_some(x)
+        }
+    }
 }
 
 ## Holds a value from one of two types. The branch determines the type of the payload.
@@ -517,6 +545,87 @@ pub primitive type@<u> Ref[A: Type@<u>] {
     ## Replaces the value stored in `cell` with `value`.
     @doc.example("ref-basic#alias")
     pub primitive fn@<v> set[T: Type@<v>](cell: Ref[T], value: T) ~> Unit;
+}
+
+## A fixed-length mutable byte buffer. Aliases share writes. Snapshots remain immutable.
+pub primitive type ByteBuffer {
+    ## Allocates a fresh zero-filled buffer. Returns `None` for an invalid length or failed reservation.
+    pub primitive fn new(length: Int) ~> Option[ByteBuffer];
+
+    ## Returns the number of bytes in the buffer.
+    pub primitive fn length(buffer: ByteBuffer) ~> Int;
+
+    ## Reads one byte at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_u8(buffer: ByteBuffer, offset: Int) ~> Option[Byte];
+
+    ## Writes one byte at `offset`. Returns `false` without changes when out of bounds.
+    pub primitive fn write_u8(buffer: ByteBuffer, offset: Int, value: Byte) ~> Bool;
+
+    ## Copies all bytes starting at offset. Returns `false` without changes on failure.
+    pub primitive fn write(buffer: ByteBuffer, offset: Int, bytes: List[Byte]) ~> Bool;
+
+    ## Reads a little-endian unsigned 16-bit integer at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_u16_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U16];
+
+    ## Writes a little-endian unsigned 16-bit integer at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_u16_le(buffer: ByteBuffer, offset: Int, value: numeric.U16) ~> Bool;
+
+    ## Reads a big-endian unsigned 16-bit integer at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_u16_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U16];
+
+    ## Writes a big-endian unsigned 16-bit integer at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_u16_be(buffer: ByteBuffer, offset: Int, value: numeric.U16) ~> Bool;
+
+    ## Reads a little-endian unsigned 32-bit integer at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_u32_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U32];
+
+    ## Writes a little-endian unsigned 32-bit integer at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_u32_le(buffer: ByteBuffer, offset: Int, value: numeric.U32) ~> Bool;
+
+    ## Reads a big-endian unsigned 32-bit integer at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_u32_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U32];
+
+    ## Writes a big-endian unsigned 32-bit integer at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_u32_be(buffer: ByteBuffer, offset: Int, value: numeric.U32) ~> Bool;
+
+    ## Reads a little-endian unsigned 64-bit integer at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_u64_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U64];
+
+    ## Writes a little-endian unsigned 64-bit integer at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_u64_le(buffer: ByteBuffer, offset: Int, value: numeric.U64) ~> Bool;
+
+    ## Reads a big-endian unsigned 64-bit integer at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_u64_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U64];
+
+    ## Writes a big-endian unsigned 64-bit integer at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_u64_be(buffer: ByteBuffer, offset: Int, value: numeric.U64) ~> Bool;
+
+    ## Reads a little-endian IEEE 754 binary32 at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_f32_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F32];
+
+    ## Writes a little-endian IEEE 754 binary32 at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_f32_le(buffer: ByteBuffer, offset: Int, value: numeric.F32) ~> Bool;
+
+    ## Reads a big-endian IEEE 754 binary32 at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_f32_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F32];
+
+    ## Writes a big-endian IEEE 754 binary32 at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_f32_be(buffer: ByteBuffer, offset: Int, value: numeric.F32) ~> Bool;
+
+    ## Reads a little-endian IEEE 754 binary64 at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_f64_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F64];
+
+    ## Writes a little-endian IEEE 754 binary64 at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_f64_le(buffer: ByteBuffer, offset: Int, value: numeric.F64) ~> Bool;
+
+    ## Reads a big-endian IEEE 754 binary64 at `offset`. Returns `None` when out of bounds.
+    pub primitive fn read_f64_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F64];
+
+    ## Writes a big-endian IEEE 754 binary64 at `offset`. Failure leaves the buffer unchanged.
+    pub primitive fn write_f64_be(buffer: ByteBuffer, offset: Int, value: numeric.F64) ~> Bool;
+
+    ## Captures exactly `length` bytes starting at `offset`. Returns `None` on failure.
+    pub primitive fn snapshot(buffer: ByteBuffer, offset: Int, length: Int) ~> Option[List[Byte]];
 }
 
 ## Natural numbers generated by zero and successor.
@@ -668,6 +777,21 @@ pub type@<u> List[A: Type@<u>] {
         List.induct[X](_ => S, initial, (x, _, rest) => step(x, rest), xs)
     }
 
+    ## Applies the pure function `step` to each element of `xs` and returns the results in input order.
+    @doc.example("list-map#sizes")
+    @doc.example("list-map#empty")
+    pub open fn@<i, v> map[X: Type@<i>, Y: Type@<v>](step: X -> Y, xs: List[X]) -> List[Y] {
+        List.fold_right[X, List[Y]]((x, tail) => List[Y].Item { value: step(x), rest: tail }, [], xs)
+    }
+
+    ## Returns the same results as `List.map` and permits parallel evaluation of independent elements.
+    ## Native builds may use up to eight workers for closed functions from `List[Byte]` to `List[Byte]`.
+    ## Use this for substantial work per chunk. Small batches and unsupported representations run sequentially.
+    @doc.example("list-map#lengths")
+    pub open fn@<i, v> parallel_map[X: Type@<i>, Y: Type@<v>](step: X -> Y, xs: List[X]) -> List[Y] {
+        List.map[X, Y](step, xs)
+    }
+
     ## Returns the elements of `xs` followed by those of `ys`, preserving the order of both lists.
     pub open fn@<i> append[X: Type@<i>](xs: List[X], ys: List[X]) -> List[X] {
         List.fold_right[X, List[X]]((x, rest) => List[X].Item { value: x, rest: rest }, ys, xs)
@@ -678,7 +802,7 @@ pub type@<u> List[A: Type@<u>] {
         step: (S, X) -> S, initial: S, xs: List[X], ys: List[X]
     ) -> (
         List.fold_left[X, S](step, initial, List.append[X](xs, ys)) ~=
-        List.fold_left[X, S](step, List.fold_left[X, S](step, initial, xs), ys)
+            List.fold_left[X, S](step, List.fold_left[X, S](step, initial, xs), ys)
     ) {
         match xs {
             List[X].Empty {} => refl(List.fold_left[X, S](step, initial, ys)),
@@ -700,6 +824,60 @@ pub type@<u> List[A: Type@<u>] {
                 if test(x) { List.every[X](tail, test) } else { false }
         }
     }
+
+    # The stack holds one sorted run for each set bit of the input count,
+    # newest first. Only adjacent runs of equal size are combined on insertion.
+    type@<i> Run[X: Type@<i>] {
+        field size: Int;
+        field items: List[X];
+    }
+
+    open fn@<i> reverse_onto[X: Type@<i>](rev: List[X], tail: List[X]) -> List[X] {
+        List.fold_left[X, List[X]]((rest, x) => List[X].Item { value: x, rest: rest }, tail, rev)
+    }
+
+    # The left run came first. Take from the right only when it strictly precedes the left.
+    open fn@<i> merge[X: Type@<i>](
+        left: List[X], right: List[X], rev: List[X], less: (X, X) -> Bool
+    ) -> List[X] {
+        match (left, right) {
+            (List.Empty {}, _) => List.reverse_onto[X](rev, right),
+            (_, List.Empty {}) => List.reverse_onto[X](rev, left),
+            (List.Item { value: let x, rest: let xs }, List.Item { value: let y, rest: let ys }) =>
+                if less(y, x) {
+                    List.merge[X](left, ys, List[X].Item { value: y, rest: rev }, less)
+                } else { List.merge[X](xs, right, List[X].Item { value: x, rest: rev }, less) },
+        }
+    }
+
+    open fn@<i> push_run[X: Type@<i>](
+        stack: List[List.Run[X]], run: List.Run[X], less: (X, X) -> Bool
+    ) -> List[List.Run[X]] {
+        match stack {
+            List.Item { value: let older, rest: let tail } when older.size == run.size =>
+                List.push_run[X](tail, List.Run[X] {
+                    size: run.size * 2, items: List.merge[X](older.items, run.items, [], less)
+                }, less),
+            _ => List[List.Run[X]].Item { value: run, rest: stack },
+        }
+    }
+
+    @doc("""
+    Stably sorts `xs` using a strict weak order. Pass `less(a, b)` that returns
+    `true` when `a` belongs before `b`. Elements that compare neither way keep
+    their input order. Sorting takes O(n log n) comparisons in the worst case.
+    """)
+    @doc.example("list-sort-by#order")
+    pub open fn@<i> sort_by[X: Type@<i>](xs: List[X], less: (X, X) -> Bool) -> List[X] {
+        let runs = List.fold_left[X, List[List.Run[X]]](
+            (stack, x) => List.push_run[X](stack, List.Run[X] { size: 1, items: [x] }, less),
+            [],
+            xs
+        );
+        List.fold_left[List.Run[X], List[X]](
+            (newer, older) => List.merge[X](older.items, newer, [], less), [], runs
+        )
+    }
 }
 
 ## An immutable sequence with zero-based indexing. Use `Array.from_list` to build one from a list literal.
@@ -709,7 +887,7 @@ pub type@<u> Array[A: Type@<u>] {
     ## Returns the element at `index`, or `fallback` for a negative or out-of-range index.
     pub field get_or: (index: Int, fallback: A) -> A;
 
-    ## Preserves input order. Native code builds a dense index once for constant-time reads.
+    ## Preserves input order. Native code and the interpreter build an index once for constant-time reads.
     pub open fn@<i> from_list[X: Type@<i>](xs: List[X]) -> Array[X] {
         Array[X] { length: List.length[X](xs), get_or: Array.index[X](xs) }
     }
@@ -996,33 +1174,35 @@ pub open fn@<u> is_set(A: Type@<u>) -> Type@<u> {
 @doc.example("builtin-preloaded-names")
 pub open static@<u, v> funext = Id.funext@<u, v>;
 
-## Adds two integers or two natural numbers. Both inputs must belong to the same number type.
+## Adds two numbers of the same theoretical numeric type (`Int`, `Nat`, or `Rat`).
 @doc.example("overload-arithmetic#integer")
 @doc.example("overload-arithmetic#natural")
-pub overload add { Int.add; Nat.plus; }
+pub overload add { Int.add; Nat.plus; Rat.add; }
 
-## Multiplies two integers or two natural numbers.
+## Multiplies two numbers of the same theoretical numeric type (`Int`, `Nat`, or `Rat`).
 @doc.example("overload-arithmetic#product")
-pub overload multiply { Int.multiply; Nat.multiply; }
+pub overload multiply { Int.multiply; Nat.multiply; Rat.multiply; }
 
-## Compares two integers, natural numbers or strings for equality.
+## Compares two integers, natural numbers, rationals, strings, or scalars for equality.
 @doc.example("overload-arithmetic#text")
-pub overload same { Int.same; Nat.same; Str.same; }
+pub overload same { Int.same; Nat.same; Rat.same; Str.same; Scalar.same; }
 
 # Preloaded notation. Each declaration binds one role in the surrounding scope.
-prefix:70 "-" = Int.negate;
+prefix:70 "-" = overload { Int.negate; Rat.negate; };
 infixl:70 "*" = multiply;
-infixl:70 "/" = Int.divide;
+infixl:70 "/" = overload { Int.divide; Rat.divide; };
 infixl:70 "%" = Int.remainder;
 infixl:60 "+" = add;
-infixl:60 "-" = Int.subtract;
+infixl:60 "-" = overload { Int.subtract; Rat.subtract; };
 infix:50 "==" = same;
 infix:50 "!=" = overload {
     (x: Int, y: Int) => if Int.same(x, y) { false } else { true };
     (x: Nat, y: Nat) => if Nat.same(x, y) { false } else { true };
+    (x: Rat, y: Rat) => if Rat.same(x, y) { false } else { true };
     (x: Str, y: Str) => if Str.same(x, y) { false } else { true };
+    (x: Scalar, y: Scalar) => if Scalar.same(x, y) { false } else { true };
 };
-infix:50 "<" = overload { Int.lt; Nat.lt; };
-infix:50 ">" = overload { Int.gt; Nat.gt; };
-infix:50 "<=" = overload { Int.le; Nat.le; };
-infix:50 ">=" = overload { Int.ge; Nat.ge; };
+infix:50 "<" = overload { Int.lt; Nat.lt; Rat.lt; Scalar.lt; };
+infix:50 ">" = overload { Int.gt; Nat.gt; Rat.gt; Scalar.gt; };
+infix:50 "<=" = overload { Int.le; Nat.le; Rat.le; Scalar.le; };
+infix:50 ">=" = overload { Int.ge; Nat.ge; Rat.ge; Scalar.ge; };

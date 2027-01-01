@@ -102,6 +102,39 @@ fn contradiction_search_checks_the_complete_condition_and_accepts_alternatives()
 }
 
 #[test]
+fn checking_a_saved_condition_keeps_its_original_decision() {
+    // A neutral decision can still be compared with another spelling
+    // of the same input. Its positive premise must not erase the input.
+    let aliases = "fn keep(i: Int) -> Int { i }
+        fn valid(i: Int) -> Bool { match i { 0 => false, _ => true, } }
+        fn proof(i: Int, j: Int) -> Int {
+            let a = keep(i);
+            let b = keep(a);
+            if h: valid(b) {
+                let _: when (valid(keep(a))) = h;
+                1
+            } else { 0 }
+        }";
+    check(aliases);
+    reject(
+        &aliases.replace("valid(keep(a))", "valid(keep(j))"),
+        "type_mismatch",
+    );
+
+    // Even the successful arm of an impossible test must be checked.
+    // Its bound proof has type Empty because the condition computes.
+    let known = "fn absurd(erased e: Empty) -> Int { match e {} }
+        type Switch { pub field on: Bool; }
+        fn wrap(b: Bool) -> Switch { Switch { on: b } }
+        fn smaller(x: Int) -> Bool { match x { 2 => false, _ => true, } }
+        fn main() -> Int {
+            if h: wrap(smaller(2)).on { absurd(h) } else { 7 }
+        }";
+    check(known);
+    reject(&known.replace("smaller(2)", "smaller(1)"), "type_mismatch");
+}
+
+#[test]
 fn a_false_condition_can_supply_empty_without_an_intermediate_binding() {
     assert_eq!(
         run("fn main() -> Int {
@@ -241,11 +274,55 @@ fn transparent_decisions_keep_their_identity() {
     check(
         "fn nz(d:Int) -> Int { let zero=0; if d == zero {0} else {1/d} }
            fn mixed(d:Int,b:Bool) -> Int { let ok=d!=0; let p=(b,ok); if p {1/d} else {0} }
+           fn guarded(d:Int,b:Bool) -> Int { let ok=d!=0; let p=(b,ok); match b { _ when p => 1/d, _ => 0 } }
+           fn split(d:Int,b:Bool) -> Int { let ok=d!=0; let p=(b,ok); match p { (Bool.True {},Bool.True {}) => 1/d, _ => 0 } }
            fn nested(d:Int,b:Bool) -> Int { if ((b,d!=0),true) {1/d} else {0} }",
     );
     reject(
         "fn wrong(d:Int, x:Int) -> Int { let ok = d != 0; if ok { let d = x; 12 / d } else { 0 } }",
         "missing_evidence",
+    );
+}
+
+#[test]
+fn recursive_subjects_keep_their_solved_levels_in_local_facts() {
+    // Duplicating the accumulator makes unfolding the neutral fold exponential.
+    let fold = "List.fold_left[Int, Int]((a, b) => a + b + a, 1, xs)";
+    let proof = "if n > 0 { Positive { value: n, valid: _ } } else { fallback }";
+    let positive = "type Positive { field value: Int; erased field valid: when (value > 0); }";
+    let program = |body: &str| {
+        format!("{positive} fn test(xs: List[Int], fallback: Positive) -> Positive {{ {body} }}")
+    };
+    for body in [
+        format!("let n = {fold}; {proof}"),
+        format!("let (let n, _) = ({fold}, 0); {proof}"),
+        format!("if let n = {fold} {{ {proof} }} else {{ fallback }}"),
+        format!("match {fold} {{ let n => {proof} }}"),
+        format!("match true {{ Bool.True {{}} when (let n = {fold}) => {proof}, _ => fallback }}"),
+    ] {
+        check(&program(&body));
+    }
+    reject(
+        &program(&format!(
+            "let n = {fold};
+             if n > 0 {{ let n = n - 1; Positive {{ value: n, valid: _ }} }} else {{ fallback }}"
+        )),
+        "missing_evidence",
+    );
+    assert_eq!(
+        run(&format!(
+            "{positive}
+             fn test(xs: List[Int], fallback: Positive, r: Ref[Int]) ~> Positive {{
+                 let (let n, _) = ({fold}, Ref.set(r, Ref.get(r) + 1));
+                 {proof}
+             }}
+             fn main() ~> Int {{
+                 let r = Ref.new(0);
+                 let answer = test([2], Positive {{ value: 1, valid: _ }}, r);
+                 answer.value * 10 + Ref.get(r)
+             }}"
+        )),
+        "41"
     );
 }
 

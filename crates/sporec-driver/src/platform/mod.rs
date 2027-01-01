@@ -1,9 +1,13 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
-//! check the complete graph, then link it to an explicit Rust provider.
+//! check the complete graph, then link it to an explicit provider.
+pub mod audit;
 pub mod console;
 mod git;
 mod manifest;
+mod provider;
 mod registry;
+#[cfg(unix)]
+pub mod worker;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
@@ -29,9 +33,14 @@ pub struct Origin {
 /// can construct one, so an import map cannot be detached from its sources.
 #[derive(Clone)]
 pub struct Snapshot {
+    #[cfg(unix)]
+    platform_archive: Option<String>,
     name: String,
     manifests: Vec<String>,
     origin: Origin,
+    provider: Option<Box<provider::Provider>>,
+    #[cfg(unix)]
+    worker: Option<std::rc::Rc<worker::Bundle>>,
     pub(crate) names: Vec<String>,
     pub(crate) sources: Vec<SourceFile>,
     #[cfg(feature = "native")]
@@ -42,6 +51,9 @@ pub struct Snapshot {
 pub struct Checked {
     name: String,
     origin: Origin,
+    provider: Option<Box<provider::Provider>>,
+    #[cfg(unix)]
+    worker: Option<std::rc::Rc<worker::Bundle>>,
     pub sources: Vec<SourceFile>,
     checked: CheckedImage,
     pub warnings: Vec<Diagnostic>,
@@ -59,6 +71,22 @@ pub use manifest::{
     publish, script_packages, why, why_script,
 };
 pub use registry::{SearchResult, Tool, search};
+
+#[derive(Debug, Clone, Copy)]
+pub enum Resolution {
+    Sync { locked: bool },
+    Update,
+}
+
+impl Resolution {
+    pub fn command(self) -> Packages<'static> {
+        match self {
+            Self::Sync { locked: false } => Packages::Sync,
+            Self::Sync { locked: true } => Packages::Fetch { locked: true },
+            Self::Update => Packages::Update,
+        }
+    }
+}
 
 #[derive(Default, serde::Serialize)]
 pub struct UpdatePlan {
@@ -87,10 +115,13 @@ pub struct DependencyEdge {
     pub requirement: String,
 }
 
+#[derive(Debug, Clone)]
 pub enum Packages<'a> {
     Fetch { locked: bool },
+    Sync,
     Update,
     Add(&'a str),
+    Remove(&'a str),
 }
 
 /// Only explicit package commands may consult the index or write project state.
@@ -129,10 +160,19 @@ impl Snapshot {
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn check(self) -> Result<Checked, CheckFailure> {
+        self.check_with(None)
+    }
+    pub(crate) fn check_with(
+        self,
+        session: Option<&mut crate::CheckSession>,
+    ) -> Result<Checked, CheckFailure> {
         let Snapshot {
             name,
             manifests,
             origin,
+            provider,
+            #[cfg(unix)]
+            worker,
             names,
             sources,
             assembly,
@@ -152,10 +192,21 @@ impl Snapshot {
                 diagnostics,
             });
         }
-        let (checked, warnings) = match platform::check(&names, &modules, *assembly) {
+        let result = match session {
+            Some(cache) => cache.check_platform(&names, &modules, *assembly),
+            None => platform::check(&names, &modules, *assembly),
+        };
+        let (checked, warnings) = match result {
             Ok(result) => result,
             Err(problem) => return Err(crate::holes::type_failure(sources, &manifests, problem)),
         };
+        #[cfg(unix)]
+        if let Some(bundle) = &worker {
+            bundle
+                .bindings()
+                .and_then(|b| b.validate(&checked))
+                .map_err(CheckFailure::Message)?;
+        }
         let warnings = warnings
             .into_iter()
             .map(|p| problem_diagnostic(&sources, p, Severity::Warning))
@@ -163,6 +214,9 @@ impl Snapshot {
         Ok(Checked {
             name,
             origin,
+            provider,
+            #[cfg(unix)]
+            worker,
             sources,
             checked,
             warnings,
@@ -198,8 +252,12 @@ impl Checked {
         sporec_codegen::aot::project(&self.checked, entry)
     }
 
+    fn suite(&self) -> crate::check::Suite<'_> {
+        crate::check::Suite::new(self.checked.image(), &format!("{}::", self.name))
+    }
+
     pub fn tests(&self) -> Vec<(String, Result<bool, String>)> {
-        crate::check::tests(self.checked.image(), &format!("{}::", self.name))
+        self.suite().interpret()
     }
 
     pub fn name(&self) -> &str {

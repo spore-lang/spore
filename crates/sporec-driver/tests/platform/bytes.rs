@@ -15,7 +15,8 @@ pub fn exchange(data: List[os.Byte]) ~> List[os.Byte] { native.echo(data) }"#,
     );
     p.write(
         "third-party/src/bridge.sp",
-        r#"import os;
+        r#"import numeric;
+import os;
 static Bytes = List[os.Byte];
 type Exports {
     pub field transfer: Bytes ~> Bytes;
@@ -25,11 +26,11 @@ type Exports {
 }
 fn connect(app: Bytes ~> Bytes) -> Exports {
     Exports { transfer: app, encode: s => os.Path.from_text(s).bytes,
-        sum: xs => List.induct[os.Byte](_ => Int, 0, (b,_,tail) => b.value + tail, xs),
+        sum: xs => List.induct[os.Byte](_ => Int, 0, (b,_,tail) => numeric.U8.to_int(b) + tail, xs),
         replace_head: xs => match xs {
             List[os.Byte].Empty {} => [],
             List[os.Byte].Item { value: let b, rest: let tail } =>
-                if b.value == 255 { List[os.Byte].Item { value: 0, rest: tail } } else { xs },
+                if 255u8 = b { List[os.Byte].Item { value: 0u8, rest: tail } } else { xs },
         },
     }
 }"#,

@@ -42,7 +42,9 @@ fn semver_round_trips_identifiers_including_build_metadata() {
     let cases = r#"
         fn roundtrip(text: Str) -> Bool {
             match parse(text) {
-                Parsed.Valid { version: let v } => lex[Int](render(v), Str.scalars(text), scalar) == 0,
+                Parsed.Valid { version: let v } => {
+                    lex[Int](render(v), List.map[Scalar, Int](Scalar.to_int, Str.scalars(text)), scalar) == 0
+                },
                 Parsed.Invalid {} => false,
             }
         }

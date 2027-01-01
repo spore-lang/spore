@@ -63,8 +63,8 @@ fn fields(xs: value.Members, sort: Bool) -> List[Field] {
 
 fn write(v: value.Value, sort: Bool, tail: Chars) -> Chars {
     match v {
-        value.Value.Null {} => List.append[Int](Str.scalars("null"), tail),
-        value.Value.Flag { value: let b } => List.append[Int](Str.scalars(if b { "true" } else { "false" }), tail),
+        value.Value.Null {} => List.append[Int](text.of_str("null"), tail),
+        value.Value.Flag { value: let b } => List.append[Int](text.of_str(if b { "true" } else { "false" }), tail),
         value.Value.Number { value: let n } => List.append[Int](n.render(), tail),
         value.Value.String { value: let s } => quote(s, tail),
         value.Value.Array { items: let xs } => text.push(91, elements(xs, sort, text.push(93, tail))),

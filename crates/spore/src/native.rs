@@ -5,7 +5,7 @@ use sporec_driver::{
     Host,
     build::{self, Prepared},
     cli,
-    platform::{ResolvedScript, Snapshot, Tool},
+    platform::{ResolvedScript, Tool},
 };
 use std::{
     env::consts::EXE_SUFFIX,
@@ -19,9 +19,10 @@ pub(crate) fn build(
     inline: bool,
     output: Option<PathBuf>,
     permissions: Permissions,
+    host: Option<&Path>,
 ) -> ExitCode {
     let inline = target::script_mode(file, inline);
-    let (package, program) = match target::resolve(file, inline) {
+    let (package, program) = match target::resolve_with_host(file, inline, host) {
         Err(err) => return cli::report_failure(err, false),
         Ok(ResolvedScript::Application(snapshot)) => (
             (!inline).then(|| snapshot.name().to_owned()),
@@ -52,8 +53,8 @@ pub(crate) fn build(
     ExitCode::SUCCESS
 }
 
-pub(crate) fn install(target: &str) -> ExitCode {
-    let (snapshot, tool) = match Snapshot::tool(target, true) {
+pub(crate) fn install(target: &str, host: Option<&Path>) -> ExitCode {
+    let (snapshot, tool) = match target::tool(target, true, host) {
         Ok(pair) => pair,
         Err(err) => return cli::report_failure(err, false),
     };

@@ -11,30 +11,37 @@ pub(crate) fn exec_check(
     verbose: bool,
     json: bool,
     deny: bool,
+    host: Option<&Path>,
 ) -> ExitCode {
+    cli::check_target(check_input(files, script, host), verbose, json, deny)
+}
+
+pub(super) fn check_input(
+    files: &[String],
+    script: bool,
+    host: Option<&Path>,
+) -> Result<sporec_driver::platform::ResolvedScript, CheckFailure> {
     let single = match files {
         [] => Some("."),
         [file] => Some(file.as_str()),
         _ => None,
     };
     let inline = single.is_some_and(|file| script_mode(file, script));
-    if script || inline || single.and_then(project).is_some() {
+    if host.is_some() || script || inline || single.and_then(project).is_some() {
         let Some(file) = single else {
-            return fail_message("expected one script path", json);
+            return Err(CheckFailure::Message("expected one script path".into()));
         };
-        return cli::check_target(resolve(file, inline), verbose, json, deny);
+        return crate::target::resolve_with_host(file, inline, host);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| ".".into());
-    let paths = match resolve_sp_targets(files, &cwd) {
-        Ok(paths) => paths,
-        Err(message) => return fail_message(&message, json),
-    };
+    let paths = resolve_sp_targets(files, &cwd).map_err(CheckFailure::Message)?;
     let path_strings: Vec<String> = paths
         .iter()
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     let path_refs: Vec<&str> = path_strings.iter().map(String::as_str).collect();
-    cli::check(&path_refs, verbose, json, deny)
+    sporec_driver::check::ParsedFiles::read(&path_refs)
+        .map(sporec_driver::platform::ResolvedScript::Standalone)
 }
 
 fn apply_fill(
@@ -101,28 +108,31 @@ pub(crate) fn exec_check_fill(
     }
 }
 
-pub(crate) fn exec_test(file: &str, script: bool) -> ExitCode {
-    let result = checked(file, script).map(|target| match target {
-        CheckedScript::Application(app) => app.tests(),
-        CheckedScript::Standalone(plain) => plain.tests(),
-    });
-    let tests = match result {
-        Ok(tests) if tests.is_empty() => return fail_message("no test_ functions found", false),
-        Ok(tests) => tests,
+pub(crate) fn exec_test(file: &str, script: bool, native: bool) -> ExitCode {
+    let target = match checked(file, script) {
+        Ok(target) => target,
         Err(err) => return cli::report_failure(err, false),
     };
-    let mut status = ExitCode::SUCCESS;
-    for (name, test) in tests {
-        match test {
-            Ok(true) => println!("ok {name}"),
-            other => {
-                status = ExitCode::FAILURE;
-                eprintln!(
-                    "FAILED {name}: {}",
-                    other.err().as_deref().unwrap_or("returned false")
-                );
+    if native {
+        use sporec_driver::build::TestPlan;
+        return match target.native_tests() {
+            Ok(TestPlan::Run(program)) => {
+                crate::native::run((*program).into(), "spore-test", vec![], false, None)
             }
-        }
+            Ok(TestPlan::Rejected(errors)) => ExitCode::from(cli::report_tests(
+                errors
+                    .into_iter()
+                    .map(|(name, message)| (name, Err(message))),
+            )),
+            Err(message) => fail_message(&message, false),
+        };
     }
-    status
+    let tests = match target {
+        CheckedScript::Application(app) => app.tests(),
+        CheckedScript::Standalone(plain) => plain.tests(),
+    };
+    if tests.is_empty() {
+        return fail_message("no test_ functions found", false);
+    }
+    ExitCode::from(cli::report_tests(tests))
 }

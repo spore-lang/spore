@@ -39,7 +39,7 @@ impl Checker {
                 if later.name.node != "_"
                     && !p.generics.iter().any(|g| g.name.node == later.name.node)
                 {
-                    where_env.locals.remove(&later.name.node);
+                    Rc::make_mut(&mut where_env.locals).remove(&later.name.node);
                     where_env.pending.insert(later.name.node.clone());
                 }
             }
@@ -300,7 +300,6 @@ impl Checker {
             return false;
         }
         let result = match (&*a, &*b) {
-            (Pi(xs, _, _), Pi(ys, _, _)) if xs.len() != ys.len() => false,
             (Cube(..), _) | (_, Cube(..)) => self.same_cube(env, &a, &b),
             (Universe(h), Universe(k)) => {
                 let h = self.resolve_height(h);
@@ -315,37 +314,18 @@ impl Checker {
                         .iter()
                         .any(|(_, view)| self.subtype(env, view, &b, seen, true))
             }
-            (Pi(xs, e, r), Pi(ys, f, s)) => {
-                let mut names = Subst::new();
-                xs.iter().zip(ys).all(|(x, y)| {
-                    let ok = (x.erased == y.erased)
-                        && x.upper == y.upper
-                        && self.subtype(env, &y.ty, &x.ty.sub(&names), seen, true);
-                    if x.key != "_" {
-                        names.insert(x.key.clone(), y.term());
-                    }
-                    ok
-                }) && e.sub(&names).is_subset(f)
-                    && self.subtype(env, &r.sub(&names), s, seen, true)
-            }
-            (Forall(xs, r), Forall(ys, s)) if xs.len() == ys.len() => {
-                let mut names = Subst::new();
-                xs.iter().zip(ys).all(|(x, y)| {
-                    let ok = (x.erased == y.erased)
-                        && x.upper == y.upper
-                        && self.subtype(env, &y.ty, &x.ty.sub(&names), seen, true);
-                    if x.key != "_" {
-                        names.insert(x.key.clone(), y.term());
-                    }
-                    ok
-                }) && self.subtype(env, &r.sub(&names), s, seen, true)
-            }
-            (Sigma(xs), Sigma(ys)) if xs.len() == ys.len() => {
-                let sub = bind(xs, &ys.iter().map(Slot::term).collect::<Vec<_>>());
-                xs.iter()
-                    .zip(ys)
-                    .all(|(x, y)| self.subtype(env, &x.ty.sub(&sub), &y.ty, seen, true))
-            }
+            (Pi(xs, e, r), Pi(ys, f, s)) => self
+                .align_slots(xs, ys, |x, y| self.subtype(env, y, x, seen, true))
+                .is_some_and(|(l, h)| {
+                    e.sub(&l).is_subset(&f.sub(&h))
+                        && self.subtype(env, &r.sub(&l), &s.sub(&h), seen, true)
+                }),
+            (Forall(xs, r), Forall(ys, s)) => self
+                .align_slots(xs, ys, |x, y| self.subtype(env, y, x, seen, true))
+                .is_some_and(|(l, h)| self.subtype(env, &r.sub(&l), &s.sub(&h), seen, true)),
+            (Sigma(xs), Sigma(ys)) => self
+                .align_slots(xs, ys, |x, y| self.subtype(env, x, y, seen, true))
+                .is_some(),
             (Nominal(n, xs), Nominal(m, ys))
                 if n == m
                     && matches!(n.as_str(), "builtin.Id" | "builtin.Path")
@@ -416,6 +396,21 @@ impl Checker {
                 return Err(self.problem(x, want, &value.ty));
             }
             return self.expect(env, v, want, x);
+        }
+        // Solve the constructor at its own components before comparing
+        // whole types. Even a constant family can mention an action in
+        // its written index. A tuple variable still uses ordinary subtyping.
+        if let Term::Tuple(xs) = &x.node
+            && let Sigma(ps) = &*expected
+            && ps.len() == xs.len()
+            && !expected.open()
+            && let Some(elements) = value.tuple_components(xs.len())
+        {
+            let tuple = self.tuple_literal(env, xs, Some(expected), elements)?;
+            return Ok(Value {
+                ty: want.clone(),
+                ..tuple
+            });
         }
         self.unify_levels(env, &actual, &expected, x.span)?;
         if self.compatible(env, &actual, &expected) {

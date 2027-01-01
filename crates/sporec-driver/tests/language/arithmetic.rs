@@ -156,24 +156,16 @@ fn tree_induction_exposes_one_hypothesis_for_each_child() {
 }
 
 #[test]
-fn bytes_need_both_bounds_without_importing_os() {
+fn bytes_are_machine_u8_values_without_refinement_fields() {
     assert_eq!(
-        run("fn inc(b: Byte, h: when (b.value < 255)) -> Byte {
-                 let lo = Int.succ_nonneg(b.value, _);
-                 let hi = Int.succ_lt_succ(b.value, 255, h);
-                 b.value + 1
-             }
-             static main = (inc(0, ()).value, inc(254, ()).value);"),
-        "(1, 255)"
+        run("import numeric;
+             fn inc(b: Byte) -> Byte { numeric.U8.add_sat(b, 1u8) }
+             static main = (numeric.U8.to_int(inc(0u8)), numeric.U8.to_int(inc(254u8)), numeric.U8.to_int(inc(255u8)));"),
+        "(1, 255, 255)"
     );
-    for src in [
-        "static bad: Byte = -1;",
-        "static bad: Byte = 256;",
-        "fn bad(n:Int, lo:when (n >= 0)) -> Byte { n }",
-        "fn bad(n:Int, hi:when (n < 256)) -> Byte { n }",
-    ] {
-        reject(src, "missing_evidence");
-    }
+    reject("static bad: Byte = 1;", "type_mismatch");
+    reject("static bad = 256u8;", "unsupported_literal");
+    reject("fn bad(b: Byte) -> Int { b.value }", "unknown_member");
 }
 
 #[test]
@@ -196,14 +188,15 @@ fn scalar_encoding_rejects_the_first_invalid_index_not_the_byte_offset() {
 #[test]
 fn scalar_reduction_is_public_but_the_utf8_encoder_is_not_a_primitive() {
     check(
-        r#"static codes: Str.scalars("A\0中🪴") ~= [65,0,20013,129716] = refl([65,0,20013,129716]);"#,
+        r#"static codes: List.map[Scalar, Int](Scalar.to_int, Str.scalars("A\0中🪴")) ~= [65,0,20013,129716] = refl([65,0,20013,129716]);"#,
     );
+    check(r#"static rt: Str.from_scalars(Str.scalars("A\0中🪴")) ~= "A\0中🪴" = refl("A\0中🪴");"#);
     reject(
-        r#"import os; static bytes: os.Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);"#,
+        r#"import os; static bytes: os.Path.from_text("中").bytes ~= [228u8,184u8,173u8] = refl([228u8,184u8,173u8]);"#,
         "type_mismatch",
     );
     reject(
-        "fn bad(s:Str) -> (Str.scalars(s) ~= [65]) {refl([65])}",
+        "fn bad(s:Str) -> (Str.scalars(s) ~= []) {refl([])}",
         "type_mismatch",
     );
 }
@@ -212,23 +205,30 @@ fn scalar_reduction_is_public_but_the_utf8_encoder_is_not_a_primitive() {
 fn float_operations_are_explicit_and_opaque_to_proofs() {
     check(
         r#"
-        fn identity(x: F32) -> (x ~= x) { refl(x) }
-        fn constant(x: F64) -> (x ~~ x) { Path.refl(x) }
+        import numeric;
+        fn identity(x: numeric.F32) -> (x ~= x) { refl(x) }
+        fn constant(x: numeric.F64) -> (x ~~ x) { Path.refl(x) }
     "#,
     );
     for bad in [
-        "static bad: F32 = 1;",
-        "static bad = F32.add(F32.from_int(1), F64.from_int(1));",
-        "static bad: F32.bits(F32.from_bits(1)) ~= 1 = refl(1);",
-        "static bad: F64.same(F64.from_int(0), F64.from_int(0)) ~= true = refl(true);",
+        "static bad: numeric.F32 = 1;",
+        "static bad = numeric.F32.add(1.0f32, 1.0f64);",
+        "static bad: numeric.F32.bits(numeric.F32.from_bits(1u32)) ~= 1u32 = refl(1u32);",
+        "static bad: numeric.F64.same(0.0f64, 0.0f64) ~= true = refl(true);",
     ] {
-        reject(bad, "type_mismatch");
+        reject(&format!("import numeric; {bad}"), "type_mismatch");
     }
-    reject("static bad = F64 {};", "invalid_constructor");
-    reject("pub primitive type F32 {}", "unknown_primitive");
-    reject("fn f(x: F32) -> F32 { x + x }", "ambiguous_overload");
     reject(
-        "static bad: F64 when F64.is_finite(self) = F64.from_int(1);",
+        "import numeric; static bad = numeric.F64 {};",
+        "invalid_constructor",
+    );
+    reject("pub primitive type F32 {}", "unknown_primitive");
+    reject(
+        "import numeric; fn f(x: numeric.F32) -> numeric.F32 { x + x }",
+        "ambiguous_overload",
+    );
+    reject(
+        "import numeric; static bad: numeric.F64 when numeric.F64.is_finite(self) = 1.0f64;",
         "missing_evidence",
     );
     assert_eq!(

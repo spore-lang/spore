@@ -30,6 +30,7 @@ pub enum StandardModule {
     Builtin,
     Os,
     Task,
+    Numeric,
 }
 
 pub fn check_standard(module: StandardModule, input: &ast::Module) -> Result<()> {
@@ -37,6 +38,7 @@ pub fn check_standard(module: StandardModule, input: &ast::Module) -> Result<()>
         StandardModule::Builtin => ("builtin", None),
         StandardModule::Os => ("os", None),
         StandardModule::Task => ("task", Some("task.run")),
+        StandardModule::Numeric => ("numeric", None),
     };
     if let Some(op) = &input.conflict {
         return Err(error(
@@ -46,10 +48,25 @@ pub fn check_standard(module: StandardModule, input: &ast::Module) -> Result<()>
         ));
     }
     let mut world = World::default();
-    if name != "builtin" {
+    if name == "builtin" {
+        if input
+            .items
+            .iter()
+            .any(|i| i.kind == Kind::Import && i.name.node == "numeric")
+        {
+            let numeric = sporec_stdlib::MODULES[3];
+            let dependency = ast::parse(numeric.source).expect("invalid embedded numeric");
+            world.collect_scope(numeric.logical_name, &dependency.items, 0, true)?;
+        }
+    } else {
         let builtin = sporec_stdlib::MODULES[0];
         let dependency = ast::parse(builtin.source).expect("invalid embedded prelude");
         world.collect_scope(builtin.logical_name, &dependency.items, 0, true)?;
+        if name != "numeric" {
+            let numeric = sporec_stdlib::MODULES[3];
+            let dependency = ast::parse(numeric.source).expect("invalid embedded numeric");
+            world.collect_scope(numeric.logical_name, &dependency.items, 0, true)?;
+        }
     }
     world.collect_scope(name, &input.items, 0, true)?;
     if let Some(q) = platform
@@ -155,6 +172,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn checks_share_embedded_items_but_keep_package_declarations_local() {
+        let input = ast::parse("static value: Bool = true;").unwrap();
+        let first = World::package(&[input], &["example".into()]).unwrap();
+        let invalid = ast::parse("import missing;").unwrap();
+        assert!(matches!(World::collect(&[invalid]), Err(e) if e.code == "invalid_import"));
+
+        let next = World::collect(&[]).unwrap();
+        assert!(Rc::ptr_eq(
+            &first.defs["builtin.Bool"].item,
+            &next.defs["builtin.Bool"].item,
+        ));
+        assert!(first.defs.contains_key("#root.value"));
+        assert!(!next.defs.contains_key("#root.value"));
+        assert!(next.single.is_none() && next.files.is_empty());
+    }
+
+    #[test]
     fn short_preloaded_names_require_explicit_review() {
         let world = World::collect(&[]).unwrap();
         for key in world.children_of("builtin") {
@@ -211,7 +245,7 @@ mod tests {
 
     #[test]
     fn float_primitives_require_the_registered_width_and_name() {
-        let source = sporec_stdlib::MODULES[0].source;
+        let source = sporec_stdlib::get("numeric").unwrap().source;
         for (signature, code) in [
             ("sqrt(x: F64) -> F32", "primitive_signature"),
             ("sqrt(x: F32) -> F64", "primitive_signature"),
@@ -219,7 +253,7 @@ mod tests {
         ] {
             let input = ast::parse(&source.replace("sqrt(x: F32) -> F32", signature)).unwrap();
             assert_eq!(
-                check_standard(StandardModule::Builtin, &input)
+                check_standard(StandardModule::Numeric, &input)
                     .unwrap_err()
                     .code,
                 code
@@ -280,7 +314,7 @@ mod tests {
             (
                 StandardModule::Builtin,
                 builtin.replace(
-                    "scalars(text: Str) -> List[Int]",
+                    "scalars(text: Str) -> List[Scalar]",
                     "scalars(text: Str) -> List[Str]",
                 ),
                 "primitive_signature",
@@ -305,8 +339,8 @@ mod tests {
     fn the_os_module_can_prove_its_private_computation_laws() {
         let source = sporec_stdlib::MODULES[1].source;
         let laws = r#"
-            static bytes: Path.from_text("中").bytes ~= [228,184,173] = refl([228,184,173]);
-            static out: Either[Int, List[Byte]] = Either[Int, List[Byte]].Right { value: [228,184,173] };
+            static bytes: Path.from_text("中").bytes ~= [228u8,184u8,173u8] = refl([228u8,184u8,173u8]);
+            static out: Either[Int, List[Byte]] = Either[Int, List[Byte]].Right { value: [228u8,184u8,173u8] };
             static encoded: encode_scalars([20013]) ~= out = refl(out);
         "#;
         let input = ast::parse(&format!("{source}\n{laws}")).unwrap();
@@ -319,6 +353,7 @@ mod tests {
             StandardModule::Builtin,
             StandardModule::Os,
             StandardModule::Task,
+            StandardModule::Numeric,
         ]
         .into_iter()
         .zip(sporec_stdlib::MODULES)
@@ -332,5 +367,32 @@ mod tests {
                 )
             }
         }
+    }
+
+    #[test]
+    fn numeric_module_is_not_preloaded_and_rejects_user_primitives() {
+        let unqualified = ast::parse("static x: U8 = 1u8;").unwrap();
+        assert_eq!(check(&[unqualified]).unwrap_err().code, "unknown_type");
+
+        let wrong =
+            ast::parse("pub primitive type F32 { pub primitive fn from_int(x: Int) -> F32; }")
+                .unwrap();
+        assert_eq!(
+            check_standard(StandardModule::Builtin, &wrong)
+                .unwrap_err()
+                .code,
+            "unknown_primitive"
+        );
+
+        let user_numeric = ast::parse(
+            "pub primitive type U8 { pub primitive static min: U8; pub primitive fn to_int(x: U8) -> Int; }",
+        )
+        .unwrap();
+        assert_eq!(
+            check_package(&["numeric".into()], &[user_numeric])
+                .unwrap_err()
+                .code,
+            "unknown_primitive"
+        );
     }
 }

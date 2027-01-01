@@ -205,6 +205,21 @@ fn branch_hover_and_keyword_completion_use_the_group_syntax() {
     );
 }
 
+fn count_queries<'a>(
+    server: &'a mut Server,
+    uri: &'a str,
+    text: &'a str,
+) -> impl FnMut(&str, usize) -> Value + 'a {
+    move |method, line| {
+        let (prefix, _) = text.lines().nth(line).unwrap().split_once("count").unwrap();
+        let character = prefix.encode_utf16().count();
+        server.handle_message(&json!({
+            "id": 1, "method": format!("textDocument/{method}"),
+            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+        }))[0]["result"].take()
+    }
+}
+
 #[test]
 fn same_named_members_keep_their_own_docs_definitions_and_completions() {
     let mut server = Server::new();
@@ -226,13 +241,7 @@ static outside = count;";
         "params": {"textDocument": {"uri": uri, "text": text}}
     }));
     assert_eq!(opened[0]["params"]["diagnostics"], json!([]));
-    let mut query = |method: &str, line: usize| {
-        let character = text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, uri, text);
     for (line, target, ty, doc) in [
         (2, 2, "Int", "Instance count"),
         (4, 4, "() -> Int", "Container count"),
@@ -249,12 +258,54 @@ static outside = count;";
         );
         assert_eq!(query("definition", line)["range"]["start"]["line"], target);
     }
-    let completions = query("completion", 8);
-    let items = completions.as_array().unwrap();
-    assert!(!items.iter().any(|item| item["label"] == "only"));
-    let count = items.iter().find(|item| item["label"] == "count").unwrap();
-    assert_eq!(count["kind"], 3);
-    assert_eq!(count["detail"], "() -> Int");
+    for (line, kind, detail, doc) in [
+        (8, 3, "() -> Int", "Container count"),
+        (11, 21, "Bool", "File count"),
+    ] {
+        let completions = query("completion", line);
+        let items = completions.as_array().unwrap();
+        assert!(!items.iter().any(|item| item["label"] == "only"));
+        let mut counts = items.iter().filter(|item| item["label"] == "count");
+        let count = counts.next().unwrap();
+        assert_eq!(count["kind"], kind, "line {line}: {count}");
+        assert_eq!(count["detail"], detail);
+        assert_eq!(count["documentation"]["value"], doc);
+        assert!(counts.next().is_none());
+    }
+}
+
+#[test]
+fn completion_uses_the_immediate_owner_when_a_path_segment_repeats() {
+    let mut server = Server::new();
+    let uri = "file:///workspace/nested.sp";
+    let text = "module Box {
+    pub type Box { pub fn count() -> Int { 1 } }
+    pub static n = Box.count();
+}
+static outside = Box.n;";
+    let opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": uri, "text": text}}
+    }));
+    assert_eq!(diagnostics_for(&opened, uri), &json!([]));
+    let offers = |items: &Value, name: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == name)
+    };
+    {
+        let mut query = count_queries(&mut server, uri, text);
+        assert!(offers(&query("completion", 2), "count"));
+        assert_eq!(query("definition", 2)["range"]["start"]["line"], 1);
+    }
+    let outside = server.handle_message(&json!({
+        "id": 1, "method": "textDocument/completion",
+        "params": {"textDocument": {"uri": uri}, "position": {"line": 4, "character": "static outside = Box.".len()}}
+    }));
+    assert!(offers(&outside[0]["result"], "n"));
+    assert!(!offers(&outside[0]["result"], "count"));
 }
 
 #[test]
@@ -276,13 +327,7 @@ fn matched(t: T) -> Int { match t { T { count: let x } => x } }";
         "params": {"textDocument": {"uri": uri, "text": text}}
     }));
     assert_eq!(opened[0]["params"]["diagnostics"], json!([]));
-    let mut query = |method: &str, line: usize| {
-        let character = text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, uri, text);
     for (line, target, ty, doc) in [
         (6, 2, "Int", "Instance field count"),
         (7, 4, "() -> Int", "Container fn count"),
@@ -317,6 +362,16 @@ fn make() -> T { T { count: 1 } }
 static from_call = make().count;
 static from_type = T.count();
 fn matched(t: T) -> Int { match t { T { count: let x } => x } }
+type Event {
+    cases {
+        Changed {
+            ## Updated count
+            pub field count: Int;
+            pub method read() -> Int { count }
+        }
+    }
+}
+static event: Int -> Event = n => Event.Changed { count: n };
 static broken: Bool = 1;";
     let opened = server.handle_message(&json!({
         "method": "textDocument/didOpen",
@@ -326,13 +381,7 @@ static broken: Bool = 1;";
         opened[0]["params"]["diagnostics"][0]["code"],
         "type_mismatch"
     );
-    let mut query = |method: &str, line: usize| {
-        let character = text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, uri, text);
     for (line, target, doc) in [
         (5, 2, "Instance field count"),
         (7, 2, "Instance field count"),
@@ -340,6 +389,8 @@ static broken: Bool = 1;";
         (9, 2, "Instance field count"),
         (10, 4, "Container fn count"),
         (11, 2, "Instance field count"),
+        (17, 16, "Updated count"),
+        (21, 16, "Updated count"),
     ] {
         let hover = query("hover", line);
         let value = hover["contents"]["value"].as_str().unwrap();
@@ -368,7 +419,8 @@ fn read(t: api.T) -> Int { t.count }
 fn make() -> api.T { api.T { count: 1 } }
 fn matched(t: api.T) -> Int { match t { api.T { count: let x } => x } }
 static chained = make().count;
-static local = count;";
+static local = count;
+type Other { pub field count: Bool; }";
     let api_opened = server.handle_message(&json!({
         "method": "textDocument/didOpen",
         "params": {"textDocument": {"uri": api_uri, "text": api_text}}
@@ -379,13 +431,7 @@ static local = count;";
         "params": {"textDocument": {"uri": main_uri, "text": main_text}}
     }));
     assert_eq!(main_opened[0]["params"]["diagnostics"], json!([]));
-    let mut query = |method: &str, line: usize| {
-        let character = main_text.lines().nth(line).unwrap().find("count").unwrap();
-        server.handle_message(&json!({
-            "id": 1, "method": format!("textDocument/{method}"),
-            "params": {"textDocument": {"uri": main_uri}, "position": {"line": line, "character": character}}
-        }))[0]["result"].clone()
-    };
+    let mut query = count_queries(&mut server, main_uri, main_text);
     for line in [3, 4, 5, 6] {
         let hover = query("hover", line);
         let value = hover["contents"]["value"].as_str().unwrap();
@@ -406,6 +452,29 @@ static local = count;";
     let local_def = query("definition", 7);
     assert_eq!(local_def["uri"], main_uri);
     assert_eq!(local_def["range"]["start"]["line"], 2);
+
+    drop(query);
+    let moved = format!("\n\n{}", api_text.replace("API instance", "Updated"));
+    server.handle_message(&json!({
+        "method": "textDocument/didChange",
+        "params": {"textDocument": {"uri": api_uri}, "contentChanges": [{"text": moved}]}
+    }));
+    let mut query = count_queries(&mut server, main_uri, main_text);
+    assert_eq!(query("definition", 3)["range"]["start"]["line"], 4);
+    assert!(
+        query("hover", 3)["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .ends_with("Updated count")
+    );
+    drop(query);
+    server.handle_message(&json!({
+        "method": "textDocument/didChange",
+        "params": {"textDocument": {"uri": api_uri}, "contentChanges": [{"text": "pub type T {"}]}
+    }));
+    let mut query = count_queries(&mut server, main_uri, main_text);
+    assert_eq!(query("definition", 3), Value::Null);
+    assert_eq!(query("definition", 4), Value::Null);
 }
 
 #[test]
@@ -472,6 +541,102 @@ fn discovers_transitive_unsaved_imports_before_checking_the_entry() {
     assert_eq!(diagnostics[0]["code"], "type_mismatch");
 }
 
+fn diagnostics_for<'a>(messages: &'a [Value], uri: &str) -> &'a Value {
+    let notification = messages.iter().find(|m| m["params"]["uri"] == uri).unwrap();
+    assert_eq!(notification["method"], "textDocument/publishDiagnostics");
+    &notification["params"]["diagnostics"]
+}
+
+#[test]
+fn import_diagnostics_follow_missing_broken_and_closed_overlays() {
+    let mut server = Server::new();
+    let dir = concat!("file://", env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let main = &format!("{dir}/main.sp");
+    let middle = &format!("{dir}/middle.sp");
+    let leaf = &format!("{dir}/leaf.sp");
+    let mut open = |uri: &str, text: &str| {
+        server.handle_message(&json!({
+            "method": "textDocument/didOpen",
+            "params": {"textDocument": {"uri": uri, "text": text}}
+        }))
+    };
+    open("file:///other/main.sp", "import leaf; static x = leaf.n;");
+    open(main, "import middle; static main: Bool = middle.n;");
+    let resolved = open(middle, "import leaf; pub static n = leaf.n;");
+    assert_eq!(diagnostics_for(&resolved, main)[0]["code"], "type_mismatch");
+
+    let opened = open(leaf, "pub static n = true;");
+    assert_eq!(opened.len(), 3, "only the leaf and its two importers");
+    assert_eq!(diagnostics_for(&opened, middle), &json!([]));
+    assert_eq!(diagnostics_for(&opened, main), &json!([]));
+
+    let mut change = |text: &str| {
+        server.handle_message(&json!({
+            "method": "textDocument/didChange",
+            "params": {"textDocument": {"uri": leaf}, "contentChanges": [{"text": text}]}
+        }))
+    };
+    assert_eq!(change("pub static n = true;").len(), 1);
+    let broken = change("pub static n =");
+    assert!(
+        !diagnostics_for(&broken, leaf)
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let recovered = change("pub static n = 2;");
+    assert_eq!(
+        diagnostics_for(&recovered, main)[0]["code"],
+        "type_mismatch"
+    );
+    assert_eq!(
+        diagnostics_for(&change("pub static n = false;"), main),
+        &json!([])
+    );
+
+    let closed = server.handle_message(&json!({
+        "method": "textDocument/didClose", "params": {"textDocument": {"uri": leaf}}
+    }));
+    assert_eq!(diagnostics_for(&closed, leaf), &json!([]));
+    assert_eq!(diagnostics_for(&closed, main)[0]["code"], "type_mismatch");
+}
+
+#[test]
+fn closing_an_incompatible_overlay_restores_disk_member_navigation() {
+    let mut server = Server::new();
+    let dir = concat!("file://", env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+    let main = &format!("{dir}/main.sp");
+    let text = "import leaf;\nfn read(t: leaf.T) -> Int { t.count }";
+    let opened = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": main, "text": text}}
+    }));
+    assert_eq!(diagnostics_for(&opened, main), &json!([]));
+    let def = count_queries(&mut server, main, text)("definition", 1);
+    let leaf = def["uri"].as_str().unwrap();
+    assert!(leaf.ends_with("/leaf.sp"), "{def}");
+    assert_eq!(def["range"]["start"]["line"], 4);
+
+    let changed = server.handle_message(&json!({
+        "method": "textDocument/didOpen",
+        "params": {"textDocument": {"uri": leaf, "text": "pub type T { pub field count: Bool; }"}}
+    }));
+    assert_eq!(diagnostics_for(&changed, main)[0]["code"], "type_mismatch");
+
+    let closed = server.handle_message(&json!({
+        "method": "textDocument/didClose", "params": {"textDocument": {"uri": leaf}}
+    }));
+    assert_eq!(diagnostics_for(&closed, main), &json!([]));
+    let mut query = count_queries(&mut server, main, text);
+    assert_eq!(query("definition", 1), def);
+    assert!(
+        query("hover", 1)["contents"]["value"]
+            .as_str()
+            .unwrap()
+            .ends_with("Saved count")
+    );
+}
+
 #[test]
 fn unicode_queries_and_edits_use_utf16_positions() {
     let mut server = Server::new();
@@ -535,6 +700,13 @@ fn hole_hover_and_versioned_action_follow_the_open_utf16_document() {
             "textDocument":{"uri":uri,"version":7},"edits":[{"range":range,"newText":"(n)"}]
         }])
     );
+    let saved = server.handle_message(&json!({
+        "method": "textDocument/didSave", "params": {"textDocument": {"uri": uri}}
+    }));
+    assert_eq!(diagnostics_for(&saved, uri)[0]["data"], diagnostic["data"]);
+    let after_save = server.handle_message(&request);
+    assert_eq!(after_save[0]["result"][0]["edit"], action["edit"]);
+
     let mut outside = request.clone();
     outside["params"]["range"] =
         json!({"start":{"line":0,"character":0},"end":{"line":0,"character":start}});
@@ -625,18 +797,28 @@ fn a_changed_unsaved_import_invalidates_the_fill() {
     let request = json!({"id":1,"method":"textDocument/codeAction","params":{
         "textDocument":{"uri":uri},"range":{"start":cursor,"end":cursor},"context":{"diagnostics":[]}
     }});
-    assert_eq!(
-        server.handle_message(&request)[0]["result"][0]["kind"],
-        "quickfix"
-    );
-    server.handle_message(&json!({"method":"textDocument/didChange","params":{
+    let original = &server.handle_message(&request)[0]["result"][0];
+    assert_eq!(original["kind"], "quickfix");
+    let first = &original["data"]["id"];
+    let changed = server.handle_message(&json!({"method":"textDocument/didChange","params":{
         "textDocument":{"uri":api,"version":2},"contentChanges":[{"text":"pub static x = 2;"}]
     }}));
     assert_eq!(server.handle_message(&request)[0]["result"], json!([]));
+    let current = &diagnostics_for(&changed, uri)[0];
+    assert_ne!(&current["data"]["id"], first);
+    let mut request = request;
+    request["params"]["context"]["diagnostics"] = json!([current]);
+    let action = &server.handle_message(&request)[0]["result"][0];
+    assert_eq!(action["data"], current["data"]);
+    assert_eq!(
+        action["edit"]["documentChanges"][0]["textDocument"]["version"],
+        1
+    );
+    request["params"]["context"]["diagnostics"][0]["data"]["id"] = first.clone();
+    assert_eq!(server.handle_message(&request)[0]["result"], json!([]));
 }
 
-#[test]
-fn stdio_framing_handles_initialize_shutdown_exit() {
+fn session_frames() -> Vec<u8> {
     let mut input = Vec::new();
     for msg in [
         json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
@@ -645,7 +827,12 @@ fn stdio_framing_handles_initialize_shutdown_exit() {
     ] {
         write_message(&mut input, &msg).unwrap();
     }
+    input
+}
 
+#[test]
+fn stdio_framing_handles_initialize_shutdown_exit() {
+    let input = session_frames();
     let mut reader = Cursor::new(input);
     let mut output = Vec::new();
     let code = run_stdio(&mut reader, &mut output).unwrap();
@@ -809,15 +996,7 @@ fn cli_help_version_and_unknown_flags_exit_without_reading_stdin() {
 
 #[test]
 fn cli_stdio_flag_speaks_lsp_over_stdio() {
-    let mut input = Vec::new();
-    for msg in [
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }),
-        json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": null }),
-        json!({ "jsonrpc": "2.0", "method": "exit", "params": null }),
-    ] {
-        write_message(&mut input, &msg).unwrap();
-    }
-
+    let input = session_frames();
     let mut child = Command::new(env!("CARGO_BIN_EXE_spore-lsp"))
         .arg("--stdio")
         .stdin(Stdio::piped())

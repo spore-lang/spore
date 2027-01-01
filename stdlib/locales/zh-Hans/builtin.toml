@@ -89,19 +89,19 @@ text = "判断两个整数是否相等。"
 [[entry]]
 kind = "fn"
 name = "builtin.Int.succ_nonneg"
-based_on = "v1:sha256:14a925e65e2c6404f7e93a4d42f3ad056b425bff768d843e9580a40c08cba06e"
+based_on = "v1:sha256:c81426a049fee28222f6cf7ce7dfe34282d140d3883939332a7d0ec1eccf7bed"
 text = "证明非负整数加一后仍然非负。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.Int.succ_lt_succ"
-based_on = "v1:sha256:df35139936b07ca208af96856b1a210a8a254629a0b2c9dbb2c712b96545a050"
+based_on = "v1:sha256:97812578d273a182659ac68b117aa0b4ff0aca8a8f196727bf1a081e3ef48984"
 text = "证明严格不等式两边同时加一仍然成立，包括跨过零的情形。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.Int.add_one_le_of_lt"
-based_on = "v1:sha256:e776909c95c926cf44a9eb58a2b31b09fa1fd4fdda5b4b9043c10794dfdd26f5"
+based_on = "v1:sha256:f8dd1d7b2fece8558d971ca472d16392205723a11ebe3ad5b40bf88c13fbe241"
 text = "把严格上界转换为后继的非严格上界。"
 
 [[entry]]
@@ -153,226 +153,202 @@ based_on = "v1:sha256:a8ef27b4b9cb94931522501c835248280fdce9786c6089a5a418d06a54
 text = "返回 `x` 除以 `y` 的欧几里得余数，取值从零开始，小于 `y` 的绝对值。"
 
 [[entry]]
+kind = "fn"
+name = "builtin.Int.abs"
+based_on = "v1:sha256:283def9e263bd383eaf08e938c57992f0d1558a663767c309772d00737ab99a3"
+text = "返回整数的非负绝对值。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Int.to_nat"
+based_on = "v1:sha256:cbcd9071368eb2c2961d2f0fc65f8ab611dc524ff597479cee82f707f8f89b83"
+text = "将非负整数转换为 `Nat`，负数时返回 `None`。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Rat"
+based_on = "v1:sha256:e92d332c8967acf8f52e23b954010451bb20b2a6cfeec698f748f80dd1d4dfa3"
+text = "规范最简形式的精确有理数（分母严格大于零：`denominator > 0`）。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.of_int"
+based_on = "v1:sha256:f22f276e4bb2ed8a708e5202081fce228a105aa605c88270152b9ec1d585d419"
+text = "将整数嵌入为分母为 `1` 的精确有理数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.of_pair"
+based_on = "v1:sha256:6cfaee18c42076107765963cbe5710d1d4213f95b6679d826d86cc1e1948c74a"
+text = "用整数分子与非零整数分母构造已约分的有理数 `num / den`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.numerator"
+based_on = "v1:sha256:d99f26633fb06dc4e6a5b1e8076707b405a2fcaa32eea6a4998ac82e9d6d8a13"
+text = "返回带符号的规范分子（零值为 `0`）。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.denominator"
+based_on = "v1:sha256:33332979a5dfc65fa75d6040acbda0ea9a5c527e3a7e5a22bed612eea25f9000"
+text = "返回严格为正的规范分母（零值为 `1`）。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.add"
+based_on = "v1:sha256:541cd38cb56dba40382a26358e05afdbcfc93cb8136cd7cfe5065a9d136104a0"
+text = "计算两个精确有理数之和。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.negate"
+based_on = "v1:sha256:6301b404ba52774445b6d3e82b76582f649419bd8f917caf79e24b286eb4d3f3"
+text = "返回精确有理数的加法逆元（相反数）。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.subtract"
+based_on = "v1:sha256:fb1921c6055b70a696179412af6ff09710fab4e9010540a43e55e8737cc2ac0b"
+text = "从第一个精确有理数中减去第二个精确有理数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.multiply"
+based_on = "v1:sha256:2b5ccc1322d439525da91b01a31ac45827d7f9dfd5ac8235afe766314d58b27d"
+text = "计算两个精确有理数之积。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.is_nonzero"
+based_on = "v1:sha256:f01b147dd3d1d35470300de91bce3736c876695dc2036188d06435dc590f943b"
+text = "零返回 `false`，其他有理数返回 `true`。"
+
+[[entry]]
+kind = "static"
+name = "builtin.Rat.NonZero"
+based_on = "v1:sha256:ac01017e25ba292ffb08457d5d234a4d4523894446b71fbad9ffef3a6712d8e1"
+text = "带有 `Rat.is_nonzero` 成立证据的有理数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.divide"
+based_on = "v1:sha256:13b9598e2c9ba3e595a580af8ad2159970a11581aa365c155f19154e3e599f04"
+text = "用非零除数对两个精确有理数做精确除法。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.lt"
+based_on = "v1:sha256:d4a4cf32243ebfcded08686ac7ff9c5c97ff6f1d959bd8e4334c231cc0506a87"
+text = "判断精确有理数的严格小于顺序。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.le"
+based_on = "v1:sha256:10ac93736afdf9691aa8b0ecf33c1b55ed5b4a7dae43debd9805a3dfcab1a72e"
+text = "判断第一个精确有理数是否小于或等于第二个。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.gt"
+based_on = "v1:sha256:285aa33542d24247735ea4827a0e75b1cd9d286a6c619ff4f7bdfb4650641931"
+text = "判断第一个精确有理数是否严格大于第二个。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.ge"
+based_on = "v1:sha256:4eac528a73b1adce659b03ed9f34ca26e2333e76b64288800e5d7c7887abf93c"
+text = "判断第一个精确有理数是否大于或等于第二个。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.same"
+based_on = "v1:sha256:e2811996d908626b24723dbedf00500ea54a89e32eeb9769458124664e181e2d"
+text = "按规范有理数相等性比较两个有理数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.floor"
+based_on = "v1:sha256:4817938b86c36d46ed1eb9051645087afcb1ab915c20b1e96a4614b32126fc7b"
+text = "向负无穷取整，返回不超过 `x` 的最大整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.ceil"
+based_on = "v1:sha256:d3b10020c372417558d48d6ad74a32dd6f20d116710b5425389a631f742c8f73"
+text = "向正无穷取整，返回不小于 `x` 的最小整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Rat.trunc"
+based_on = "v1:sha256:852d755bccd5b0ff8698aee18c1aabf902acbbc7f7808d5fc5e7d8fb63d2b3ca"
+text = "向零截断取整，返回位于 `0` 与 `x` 之间的最接近整数。"
+
+[[entry]]
+kind = "type"
+name = "builtin.Scalar"
+based_on = "v1:sha256:2e2625074d05563ba7107077f47a80b9377888515076df15e106f8fca2bbd32f"
+text = "Unicode 标量值（`0x0000..=0xD7FF` 或 `0xE000..=0x10FFFF`）。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.try_from_int"
+based_on = "v1:sha256:c2a11086633cfefd3acd51d5e605e1e01a2c47c62b695d74107763ffb9c7e158"
+text = "当整数是有效的 Unicode 标量值时返回 `Scalar`，否则不返回值。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.try_from_u32"
+based_on = "v1:sha256:6fe1f0da64d22bfc79af340b839ce481564db024c47d39dd9a83de35daa31c48"
+text = "当 `U32` 是有效的 Unicode 标量值时返回 `Scalar`，否则不返回值。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.to_int"
+based_on = "v1:sha256:3174844f937f0f5e5101c6489f7c52a3a17fd68aadcfb8939856e1b76b0dee62"
+text = "将 Unicode 标量码位返回为数学整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.to_u32"
+based_on = "v1:sha256:3507a766c6fe2544cdcb1a9de59596d900246d044ba4c6bcf0ffa922d5610e73"
+text = "将 Unicode 标量码位返回为 32 位无符号机器整数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.same"
+based_on = "v1:sha256:b265822c8594e0c3bb3c2ddbda4bd03dcb6ece2a4a08ece58607215bf9094f11"
+text = "判断两个 Unicode 标量值是否相等。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.lt"
+based_on = "v1:sha256:f343278b5c217c7c645288a997da02aca21115da4ff6da62cf6d68a3295bbc09"
+text = "判断码位严格小于顺序 `x < y`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.le"
+based_on = "v1:sha256:e8e282576e49b3309303eaf2c20dcbe05f120bf0c4b18afb7584d146bb1c3162"
+text = "判断码位小于等于顺序 `x <= y`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.gt"
+based_on = "v1:sha256:dc665f00500ecd10a50bdea538002d6eb9a47921b17c517ed45b8d431bac0043"
+text = "判断码位严格大于顺序 `x > y`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Scalar.ge"
+based_on = "v1:sha256:77b9928744eb56fae3d13d31f586d3276fa7ccdf5cef75c301d4a346b1c55bbe"
+text = "判断码位大于等于顺序 `x >= y`。"
+
+[[entry]]
 kind = "static"
 name = "builtin.Byte"
-based_on = "v1:sha256:e6fc0457aaf064bb95a4e4e4f2ac803571c9b188bd877dff5c7eb9bad0de5052"
-text = "取值为 0 到 255 的字节，含两个端点。宿主字节通道传递 `List[Byte]`。"
-
-[[entry]]
-kind = "type"
-name = "builtin.F32"
-based_on = "v1:sha256:77f22624438e9d4c7ad93dde33fca63d6f00cd52ef565165ad3c3cb3c8afe3e4"
-text = "IEEE 754 binary32 浮点数。用 `bits` 读取包括 NaN 载荷在内的位模式。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.from_bits"
-based_on = "v1:sha256:7ba507c3e80c97324b661771c82293a2000617b5aedbc0ad29d357ea02c941b5"
-text = "将任意整数的低 32 位解释为 binary32 浮点数。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.bits"
-based_on = "v1:sha256:87a07b5a07fd27ae67aa9dbc68a105da82a7145863920a5d6d36e0517a072815"
-text = "按无符号整数返回全部 32 位编码，保留零的符号。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.from_int"
-based_on = "v1:sha256:fc97dfbc88170387633d29ebb52d91e2ce1a4584e6a2c4237d789d7ac319c3c0"
-text = "将整数舍入到最近的 binary32 值。恰好在中点时取尾数为偶数的一方。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.from_f64"
-based_on = "v1:sha256:11a55aa8936f389502096c21e784fcfa3224bb70cea36d8db8353e1c2f45d057"
-text = "舍入到最近的 binary32 值，中点取偶。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.add"
-based_on = "v1:sha256:91e5d33fe4ef800f8d9a25b79d73e1361f6e3b3ae6c3d34d0807459c8a14cf9a"
-text = "求和，向最近值舍入一次，中点取偶。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.subtract"
-based_on = "v1:sha256:2452a2330a725098ca6cb459ca88012020769f839d97b54483e1e7da93078f9e"
-text = "求差，向最近值舍入一次，中点取偶。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.multiply"
-based_on = "v1:sha256:cc48ac7580e65cfa459cc156076292e1cb43936008ddb237211a4d994083b025"
-text = "求积，向最近值舍入一次，中点取偶。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.divide"
-based_on = "v1:sha256:e1ecb496d3b1cc51583c0a76adec95d78a64e26e2d95b5d9447f32cf95ead7eb"
-text = "求商，向最近值舍入一次，中点取偶。除数为零时遵循 IEEE 754。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.sqrt"
-based_on = "v1:sha256:1fc9799c8b6091feeb1a3c06b549bd8e47f141e0ac6ef30ca8ca5fd688b42dde"
-text = "返回正确舍入的平方根，保留零的符号。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.negate"
-based_on = "v1:sha256:aeb2a2b3ba5d5e3274d29ce1bedac02b3d1c05e73f48d2bcc88bced7d56f4c4d"
-text = "只翻转符号位，对 NaN 也如此。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.next_up"
-based_on = "v1:sha256:8135abf2c7fefcb22de0862ff50d3fe6dd15c73732dd650846b254e8b0c25970"
-text = "返回朝正无穷方向的相邻值。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.next_down"
-based_on = "v1:sha256:8c7e9d595d7f5046426cd86f45052f63cf0d1c89f5cae41ac0381a3ae3a96e92"
-text = "返回朝负无穷方向的相邻值。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.same"
-based_on = "v1:sha256:aff58c2d1e963da6c584309f53d9bc0255dbde7c88871c5c35b3fd72e62ea06d"
-text = "按数值比较相等性。正负零相等，NaN 与任何值都不相等。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.lt"
-based_on = "v1:sha256:8a6aa2dd6d0d09f5c8b30a2cc8d6c44b7bb3553d0c902c189db0fc729b04b932"
-text = "判断第一个数是否严格小于第二个。任一参数为 NaN 时返回假。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.le"
-based_on = "v1:sha256:aedf30833cbeb50a70ca1888244618753713b370b46a655da1cd3341b3af3503"
-text = "判断第一个数是否小于或等于第二个。任一参数为 NaN 时返回假。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.is_finite"
-based_on = "v1:sha256:ca6c6360a1a6142d9d11c8a905711f1ba901883376fe4598bf73b6bc8eea57c4"
-text = "无穷和 NaN 返回假，其余值返回真。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.from_f64_down"
-based_on = "v1:sha256:772fc7e0f1709f43c492a909a17e9b694329229df3a3681c54a7de119b8eea24"
-text = "向负无穷方向舍入。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F32.from_f64_up"
-based_on = "v1:sha256:e9e20dd35d293510b5e1f2cbad4a226b719bc3dca4833e2d6ecce310b7a0ebf4"
-text = "向正无穷方向舍入。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "type"
-name = "builtin.F64"
-based_on = "v1:sha256:53041aead5e8987b27fa63af056f9a7afb9604ab004a730e2c8e06def986da78"
-text = "IEEE 754 binary64 浮点数。用 `bits` 读取包括 NaN 载荷在内的位模式。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.from_bits"
-based_on = "v1:sha256:835feb8b8024676ec6764c71943341025b2512212034d007f34dc8a4480e5c59"
-text = "将任意整数的低 64 位解释为 binary64 浮点数。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.bits"
-based_on = "v1:sha256:7de5d52f4c624ad9dc712ec361d6c933912dd5cbb7de8b359fca7b7abee35c4a"
-text = "按无符号整数返回全部 64 位编码，保留零的符号。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.from_int"
-based_on = "v1:sha256:40eeeb824ac5449144a21280ad431985decfe98dfbf9336214f3af6e6c7446ba"
-text = "将整数舍入到最近的 binary64 值。恰好在中点时取尾数为偶数的一方。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.from_f32"
-based_on = "v1:sha256:6cc9069b7921b73cf7c1aa970885186747ca11bad044dc4d606e33bd692ab310"
-text = "精确扩展为 binary64 值。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.add"
-based_on = "v1:sha256:f9b7ba83bf84ba031d113f4ebc60c25f9cbcc176244a8e0228ae9c6a4bae89a0"
-text = "求和，向最近值舍入一次，中点取偶。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.subtract"
-based_on = "v1:sha256:565357c0d476df5e2fb0b7f0ed3fed24774c7cb12e7962e986d7c1eea0b5b3fd"
-text = "求差，向最近值舍入一次，中点取偶。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.multiply"
-based_on = "v1:sha256:4d33a0be84caaa661cc8a3082bef4cb95ef3141fcb6e012891a7c5e81f874191"
-text = "求积，向最近值舍入一次，中点取偶。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.divide"
-based_on = "v1:sha256:4dcc7de88ae6721fdc692317b2c470df93243807ae80c2af69de306ef73a0d34"
-text = "求商，向最近值舍入一次，中点取偶。除数为零时遵循 IEEE 754。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.sqrt"
-based_on = "v1:sha256:d2051578483c20812cf6a0b3b3be85cfba255b10af4a2dc1ae8efcd32655d55a"
-text = "返回正确舍入的平方根，保留零的符号。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.negate"
-based_on = "v1:sha256:69c7391e8d3e1180f4f4c4c8d8c675f2f2fcbb1e06690d0f7aee9942feecafd9"
-text = "只翻转符号位，对 NaN 也如此。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.next_up"
-based_on = "v1:sha256:10e9179da98de1b630039777c9218d09caa336a8c7c379d6d42ebe8be14f184d"
-text = "返回朝正无穷方向的相邻值。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.next_down"
-based_on = "v1:sha256:69bfb7ae1f96ba9936988025e062ee6566dcbf80842640ed296f63e11aa9dfb3"
-text = "返回朝负无穷方向的相邻值。NaN 转为规范的静默 NaN。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.same"
-based_on = "v1:sha256:d2abb5e2f0217c4d7ed344d4dc35a631b9d103926fcb2369aa5e235e9ee002d5"
-text = "按数值比较相等性。正负零相等，NaN 与任何值都不相等。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.lt"
-based_on = "v1:sha256:fece2e25a6083ed8c3ee0617ae6679d3d52230ca35b0c713b1f34dd576f59799"
-text = "判断第一个数是否严格小于第二个。任一参数为 NaN 时返回假。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.le"
-based_on = "v1:sha256:1f22ac44ac8f2ef244c55204950287274e05967ef6bdd246318aa6adbf022fb3"
-text = "判断第一个数是否小于或等于第二个。任一参数为 NaN 时返回假。"
-
-[[entry]]
-kind = "fn"
-name = "builtin.F64.is_finite"
-based_on = "v1:sha256:20b0a09adec10b8fe141a87f2817246d981a5f92493dc52e708ab23aabbe8fd7"
-text = "无穷和 NaN 返回假，其余值返回真。"
+based_on = "v1:sha256:f4288ec005e048100e277ed1f7108b5d659f9eb7d1952c7c3ae7bbb4c4614ba3"
+text = "8 位无符号机器字节（`numeric.U8`）。宿主字节通道传递 `List[Byte]`。"
 
 [[entry]]
 kind = "type"
@@ -389,8 +365,14 @@ text = "逐个比较 Unicode 标量值，判断两个字符串是否相等。比
 [[entry]]
 kind = "fn"
 name = "builtin.Str.scalars"
-based_on = "v1:sha256:9231b13fc0e5640cb5d35c4ed18983f077e84fb4034a53ee06dddfb04a1e184d"
+based_on = "v1:sha256:d23d8a91b88a6038b3b04cd14e7592740015896aae996dd3a83220c5e99c7e81"
 text = "按原顺序返回 Unicode 标量值，保留 NUL 和组合字符。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Str.from_scalars"
+based_on = "v1:sha256:0dca618deeffd630a13988658fe3cd46c134522f0c4f1cde439cd475df438a57"
+text = "按给定的 Unicode 标量值列表顺序构造字符串，不进行规范化。"
 
 [[entry]]
 kind = "type"
@@ -502,6 +484,36 @@ text = "根据和类型的分支调用 `at_left` 或 `at_right`，将该分支�
 
 [[entry]]
 kind = "type"
+name = "builtin.Option"
+based_on = "v1:sha256:482a9d9ee8b6607fff09e713399e064422f4af084af8b93cabb44e5c275dec53"
+text = "可选值类型：要么为 `None`，要么为携带类型为 `A` 载荷的 `Some`。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Option.None"
+based_on = "v1:sha256:cb12478b5c51ef165ef9a759292851fcdd6533587e2fc239ccc68b87523f3c96"
+text = "表示值缺失。"
+
+[[entry]]
+kind = "case"
+name = "builtin.Option.Some"
+based_on = "v1:sha256:a20526959e3c377b3e6b2b635c27b268aee518f8f39cde08b1f832fd6641b6e6"
+text = "包装一个类型为 `A` 的有效值。"
+
+[[entry]]
+kind = "field"
+name = "builtin.Option.Some.value"
+based_on = "v1:sha256:7f7d8c4ae8e08999e47bca8cd12228a1447cc1e412e6918d9b4ce9bbe085944d"
+text = "存在时携带的载荷值。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.Option.induct"
+based_on = "v1:sha256:5cc19a79b0d22c555cb721d947aec863b7fc6addf1fcfe87152fe19aed5705a2"
+text = "将可选值消去到依赖动机 `C`。"
+
+[[entry]]
+kind = "type"
 name = "builtin.Bool"
 based_on = "v1:sha256:55ef37e534fe97bf6e0db799165e89ab9cdcc8ce91da7626d3edabbaa9470468"
 text = "具有真、假两个分支的类型。用作条件时，默认匹配 `Bool.True {}`。"
@@ -559,6 +571,168 @@ kind = "fn"
 name = "builtin.Ref.set"
 based_on = "v1:sha256:ff928b6a5178c84016ebce9d9074740239c65d2fd62496049c717c510f71e047"
 text = "将 `cell` 中保存的值替换为 `value`。"
+
+[[entry]]
+kind = "type"
+name = "builtin.ByteBuffer"
+based_on = "v1:sha256:80bae4b756f0bd9c7ded89eba802b6f12963ebb7385fc290c705fb4b22462deb"
+text = "定长可变字节缓冲区。同一缓冲区的别名共享写入，已有快照保持不变。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.new"
+based_on = "v1:sha256:0142e5aa18f1c6733223a72ca5889d80a19d874337fa279c9dd38a6dc323ae60"
+text = "分配指定长度的新缓冲区，所有字节初始为零。长度无效或预留空间失败时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.length"
+based_on = "v1:sha256:d5fd3843bb8bd707ab56997f21a217a43f21039fcae1d76acd9b5b5c6a2c0ff9"
+text = "返回缓冲区的字节数。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write"
+based_on = "v1:sha256:9bd9b67590312ef886082fa1641eb5b3293717d84ac9c268669840ef7a90dc67"
+text = "从指定偏移量起复制全部字节；失败时返回 `false`，缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_u32_le"
+based_on = "v1:sha256:e97e898aca0910a0f7c0ced5dfc6b50b0714eb03899fd26b7c44bfdd8c7daf61"
+text = "以小端序在 `offset` 处写入 32 位无符号整数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_u8"
+based_on = "v1:sha256:ee08da456b462752aab210cd9497da55fa3b0efaedd11c3d7499374829cfccb4"
+text = "从 `offset` 处读取一个字节；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_u8"
+based_on = "v1:sha256:cc7a20b10bf6fd26b89526d1dc603c3719f226f24799b3eeaa78c202b55b9944"
+text = "在 `offset` 处写入一个字节；越界时返回 `false`，缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_u16_le"
+based_on = "v1:sha256:e6a4e95e0253d1ac5896146f8b6ce375159893506e662be1db183d24231e203e"
+text = "从 `offset` 处读取小端序 16 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_u16_be"
+based_on = "v1:sha256:5568d551ff66285515ac9aa7337eac207c23771e2aca2cfefeacdc12de0b0e08"
+text = "从 `offset` 处读取大端序 16 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_u16_le"
+based_on = "v1:sha256:0612b253ab5c5fa4120104095409e30218d01b73ca0f5a1e8ee18a6756dc5fc6"
+text = "以小端序在 `offset` 处写入 16 位无符号整数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_u16_be"
+based_on = "v1:sha256:a159f591705cafaa5c9e7b2afb18018c9ac2d1a86a52e0c7adf7c19ecb377527"
+text = "以大端序在 `offset` 处写入 16 位无符号整数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_u32_le"
+based_on = "v1:sha256:bce0b18ed164a5ed2439ec7133d97586c4a528a5f2ffb19849c81b808d0c6fec"
+text = "从 `offset` 处读取小端序 32 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_u32_be"
+based_on = "v1:sha256:0fe7db618f60d90ff4cb41e3e4f4519c9b51e46818d6e59dcf7f4a0ec349eebd"
+text = "从 `offset` 处读取大端序 32 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_u32_be"
+based_on = "v1:sha256:c08447231ab13060c2ea7586ce02f7c31e639e2a61943fd678ef6983e45ae8c3"
+text = "以大端序在 `offset` 处写入 32 位无符号整数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_u64_le"
+based_on = "v1:sha256:0da210b02cd565582cb4763ffa5208d912a3f3d60ce60dcd3d8b972ef43e04c5"
+text = "从 `offset` 处读取小端序 64 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_u64_be"
+based_on = "v1:sha256:8594350a73b750a37260b361a93affc03108fec41a392e45c2b4eb620333e927"
+text = "从 `offset` 处读取大端序 64 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_u64_le"
+based_on = "v1:sha256:bea2347160b76c688ad280df8e917e75689c6e318d4edadb76efc7e4c0392fad"
+text = "以小端序在 `offset` 处写入 64 位无符号整数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_u64_be"
+based_on = "v1:sha256:1e0a20973a4f9b804bea3c77d7bbb525e7389322a8956dfe97a862139524257e"
+text = "以大端序在 `offset` 处写入 64 位无符号整数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_f32_le"
+based_on = "v1:sha256:86925eac4c6055d78bbf8f3bdacd456809e19d7edbfa507809ec358a2442a2a9"
+text = "从 `offset` 处读取小端序 IEEE 754 binary32 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_f32_be"
+based_on = "v1:sha256:ebc05b7ea563a1da2267efc8e0cfea7f8a740d62c5c728796f2c625df67891c8"
+text = "从 `offset` 处读取大端序 IEEE 754 binary32 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_f32_le"
+based_on = "v1:sha256:ac912ffe769fcbb511d2e48884feda4d0c2554194a332764cedd3001dc25af0b"
+text = "以小端序在 `offset` 处写入 IEEE 754 binary32 浮点数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_f32_be"
+based_on = "v1:sha256:d98b13146959e238543f83e0caa1478693a8bc52ff134bc37a5a5fdc7b825449"
+text = "以大端序在 `offset` 处写入 IEEE 754 binary32 浮点数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_f64_le"
+based_on = "v1:sha256:32ca9337f1f97893cea414932a22b50fcd9fde095ee71445a2e0c8a377059a42"
+text = "从 `offset` 处读取小端序 IEEE 754 binary64 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.read_f64_be"
+based_on = "v1:sha256:65a6b3ec55d6b847c67721474e22bc366160a802fe0883cda2252112e20ab0ac"
+text = "从 `offset` 处读取大端序 IEEE 754 binary64 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_f64_le"
+based_on = "v1:sha256:8f3bab3bc27329090075c5e27087a994ddc5e785662d1ac5863d0d4830b60445"
+text = "以小端序在 `offset` 处写入 IEEE 754 binary64 浮点数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.write_f64_be"
+based_on = "v1:sha256:234eb631856d46d837137526b98af97bcb0863b98f212cebecae657282d15037"
+text = "以大端序在 `offset` 处写入 IEEE 754 binary64 浮点数；失败时缓冲区保持原样。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteBuffer.snapshot"
+based_on = "v1:sha256:c99db13b5df0d43afc0281b4fe1a6cbd97d84d41122dfb48f1abf81d8151fb75"
+text = "在 `offset` 处捕获恰好 `length` 个字节，返回不可变快照；失败时返回 `None`。"
 
 [[entry]]
 kind = "type"
@@ -703,6 +877,21 @@ text = "将每个元素与其尾部列表的折叠结果合并。对 `[x, y]` �
 
 [[entry]]
 kind = "fn"
+name = "builtin.List.map"
+based_on = "v1:sha256:05f08c630ed5faa60d8eed508f4e0026957ddfa4cfc5a19762f957b02d9bca1a"
+text = "对 `xs` 的每个元素应用纯函数 `step`，按输入顺序返回结果。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.List.parallel_map"
+based_on = "v1:sha256:566362a4e81e70efba15f13459704149198d8ad8901bd780339842abbab1b340"
+text = '''
+返回与 `List.map` 相同的结果，并允许并行计算相互独立的元素。
+原生构建对 `List[Byte]` 到 `List[Byte]` 的封闭函数最多可使用八个工作线程。
+适合每个分块计算量较大的场景；批量较小或数据表示不支持时按顺序计算。'''
+
+[[entry]]
+kind = "fn"
 name = "builtin.List.append"
 based_on = "v1:sha256:7ca6ec93abaae9116f5716b05ab086123ba7277b0f34545b69987dc43fe5b31d"
 text = "把 `ys` 接在 `xs` 后面，保留两个列表各自的元素顺序。"
@@ -726,6 +915,12 @@ based_on = "v1:sha256:9cdfe5153297f3d9ac9b0274f52a9837a3bacda9f5b3b5a2f97b419867
 text = "从左向右检查元素，遇到第一个不满足条件的元素就停止。空列表返回 `true`。"
 
 [[entry]]
+kind = "fn"
+name = "builtin.List.sort_by"
+based_on = "v1:sha256:aa862b5fbe5c031cc6ac74a0ef3ed4aa312957b705ec2cdb7bcc4a2f00bd0a49"
+text = "按严格弱序对 `xs` 进行稳定排序。若 `a` 应排在 `b` 前面，传入的 `less(a, b)` 应返回 `true`。两个元素按两个方向比较都为假时，保留它们在输入中的相对顺序。最坏情况下需要 O(n log n) 次比较。"
+
+[[entry]]
 kind = "type"
 name = "builtin.Array"
 based_on = "v1:sha256:068017bc28d87ec6d39f599d91910c469a934eb8e7272dd9014f7b52bb5fad28"
@@ -746,8 +941,8 @@ text = "返回下标 `index` 对应的元素。下标为负或超出范围时返
 [[entry]]
 kind = "fn"
 name = "builtin.Array.from_list"
-based_on = "v1:sha256:d2eebf75cfdefc6cbe4323131bae4323257c8443db859711bf247a67b13b3223"
-text = "按输入顺序构造数组。原生后端一次建立连续索引，随后可在常数时间内读取元素。"
+based_on = "v1:sha256:2c9867c548d1dc68b7a3de8f57c96aff04cfa7400390e4819ee69c45fb024a47"
+text = "按输入顺序构造数组。原生代码与解释器会一次性建立连续索引，随后可在常数时间内读取元素。"
 
 [[entry]]
 kind = "type"
@@ -980,17 +1175,17 @@ text = "`Id.funext` 的简写。要构造函数之间的路径，请用 `Path.fu
 [[entry]]
 kind = "overload"
 name = "builtin.add"
-based_on = "v1:sha256:9e4c8382657dd4169b3091f9c462848c53ec57bca4bb67d19579084b3be1e19d"
-text = "计算两个整数或两个自然数之和。两个输入须属于同一种数值类型。"
+based_on = "v1:sha256:81aa3877d4f7d6f1d05bd244c65b56891e74aa2ef648d8a077b6c97185d0c5cc"
+text = "计算两个相同理论数值类型（`Int`、`Nat` 或 `Rat`）的值之和。"
 
 [[entry]]
 kind = "overload"
 name = "builtin.multiply"
-based_on = "v1:sha256:6d6cf280af01a337632ce0ac6ccea160108172d20d5f7b54d15898db1fd6d80d"
-text = "计算两个整数或两个自然数的积。"
+based_on = "v1:sha256:f2c4f5843d2f4db729175f5c5baee0a6f13b341419cb66499c4e048bd4c443c7"
+text = "计算两个相同理论数值类型（`Int`、`Nat` 或 `Rat`）的值之积。"
 
 [[entry]]
 kind = "overload"
 name = "builtin.same"
-based_on = "v1:sha256:3a7bd753b3cc37883992b0d3760b1aea4796149a38953fe6a77d98f250472307"
-text = "判断两个整数、两个自然数或两个字符串是否相等。"
+based_on = "v1:sha256:8b3c148e009e95de60d70d318c2480e698bc02077f001be94eeaefff84d52c1b"
+text = "判断两个整数、自然数、有理数、字符串或 Unicode 标量值是否相等。"

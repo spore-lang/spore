@@ -8,6 +8,45 @@ use std::{fs, path::Path, process::Command};
 const COMPILER: &str = env!("CARGO_BIN_EXE_sporec");
 
 #[test]
+fn byte_maps_preserve_aliases_captures_and_strict_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        import numeric;
+        import os;
+        open static Chunk = List[os.Byte];
+        fn expand(xs: List[Byte]) -> List[Byte] {
+            let a = List.append[Byte](xs, xs);
+            let b = List.append[Byte](a, a);
+            let c = List.append[Byte](b, b);
+            List.append[Byte](c, c)
+        }
+        fn first(xs: List[Byte]) -> List[Byte] {
+            match xs {
+                List.Item { value: let x, ... } => [x, 2u8],
+                List.Empty {} => [],
+            }
+        }
+        fn inputs(log: Ref[Int]) ~> List[Chunk] {
+            Ref.set(log, Ref.get(log) + 1);
+            let big = expand(expand(expand([1u8, 2u8, 3u8, 4u8])));
+            [big, big, big, big]
+        }
+        fn main() ~> (: List[Chunk], : List[Chunk], : Int) {
+            let log = Ref.new(0);
+            let closed = List.parallel_map[List[Byte], List[Byte]](first, inputs(log));
+            let n = Ref.get(log);
+            let captured = List.parallel_map[Chunk, Chunk](x => if n == 1 { first(x) } else { [] }, inputs(log));
+            (closed, captured, Ref.get(log))
+        }
+        "#,
+    );
+    assert_eq!(output.matches("List[Chunk].Item").count(), 8);
+    assert!(output.ends_with(", 2)\n"));
+}
+
+#[test]
 fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -41,11 +80,222 @@ fn managed_code_agrees_with_the_evaluator_after_removing_the_input() {
             let x = eval(e);
             let square = Square { side: 3 };
             let text = "a🤖中";
-            let n = List.induct[Int](_ => Int, 0, (c, _, rest) => c + 2 * rest, Str.scalars(text));
+            let n = List.induct[Scalar](_ => Int, 0, (c, _, rest) => Scalar.to_int(c) + 2 * rest, Str.scalars(text));
             (x, [f(x), x % -3], square.area, text == "a🤖中", n)
         }
     "#;
     compare(root, source);
+}
+
+#[test]
+fn field_projection_keeps_inherited_refinements_and_skips_unrelated_methods() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Chain {
+            cases { More { field tail: Chain; } End; }
+            pub method next() -> Chain {
+                match self { Chain.More { tail: let rest } => rest, _ => self }
+            }
+        }
+        type Cell { pub field next: Chain; }
+        type Deferred <: Cell {
+            pub field current: Chain;
+            pub property next: Chain = match current {
+                Chain.More { tail: let item } => item,
+                _ => current,
+            };
+        }
+        type Base {
+            pub field next: Int;
+            pub method read() -> Int { next }
+        }
+        type Fixed <: Base {
+            pub field data: List[Int];
+            pub property next: Int = match data {
+                List.Item { value: let n, ... } => n,
+                _ => 0,
+            };
+        }
+        type Leaf <: Fixed;
+        fn main() -> (: Int, : Int) {
+            (Base { next: 42 }.read(), Leaf { data: [17] }.read())
+        }
+        "#,
+    );
+    assert_eq!(output, "(42, 17)\n");
+}
+
+#[test]
+fn constructing_an_unread_refinement_does_not_require_its_axiom() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        axiom static missing: Int;
+        type Base { pub field value: Int; }
+        type Deferred <: Base { pub property value: Int = missing; }
+        type Other { pub field value: Int; }
+        fn read(a: Base, b: Other) -> Int { a.value + b.value }
+        static main = (Deferred {}, read(Base { value: 2 }, Other { value: 3 }));
+        "#,
+    );
+    assert_eq!(output, "(Deferred {}, 5)\n");
+}
+
+#[test]
+fn indirect_projection_flows_through_a_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Source { pub field amount: Int; }
+        type Row <: Source {
+            pub field data: List[Int];
+            pub property amount: Int = match data {
+                List.Item { value: let n, ... } => n,
+                _ => 0,
+            };
+        }
+        type Envelope { pub field item: Source; }
+        fn twice(e: Envelope) -> Int { e.item.amount * 2 }
+        fn apply(f: Envelope -> Int, e: Envelope) -> Int { f(e) }
+        static main = apply(twice, Envelope { item: Row { data: [21] } });
+        "#,
+    );
+    assert_eq!(output, "42\n");
+}
+
+#[test]
+fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        import numeric;
+        static huge = 18446744073709551616;
+
+        fn capacity(n: Int) ~> Int {
+            match ByteBuffer.new(n) {
+                Option.None {} => -1,
+                Option.Some { value: let b } => ByteBuffer.length(b),
+            }
+        }
+
+        fn decode(result: Option[List[Byte]]) -> Int {
+            match result {
+                Option.None {} => -1,
+                Option.Some { value: let bytes } =>
+                    List.fold_left[Byte, Int]((n, b) => 256 * n + numeric.U8.to_int(b), 0, bytes),
+            }
+        }
+
+        fn main() ~> (: Int, : Int, : Int, : Int, : Bool, : Int, : Int, : Int, : Int, : Int) {
+            match ByteBuffer.new(4) {
+                Option.None {} => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
+                Option.Some { value: let b } => {
+                    let original = ByteBuffer.snapshot(b, 0, 4);
+                    let word = ByteBuffer.write_u32_le(b, 0, 67305985u32);
+                    let snapshot = ByteBuffer.snapshot(b, 0, 4);
+                    let get = match snapshot {
+                        Option.Some { value: let bytes } => Array.from_list[Byte](bytes).get_or,
+                        _ => Array.from_list[Byte]([]).get_or,
+                    };
+                    let shifted = match snapshot {
+                        Option.Some { value: List.Item { rest: let tail, ... } } =>
+                            ByteBuffer.write(b, 0, tail),
+                        _ => false,
+                    };
+                    let first = decode(ByteBuffer.snapshot(b, 0, 1));
+                    let replaced = match snapshot {
+                        Option.Some { value: List.Item { rest: let tail, ... } } =>
+                            ByteBuffer.write(b, 0, List[Byte].Item { value: 9u8, rest: tail }),
+                        _ => false,
+                    };
+                    let ok = if word, shifted, first == 2, replaced,
+                        numeric.U8.to_int(get(0, 0u8)) == 1,
+                        numeric.U8.to_int(get(huge, 7u8)) == 7 { true } else { false };
+                    (capacity(-1), capacity(huge), capacity(0), decode(original), ok,
+                     decode(snapshot), decode(ByteBuffer.snapshot(b, 0, 4)),
+                     decode(ByteBuffer.snapshot(b, 1, 2)), decode(ByteBuffer.snapshot(b, 4, 0)),
+                     decode(ByteBuffer.snapshot(b, 1, huge)))
+                }
+            }
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(-1, -1, 0, 0, true, 16909060, 151126788, 515, 0, -1)\n"
+    );
+}
+
+#[test]
+fn byte_buffer_snapshots_render_with_the_callers_byte_alias() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        import os;
+        fn main() ~> Option[List[os.Byte]] {
+            match ByteBuffer.new(1) {
+                Option.None {} => Option[List[os.Byte]].None {},
+                Option.Some { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+            }
+        }
+        "#,
+    );
+    assert!(output.starts_with("Option[List[os.Byte]].Some { value: List[os.Byte].Item"));
+}
+
+#[test]
+fn runtime_and_source_byte_lists_share_the_callers_alias_in_one_result() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        import os;
+        fn main() ~> (: Option[List[os.Byte]], : Option[List[os.Byte]]) {
+            let actual = match ByteBuffer.new(1) {
+                Option.None {} => Option[List[Byte]].None {},
+                Option.Some { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+            };
+            let rebuilt = match actual {
+                Option.Some { value: List.Item { value: let byte, ... } } =>
+                    Option[List[Byte]].Some { value: [byte] },
+                _ => Option[List[Byte]].Some { value: [] },
+            };
+            (actual, rebuilt)
+        }
+        "#,
+    );
+    let item = "Option[List[os.Byte]].Some { value: List[os.Byte].Item { value: 0u8, rest: List[os.Byte].Empty {} } }";
+    assert_eq!(output, format!("({item}, {item})\n"));
+}
+
+#[test]
+fn byte_buffer_range_and_word_failures_are_atomic() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        fn main() ~> (: Bool, : Bool, : Bool, : Bool, : Bool, : Option[List[Byte]]) {
+            match ByteBuffer.new(4) {
+                Option.None {} =>
+                    (false, false, false, false, false, Option[List[Byte]].None {}),
+                Option.Some { value: let b } => (
+                    ByteBuffer.write_u32_le(b, 0, 4294967295u32),
+                    ByteBuffer.write(b, 3, [0u8, 1u8]),
+                    ByteBuffer.write(b, 4, []),
+                    ByteBuffer.write(b, 5, []),
+                    ByteBuffer.write_u32_le(b, 1, 0u32),
+                    ByteBuffer.snapshot(b, 3, 1)
+                ),
+            }
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(true, false, true, false, false, Option[List[Byte]].Some { value: List[Byte].Item { value: 255u8, rest: List[Byte].Empty {} } })\n"
+    );
 }
 
 #[test]
@@ -65,6 +315,36 @@ fn left_fold_preserves_captures_empty_input_and_record_state() {
     "#,
     );
     assert_eq!(output, "(4, 4321, 2)\n");
+}
+
+#[test]
+fn string_scalar_tails_survive_mapping_to_integers_and_arrays() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn drop_first(xs: List[Scalar]) -> List[Scalar] {
+            match xs {
+                List.Item { rest: let tail, ... } => tail,
+                _ => [],
+            }
+        }
+        fn main() -> (: List[Scalar], : List[Scalar], : List[Int], : Int, : Int, : Int, : Int) {
+            let xs = Str.scalars("é中🤖");
+            let tail = drop_first(xs);
+            let last = drop_first(tail);
+            let prefixed = List[Int].Item { value: 7, rest: List.map[Scalar, Int](Scalar.to_int, tail) };
+            let sum = List.fold_left[Int, Int]((acc, c) => acc + c, 0, prefixed);
+            let suffixes = List.induct[Scalar](_ => Int, 0, (_, suffix, n) => n + List.length[Scalar](suffix), xs);
+            let get = Array.from_list[Int](prefixed).get_or;
+            (last, Str.scalars(""), prefixed, sum, suffixes, List.length[Scalar](tail), get(2, -1))
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(List[Scalar].Item { value: Scalar(129302), rest: List[Scalar].Empty {} }, List[Scalar].Empty {}, List[Int].Item { value: 7, rest: List[Int].Item { value: 20013, rest: List[Int].Item { value: 129302, rest: List[Int].Empty {} } } }, 149322, 3, 2, 129302)\n"
+    );
 }
 
 #[test]
@@ -89,6 +369,55 @@ fn arrays_preserve_order_captures_bounds_and_strict_inputs() {
 }
 
 #[test]
+fn array_getters_preserve_aliases_and_user_defined_indexing() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Shadow {
+            pub fn index[A: Type](xs: List[A]) -> ((Int, A) -> A) {
+                (i, d) => if i == 0 { d } else { List.fold_left[A, A]((_, x) => x, d, xs) }
+            }
+        }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let a = Ref.new(1);
+            let b = Ref.new(2);
+            let get = Array.from_list[Ref[Int]]([a, a, b]).get_or;
+            Ref.set(get(0, b), 8);
+            Ref.set(get(9, b), 13);
+            let custom = Array[Int] { length: 2, get_or: Shadow.index[Int]([4, 9]) };
+            (Ref.get(get(1, b)), Ref.get(get(2, a)), custom.get_or(0, 10), custom.get_or(2, 30))
+        }
+        "#,
+    );
+    assert_eq!(output, "(8, 13, 10, 9)\n");
+}
+
+#[test]
+fn repeated_literal_globals_keep_fresh_references_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Key { pub field index: Int; pub field label: Str; }
+        type Row { pub field key: Key; pub field enabled: Bool; }
+        static initial = Row {
+            key: Key { index: 18446744073709551616, label: "雪" },
+            enabled: Bool.True {},
+        };
+        fn fresh() ~> Ref[Row] { Ref.new(initial) }
+        fn main() ~> (: Int, : Str, : Bool, : Bool) {
+            let a = fresh();
+            let b = fresh();
+            Ref.set(a, Row { key: initial.key, enabled: false });
+            (Ref.get(b).key.index, initial.key.label, Ref.get(a).enabled, Ref.get(b).enabled)
+        }
+        "#,
+    );
+    assert_eq!(output, "(18446744073709551616, \"雪\", false, true)\n");
+}
+
+#[test]
 fn global_functions_keep_calls_and_level_specializations_independent() {
     let dir = tempfile::tempdir().unwrap();
     let output = compare(
@@ -107,6 +436,125 @@ fn global_functions_keep_calls_and_level_specializations_independent() {
         "#,
     );
     assert_eq!(output, "(1, 2, 1, Type@<0>, Type@<2>)\n");
+}
+
+#[test]
+fn forwarded_levels_keep_shifts_joins_and_constant_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type@<u> Mark;
+        fn@<u> mark() -> Mark@<u> { Mark@<u> {} }
+        fn@<i, j> levels() -> (: Mark@<i>, : Mark@<i + 1>, : Mark@<i \/ j>, : Mark@<i \/ 3>) {
+            (mark@<i>(), mark@<i + 1>(), mark@<i \/ j>(), mark@<i \/ 3>())
+        }
+        static main = (levels@<1, 4>(), levels@<5, 0>());
+        "#,
+    );
+    assert_eq!(
+        output,
+        concat!(
+            "((Mark@<1> {}, Mark@<2> {}, Mark@<4> {}, Mark@<3> {}), ",
+            "(Mark@<5> {}, Mark@<6> {}, Mark@<5> {}, Mark@<5> {}))\n"
+        )
+    );
+}
+
+const NUMERIC_PROGRAM: &str = r#"
+        import numeric;
+        static I = numeric.I8;
+        static U = numeric.U32;
+        static F = numeric.F32;
+        static D = numeric.F64;
+        fn decode(x: I) -> U {
+            match I.to_unsigned_bits(x) { 128u8 => U.max, _ => 0u32 }
+        }
+        fn reads(b: ByteBuffer) ~> Bool {
+            if ByteBuffer.write_u64_be(b, 0, 0x3ff0000000000000u64),
+               Option.Some { value: 0x3ff0u16 } = ByteBuffer.read_u16_be(b, 0),
+               Option.Some { value: let word } = ByteBuffer.read_u32_be(b, 0),
+               Option.Some { ... } = ByteBuffer.read_u64_be(b, 0),
+               Option.None {} = ByteBuffer.read_f32_le(b, 5),
+               Option.Some { value: let d } = ByteBuffer.read_f64_be(b, 0) {
+                match U.from_le_bytes(U.to_le_bytes(word)) {
+                    Option.Some { value: 0x3ff00000u32 } => D.same(d, 1.0f64),
+                    _ => false,
+                }
+            } else { false }
+        }
+        fn main() ~> (: U, : I, : Rat, : F, : D, : Bool) {
+            let ok = match ByteBuffer.new(8) {
+                Option.Some { value: let b } => reads(b),
+                Option.None {} => false,
+            };
+            (decode(I.min), I.min, 1.25, -0.0f32, 1.0f64, ok)
+        }
+        "#;
+
+#[test]
+fn numeric_constants_patterns_and_typed_reads_survive_standalone_linking() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(dir.path(), NUMERIC_PROGRAM);
+    assert_eq!(
+        output,
+        "(4294967295u32, -128i8, Rat(5/4), numeric.F32.from_bits(2147483648u32), numeric.F64.from_bits(4607182418800017408u64), true)\n"
+    );
+}
+
+#[test]
+fn managed_key_tracks_numeric_values_and_patterns_independently_of_spelling() {
+    use sporec_driver::{CheckedFiles, Host};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("input.sp");
+    let key = |source: &str| {
+        fs::write(&path, source).unwrap();
+        let checked = CheckedFiles::check(&[path.to_str().unwrap()]).unwrap();
+        checked.native(Host::Pure).unwrap().key().unwrap()
+    };
+    let original = key(NUMERIC_PROGRAM);
+    assert!(original == key(&NUMERIC_PROGRAM.replace("1.25", "1.250")));
+    for (from, to) in [
+        ("-0.0f32", "0.0f32"),
+        ("128u8", "127u8"),
+        ("1.25", "1.5"),
+        ("0x3ff0u16", "0x3fe0u16"),
+    ] {
+        assert!(
+            original != key(&NUMERIC_PROGRAM.replace(from, to)),
+            "{from}"
+        );
+    }
+}
+
+#[test]
+fn integer_operations_preserve_order_refinements_and_function_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn mark(r: Ref[Int], n: Int) ~> Int {
+            Ref.set(r, Ref.get(r) * 10 + n);
+            n
+        }
+        fn apply(f: (Int, Int) -> Int, a: Int, b: Int) -> Int { f(a, b) }
+        fn id[T: Type](x: T) -> T { x }
+        fn quotient(x: Int, d: Int.NonZero) -> Int { x / d }
+        fn main() ~> (: Int, : Int, : Int, : Int, : Int, : Int, : Bool, : Bool, : Bool, : Bool, : Bool, : Int) {
+            let r = Ref.new(0);
+            let x = mark(r, 1) - (mark(r, 2) * mark(r, 3));
+            let y = id[Int](mark(r, 4)) + mark(r, 5);
+            let n = 18446744073709551617;
+            (x, y, apply(Int.subtract, 3, 7), n * n, quotient(-11, -3), -11 % -3,
+             x < y, y <= y, x > y, x >= x, n == y, Ref.get(r))
+        }
+        "#,
+    );
+    assert_eq!(
+        output,
+        "(-5, 9, -4, 340282366920938463500268095579187314689, 4, 1, true, true, false, true, false, 12345)\n"
+    );
 }
 
 #[test]
@@ -172,6 +620,31 @@ fn erased_constructors_use_the_result_type_without_replaying_initializers() {
             "Type@<3>, Type@<1>, M@<2> {}, 1, Pack.Make[M@<2>] { item: List[M@<2>].Empty {} }, M@<6>)\n"
         )
     );
+}
+
+#[test]
+fn record_fields_keep_aliases_effects_and_the_specialized_label() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type@<u> Stamp {
+            pub field first: Int;
+            pub field again: Int;
+            pub field last: Int;
+        }
+        fn tick(r: Ref[Int]) ~> Int { Ref.set(r, Ref.get(r) + 1); Ref.get(r) }
+        fn@<u> stamp(r: Ref[Int]) ~> Stamp@<u> {
+            let n = tick(r);
+            Stamp@<u> { first: n, again: n, last: tick(r) }
+        }
+        fn main() ~> (: Stamp@<3>, : Int) {
+            let r = Ref.new(0);
+            (stamp@<3>(r), Ref.get(r))
+        }
+        "#,
+    );
+    assert_eq!(output, "(Stamp@<3> { first: 1, again: 1, last: 2 }, 2)\n");
 }
 
 #[test]
@@ -295,6 +768,34 @@ fn native_driver_releases_before_continuing_and_builds_the_whole_product_once() 
     );
 }
 
+#[test]
+fn list_length_preserves_strict_inputs_and_counts_compact_tails() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        fn mark(log: Ref[Int]) ~> Byte {
+            Ref.set(log, Ref.get(log) + 1);
+            9u8
+        }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let log = Ref.new(0);
+            let size = List.length[Byte];
+            let input = match ByteBuffer.new(7) {
+                Option.None {} => List[Byte].Empty {},
+                Option.Some { value: let buffer } => match ByteBuffer.snapshot(buffer, 2, 5) {
+                    Option.None {} => List[Byte].Empty {},
+                    Option.Some { value: let xs } => xs,
+                }
+            };
+            let n = size(List[Byte].Item { value: mark(log), rest: input });
+            (n, Ref.get(log), List.length[Scalar](Str.scalars("a葉🤖")), size([]))
+        }
+        "#,
+    );
+    assert_eq!(output, "(6, 1, 3, 0)\n");
+}
+
 fn compare(root: &Path, source: &str) -> String {
     fs::write(root.join("input.sp"), source).unwrap();
     let reference = Command::new(COMPILER)
@@ -393,6 +894,26 @@ fn concurrent_checkouts_share_one_link_but_not_the_executable_or_checks() {
 }
 
 #[test]
+fn sorting_preserves_arrival_order_across_runs_in_both_directions() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        type Job { field id: Int; field rank: Int; }
+        fn job(i: Int, rank: Int) -> Job { Job { id: i, rank: rank } }
+        fn sequence(descending: Bool) -> Int {
+            let pending = [job(1, 2), job(2, 1), job(3, 2), job(4, 1), job(5, 2), job(6, 3), job(7, 1)];
+            let sorted = List.sort_by[Job](pending, (a, b) =>
+                if descending { a.rank > b.rank } else { a.rank < b.rank });
+            List.fold_left[Job, Int]((n, x) => n * 10 + x.id, 0, sorted)
+        }
+        static main = (sequence(false), sequence(true));
+        "#,
+    );
+    assert_eq!(output, "(2471356, 6135247)\n");
+}
+
+#[test]
 fn managed_build_requires_a_valid_entry_and_proofs() {
     let dir = tempfile::tempdir().unwrap();
     for (source, reason) in [
@@ -442,24 +963,27 @@ fn float_operations_preserve_encodings_and_canonicalize_numerical_nans() {
         let payload = infinity + 1;
         let source = format!(
             r#"
-            static bits = F{width}.bits;
-            static zero = F{width}.from_int(0);
-            static neg_zero = F{width}.negate(zero);
-            static one = F{width}.from_int(1);
-            static inf = F{width}.divide(one, zero);
-            static snan = F{width}.from_bits({payload});
-            static sum = F{width}.add(one, one);
-            static square = F{width}.multiply(sum, sum);
+            import numeric;
+            static F = numeric.F{width};
+            static U = numeric.U{width};
+            fn bits(x: F) -> Int {{ U.to_int(F.bits(x)) }}
+            static zero = F.from_int(0);
+            static neg_zero = F.negate(zero);
+            static one = F.from_int(1);
+            static inf = F.divide(one, zero);
+            static snan = F.from_bits({payload}u{width});
+            static sum = F.add(one, one);
+            static square = F.multiply(sum, sum);
             static main = (
-                (bits(snan), bits(F{width}.negate(snan)), bits(F{width}.from_bits(-1))),
-                (bits(F{width}.add(snan, one)), bits(F{width}.subtract(inf, inf)),
-                 bits(F{width}.sqrt(F{width}.negate(one))), bits(F{width}.next_up(snan))),
-                (bits(inf), bits(F{width}.next_down(inf)), bits(F{width}.divide(one, neg_zero))),
-                (bits(F{width}.next_up(neg_zero)), bits(F{width}.next_down(zero)),
-                 bits(F{width}.sqrt(neg_zero)), F{width}.same(neg_zero, zero)),
-                (F{width}.is_finite(inf), F{width}.is_finite(one), F{width}.same(snan, snan),
-                 F{width}.lt(zero, snan), F{width}.le(snan, inf)),
-                F{width}.same(F{width}.subtract(F{width}.sqrt(square), one), one)
+                (bits(snan), bits(F.negate(snan)), bits(F.from_bits(U.max))),
+                (bits(F.add(snan, one)), bits(F.subtract(inf, inf)),
+                 bits(F.sqrt(F.negate(one))), bits(F.next_up(snan))),
+                (bits(inf), bits(F.next_down(inf)), bits(F.divide(one, neg_zero))),
+                (bits(F.next_up(neg_zero)), bits(F.next_down(zero)),
+                 bits(F.sqrt(neg_zero)), F.same(neg_zero, zero)),
+                (F.is_finite(inf), F.is_finite(one), F.same(snan, snan),
+                 F.lt(zero, snan), F.le(snan, inf)),
+                F.same(F.subtract(F.sqrt(square), one), one)
             );
         "#
         );
@@ -487,14 +1011,19 @@ fn float_conversions_round_large_integers_directly_to_the_target_width() {
     let huge = "1".to_owned() + &"0".repeat(400);
     let source = format!(
         r#"
-        fn direct(x: Int) -> Int {{ F32.bits(F32.from_int(x)) }}
-        fn twice(x: Int) -> Int {{ F32.bits(F32.from_f64(F64.from_int(x))) }}
+        import numeric;
+        static F32 = numeric.F32;
+        static F64 = numeric.F64;
+        fn bits32(x: F32) -> Int {{ numeric.U32.to_int(F32.bits(x)) }}
+        fn bits64(x: F64) -> Int {{ numeric.U64.to_int(F64.bits(x)) }}
+        fn direct(x: Int) -> Int {{ bits32(F32.from_int(x)) }}
+        fn twice(x: Int) -> Int {{ bits32(F32.from_f64(F64.from_int(x))) }}
         static main = (
             (direct({above}), direct(-{above}), direct({below}), direct(-{below})),
             (twice({above}), twice({below})),
-            (F64.bits(F64.from_int(9007199254740993)), F64.bits(F64.from_int(9007199254740995))),
-            (direct({huge}), F64.bits(F64.from_int(-{huge}))),
-            (F32.bits(F32.from_f64(F64.from_bits(-1))), F64.bits(F64.from_f32(F32.from_bits(-1))))
+            (bits64(F64.from_int(9007199254740993)), bits64(F64.from_int(9007199254740995))),
+            (direct({huge}), bits64(F64.from_int(-{huge}))),
+            (bits32(F32.from_f64(F64.from_bits(numeric.U64.max))), bits64(F64.from_f32(F32.from_bits(numeric.U32.max))))
         );
     "#
     );

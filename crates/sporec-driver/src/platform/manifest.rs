@@ -2,6 +2,7 @@
 mod lock;
 mod publish;
 mod script;
+pub(super) mod targets;
 pub(super) use lock::tool;
 pub use publish::{Publication, Publish, publish};
 pub use script::{
@@ -21,6 +22,8 @@ use std::{
 #[serde(deny_unknown_fields)]
 struct Manifest {
     package: Package,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    exports: Option<Vec<String>>,
     project: Option<Project>,
     platform: Option<Platform>,
     #[serde(default)]
@@ -90,30 +93,33 @@ struct PackageFiles {
 
 type Graph = BTreeMap<String, PackageFiles>;
 
-fn identifier(s: &str) -> bool {
+pub(super) fn identifier(s: &str) -> bool {
     s.as_bytes()
         .first()
         .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn canonical(path: &Path) -> Result<PathBuf, String> {
+pub(super) fn canonical(path: &Path) -> Result<PathBuf, String> {
     path.canonicalize()
         .map_err(|e| format!("cannot resolve '{}': {e}", path.display()))
 }
 
-fn read(path: &Path) -> Result<String, String> {
+pub(super) fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("cannot read '{}': {e}", path.display()))
 }
 
-fn module_name(name: &str) -> bool {
+pub(super) fn module_name(name: &str) -> bool {
     identifier(name) && !matches!(name, "builtin" | "os" | "task")
 }
 
 fn sources(root: &Path) -> Result<BTreeMap<String, SourceFile>, String> {
-    let dir = root.join("src");
+    sources_in(&root.join("src"))
+}
+
+fn sources_in(dir: &Path) -> Result<BTreeMap<String, SourceFile>, String> {
     let mut modules = BTreeMap::new();
-    for file in fs::read_dir(&dir).map_err(|e| format!("cannot read '{}': {e}", dir.display()))? {
+    for file in fs::read_dir(dir).map_err(|e| format!("cannot read '{}': {e}", dir.display()))? {
         let path = file.map_err(|e| e.to_string())?.path();
         if path.extension().is_none_or(|e| e != "sp") {
             continue;
@@ -158,6 +164,7 @@ fn visit(
     spec: &Dependency,
     expected: Option<&str>,
     fetch: bool,
+    remove: Option<&str>,
 ) -> Result<String, String> {
     let (root, contents, pinned) = match spec {
         Dependency::Local { path } => {
@@ -175,7 +182,13 @@ fn visit(
         }
         Dependency::Registry(_) => unreachable!("registry requirements are solved together"),
     };
-    let manifest = parse(&root, &contents, expected)?;
+    let mut manifest = parse(&root, &contents, expected)?;
+    // Drop the root edge before visiting paths or fetching Git sources it alone needs.
+    if let Some(dep) = remove
+        && manifest.dependencies.remove(dep).is_none()
+    {
+        return Err(format!("'{dep}' is not a direct dependency"));
+    }
     let name = manifest.package.name.clone();
     if ancestry.contains(&name) {
         return Err(format!(
@@ -229,7 +242,7 @@ fn visit_dependencies(
                 "Git package '{name}' cannot access local dependency '{dep}'"
             ));
         }
-        visit(graph, ancestry, root, spec, Some(dep), fetch)?;
+        visit(graph, ancestry, root, spec, Some(dep), fetch, None)?;
     }
     ancestry.pop();
     Ok(())
@@ -325,7 +338,14 @@ fn imports(
             }
         } else {
             for name in dependency.modules.keys() {
-                add(dep, name)?;
+                if dependency
+                    .manifest
+                    .exports
+                    .as_ref()
+                    .is_none_or(|e| e.contains(name))
+                {
+                    add(dep, name)?;
+                }
             }
         }
     }
@@ -342,6 +362,10 @@ fn imports(
 }
 
 fn local(root: &Path, fetch: bool) -> Result<(Graph, String), String> {
+    project(root, fetch, None)
+}
+
+fn project(root: &Path, fetch: bool, remove: Option<&str>) -> Result<(Graph, String), String> {
     let mut graph = Graph::new();
     let name = visit(
         &mut graph,
@@ -350,12 +374,23 @@ fn local(root: &Path, fetch: bool) -> Result<(Graph, String), String> {
         &Dependency::Local { path: ".".into() },
         None,
         fetch,
+        remove,
     )?;
     Ok((graph, name))
 }
 
 pub(super) fn resolve(root: &Path, command: Option<Packages<'_>>) -> Result<Snapshot, String> {
-    let (graph, name) = local(root, command.is_some())?;
+    let path = root.join("spore.toml");
+    if path.is_file() {
+        let text = read(&path)?;
+        if let Some(doc) = targets::Source::parse(&text)? {
+            return doc.local(&canonical(root)?, text, command);
+        }
+    }
+    let (graph, name) = match command {
+        Some(Packages::Remove(dep)) => project(root, true, Some(dep))?,
+        _ => local(root, command.is_some())?,
+    };
     resolve_graph(graph, name, command, None)
 }
 
@@ -381,16 +416,23 @@ fn resolve_graph(
 }
 
 pub fn preview(root: &Path) -> Result<UpdatePlan, String> {
-    let (graph, name) = local(root, false)?;
-    preview_graph(graph, &name, None)
+    Resolution::Update.preview(root)
+}
+
+impl Resolution {
+    pub fn preview(self, root: &Path) -> Result<UpdatePlan, String> {
+        let (graph, name) = local(root, false)?;
+        preview_graph(graph, &name, self, None)
+    }
 }
 
 fn preview_graph(
     mut graph: Graph,
     name: &str,
+    mode: Resolution,
     script: Option<&Path>,
 ) -> Result<UpdatePlan, String> {
-    let (after, edit) = lock::plan(&mut graph, name, Some(Packages::Update), script)?;
+    let (after, edit) = lock::plan(&mut graph, name, Some(mode.command()), script)?;
     let Some(edit) = edit else {
         return Ok(UpdatePlan::default());
     };
@@ -549,6 +591,14 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
     let _ = pins;
     let mut snapshot = Snapshot {
         name,
+        provider: None,
+        #[cfg(unix)]
+        worker: None,
+        #[cfg(unix)]
+        platform_archive: pins
+            .get(dep)
+            .and_then(|r| r.archive.as_ref())
+            .map(|a| a.sha256.clone()),
         #[cfg(feature = "native")]
         manifest_key,
         origin: Origin {

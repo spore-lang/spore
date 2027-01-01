@@ -8,12 +8,48 @@ fn run_entry(source: &str, name: &str) -> String {
 }
 
 #[test]
+fn array_getters_specialize_their_elements_at_each_level() {
+    let src = r#"
+        fn main() -> (: Type@<1>, : Type@<3>, : Type@<1>) {
+            let@<v> get = Array.from_list[Type@<v+1>]([Type@<v>]).get_or;
+            (get@<0>(0, Type@<0> -> Type@<0>), get@<2>(0, Type@<2> -> Type@<2>),
+             get@<0>(0, Type@<0> -> Type@<0>))
+        }
+    "#;
+    assert_eq!(
+        run_entry(src, "#root.main"),
+        "(Type@<0>, Type@<2>, Type@<0>)"
+    );
+}
+
+#[test]
 fn evaluates_pure_arithmetic_and_builtin_stdlib() {
     let src = r#"
         pub static answer: Int = (19 + 23) - 1;
         pub fn main() -> Int { answer }
     "#;
     assert_eq!(run_entry(src, "#root.main"), "41");
+}
+
+#[test]
+fn repeated_level_instances_keep_closures_and_cells_independent() {
+    let src = r#"
+        fn@<i> fresh() ~> (() ~> (: Int, : Type@<i+1>)) {
+            let r = Ref.new(0);
+            () => { Ref.set(r, Ref.get(r) + 1); (Ref.get(r), Type@<i>) }
+        }
+        static Small = (: Int, : Type@<1>);
+        fn main() ~> (: Small, : Small, : Small, : (: Int, : Type@<3>), : Small) {
+            let a = fresh@<0>();
+            let b = fresh@<0>();
+            let c = fresh@<2>();
+            (a(), a(), b(), c(), fresh@<0>()())
+        }
+    "#;
+    assert_eq!(
+        run_entry(src, "#root.main"),
+        "((1, Type@<0>), (2, Type@<0>), (1, Type@<0>), (1, Type@<2>), (1, Type@<0>))"
+    );
 }
 
 #[test]
@@ -29,8 +65,8 @@ fn discarding_a_deep_parser_stack_preserves_its_shared_base() {
             match f { Frame.Open { mark: let n, ... } => n, _ => 0 }
         }
         fn inspect(base: Frame) -> Int {
-            let frames = List.induct[Int](_ => Frame, base,
-                (c, _, parent) => Frame.Open { mark: c, parent: parent }, Str.scalars("INPUT"));
+            let frames = List.induct[Scalar](_ => Frame, base,
+                (c, _, parent) => Frame.Open { mark: Scalar.to_int(c), parent: parent }, Str.scalars("INPUT"));
             match frames { Frame.Open { parent: let p, ... } => top(p), _ => 0 }
         }
         fn main() -> (: Int, : Int) {
@@ -79,6 +115,53 @@ fn evaluates_ref_mutation_before_matching_tuples() {
         }
     "#;
     assert_eq!(run_entry(src, "#root.main"), "(12, 12, 12)");
+}
+
+#[test]
+fn pending_arguments_and_failed_guards_keep_their_own_bindings() {
+    let src = r#"
+        fn mark(log: Ref[Int], digit: Int) ~> Int {
+            Ref.set(log, 10 * Ref.get(log) + digit);
+            digit
+        }
+        fn apply(f: Int -> Int, n: Int) -> Int { f(n) }
+        fn main() ~> (: Int, : Int, : Int, : Int) {
+            let x = 40;
+            let log = Ref.new(0);
+            let a = apply(n => x + n, mark(log, 1));
+            let b = match (mark(log, 2), mark(log, 3)) {
+                (let x, 0) => x,
+                (let x, _) when ((let a, 0) = (mark(log, 4), x)) => a,
+                (_, let y) when ((let z, 5) = (y, mark(log, 5))) => apply(n => x + n, z),
+                _ => 0,
+            };
+            (a, b, x, Ref.get(log))
+        }
+    "#;
+    assert_eq!(run_entry(src, "#root.main"), "(41, 43, 40, 12345)");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_closure_can_only_capture_a_file_capability_granted_to_this_run() {
+    use sporec_exec::Host;
+    use sporec_interp::run_with;
+
+    let src = r#"
+        import os;
+        fn main(fs: os.FileRead) ~> Bool {
+            let current = () => fs.current_dir();
+            match current() {
+                os.Result[os.Path].Ok { ... } => true,
+                os.Result[os.Path].Err { ... } => false,
+            }
+        }
+    "#;
+    let module = parser::parse(src).expect("source should parse");
+    let checked = typeck::check(&[module]).expect("source should type-check");
+    let run = |host| run_with(&checked.image, "#root.main", host);
+    assert_eq!(run(Host::FileRead).unwrap(), "true");
+    assert!(run(Host::Pure).unwrap_err().contains("--allow-file-read"));
 }
 
 #[test]

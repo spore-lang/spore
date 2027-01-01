@@ -1,8 +1,9 @@
 # Core Standard Library Reference
 
-Spore provides three built-in core standard library modules:
+The compiler bundles the following modules.
 
 - **`builtin`** — preloaded automatically in every module (no `import` needed).
+- **`numeric`** — opt-in via `import numeric;`.
 - **`os`** — opt-in via `import os;`.
 - **`task`** — opt-in via `import task;`.
 
@@ -23,18 +24,16 @@ Ordinary definitions unfold within their module. Across modules, `pub` controls 
 - `Nat` — unary natural numbers (`Nat.Zero {}`, `Nat.Succ { previous: n }`).
   - Eliminator: `Nat.induct(C, zero, step, n)`.
   - Operations: `Nat.plus`, `Nat.multiply`, `Nat.le`, `Nat.lt`, `Nat.ge`, `Nat.gt`, `Nat.same` (also overloaded on `+`, `*`, `==`, `!=`, `<`, `<=`, `>`, `>=`).
+- `Rat` represents exact rational numbers. A decimal literal such as `0.25` has type `Rat`. Use `Rat.of_pair` with a nonzero denominator, `Rat.divide` with a `Rat.NonZero` divisor, and `Rat.floor`, `Rat.ceil` or `Rat.trunc` for integer results.
 
 ### Core Data Types
 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.induct`).
-- `Byte` — an `Int` refined to `0..=255`. Host channels carry `List[Byte]` without text conversion.
-- `F32` and `F64` — IEEE 754 binary32 and binary64. Use explicit calls such as `F64.divide(F64.from_int(1), F64.from_int(10))`.
-  - `from_bits` reads the low 32 or 64 bits of an `Int`. `bits` returns the unsigned encoding. Both preserve signed zeros and NaN payloads. `negate` flips only the sign bit.
-  - `from_int`, `add`, `subtract`, `multiply`, `divide`, `sqrt` and `F32.from_f64` round to nearest with ties to even. `F64.from_f32` widens exactly for non-NaNs. Numerical operations return a canonical quiet NaN for NaN results.
-  - Use `next_down` and `next_up` for adjacent values, `F32.from_f64_down` and `F32.from_f64_up` for outward bounds.
-  - `same`, `lt` and `le` all return false for a NaN operand. Both zeros compare equal. `is_finite` excludes infinities and NaNs. These predicates run at runtime. Use a guard to obtain evidence. `~=` still expresses identity.
-- `Str` — Unicode scalar sequences (`Str.same`, `Str.scalars(text: Str) -> List[Int]`).
+- `Byte` is an alias for `numeric.U8`. Host channels carry `List[Byte]` without text conversion.
+- `Scalar` is a Unicode scalar value. `Scalar.to_int(c)` returns the code point. `Scalar.try_from_int(n)` returns `Option[Scalar]` and rejects surrogate code points.
+- `Str.scalars(text)` returns `List[Scalar]`. `Str.from_scalars(xs)` reverses the conversion. `Str.same` compares scalar sequences without normalization.
+- `Option[A]` has variants `Option[A].Some { value: x }` and `Option[A].None {}`.
 - `List[A]` — `List[A].Empty {}` (or `[]`), `List[A].Item { value: x, rest: xs }` (or `[x, y]`), `List.induct`.
   - `List.length[A](xs)` returns `Int`. `List.every[A](xs, test)` stops at the first failure and accepts the empty list.
   - `List.fold_left[A, S](step, initial, xs)` takes a pure `(S, A) -> S` step. `List.fold_right[A, S]` takes `(A, S) -> S`.
@@ -60,6 +59,11 @@ Use `match` directly for custom inductive types. The standard library supplies `
   - `Ref.new[A](initial: A) ~> Ref[A]`
   - `Ref.get[A](cell: Ref[A]) ~> A`
   - `Ref.set[A](cell: Ref[A], value: A) ~> Unit`
+- `ByteBuffer` holds a fixed number of mutable bytes. Operations use `~>`.
+  - `ByteBuffer.new(n)` returns `Option[ByteBuffer]`. A fresh buffer contains only zeroes.
+  - `ByteBuffer.write(b, offset, bytes)` copies a `List[Byte]`. `ByteBuffer.write_u32_le(b, offset, 256u32)` writes four bytes in little-endian order. A failed write returns `false` and leaves all bytes unchanged.
+  - `ByteBuffer.read_u32_le(b, offset)` returns `Option[numeric.U32]`. Multi-byte operations have both `_le` and `_be` forms.
+  - `ByteBuffer.snapshot(b, offset, n)` returns `Option[List[Byte]]`. Aliases share writes. Earlier snapshots retain their contents. Empty ranges are valid at the end of the buffer.
 - `HostHandle` — opaque host-issued resource token checked for owner, generation, and liveness.
 - `HandleResult[A]` — `HandleResult[A].Ok { value: v }` or `HandleResult[A].StaleHandle {}`.
 
@@ -72,6 +76,16 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
     refl(n + 0)
 }
 ```
+
+## `numeric` (`import numeric;`)
+
+- Fixed-width integers have 8, 16, 32 or 64 bits. Use explicit suffixes such as `255u8` and `-1i32`.
+- Pick the overflow behavior at the call site. For `255u8` plus `1u8`, `numeric.U8.add_sat` returns `255u8`, `numeric.U8.add_wrap` returns `0u8`, and `numeric.U8.add_checked` returns `None`.
+- `numeric.U8.to_int` converts a byte to an exact integer. `numeric.U8.try_from_int` returns `Option[numeric.U8]`.
+- `numeric.F32` and `numeric.F64` hold IEEE 754 values. Use `0.25f32` or `0.25f64` for a floating-point literal.
+  - `bits` and `from_bits` use `numeric.U32` or `numeric.U64` and preserve signed zeros and NaN payloads. Arithmetic produces a canonical quiet NaN for a NaN result.
+  - `numeric.F32.from_f64` rounds to nearest with ties to even. Use `from_f64_down` and `from_f64_up` for outward bounds. Widen with `numeric.F64.from_f32`.
+  - `same`, `lt` and `le` return false for a NaN operand. Both zeros compare equal. Use a runtime guard for comparison evidence. The identity type `~=` is separate from IEEE comparison.
 
 ## `os` (`import os;`)
 

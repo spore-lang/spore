@@ -74,14 +74,38 @@ pub fn script_entry<'a>(image: &'a Image, entry: &str, host: Host) -> Result<(Sc
     Ok((script, result))
 }
 
+pub fn test_entry(image: &Image, entry: &str) -> Result<()> {
+    let definition = image
+        .definitions
+        .get(entry)
+        .ok_or_else(|| format!("missing test '{entry}'"))?;
+    if !matches!(&*definition.ty, Pi(params, purity, ty) if params.is_empty() && purity.is_pure() && ty.is("builtin.Bool"))
+    {
+        return Err("a test must have type () -> Bool".into());
+    }
+    script_entry(image, entry, Host::Pure)?;
+    Ok(())
+}
+
 pub fn executable_layout(
     image: &Image,
     entry: &str,
     accelerated: fn(&str) -> bool,
 ) -> Result<Layout> {
-    let layout = image.layout(entry, accelerated);
-    if !layout.assumptions.is_empty() {
-        return Err(format!("'{entry}' depends on a runtime axiom"));
+    executable_layout_for(image, &[entry], accelerated)
+}
+
+pub fn executable_layout_for(
+    image: &Image,
+    entries: &[&str],
+    accelerated: fn(&str) -> bool,
+) -> Result<Layout> {
+    let layout = image.layout_for(entries, accelerated);
+    if let Some(name) = layout.assumptions.first() {
+        return Err(match entries {
+            [entry] => format!("'{entry}' depends on a runtime axiom"),
+            _ => format!("test suite depends on runtime axiom '{name}'"),
+        });
     }
     Ok(layout)
 }

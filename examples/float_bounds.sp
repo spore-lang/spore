@@ -1,3 +1,8 @@
+import numeric;
+
+static F32 = numeric.F32;
+static F64 = numeric.F64;
+
 # Store an F64 coordinate in an F32 bounding box without shrinking it.
 type Enclosure[x: F64] {
     cases {
@@ -24,7 +29,7 @@ fn enclose(x: F64) -> Enclosure[x] {
     }
 }
 
-static tenth = F64.divide(F64.from_int(1), F64.from_int(10));
+static tenth = 0.1f64;
 
 fn test_adjacent_bounds() -> Bool {
     match enclose(tenth) {
@@ -34,7 +39,7 @@ fn test_adjacent_bounds() -> Bool {
 }
 
 fn test_nan_is_unordered() -> Bool {
-    let zero = F64.from_int(0);
+    let zero = 0.0f64;
     match enclose(F64.divide(zero, zero)) {
         Enclosure.Unordered {} => true,
         _ => false,

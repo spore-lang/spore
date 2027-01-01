@@ -67,16 +67,11 @@ impl Checker {
             return true;
         }
         let mut deps = vec![];
-        fn names(t: &T, out: &mut Vec<String>) {
-            if let Global(n, _) | Specialized(n, _, _) = &**t {
-                out.push(n.clone());
+        d.body.for_each(|node| {
+            if let Global(n, _) | Specialized(n, _, _) = node {
+                deps.push(n.clone());
             }
-            t.map(&mut |child| {
-                names(child, out);
-                child.clone()
-            });
-        }
-        names(&d.body, &mut deps);
+        });
         deps.iter()
             .any(|n| outer(n) == outer(q) && self.owner_dependency(n, vars, levels, seen))
     }

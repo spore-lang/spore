@@ -1,12 +1,14 @@
 //! Private, same-build calling convention. Generated functions own control
 //! flow; only the runtime knows the representation or lifetime of a Value.
+mod parallel;
 mod primitives;
 use super::{Hint, Label, Next, Node, Result, Runtime, Value};
-pub use primitives::{Primitive, primitive};
+pub use primitives::primitive;
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
 pub mod text;
+pub mod web;
 
 #[derive(Serialize, Deserialize)]
 pub enum Script {
@@ -20,11 +22,15 @@ pub enum Script {
 pub enum Entry {
     Script(Script),
     Console,
+    Stdout,
     Basic {
         read: bool,
+        output_file: bool,
         terminal: bool,
         exec: Option<(usize, String)>,
     },
+    Tests(Vec<(String, Result<u32>)>),
+    Worker(Vec<u8>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,9 +52,35 @@ pub fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
     postcard::to_allocvec(value).map_err(|e| e.to_string())
 }
 
+// String indices are local to a program. Share immutable values, never the
+// results of calling a primitive (which can allocate or mutate a reference).
+#[derive(Default)]
+pub(super) struct Constants {
+    integers: Vec<Option<Value>>,
+    primitives: Vec<Option<Value>>,
+}
+
 impl Data {
     fn text(&self, i: u32) -> &str {
         &self.strings[i as usize]
+    }
+
+    fn constant(
+        &self,
+        slots: &mut Vec<Option<Value>>,
+        i: u32,
+        build: impl FnOnce(&str) -> Result<Value>,
+    ) -> Result<Value> {
+        if slots.is_empty() {
+            slots.resize(self.strings.len(), None);
+        }
+        let slot = &mut slots[i as usize];
+        if let Some(value) = slot {
+            return Ok(value.clone());
+        }
+        let value = build(self.text(i))?;
+        *slot = Some(value.clone());
+        Ok(value)
     }
 }
 
@@ -60,16 +92,33 @@ pub struct Program {
 }
 
 impl Program {
+    /// Each test starts with fresh cells and no platform bindings.
+    pub fn test(self, id: u32) -> Result<bool> {
+        let mut vm = Runtime {
+            program: Some(self),
+            ..Runtime::default()
+        };
+        let function = vm.call(compiled(id, vec![]), vec![])?;
+        vm.call(function, vec![])?.as_bool()
+    }
+
     pub fn start(self, vm: &mut Runtime) -> Result<Value> {
+        if matches!(self.data.entry, Entry::Tests(_)) {
+            return Err("test suites have no main entry".into());
+        }
         vm.program = Some(self);
         vm.closed_functions.clear();
+        vm.constants = Constants::default();
         let root = vm.call(compiled(0, vec![]), vec![])?;
         match self.data.entry {
             Entry::Script(Script::Value) => Ok(root),
             Entry::Script(Script::Function) => vm.call(root, vec![]),
             #[cfg(unix)]
             Entry::Script(Script::FileRead) => vm.call(root, vec![super::file::capability()]),
-            Entry::Console | Entry::Basic { .. } => vm.call(root.required("run")?, vec![]),
+            Entry::Console | Entry::Stdout | Entry::Worker(_) | Entry::Basic { .. } => {
+                vm.call(root.required("run")?, vec![])
+            }
+            Entry::Tests(_) => unreachable!(),
         }
     }
 
@@ -86,6 +135,22 @@ fn compiled(id: u32, env: Vec<Value>) -> Value {
     Value(Rc::new(Node::Compiled(id, env)))
 }
 
+// Only empty vectors move between calls. Bound both the number of idle
+// frames and their capacity so one unusually large function or deep call
+// cannot permanently inflate a long-lived runtime.
+#[derive(Default)]
+pub(super) struct Scratch {
+    locals: Vec<Vec<Option<Value>>>,
+    arguments: Vec<Vec<Value>>,
+}
+
+fn recycle<T>(pool: &mut Vec<Vec<T>>, mut values: Vec<T>) {
+    if pool.len() < 32 && (1..=256).contains(&values.capacity()) {
+        values.clear();
+        pool.push(values);
+    }
+}
+
 pub struct Frame<'a> {
     vm: &'a mut Runtime,
     data: &'static Data,
@@ -96,20 +161,46 @@ pub struct Frame<'a> {
     result: Option<Result<Next>>,
 }
 
+impl Drop for Frame<'_> {
+    fn drop(&mut self) {
+        let scratch = &mut self.vm.scratch;
+        recycle(&mut scratch.arguments, std::mem::take(&mut self.args));
+        recycle(&mut scratch.locals, std::mem::take(&mut self.slots));
+        recycle(&mut scratch.arguments, std::mem::take(&mut self.inputs));
+    }
+}
+
 pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -> Result<Next> {
     let program = vm.program.ok_or("no compiled program")?;
     let f = &program.data.functions[id as usize];
+    let mut slots = vm.scratch.locals.pop().unwrap_or_default();
+    slots.resize(f.slots, None);
     let mut frame = Frame {
         vm,
         data: program.data,
         env,
         args,
-        slots: vec![None; f.slots],
+        slots,
         inputs: vec![],
         result: None,
     };
-    (program.invoke)(f.offset, &mut frame);
-    frame.result.ok_or("missing native result")?
+    loop {
+        (program.invoke)(f.offset, &mut frame);
+        match frame.result.take().ok_or("missing native result")?? {
+            // A function id alone does not identify a closure. Only a closed
+            // self call can start over without replacing the environment.
+            Next::Tail(target, inputs) if env.is_empty() && is_closed_call(&target, id) => {
+                frame.inputs = std::mem::replace(&mut frame.args, inputs);
+                frame.inputs.clear();
+                frame.slots.fill(None);
+            }
+            next => return Ok(next),
+        }
+    }
+}
+
+fn is_closed_call(target: &Value, id: u32) -> bool {
+    matches!(&*target.0, Node::Compiled(next, captures) if *next == id && captures.is_empty())
 }
 
 impl Frame<'_> {
@@ -124,6 +215,10 @@ impl Frame<'_> {
     }
     fn text(&self, i: u32) -> &'static str {
         self.data.text(i)
+    }
+    fn integer(&mut self, i: u32) -> Result<Value> {
+        self.data
+            .constant(&mut self.vm.constants.integers, i, Value::decimal)
     }
     fn take(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.inputs)
@@ -143,8 +238,38 @@ pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
 // Keep the ABI index and function pointer in one declaration. No instruction
 // stream or opcode dispatcher is linked into the application.
 macro_rules! services {
+    // Both calling conventions use the same arithmetic, including unwrapping
+    // refined operands. Keep the existing service indices by appending these.
+    (integers { $($api:ident($op:ident, $a:ident, $b:ident) => $fast:expr, $value:expr;)* } $($rest:tt)*) => {
+        $(
+            fn $op(left: &Value, right: &Value) -> Result<Value> {
+                use super::integer::Int::Small;
+                let (a,b) = (left.operand()?, right.operand()?);
+                if let (Small($a,_), Small($b,_)) = (a,b)
+                    && let Some(value) = $fast
+                {
+                    return Ok(value);
+                }
+                let ($a,$b) = (a.big(),b.big());
+                Ok($value)
+            }
+        )*
+        pub fn binary_int(name: &str) -> Option<(Api, super::Code)> {
+            Some(match name {
+                $(concat!("builtin.Int.", stringify!($op)) => (
+                    Api::$api,
+                    |_, _, args| Ok(Next::Done($op(&args[0], &args[1])?)),
+                ),)*
+                _ => return None,
+            })
+        }
+        services! {
+            $($rest)*
+            $($api(s,d,x,y) { s.put(d, $op(s.get(x), s.get(y))?) })*
+        }
+    };
     ($($name:ident($s:ident, $x:ident, $y:ident, $z:ident) $body:block)*) => {
-        #[derive(Clone, Copy, Serialize)]
+        #[derive(Clone, Copy, Serialize, Deserialize)]
         #[repr(u32)]
         pub enum Api { $($name),* }
         pub static SERVICES: &[Service] = &[$({
@@ -164,9 +289,24 @@ macro_rules! services {
 }
 
 services! {
+    integers {
+        IntAdd(add, x, y) => x.checked_add(*y).map(Value::small_int), Value::int(x + y);
+        IntSubtract(subtract, x, y) => x.checked_sub(*y).map(Value::small_int), Value::int(x - y);
+        IntMultiply(multiply, x, y) => x.checked_mul(*y).map(Value::small_int), Value::int(x * y);
+        IntDivide(divide, x, y) => x.checked_div_euclid(*y).map(Value::small_int), Value::int(super::divide(x, y)?.0);
+        IntRemainder(remainder, x, y) => x.checked_rem_euclid(*y).map(Value::small_int), Value::int(super::divide(x, y)?.1);
+        IntSame(same, x, y) => Some(Value::boolean(x == y)), Value::boolean(x == y);
+        IntLe(le, x, y) => Some(Value::boolean(x <= y)), Value::boolean(x <= y);
+        IntGe(ge, x, y) => Some(Value::boolean(x >= y)), Value::boolean(x >= y);
+        IntLt(lt, x, y) => Some(Value::boolean(x < y)), Value::boolean(x < y);
+        IntGt(gt, x, y) => Some(Value::boolean(x > y)), Value::boolean(x > y);
+    }
     Unit(s,d,_y,_z) { s.put(d, Value::unit()) }
     Bool(s,d,b,_z) { s.put(d, Value::boolean(b != 0)) }
-    Int(s,d,n,_z) { s.put(d, Value::decimal(s.text(n))?) }
+    Int(s,d,n,_z) {
+        let value = s.integer(n)?;
+        s.put(d, value)
+    }
     Nat(s,d,n,_z) { s.put(d, Value::natural(s.text(n).parse().map_err(|_| "invalid natural")?)) }
     Text(s,d,n,_z) { s.put(d, Value::text(s.text(n))) }
     Type(s,d,n,_z) {
@@ -189,6 +329,9 @@ services! {
     Capture(s,d,i,_z) { s.put(d, s.env[i as usize].clone()) }
     Copy(s,d,i,_z) { s.put(d, s.get(i).clone()) }
     Push(s,i,_y,_z) {
+        if s.inputs.capacity() == 0 {
+            s.inputs = s.vm.scratch.arguments.pop().unwrap_or_default();
+        }
         s.inputs.push(s.get(i).clone());
         Ok(true)
     }
@@ -197,7 +340,12 @@ services! {
         s.put(d, compiled(id, captures))
     }
     Recur(s,d,id,_z) { s.put(d, compiled(id, s.env.to_vec())) }
-    Primitive(s,d,key,_z) { s.put(d, Value::primitive(primitive(s.text(key)).ok_or("unknown primitive")?)) }
+    Primitive(s,d,key,_z) {
+        let value = s.data.constant(&mut s.vm.constants.primitives, key, |name| {
+            Ok(Value::primitive(primitive(name).ok_or("unknown primitive")?))
+        })?;
+        s.put(d, value)
+    }
     Import(s,d,key,_z) {
         s.put(d, Value::closure(|vm,env,args| {
             let request = vm.program.ok_or("no compiled program")?.request;
@@ -234,12 +382,14 @@ services! {
         s.result = Some(Ok(Next::Done(s.get(i).clone())));
         Ok(true)
     }
-    Record(s,d,keys,levels) {
-        let names = &s.data.keys[keys as usize];
-        let mut values = s.take().into_iter();
-        let label = Label::new(s.text(names[1]),values.by_ref().take(levels as usize).collect());
-        let fields = names[2..].iter().map(|&k| s.text(k)).zip(values).collect();
-        s.put(d, Value::record(s.text(names[0]), label, fields))
+    Record(s,d,keys,slots) {
+        let (&[tag, label], names) = s.data.keys[keys as usize]
+            .split_first_chunk().expect("native record tag and label");
+        let (values, levels) = s.data.keys[slots as usize].split_at(names.len());
+        let label = Label::new(s.text(label), levels.iter().map(|&i| s.get(i).clone()).collect());
+        let fields = names.iter().zip(values)
+            .map(|(&k, &i)| (s.text(k), s.get(i).clone())).collect();
+        s.put(d, Value::record(s.text(tag), label, fields))
     }
     Field(s,d,i,key) {
         match s.get(i).field(s.text(key)) {
@@ -249,6 +399,242 @@ services! {
     }
     Tag(s,i,keys,_z) { Ok(s.data.keys[keys as usize].iter().any(|&k| s.get(i).tag() == Some(s.text(k)))) }
     IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
-    IsInt(s,i,n,_z) { Ok(s.get(i).integer()? == Value::decimal(s.text(n))?.integer()?) }
+    IsInt(s,i,n,_z) {
+        let pattern = s.integer(n)?;
+        Ok(s.get(i).integer()? == pattern.integer()?)
+    }
     Fail(s,msg,_y,_z) { Err(s.text(msg).into()) }
+    MapBytes(s,d,i,_z) {
+        let f = s.get(i).clone();
+        let args = s.take();
+        let result = parallel::map(s.vm, f, args)?;
+        s.put(d, result)
+    }
+    Rational(s,d,num,den) {
+        let n = s.text(num).parse().map_err(|_| "invalid rational numerator")?;
+        let d_val = s.text(den).parse().map_err(|_| "invalid rational denominator")?;
+        let r = super::rational::Rational::from_parts(n, d_val).ok_or("invalid rational denominator")?;
+        s.put(d, Value::rational_val(r))
+    }
+    Scalar(s,d,code,_z) {
+        let c = char::from_u32(code).ok_or("invalid scalar")?;
+        s.put(d, Value::scalar(c))
+    }
+    MachineInt(s,d,tag,bits) {
+        let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
+        let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
+        s.put(d, Value::machine_int_val(width.from_bits(raw)))
+    }
+    Float(s,d,is_f64,bits) {
+        let val = if is_f64 == 0 {
+            let b: u32 = s.text(bits).parse().map_err(|_| "invalid f32 bits")?;
+            super::float::FloatBits::F32(b)
+        } else {
+            let b: u64 = s.text(bits).parse().map_err(|_| "invalid f64 bits")?;
+            super::float::FloatBits::F64(b)
+        };
+        s.put(d, Value::float_val(val))
+    }
+    IsMachineInt(s,i,tag,bits) {
+        let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
+        let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
+        Ok(s.get(i).machine_int()? == width.from_bits(raw))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::LazyLock;
+
+    #[test]
+    fn a_literal_pool_entry_is_interpreted_at_the_requested_width() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: ["18446744073709551615", "15", "2", "2147483648"]
+                .map(String::from)
+                .into(),
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 1,
+            }],
+        });
+        let program = Program {
+            data: &DATA,
+            request: |_, _, _| unreachable!(),
+            invoke: |_, frame| {
+                use Api::*;
+                let mut emit = |op: Api, x, y, expected: &str| {
+                    assert_eq!(SERVICES[op as usize](frame, 0, x, y), 1);
+                    assert_eq!(frame.get(0).render().unwrap(), expected);
+                };
+                for (tag, value) in [
+                    "255u8",
+                    "65535u16",
+                    "4294967295u32",
+                    "18446744073709551615u64",
+                    "-1i8",
+                    "-1i16",
+                    "-1i32",
+                    "-1i64",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    emit(MachineInt, tag as u32, 0, value);
+                }
+                emit(Rational, 1, 2, "Rat(15/2)");
+                emit(Scalar, 0x10ffff, 0, "Scalar(1114111)");
+                emit(Float, 0, 3, "numeric.F32.from_bits(2147483648u32)");
+                emit(
+                    Float,
+                    1,
+                    0,
+                    "numeric.F64.from_bits(18446744073709551615u64)",
+                );
+                emit(MachineInt, 4, 0, "-1i8");
+                assert_eq!(SERVICES[IsMachineInt as usize](frame, 0, 0, 0), 0);
+                assert_eq!(SERVICES[IsMachineInt as usize](frame, 0, 4, 0), 1);
+                assert_eq!(SERVICES[Return as usize](frame, 0, 0, 0), 1);
+            },
+        };
+        program.start(&mut Runtime::default()).unwrap();
+    }
+
+    #[test]
+    fn recycled_frames_release_values_on_error_and_start_empty() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec![],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 2,
+            }],
+        });
+        fn invoke(_: usize, frame: &mut Frame<'_>) {
+            assert!(frame.slots.iter().all(Option::is_none));
+            assert!(frame.inputs.is_empty());
+            if let Some(value) = frame.args.first() {
+                frame.slots[0] = Some(value.clone());
+                frame.inputs.push(value.clone());
+                frame.result = Some(Err("failed".into()));
+            } else {
+                frame.result = Some(Ok(Next::Done(Value::unit())));
+            }
+        }
+        let mut vm = Runtime {
+            program: Some(Program {
+                data: &DATA,
+                invoke,
+                request: |_, _, _| unreachable!(),
+            }),
+            ..Runtime::default()
+        };
+        let v = Value::handle(());
+        assert!(call(&mut vm, 0, &[], vec![v.clone()]).is_err());
+        assert_eq!(Rc::strong_count(&v.0), 1);
+        assert_eq!(vm.scratch.arguments.len(), 2);
+        let ptr = vm.scratch.locals[0].as_ptr();
+        assert!(call(&mut vm, 0, &[], vec![]).is_ok());
+        assert_eq!(vm.scratch.locals[0].as_ptr(), ptr);
+        recycle(&mut vm.scratch.locals, Vec::with_capacity(1024));
+        assert_eq!(vm.scratch.locals.len(), 1);
+    }
+
+    #[test]
+    fn self_tail_calls_reuse_storage_but_never_a_different_environment() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec![],
+            keys: vec![],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 1,
+            }],
+        });
+
+        fn invoke(_: usize, f: &mut Frame<'_>) {
+            assert!(f.slots[0].is_none() && f.inputs.is_empty());
+            if !f.env.is_empty() {
+                f.result = Some(Ok(Next::Tail(compiled(0, vec![]), vec![])));
+            } else if f.args[0].is_bool(false) {
+                f.slots[0] = Some(f.args[1].clone());
+                f.result = Some(Ok(Next::Tail(
+                    compiled(0, vec![]),
+                    vec![Value::boolean(true)],
+                )));
+            } else {
+                assert!(f.args[0].is_bool(true));
+                assert_eq!(f.args.len(), 1);
+                assert!(f.inputs.capacity() >= 2);
+                f.result = Some(Ok(Next::Tail(compiled(0, vec![Value::int(17)]), vec![])));
+            }
+        }
+
+        let mut vm = Runtime {
+            program: Some(Program {
+                data: &DATA,
+                invoke,
+                request: |_, _, _| unreachable!(),
+            }),
+            ..Runtime::default()
+        };
+        let old = Value::handle(());
+        let args = vec![Value::boolean(false), old.clone()];
+        let Next::Tail(target, args) = call(&mut vm, 0, &[], args).unwrap() else {
+            panic!("expected a transfer to a different closure")
+        };
+        assert!(args.is_empty());
+        assert_eq!(Rc::strong_count(&old.0), 1);
+        let Node::Compiled(0, env) = &*target.0 else {
+            panic!("expected a compiled closure")
+        };
+        assert_eq!(env[0].render().unwrap(), "17");
+        assert!(matches!(call(&mut vm, 0, env, args), Ok(Next::Tail(..))));
+    }
+
+    #[test]
+    fn checked_arithmetic_preserves_unbounded_and_euclidean_results() {
+        use num_bigint::BigInt;
+        let min = Value::int(i64::MIN);
+        let max = Value::int(i64::MAX);
+        let one = Value::int(1);
+        let negative = Value::int(-1);
+        let large = BigInt::from(1) << 63;
+        let sum = add(&max, &one).unwrap();
+        assert_eq!(sum.integer().unwrap(), &large);
+        assert_eq!(subtract(&sum, &one).unwrap().integer(), max.integer());
+        assert_eq!(
+            subtract(&min, &one).unwrap().integer().unwrap(),
+            &(-&large - 1)
+        );
+        assert_eq!(
+            multiply(&min, &negative).unwrap().integer().unwrap(),
+            &large
+        );
+        assert_eq!(divide(&min, &negative).unwrap().integer().unwrap(), &large);
+        assert_eq!(
+            remainder(&min, &negative).unwrap().integer().unwrap(),
+            &0.into()
+        );
+        for (a, b, q, r) in [(-7, 3, -3, 2), (-7, -3, 3, 2), (7, -3, -2, 1)] {
+            let a = Value::record("builtin.Refined", "Refined", vec![("value", Value::int(a))]);
+            let b = Value::int(b);
+            assert_eq!(divide(&a, &b).unwrap().integer().unwrap(), &q.into());
+            let op = Value::primitive(primitive("builtin.Int.remainder").unwrap());
+            let result = Runtime::default().call(op, vec![a, b]).unwrap();
+            assert_eq!(result.integer().unwrap(), &r.into());
+        }
+        for op in [divide, remainder] {
+            assert_eq!(
+                op(&one, &Value::int(0)).err().as_deref(),
+                Some("division by zero")
+            );
+        }
+    }
 }

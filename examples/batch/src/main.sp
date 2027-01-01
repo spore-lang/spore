@@ -64,7 +64,7 @@ fn pull(commands: Commands) -> task.Task[Q, P, Item] {
 
 fn main() ~> Int {
     let reports = stream.Stream[Q, P, Commands, Int] {
-        initial: [process.command("exporter", [], [1, 2, 3, 4])],
+        initial: [process.command("exporter", [], [1u8, 2u8, 3u8, 4u8])],
         pull: pull,
     };
     let one = Nat.Succ { previous: Nat.Zero {} };
