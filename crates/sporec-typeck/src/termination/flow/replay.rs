@@ -49,6 +49,19 @@ impl Captures {
     }
 }
 
+// Match Routine::walk: a lambda contributes its body, not the types
+// of its parameters. Keep every term-level site, including strict
+// calls under nested abstractions.
+fn body_calls(t: &T, visit: &mut impl FnMut(&core::Form)) {
+    descend(|| match &**t {
+        Lambda(_, body) => body_calls(body, visit),
+        _ => {
+            visit(t);
+            t.for_each_child(|x| body_calls(x, visit));
+        }
+    })
+}
+
 // Record the actual diagonal of every local call, including calls
 // without a descent. All expansions of one lexical site must agree.
 // Use source order, not the order in which instances are expanded.
@@ -89,19 +102,22 @@ fn capture_slots(graph: &Graph, checker: &Checker, names: &[String]) -> Option<C
             code = next;
         }
         let mut calls = vec![];
-        code.for_each(|node| {
+        body_calls(code, &mut |node| {
             if let Call(f, _) = node
                 && let Local(k) = &**f
             {
                 // Arguments are pushed on the front of the environment.
                 let ordinal = calls.len();
                 calls.push(match sites.get(&std::ptr::from_ref(node)) {
-                    Some((true, instances)) => {
-                        params.iter().rev().position(|p| &p.key == k).map(|j| {
+                    Some((true, instances)) => params
+                        .iter()
+                        .rev()
+                        .chain(h.generics.iter().rev())
+                        .position(|p| &p.key == k)
+                        .map(|j| {
                             result.record(instances, (definition, ordinal, j));
                             Some(j)
-                        })
-                    }
+                        }),
                     Some((false, _)) => Some(None),
                     None => None,
                 });
@@ -118,13 +134,14 @@ fn closure_cycles(
     graph: Graph,
     checker: &Checker,
     captures: &Captures,
+    inputs: usize,
 ) -> Option<(Calls, Vec<ClosureCycle>)> {
     let slot = |p| match p {
-        Parameter::Input(0) => Some(0),
-        Parameter::Closure => Some(1),
+        Parameter::Input(i) if i < inputs => Some(i),
+        Parameter::Closure => Some(inputs),
         _ => None,
     };
-    let unary: BTreeSet<_> = graph
+    let supported: BTreeSet<_> = graph
         .objects
         .values()
         .filter_map(|object| match object {
@@ -132,7 +149,7 @@ fn closure_cycles(
                 name: Some(q),
                 params,
                 ..
-            } if params.len() == 1 => Some(q.clone()),
+            } if (1..=inputs).contains(&params.len()) => Some(q.clone()),
             _ => None,
         })
         .collect();
@@ -146,9 +163,9 @@ fn closure_cycles(
         }) {
             continue;
         }
-        // The source reader currently represents unary lambdas. Reject
-        // mixed components rather than dropping an unsupported row.
-        if !group.names.iter().all(|q| unary.contains(q)) {
+        // Keep the complete parameter prefix, padding shorter closures
+        // with unknown cells. Never truncate an unsupported row.
+        if !group.names.iter().all(|q| supported.contains(q)) {
             return None;
         }
         let mut edges = vec![];
@@ -158,7 +175,7 @@ fn closure_cycles(
                 from: group.names.binary_search(&edge.from).ok()?,
                 to: group.names.binary_search(&edge.to).ok()?,
                 sources: sources.clone(),
-                matrix: cells(2, &edge.pairs, |a, b| Some((slot(a)?, slot(b)?)))?,
+                matrix: cells(inputs + 1, &edge.pairs, |a, b| Some((slot(a)?, slot(b)?)))?,
             });
         }
         cycles.push(ClosureCycle {
@@ -189,6 +206,7 @@ pub(crate) fn structural_inputs(
     checker: &Checker,
     names: &[String],
     arities: &[usize],
+    closure_inputs: usize,
 ) -> Option<InputGraph> {
     (names.len() == arities.len()).then_some(())?;
     let width = arities.iter().copied().max().unwrap_or(0);
@@ -217,7 +235,7 @@ pub(crate) fn structural_inputs(
         })
     };
     let mut calls = BTreeSet::new();
-    let (solved, cycles) = closure_cycles(graph, checker, &captures)?;
+    let (solved, cycles) = closure_cycles(graph, checker, &captures, closure_inputs)?;
     for edge in solved.edges {
         if let (Some(&from), Some(&to)) = (positions.get(&edge.from), positions.get(&edge.to)) {
             calls.insert((from, to, matrix(from, to, &edge)?));

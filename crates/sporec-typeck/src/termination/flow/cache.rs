@@ -323,6 +323,16 @@ mod tests {
         let relay = "fn relay(f: Bool -> Bool, x: Bool) -> Bool { run(y => f(y), x) }
              fn run(g: Bool -> Bool, x: Bool) -> Bool { g(x) }
              fn cycle(x: Bool) -> Bool { relay(cycle, x) }";
+        let family =
+            "fn get[F: Int -> Type@<0>](xs: List[Int], n: Int, k: (i: Int) -> F(i)) -> F(n) {
+            match xs {
+                List[Int].Empty {} => k(n),
+                List[Int].Item { value: let x, rest: let ys } =>
+                    get[i => F(n)](ys, x, i => k(n)),
+            }
+        }";
+        check(&mut session, family).unwrap();
+        check(&mut session, family).unwrap();
         let twice = down.replace("use(x)", "use(use(x))");
         check(&mut session, &twice).unwrap();
         // A contextual entry decreases n. Both callback applications
@@ -352,6 +362,13 @@ mod tests {
             down.replace("down(k,", "down(n,"),
             twice.replace("down(k,", "down(n,"),
             down.replace("use: Bool -> Bool", "use: Bool ~> Bool"),
+            family.replace("(ys, x, i =>", "(xs, x, i =>"),
+            relay
+                .replace(
+                    "relay(f: Bool -> Bool, x: Bool)",
+                    "relay[f: Bool -> Bool](x: Bool)",
+                )
+                .replace("relay(cycle, x)", "relay[cycle](x)"),
             relay.to_owned(),
             relay.replace("f(y)", "f(f(y))"),
         ] {

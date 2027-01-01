@@ -72,10 +72,11 @@ trap 'rm -rf "$scratch"' EXIT
 cp -R "$SPORE_SPEC/proofs" "$scratch/proofs"
 SPORE_REPLAY_DIR="$PWD/$scratch" SPORE_SPEC="$(cd "$SPORE_SPEC" && pwd)" \
   cargo test --locked -p sporec-typeck --lib replay_calls::emit -- --ignored --exact --nocapture
-# Each entry point is independent. A single importer would keep all
-# specialized programs alive while checking unrelated call expressions.
+# Discard inherited interfaces. Run independent program batches in
+# separate processes so each can release its specialized signatures.
 find "$scratch/proofs" -name '*.agdai' -delete
-set -- "$scratch/ObservedCalls.agda" "$scratch/ObservedPrograms.agda" "$scratch/ObservedEliminations.agda"
+set -- "$scratch/ObservedCalls.agda" "$scratch"/ObservedPrograms/Batch*.agda \
+  "$scratch/ObservedPrograms.agda" "$scratch/ObservedEliminations.agda"
 for module in "$@"; do
   test -s "$module"
   agda --safe --without-K --warning=error --no-libraries \

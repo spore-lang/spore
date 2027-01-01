@@ -219,6 +219,10 @@ fn a_dependent_prefix_uses_the_exact_fields_and_stops_at_the_bad_operand() {
     let good = project(src, Convert).unwrap();
     assert!(good.contains("Parameters.Trace (((0 , ([]) , true) ∷ (1 , (0 ∷ []) , true) ∷ (2 , (0 ∷ 1 ∷ []) , true) ∷ []) ∷ [])"));
     assert!(good.contains("fieldCount = 2"));
+    assert!(
+        good.contains("Family.Recursive signature (Positions.Suffix.verify signature layout tt)")
+    );
+    assert!(good.contains("answer3 : Final3.actual ≡ (O.use 0 ((O.arg 0) ∷ (O.arg 1) ∷ []))"));
     assert!(good.contains("Family.WithFields fieldCount refl"));
     let bad = src.replace("k(a, p, q)", "k(b, p, q)");
     let failure = project(&bad, Mismatch).unwrap();
@@ -264,6 +268,8 @@ fn a_recursive_result_keeps_its_single_dependent_argument() {
     );
     assert!(good.contains("fieldCount = 1"));
     assert!(good.contains("Recursion.with-fields fieldCount"));
+    assert!(good.contains("Family.Recursive signature Execution.suffix"));
+    assert!(good.contains("answer3 : Final3.actual ≡ (O.use 0 "));
     assert!(good.contains("Family.WithFields fieldCount refl"));
 
     let changed = src.replace("(tail, x, p, k)", "(tail, seed, p, k)");
@@ -288,11 +294,136 @@ fn an_unvisited_recursive_call_has_no_transfer() {
     assert!(good.contains("fieldCount = 0"));
     assert!(good.contains("Family.WithFields fieldCount refl using (module Bind; module Supply;"));
     assert!(good.contains("Recursion.with-fields fieldCount"));
+    assert!(good.contains("Family.Recursive signature Execution.suffix"));
+    assert!(good.contains("answer3 : Final3.actual ≡ (O.use 0 "));
     let bad = project(&src.replace("=> k(a)", "=> k(b)"), Mismatch).unwrap();
     assert!(bad.contains("Positions.deferred"));
     assert!(!bad.contains("Transfers.Verified"));
     let changed = src.replace("ys, a, b, k)", "ys, a, b, n => k(n))");
-    assert!(syntax(parse(&changed).unwrap().items.last().unwrap()).is_none());
+    let moved = project(&changed, Convert).unwrap();
+    assert!(moved.contains("O.lambda (O.use 0"));
+    assert!(moved.contains("Recursion.dependent signature"));
+}
+
+// A fixed leading index isolates the dependent substitution here.
+// The paired conformance cases also change the index expression.
+const TRANSFER: &str = "fn@<u, v, w> relay[
+        B: Int -> Type@<u>,
+        D: (i: Int, x: B(i)) -> Type@<v>,
+        C: (i: Int, x: B(i), y: D(i, x)) -> Type@<w>,
+    ](
+        xs: List[Int], n: Int, p: B(n), q: D(n, p),
+        change: (i: Int, x: B(i)) -> B(i),
+        copy: (i: Int, x: B(i), y: D(i, x)) -> D(i, change(i, x)),
+        read: (i: Int, x: B(i), y: D(i, x)) -> C(i, x, y),
+        k: (i: Int, x: B(i), y: D(i, x)) -> C(i, change(i, x), copy(i, x, y)),
+    ) -> C(n, change(n, p), copy(n, p, q)) {
+        match xs {
+            List[Int].Empty {} => k(n, p, q),
+            List[Int].Item { rest: let ys, ... } =>
+                relay[B, D, C](ys, n, change(n, p), copy(n, p, q),
+                    (i, a) => a, (i, a, b) => b, read, read),
+        }
+    }";
+
+#[test]
+fn rewritten_fields_and_operations() {
+    let trace = project(TRANSFER, Convert).expect("changed callback and dependent fields");
+    assert!(trace.contains("O.signature fieldCount 2"));
+    assert!(trace.contains("Positions.passing"));
+    assert!(trace.contains("O.lambda (O.arg 0)"));
+    assert!(trace.contains("Family.Recursive signature Execution.suffix"));
+    assert!(trace.contains("answer0 : Final0.actual ≡ (O.use 3 "));
+    assert!(trace.contains("answer3 : Final3.actual ≡ (O.use 2 "));
+}
+
+#[test]
+fn a_direct_application_is_the_one_site_case() {
+    let (header, _) = TRANSFER.split_once("match xs").unwrap();
+    let trace = project(&format!("{header}k(n, p, q) }}"), Convert).unwrap();
+    assert!(
+        trace.contains("Family.Recursive signature (Positions.Suffix.verify signature layout tt)")
+    );
+    assert!(!trace.contains("Transfers.Verified"));
+    assert!(trace.contains("returnedIndex0 : Final0.output-index"));
+    assert!(trace.contains("answer3 : Final3.actual ≡ (O.use 3 "));
+}
+
+#[test]
+fn reindexing_checks_both_a_named_family_and_a_replacement_body() {
+    let body = "(i, a, b) => read(i, change(i, a), b)";
+    let src = TRANSFER
+        .replace(
+            "relay[B, D, C]",
+            "relay[B, (i, a) => D(i, change(i, a)), (i, a, b) => C(i, change(i, a), b)]",
+        )
+        .replace("ys, n, change(n, p),", "ys, n, p,")
+        .replace("read, read)", &format!("{body}, {body})"));
+    let trace = project(&src, Convert).unwrap();
+    assert!(trace.contains("Positions.reindex"));
+    assert!(trace.contains("O.named 0"));
+    assert!(trace.contains("O.computed ((O.use 0 "));
+    let fail = project(&src.replacen(body, "read", 1), BadSubstitution).unwrap();
+    assert!(fail.contains("Suffix.failure ≡ hit ((1 ∷ []) , (O.operand-at 4))"));
+}
+
+#[test]
+fn the_first_failed_substitution_has_no_result_or_descent() {
+    for (from, to, ordinal) in [
+        ("copy(n, p, q),", "q,", 1),
+        ("(i, a, b) => b,", "copy,", 3),
+        ("read, read)", "read, k)", 5),
+        ("ys, n, change(n, p), copy(n, p, q),", "ys, n, p, q,", 6),
+    ] {
+        let src = TRANSFER.replace(from, to);
+        assert_eq!(
+            checked_module(&parse(&src).unwrap()).err().unwrap().code,
+            "type_mismatch"
+        );
+        let trace = project(&src, BadSubstitution)
+            .unwrap_or_else(|| panic!("expected failure at {ordinal}"));
+        assert!(trace.contains(&format!(
+            "Suffix.failure ≡ hit ((1 ∷ []) , (O.operand-at {ordinal}))"
+        )));
+        assert!(trace.contains("noTransfer : ¬ Suffix.Typed"));
+        assert!(!trace.contains("Transfers.Verified"));
+        assert!(!trace.contains("answer0"));
+    }
+}
+
+#[test]
+fn an_invalid_family_precedes_the_explicit_arguments() {
+    let src = TRANSFER.replace(
+        "relay[B, D, C]",
+        "relay[B, (i, a) => D(i, change(i, a)), C]",
+    );
+    for text in [&src, &src.replace("change(n, p), copy(n, p, q),", "q, p,")] {
+        let trace = project(text, BadSubstitution).expect("the third family has the old domain");
+        assert!(trace.contains("Positions.preparing"));
+        assert!(trace.contains("Suffix.failure ≡ hit ((1 ∷ []) , (O.family-at 2))"));
+        assert!(trace.contains("noArguments = Suffix.no-arguments"));
+        assert!(!trace.contains("Transfers.Verified"));
+        assert!(!trace.contains("answer0"));
+    }
+}
+
+#[test]
+fn a_replacement_can_use_old_operations_but_cannot_capture_the_wrong_fibre() {
+    let src = "fn@<u, v> relay[B: Int -> Type@<u>, C: Int -> Type@<v>](
+        xs: List[Int], n: Int, p: B(n),
+        step: (i: Int, a: B(i)) -> B(i), k: (i: Int, a: B(i)) -> C(i),
+    ) -> C(n) {
+        match xs {
+            List[Int].Empty {} => k(n, p),
+            List[Int].Item { rest: let ys, ... } =>
+                relay[B, C](ys, n, step(n, p), (i, a) => step(i, step(i, a)), (i, a) => k(i, step(i, a))),
+        }
+    }";
+    let trace = project(src, Convert).unwrap();
+    assert!(trace.contains("Saved.source"));
+    assert!(trace.contains("answer3"));
+    assert!(project(&src.replace("k(i, step(i, a))", "k(i, p)"), Convert).is_none());
+    assert!(project(&src.replace("(ys, n,", "(xs, n,"), Convert).is_none());
 }
 
 #[test]
@@ -1025,7 +1156,7 @@ fn a_tail_can_move_to_the_other_slot_before_the_next_call() {
         fn law(x: Int) -> (weave([x], [x, x]) ~= [x]) {{ refl([x]) }}"
     );
     let checker = checked_module(&parse(&accepted).unwrap()).unwrap();
-    assert!(termination::structural_inputs(&checker, &["#root.weave".into()], &[1]).is_none());
+    assert!(termination::structural_inputs(&checker, &["#root.weave".into()], &[1], 1).is_none());
     let trace = project(&accepted, Convert).unwrap();
     assert!(trace.contains("(invoke first ((var 2) ∷ (var 1) ∷ []))"));
     // Row 0 supplies its tail at column 1. Row 1 survives at column 0.

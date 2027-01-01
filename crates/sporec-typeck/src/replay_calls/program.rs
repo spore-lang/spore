@@ -192,7 +192,7 @@ fn program<'a>(
     let names = instances::emit(&mut out, c, &originals, &defs, &schema, roots)?;
     out.push_str("  group = declarations bodies\n");
     let arities: Vec<_> = defs.iter().map(|f| f.params.len()).collect();
-    let graph = termination::structural_inputs(c, &originals, &arities)?;
+    let graph = termination::structural_inputs(c, &originals, &arities, 1)?;
     let shared = names.len() != originals.len();
     out.push('\n');
     table(
@@ -240,40 +240,60 @@ fn program<'a>(
         writeln!(out, "  captured {} = refl", fin(i)).ok()?;
     }
     writeln!(out, "  strictCalls = Captures.certify stored captured").ok()?;
-    for (k, cycle) in graph.cycles.iter().enumerate() {
-        table(
-            &mut out,
-            &format!("closures{k}"),
-            cycle.size,
-            "Captures.Edge",
-            |i, j| {
-                seq(cycle
-                    .edges
-                    .iter()
-                    .filter(|e| (e.from, e.to) == (i, j))
-                    .map(|e| {
-                        let mut sources = e.sources.iter().map(|&(owner, i, j)| {
-                            let f = fin(owner);
-                            format!("(Captures.source {f} (strictCalls {f} {i} {j} refl) refl)")
-                        });
-                        let first = sources.next()?;
-                        let rest = seq(sources.map(Some))?;
-                        Some(format!(
-                            "(Captures.edge {} {first} {rest})",
-                            matrix(&e.matrix)
-                        ))
-                    }))
-            },
-        )?;
-        writeln!(out, "  module Cycle{k} = Captures.Cycle closures{k}").ok()?;
-        writeln!(out, "  decreasing{k} = Cycle{k}.well-founded tt").ok()?;
-    }
+    cycles(&mut out, &graph, "Captures", "", |owner, i, j| {
+        let f = fin(owner);
+        format!("(Captures.source {f} (strictCalls {f} {i} {j} refl) refl)")
+    })?;
     Some(Group {
         out,
         names,
         schema,
         graph,
     })
+}
+
+fn cycles(
+    out: &mut String,
+    graph: &termination::InputGraph,
+    scope: &str,
+    suffix: &str,
+    source: impl Fn(usize, usize, usize) -> String,
+) -> Option<()> {
+    for (k, cycle) in graph.cycles.iter().enumerate() {
+        table(
+            out,
+            &format!("closures{suffix}{k}"),
+            cycle.size,
+            &format!("{scope}.Edge"),
+            |i, j| {
+                seq(cycle
+                    .edges
+                    .iter()
+                    .filter(|e| (e.from, e.to) == (i, j))
+                    .map(|e| {
+                        let mut sources =
+                            e.sources.iter().map(|&(owner, i, j)| source(owner, i, j));
+                        let first = sources.next()?;
+                        let rest = seq(sources.map(Some))?;
+                        Some(format!(
+                            "({scope}.edge {} {first} {rest})",
+                            matrix(&e.matrix)
+                        ))
+                    }))
+            },
+        )?;
+        writeln!(
+            out,
+            "  module Cycle{suffix}{k} = {scope}.Cycle closures{suffix}{k}"
+        )
+        .ok()?;
+        writeln!(
+            out,
+            "  decreasing{suffix}{k} = Cycle{suffix}{k}.well-founded tt"
+        )
+        .ok()?;
+    }
+    Some(())
 }
 
 // A failed check normally returns no image. Retain the very same
@@ -395,6 +415,9 @@ enum Expect {
     ShapeOnly,
     Separated(Difference),
     Mismatch,
+    // The data index converts, but a dependent operand, its
+    // replacement operation or the specialized result does not.
+    BadSubstitution,
     // The original tree is pointwise valid. Exposing the failing
     // branch yields a different result on a checked input.
     Shadowed,
@@ -429,10 +452,11 @@ fn project(text: &str, expected: Expect) -> Option<String> {
     let raw = syntax(caller)?;
     let name = &raw.owner;
     let (checked, leaves) = local::Trace::run(&module, &raw);
+    let diagnostic = checked.as_ref().err().map(|e| e.span);
     let (obs, failure) = match checked {
         Ok(c) if accept => (
             match &raw.indexed {
-                Some(i) => i.accepted(c, &raw.returns)?,
+                Some(i) => i.accepted(c, &raw)?,
                 None => accepted(c, name, &raw.returns)?,
             },
             None,
@@ -513,7 +537,27 @@ fn project(text: &str, expected: Expect) -> Option<String> {
         "(Query.ρ problem)",
         &obs.terms,
     )?;
-    local::emit(&mut out, &schema, &raw, &prefix, failure)?;
+    let suffix = if expected == Expect::BadSubstitution {
+        let site = raw.leaves.get(failure?)?;
+        let data = site.arguments.as_ref()?.len();
+        let operands = site.operands.get(data..)?;
+        let span = diagnostic?;
+        let ordinal = if let Some(j) = site.hidden.iter().position(|s| *s == span) {
+            local::Failure::Family(j)
+        } else if span == site.span {
+            local::Failure::Operand(operands.len())
+        } else {
+            local::Failure::Operand(operands.iter().position(|p| p.failed(span))?)
+        };
+        (raw.changing() && site.transfer.is_some()).then_some(())?;
+        Some(ordinal)
+    } else {
+        None
+    };
+    local::emit(&mut out, &schema, &raw, &prefix, failure, suffix)?;
+    if suffix.is_some() {
+        return Some(out);
+    }
     // Keep the report tied to the original query, including on the
     // recursive Id path where the inductive pass projects the left side.
     out.push_str(
@@ -744,6 +788,15 @@ impl Probe<'_> {
             .ok()?;
         }
         let mut rejected = None;
+        let mut returned = String::new();
+        // A cross-module observation may deliberately stop at a
+        // private name. A recursive indexed return still has to expose
+        // the result under this same policy, including the final spine.
+        let inspect_result = if self.foreign() {
+            source.indexed.is_some() && source.recursive()
+        } else {
+            source.indexed.is_some() || source.recursive()
+        };
         for i in 0..4 {
             let mut sub = Subst::new();
             let args = seq(self.ends.slots.iter().enumerate().map(|(j, s)| {
@@ -781,12 +834,22 @@ impl Probe<'_> {
                 matches!(obligation, Obligation::Counterexample(_)).then_some(())?;
                 rejected.get_or_insert(i);
             }
-            if matches!(obligation, Obligation::Accepted)
-                && !self.foreign()
-                && (source.indexed.is_some() || source.recursive())
-            {
-                let value = source.sample(self, &sub, &terms[0])?;
-                writeln!(out, "  delivered{i} : {scope}.output-index evidence{i} ≡ {value}\n  delivered{i} = refl").ok()?;
+            if matches!(obligation, Obligation::Accepted) && inspect_result {
+                let (value, expression) = source.sample(self, &sub, &terms[0])?;
+                if let Some(t) = expression {
+                    writeln!(
+                        returned,
+                        "  module Final{i} = Tail.Given arguments{i}
+  returnedIndex{i} : Final{i}.output-index ≡ {value}
+  returnedIndex{i} = refl
+  answer{i} : Final{i}.actual ≡ {t}
+  answer{i} = refl"
+                    )
+                    .ok()?;
+                }
+                if !self.foreign() {
+                    writeln!(out, "  delivered{i} : {scope}.output-index evidence{i} ≡ {value}\n  delivered{i} = refl").ok()?;
+                }
             }
         }
         if let Obligation::BlockedVia(i, path) = obligation {
@@ -813,7 +876,7 @@ impl Probe<'_> {
         } else if source.recursive_id() && matches!(obligation, Obligation::Accepted) {
             out.push_str("  declaration = Open.declaration resultTyping\n");
             source.iteration(self, out)?;
-            out.push_str("  module Endpoint = Execution.Equation (Query.right-end problem) tt
+            out.push_str("  module Endpoint = Execution.Equation refl (Query.right-end problem) tt
   module Established = Endpoint.Proven (Open.other-end resultTyping)
   full : Review.Universal group edges problem
   full = Established.universal
@@ -900,11 +963,23 @@ certificate = Example.full\n");
   module Chosen = Family.Chosen OnCaller.observation
   module Samples = Family.Examples tt\n",
                 );
-                out.push_str(if source.indexed.is_some() {
-                    indexed::KERNEL
+                if source.indexed.is_some() {
+                    // Forwarding is the identity substitution. Its extra
+                    // kernel theorem is a specialization of the same
+                    // checked sites, including the direct one-site case.
+                    let suffix = if source.recursive() {
+                        "Execution.suffix"
+                    } else {
+                        "(Positions.Suffix.verify signature layout tt)"
+                    };
+                    writeln!(out,"  module Tail = Family.Recursive signature {suffix} using (module Given; module AtCaller; module Kernel; module Replay)").ok()?;
+                    out.push_str(&returned);
+                    if !source.changing() {
+                        out.push_str(indexed::KERNEL);
+                    }
                 } else {
-                    ID_KERNEL
-                });
+                    out.push_str(ID_KERNEL);
+                }
             }
         }
         Some(())
@@ -1100,6 +1175,26 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/recursive-index-captured-argument", Mismatch),
     ("accept/recursive-index-guarded-substitution", Convert),
     ("accept/recursive-dependent-arguments", Convert),
+    ("accept/recursive-dependent-guarded-reindex", Convert),
+    ("accept/recursive-dependent-substitution", Convert),
+    ("accept/recursive-dependent-composition", Convert),
+    ("reject/recursive-dependent-stale-family", BadSubstitution),
+    ("accept/recursive-dependent-mixed-families", Convert),
+    ("reject/recursive-dependent-stale-domain", BadSubstitution),
+    ("accept/recursive-dependent-reindex", Convert),
+    ("reject/recursive-dependent-reindex-prefix", BadSubstitution),
+    ("accept/recursive-dependent-reindex-captured", Convert),
+    ("accept/recursive-dependent-captured-fields", Convert),
+    ("reject/recursive-dependent-rebound-fields", BadSubstitution),
+    ("accept/recursive-dependent-pullback", Convert),
+    ("accept/recursive-dependent-pullback-telescope", Convert),
+    ("reject/recursive-dependent-stale-field", BadSubstitution),
+    (
+        "reject/recursive-dependent-stale-operation",
+        BadSubstitution,
+    ),
+    ("reject/recursive-dependent-stale-callback", BadSubstitution),
+    ("reject/recursive-dependent-stale-result", BadSubstitution),
     ("reject/recursive-dependent-wrong-seed", Mismatch),
     ("reject/recursive-dependent-first-argument", Mismatch),
     (
@@ -1169,15 +1264,16 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/conversion-captured-recursive-argument", Mismatch),
 ];
 
-// Check one module per source. Agda can then discard its local proof
-// problems before checking the next source. The single public entry
-// still imports every declaration, including every negative case.
+// Specializing all programs in one Agda process retains their proof
+// states together. Check bounded batches before loading the individual
+// interfaces through the complete index.
+const PROGRAMS_PER_BATCH: usize = 40;
+
 pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
     use std::{fs, io::Write as _};
     dependent::emit(root, dir);
     const OPTIONS: &str = "{-# OPTIONS --safe --without-K --two-level #-}";
-    let mut index = fs::File::create_new(dir.join("ObservedPrograms.agda")).unwrap();
-    writeln!(index, "{OPTIONS}\nmodule ObservedPrograms where").unwrap();
+    let mut imports = Vec::with_capacity(CASES.len());
     let programs = dir.join("ObservedProgram");
     for &(case, expected) in CASES {
         let src = fs::read_to_string(root.join(case).with_extension("sp"))
@@ -1202,11 +1298,24 @@ import Inference.Program.Identity as Induction
 import Inference.Program.Family as Families
 import Inference.Program.Transparency as Transparency
 import Inference.Program.Returns as Returns
+import Inference.Program.Operands as O
+import Inference.Program.OperandFlow as OperandFlow
 import Syntax as K
 {replay}"
         )
         .unwrap();
-        writeln!(index, "import ObservedProgram.{module}").unwrap();
+        imports.push(format!("import ObservedProgram.{module}\n"));
     }
+
+    fs::create_dir(dir.join("ObservedPrograms")).unwrap();
+    let driver = |name: &str, group: &[String]| {
+        let path = dir.join(name.replace('.', "/")).with_extension("agda");
+        let mut file = fs::File::create_new(path).unwrap();
+        write!(file, "{OPTIONS}\nmodule {name} where\n{}", group.concat()).unwrap();
+    };
+    for (i, group) in imports.chunks(PROGRAMS_PER_BATCH).enumerate() {
+        driver(&format!("ObservedPrograms.Batch{i}"), group);
+    }
+    driver("ObservedPrograms", &imports);
     eprintln!("Exported {} checked program groups", CASES.len());
 }

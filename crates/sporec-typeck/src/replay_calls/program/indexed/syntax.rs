@@ -1,7 +1,10 @@
 //! Check each source prefix Bⱼ(i, p₀, …, pⱼ₋₁), including the result.
 //! Resolve every written index against the same checked term later.
 use super::super::super::source::{bare, ordinary_at_levels, plain, user_name};
-use super::{Checker, Env, Height, Indexed};
+use super::{
+    Checker, Env, Height, Indexed,
+    spine::{Families, Operation, Scope, Transfer},
+};
 use sporec_parser::{ArrowPurity, Expr, Item, Kind, Param, Term};
 
 fn operand<'a>(expr: &'a Expr, family: &Param, prefix: &[Param]) -> Option<&'a Expr> {
@@ -35,12 +38,30 @@ fn arrow<'a>(p: &'a Param, families: &[Param]) -> Option<(&'a Param, &'a [Param]
     Some((i, fields, result))
 }
 
+fn arity(p: &Param) -> Option<usize> {
+    let Term::Arrow { params, .. } = &plain(p)?.node else {
+        return None;
+    };
+    params.len().checked_sub(1)
+}
+
+fn names(params: &[Param]) -> Vec<&str> {
+    params.iter().map(|p| p.name.node.as_str()).collect()
+}
+
+fn family<'a>(expr: &'a Expr, families: &[Param]) -> Option<(usize, &'a Expr, &'a [Expr])> {
+    let Term::Apply(head, xs) = &expr.node else {
+        return None;
+    };
+    let name = bare(head)?;
+    let (i, args) = xs.split_first()?;
+    Some((families.iter().position(|f| f.name.node == name)?, i, args))
+}
+
 impl Indexed {
     pub(in super::super) fn read(item: &Item) -> Option<(Self, Expr)> {
         let gs = &item.generics;
         let (result, families) = gs.split_last()?;
-        let (k, params) = item.params.split_last()?;
-        let fields = params.get(params.len().checked_sub(families.len())?..)?;
         (ordinary_at_levels(item)
             && item.kind == Kind::Fn
             && item.decreases.is_none()
@@ -57,8 +78,15 @@ impl Indexed {
         let mut levels = Checker::default();
         let mut declared = vec![];
         let mut domains = vec![];
+        let mut result_arity = 0;
         for (j, f) in gs.iter().enumerate() {
-            let (i, _, u) = arrow(f, &gs[..j])?;
+            let n = if j == families.len() {
+                result_arity = arity(f)?;
+                result_arity
+            } else {
+                j
+            };
+            let (i, _, u) = arrow(f, families.get(..n)?)?;
             let Term::Name(name, ls) = &u.node else {
                 return None;
             };
@@ -68,11 +96,54 @@ impl Indexed {
             declared.push((f.name.node.clone(), height));
             domains.push(plain(i)?.clone());
         }
-        let (i, xs, output) = arrow(k, families)?;
-        domains.push(plain(i)?.clone());
-        (user_name(&i.name.node) && bare(operand(output, result, xs)?)? == i.name.node)
-            .then_some(())?;
-        let goal = operand(item.annotation.as_ref()?, result, fields)?;
+        let (_, params) = item.params.split_last()?;
+        // B₀ marks the start of the dependent telescope. With no
+        // fields take the trailing operations returning C.
+        let start = if let Some(first) = families.first() {
+            params
+                .iter()
+                .position(|p| plain(p).and_then(|ty| operand(ty, first, &[])).is_some())?
+        } else {
+            item.params.len()
+                - item
+                    .params
+                    .iter()
+                    .rev()
+                    .take_while(|p| {
+                        arrow(p, &[]).is_some_and(|(_, _, out)| operand(out, result, &[]).is_some())
+                    })
+                    .count()
+        };
+        let (fields, functions) = item.params.get(start..)?.split_at_checked(families.len())?;
+        let mut ops = Vec::new();
+        for (j, p) in functions.iter().enumerate() {
+            let a = arity(p)?;
+            let (i, xs, output) = arrow(p, families.get(..a)?)?;
+            domains.push(plain(i)?.clone());
+            let (f, index, actuals) = family(output, gs)?;
+            (user_name(&i.name.node) && bare(index)? == i.name.node).then_some(())?;
+            let scope = Scope {
+                fields: names(xs),
+                functions: names(&functions[..j]),
+            };
+            let indices = scope.indices(actuals, |x| bare(x) == Some(i.name.node.as_str()))?;
+            ops.push(Operation {
+                arity: a,
+                family: f,
+                indices,
+            });
+        }
+        let last = ops.last()?;
+        let (f, goal, args) = family(item.annotation.as_ref()?, gs)?;
+        let scope = Scope {
+            fields: names(fields),
+            functions: names(functions),
+        };
+        (f == families.len()
+            && last.arity == f
+            && last.family == f
+            && last.indices == scope.indices(args, |x| x == goal)?)
+        .then_some(())?;
         let mut indices = Vec::new();
         for (j, (p, f)) in fields.iter().zip(families).enumerate() {
             indices.push(operand(plain(p)?, f, &fields[..j])?.clone());
@@ -82,7 +153,9 @@ impl Indexed {
                 owner: format!("#root.{}", item.name.node),
                 families: declared,
                 fields: fields.iter().map(|p| p.name.node.clone()).collect(),
-                callback: k.name.node.clone(),
+                functions: functions.iter().map(|p| p.name.node.clone()).collect(),
+                result_arity,
+                ops,
                 levels: item.levels.clone(),
                 domains,
                 indices,
@@ -92,36 +165,51 @@ impl Indexed {
     }
 
     pub(in super::super) fn inputs<'a>(&self, xs: &'a [Param]) -> Option<&'a [Param]> {
-        xs.get(..xs.len().checked_sub(self.count() + 1)?)
+        xs.get(..xs.len().checked_sub(self.count() + self.ops.len())?)
     }
 
     pub(in super::super) fn direct<'a>(&self, xs: &'a [Expr]) -> Option<&'a Expr> {
         let (i, fields) = xs.split_first()?;
-        self.same_fields(fields)?;
-        Some(i)
-    }
-
-    fn same_fields(&self, fields: &[Expr]) -> Option<()> {
         fields
             .iter()
             .map(bare)
             .eq(self.fields.iter().map(|s| Some(s.as_str())))
-            .then_some(())
+            .then_some(i)
     }
 
-    pub(in super::super) fn forwarded<'a>(&self, f: &Expr, args: &'a [Expr]) -> Option<&'a [Expr]> {
+    fn scope(&self) -> Scope<'_> {
+        Scope {
+            fields: self.fields.iter().map(String::as_str).collect(),
+            functions: self.functions.iter().map(String::as_str).collect(),
+        }
+    }
+
+    pub(in super::super) fn recursive<'a>(
+        &self,
+        f: &Expr,
+        args: &'a [Expr],
+        goal: &Expr,
+    ) -> Option<(&'a [Expr], Families)> {
         let Term::Specialize(target, hidden) = &f.node else {
             return None;
         };
-        let (k, xs) = args.split_last()?;
-        let (data, fields) = xs.split_at(xs.len().checked_sub(self.count())?);
-        self.same_fields(fields)?;
-        (bare(target)? == self.owner.strip_prefix("#root.")?
-            && bare(k)? == self.callback
-            && hidden
-                .iter()
-                .map(bare)
-                .eq(self.families.iter().map(|(s, _)| Some(s.as_str()))))
-        .then_some(data)
+        let data = args.get(..args.len().checked_sub(self.width())?)?;
+        (bare(target)? == self.owner.strip_prefix("#root.")?).then_some(())?;
+        let families = self.scope().families(
+            hidden,
+            self.families.iter().map(|(s, _)| s.as_str()),
+            self.result_arity,
+            goal,
+        )?;
+        Some((data, families))
+    }
+
+    pub(in super::super) fn transfer(
+        &self,
+        families: Families,
+        index: &Expr,
+        args: &[Expr],
+    ) -> Option<Transfer> {
+        self.scope().transfer(families, index, args, &self.ops)
     }
 }

@@ -220,6 +220,12 @@ fn path(site: &Leaf) -> Option<String> {
     seq(site.path.iter().map(|i| Some(i.to_string())))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum Failure {
+    Family(usize),
+    Operand(usize),
+}
+
 // Agda computes every source path independently. It must reproduce
 // exactly the visited prefix and the location of the first error.
 pub(super) fn emit(
@@ -228,15 +234,22 @@ pub(super) fn emit(
     source: &Source,
     prefix: &[Visit],
     failed: Option<usize>,
+    rejected_operand: Option<Failure>,
 ) -> Option<()> {
     let sites = &source.leaves;
     let (judgment, result) = if source.recursive_id() {
         ("Checking.Sites 4096 tt tt", "Open.Return")
     } else if let Some(i) = &source.indexed {
-        writeln!(out, "  fieldCount : ℕ\n  fieldCount = {}", i.count()).ok()?;
+        writeln!(
+            out,
+            "  fieldCount : ℕ\n  fieldCount = {}\n  signature = {}",
+            i.count(),
+            i.signature_code()?
+        )
+        .ok()?;
         (
             "Checking.Local.Sites 4096 tt",
-            "Open.Return (Checking.Local.indexed fieldCount refl)",
+            "Open.Return (Checking.Local.indexed (O.result-arity signature) refl)",
         )
     } else {
         (
@@ -265,6 +278,32 @@ pub(super) fn emit(
     .ok()?;
     if let Some(i) = failed {
         let at = path(sites.get(i)?)?;
+        if let Some(failure) = rejected_operand {
+            let j = match failure {
+                Failure::Family(i) => format!("(O.family-at {i})"),
+                Failure::Operand(i) => format!("(O.operand-at {i})"),
+            };
+            // The independent data query still checks. Do not
+            // synthesize the unvisited suffix or run a failed caller.
+            writeln!(
+                out,
+                "  indices = Open.verify tt
+  module Suffix = Positions.Suffix signature layout
+  failedOperand : Suffix.failure ≡ hit ({at} , {j})
+  failedOperand = refl
+  noTransfer : ¬ Suffix.Typed
+  noTransfer = Suffix.refute {at} {j} failedOperand"
+            )
+            .ok()?;
+            if let Failure::Family(i) = failure {
+                writeln!(
+                    out,
+                    "  noArguments = Suffix.no-arguments {at} {i} failedOperand"
+                )
+                .ok()?;
+            }
+            return Some(());
+        }
         writeln!(
             out,
             "  localFailure = Open.reject tt
@@ -290,10 +329,26 @@ pub(super) fn emit(
         )
         .ok()
     }?;
-    if source.indexed.is_some() {
+    if source.changing() {
+        failed.is_none().then_some(())?;
         let log = seq(prefix.iter().map(|v| {
             seq(v.parameters.iter().map(|p| {
-                let fields = seq(p.fields.iter().map(|i| Some(i.to_string())))?;
+                let fields = seq(p.fields.iter().map(super::indexed::Operand::code))?;
+                p.equal.then(|| format!("({} , {fields})", p.family))
+            }))
+        }))?;
+        writeln!(
+            out,
+            "  fieldChecks : Positions.Suffix.report signature layout ≡ {log}\n  fieldChecks = refl"
+        )
+        .ok()?;
+    } else if source.indexed.is_some() {
+        let log = seq(prefix.iter().map(|v| {
+            seq(v.parameters.iter().map(|p| {
+                let fields = seq(p.fields.iter().map(|t| match t {
+                    super::indexed::Operand::Arg(i) => Some(i.to_string()),
+                    _ => None,
+                }))?;
                 Some(format!("({} , {fields} , {})", p.family, p.equal))
             }))
         }))?;
