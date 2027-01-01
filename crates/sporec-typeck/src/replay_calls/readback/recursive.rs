@@ -8,7 +8,7 @@ use crate::{
     termination,
 };
 
-fn function(d: &Definition) -> Option<(&[Slot], &T, &T)> {
+pub(in crate::replay_calls) fn function(d: &Definition) -> Option<(&[Slot], &T, &T)> {
     let (Form::Lambda(xs, b), Form::Pi(ys, purity, t)) = (&*d.body, &*d.ty) else {
         return None;
     };

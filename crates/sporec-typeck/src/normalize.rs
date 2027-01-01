@@ -62,12 +62,61 @@ pub fn arithmetic(n: &str, x: &BigInt, y: &BigInt) -> Option<T> {
 
 struct Reduction<'a> {
     locals: &'a Subst,
+    facts: &'a [(T, T)],
     steps: Cell<usize>,
     exhausted: &'a Cell<bool>,
     client: Option<(&'a World, &'a str)>,
+    #[cfg(test)]
+    selected: Option<&'a RefCell<Vec<usize>>>,
 }
 
-impl Reduction<'_> {
+impl<'a> Reduction<'a> {
+    // Pending mutual definitions may still lack a termination proof.
+    // Share the reduction allowance among branches. Exhaustion keeps
+    // a neutral term and can never supply a missing equality proof.
+    fn new(
+        locals: &'a Subst,
+        client: Option<(&'a World, &'a str)>,
+        exhausted: &'a Cell<bool>,
+    ) -> Self {
+        Self {
+            locals,
+            facts: &[],
+            client,
+            steps: Cell::new(4096),
+            exhausted,
+            #[cfg(test)]
+            selected: None,
+        }
+    }
+
+    // A tested field can classify a later field underneath a call or
+    // match. Reveal only the demanded projection in this environment.
+    fn tested_field(&self, projection: &T) -> Option<T> {
+        self.facts.iter().rev().find_map(|(key, value)| {
+            (key == projection
+                && matches!(&**value, Bool(_) | Integer(_) | MachineInt(_) | Record(..)))
+            .then(|| value.clone())
+        })
+    }
+
+    // A failed unguarded literal contributes precisely this negative
+    // fact in patterns::assume. It can rule out one row of a later
+    // match on the same neutral. Never infer a value for that local.
+    fn excludes(&self, key: &str, literal: &Pat) -> bool {
+        self.facts.iter().rev().any(|(test, result)| {
+            let Predicate(parts) = &**test else {
+                return false;
+            };
+            let [(pat, subject)] = parts.as_slice() else {
+                return false;
+            };
+            pat == literal
+                && matches!(&**subject, Local(k) if k == key)
+                && result.is("builtin.Empty")
+        })
+    }
+
     fn stopped(&self, remaining: usize) -> bool {
         if remaining == 0 {
             self.exhausted.set(true);
@@ -87,24 +136,9 @@ impl Reduction<'_> {
 
 impl Image {
     pub fn whnf(&self, t: &T) -> T {
-        self.whnf_in(t, &Subst::new(), None, &Cell::new(false))
+        self.whnf_in(t, Reduction::new(&Subst::new(), None, &Cell::new(false)))
     }
-    fn whnf_in(
-        &self,
-        t: &T,
-        locals: &Subst,
-        client: Option<(&World, &str)>,
-        exhausted: &Cell<bool>,
-    ) -> T {
-        // Pending mutual definitions may still lack a termination proof.
-        // Share the reduction allowance among branches. Exhaustion keeps
-        // a neutral term and can never supply a missing equality proof.
-        let budget = Reduction {
-            locals,
-            client,
-            steps: Cell::new(4096),
-            exhausted,
-        };
+    fn whnf_in(&self, t: &T, budget: Reduction<'_>) -> T {
         let head = self.head_step(t, &budget);
         // Canonicalize only at the requested head, not recursively in the
         // branches of every stuck match encountered while unfolding it.
@@ -286,6 +320,9 @@ impl Image {
                 }
             }
             Select(obj, core::Projection { name: k, .. }) => {
+                if let Some(value) = budget.tested_field(t) {
+                    return value;
+                }
                 let root = go(obj);
                 let root = nat_spine(&root).unwrap_or(root);
                 if let Record(ty, fs) = &*root {
@@ -297,7 +334,13 @@ impl Image {
                         return t.clone();
                     }
                 } else {
-                    return root.select(k);
+                    // Unfolding the receiver may have reached the
+                    // tested local through any number of pure aliases.
+                    if &root == obj {
+                        return t.clone();
+                    }
+                    let field = root.select(k);
+                    return budget.tested_field(&field).unwrap_or(field);
                 }
             }
             Let(_, v, _) if matches!(&**v, Argument { execute: true, .. }) => return t.clone(),
@@ -341,6 +384,11 @@ impl Image {
                             Some(false) => continue 'arms,
                             None => break 'arms,
                         }
+                    }
+                    #[cfg(test)]
+                    if let Some(log) = budget.selected {
+                        let index = arms.iter().position(|(a, _)| std::ptr::eq(a, arm)).unwrap();
+                        log.borrow_mut().push(index);
                     }
                     return go(&body.sub(&subst));
                 }
@@ -612,10 +660,12 @@ impl Image {
             }
             Pat::Integer(x) => match &**t {
                 Integer(y) => x == y,
+                Local(key) if fuel.excludes(key, p) => false,
                 _ => return None,
             },
             Pat::MachineInt(x) => match &**t {
                 MachineInt(y) => x == y,
+                Local(key) if fuel.excludes(key, p) => false,
                 _ => return None,
             },
             Pat::Bool(x) => match &**t {
@@ -890,9 +940,21 @@ impl Checker {
 
     fn tracked_head(&self, scope: &str, t: &T, locals: &Subst, exhausted: &Cell<bool>) -> T {
         let module = self.reduction_module(scope);
-        self.report
-            .image
-            .whnf_in(t, locals, Some((&self.world, module)), exhausted)
+        let budget = Reduction::new(locals, Some((&self.world, module)), exhausted);
+        self.report.image.whnf_in(t, budget)
+    }
+
+    fn in_branch<'a>(
+        &'a self,
+        env: &'a Env,
+        locals: &'a Subst,
+        exhausted: &'a Cell<bool>,
+    ) -> Reduction<'a> {
+        let module = self.reduction_module(&env.scope);
+        Reduction {
+            facts: &env.facts,
+            ..Reduction::new(locals, Some((&self.world, module)), exhausted)
+        }
     }
 
     pub(super) fn whnf(&self, t: &T) -> T {
@@ -990,7 +1052,9 @@ impl Checker {
             value = y.clone();
             break;
         }
-        self.tracked_head(&env.scope, &value, subst, cx.exhausted)
+        self.report
+            .image
+            .whnf_in(&value, self.in_branch(env, subst, cx.exhausted))
     }
     pub(super) fn equal(&self, env: &Env, x: &T, y: &T) -> bool {
         self.compare(env, x, y) == Comparison::Equal
@@ -1001,6 +1065,23 @@ impl Checker {
         }
         let cache = RefCell::new(ConversionHeads::default());
         self.compare_in(&Conversion::new(env, Some(&cache), &Cell::new(false)), x, y)
+    }
+
+    // Observe the same pure head reduction on each demanded data
+    // field. Record a row only after all its guards have succeeded.
+    #[cfg(test)]
+    pub(super) fn observe_head(
+        &self,
+        env: &Env,
+        t: &T,
+        selected: &RefCell<Vec<usize>>,
+    ) -> Option<T> {
+        let exhausted = Cell::new(false);
+        let locals = Subst::new();
+        let mut budget = self.in_branch(env, &locals, &exhausted);
+        budget.selected = Some(selected);
+        let head = self.report.image.whnf_in(t, budget);
+        (!exhausted.get() && head == self.reduce(env, t)).then_some(head)
     }
 
     #[cfg(test)]

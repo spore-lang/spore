@@ -1,0 +1,91 @@
+name: CD - Release
+
+on:
+  push:
+    tags:
+      - "semver-v*"
+      - "sprout-v*"
+      - "utf8check-v*"
+
+permissions: {}
+
+concurrency:
+  group: cd-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish tool release to Spore Registry
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    steps:
+      - name: Submit OIDC release to Spore Registry
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          case "$REF_NAME" in
+            semver-v*)
+              subject="tools/semver"
+              version="${REF_NAME#semver-v}"
+              ;;
+            sprout-v*)
+              subject="tools/sprout"
+              version="${REF_NAME#sprout-v}"
+              ;;
+            utf8check-v*)
+              subject="tools/utf8check"
+              version="${REF_NAME#utf8check-v}"
+              ;;
+            *)
+              echo "::error::Unsupported tool release tag: $REF_NAME"
+              exit 1
+              ;;
+          esac
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid tool release version: $version"
+            exit 1
+          fi
+          jwt=$(curl -fsSL \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://registry.spore-lang.dev" \
+            | jq -r '.value')
+          if [ -z "$jwt" ] || [ "$jwt" = "null" ]; then
+            echo "::error::Failed to acquire GitHub OIDC JWT"
+            exit 1
+          fi
+          endpoint="https://registry.spore-lang.dev/v0.1/publish/${subject}/v${version}/${COMMIT_SHA}"
+          body=$(mktemp)
+          code=$(curl -sS -X POST -o "$body" -w '%{http_code}' \
+            -H "Authorization: Bearer ${jwt}" \
+            "$endpoint")
+          echo "POST HTTP $code: $(cat "$body")"
+          if [ "$code" = "200" ]; then
+            exit 0
+          fi
+          if [ "$code" != "202" ]; then
+            echo "::error::Registry rejected submission (HTTP $code)"
+            exit 1
+          fi
+          for _ in $(seq 1 24); do
+            sleep 5
+            code=$(curl -sS -o "$body" -w '%{http_code}' "$endpoint")
+            echo "GET HTTP $code: $(cat "$body")"
+            if [ "$code" = "200" ]; then
+              exit 0
+            fi
+            if [ "$code" = "422" ]; then
+              echo "::error::Registry verification rejected release"
+              exit 1
+            fi
+            if [ "$code" = "503" ] && grep -q '"status":"failed"' "$body"; then
+              echo "::error::Registry verification retries exhausted"
+              exit 1
+            fi
+          done
+          echo "::error::Timed out waiting for registry indexing"
+          exit 1

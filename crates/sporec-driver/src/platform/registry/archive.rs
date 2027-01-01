@@ -81,12 +81,12 @@ pub(in super::super) fn logical(
     if kind == "tool" {
         let lock: serde_json::Value =
             toml::from_str(lock.ok_or("missing tool lock")?).map_err(|e| e.to_string())?;
-        if lock["format"] != 2 || !lock["roots"]["tool"]["packages"].is_object() {
-            return Err("invalid format 2 tool lock".into());
+        if lock["format"] != "0.2" || !lock["roots"]["tool"]["packages"].is_object() {
+            return Err("invalid format 0.2 tool lock".into());
         }
         files.insert("tool.lock.json".into(), canonical(&lock["roots"]["tool"])?);
     }
-    Ok(checksum(&format!("spore-{kind}-v2"), files))
+    Ok(checksum(&format!("spore-{kind}-v0.2"), files))
 }
 
 fn download(relative: &str, size: u64) -> Result<Vec<u8>, String> {
@@ -247,7 +247,7 @@ impl Archive {
             return Err(format!("missing or corrupt {stem}; run `{restore}`"));
         }
         let bytes = download(
-            &format!("v2/archives/{}/{stem}.tar.gz", self.sha256),
+            &format!("v0.2/archives/{}/{stem}.tar.gz", self.sha256),
             self.size,
         )?;
         let pkg = decode(&bytes)?;
@@ -268,7 +268,7 @@ impl Release {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
-    format: u8,
+    format: String,
     git: String,
     rev: String,
     version: Version,
@@ -285,7 +285,7 @@ pub(super) fn insert(
     source: &str,
 ) -> Result<(), String> {
     let rec: Record = toml::from_str(source).map_err(|e| e.to_string())?;
-    if rec.format != 2
+    if rec.format != "0.2"
         || file != format!("{}.toml", rec.version)
         || rec.targets.is_empty()
         || rec.sha256.len() != 64
@@ -367,8 +367,8 @@ mod tests {
     use super::*;
     use flate2::{Compression, write::GzEncoder};
 
-    // Logical digest produced independently by spore-registry's v2 publisher.
-    const LIB: &str = "08517d4dd01762309ef16f94a0f345eed8b14e4776667842272bc14681a80431";
+    // Logical digest produced independently by spore-registry's v0.2 publisher.
+    const LIB: &str = "50d1260a9f18e42c83dbff130415b1b9f986e1f572c6eee0345e60859c6d09b1";
     const MANIFEST: &str = "[package]\nname = \"greeting\"\nversion = \"1.0.0\"\n[library]\npath = \"src\"\nexposes = [\"greeting\"]\n";
     const SOURCE: &str = "pub fn exit_code(ok: Bool) -> Int {\n    if ok { 0 } else { 1 }\n}\n";
     const STEM: &str = "greeting-1.0.0-library";
@@ -388,7 +388,7 @@ mod tests {
     fn record(bytes: &[u8]) -> Release {
         let mut catalog = Catalog::default();
         let text = format!(
-            r#"format=2
+            r#"format="0.2"
 version='1.0.0'
 git='https://github.com/example/greeting'
 rev='a5c0016710a6c9d81ffd0e9f735b492f6f252b89'
@@ -420,7 +420,7 @@ archive-size={}"#,
         for invalid in [
             vec![manifest, ("src/greeting.sp", "different")],
             vec![manifest, source, source],
-            vec![manifest, source, ("spore.lock", "format=2")],
+            vec![manifest, source, ("spore.lock", "format=\"0.2\"")],
             vec![manifest, source, ("src/private/other.sp", "")],
             vec![("spore.toml", "[package]\nname='other'"), source],
         ] {

@@ -7,6 +7,10 @@ description = "Spore elaborator, type checker, purity, termination, erasure, and
 repository.workspace = true
 license.workspace = true
 
+[[example]]
+name = "check_edits"
+test = true
+
 [dependencies]
 num-bigint.workspace = true
 postcard = { version = "1", default-features = false, features = ["alloc"] }

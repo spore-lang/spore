@@ -6,6 +6,7 @@ type Atom[A: Type] {
         Number <: Atom[Int] { pub field n: Int; }
         Flag <: Atom[Bool] { pub field b: Bool; }
     }
+    match Atom.Number { n: 0 };
 }
 "#;
 
@@ -55,6 +56,27 @@ fn a_default_crosses_every_case_edge_but_not_nested_types() {
         "type Box[A:Type] { pub field x:A; match Box[A] { x:(A).Tag {} }; }",
         "default_match",
     );
+}
+
+#[test]
+fn a_default_specializes_the_same_injection_without_inverting_neutral_functions() {
+    let src = format!(
+        "{ATOMS}
+        fn get[A: Type](t: Atom[A], x: A) -> Int {{ if t {{ x }} else {{ 0 }} }}
+        fn miss(t: Atom[Bool], h: when (t)) -> Empty {{ h }}
+        fn M(b: Bool) -> Type@<0> {{ if b {{ Int }} else {{ Bool }} }}
+        fn ask(b: Bool, t: Atom[M(b)]) -> Int {{ if t {{ 1 }} else {{ 0 }} }}
+        static main = get[Int](Atom.Number {{ n: 0 }}, 2)
+            + ask(true, Atom.Number {{ n: 0 }}) + ask(false, Atom.Flag {{ b: true }})
+            + ask(true, Atom.Number {{ n: 7 }});"
+    );
+    assert_eq!(run(&src), "3");
+    for bad in [
+        "fn wrong(t: Atom[Bool], x: Bool) -> Int { if t { x } else { 0 } }",
+        "fn guess(b: Bool, t: Atom[M(b)]) -> (b ~= b) { if t { refl(true) } else { refl(b) } }",
+    ] {
+        reject(&format!("{src}{bad}"), "type_mismatch");
+    }
 }
 
 #[test]

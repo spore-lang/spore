@@ -7,6 +7,10 @@ use crate::library::CallablePrimitive;
 mod cache;
 pub use cache::CheckSession;
 mod propagate;
+#[cfg(test)]
+mod replay;
+#[cfg(test)]
+pub(crate) use replay::{InputGraph, structural_inputs};
 mod safety;
 
 type Point = usize;
@@ -62,6 +66,9 @@ struct Graph {
     active: BTreeMap<String, Point>,
     #[serde(skip)]
     locals: BTreeMap<String, Point>,
+    #[cfg(test)]
+    #[serde(skip)]
+    local_calls: Option<Vec<(Site, usize)>>,
     #[serde(skip)]
     eager: BTreeSet<String>,
     refs: BTreeMap<String, BTreeSet<String>>,
@@ -141,6 +148,7 @@ fn definition(graph: &mut Graph, checker: &Checker, name: &str, body: &T) {
         checker,
         name: name.to_owned(),
         owner: name,
+        captures: None,
     };
     let mut term = body;
     let mut output = global;
@@ -347,6 +355,7 @@ struct Routine<'a> {
     checker: &'a Checker,
     name: String,
     owner: &'a str,
+    captures: Option<&'a BTreeMap<String, Point>>,
 }
 impl Routine<'_> {
     fn scope(&self) -> &str {
@@ -431,6 +440,7 @@ impl Routine<'_> {
             checker: self.checker,
             name: n.to_owned(),
             owner: n,
+            captures: None,
         };
         let result = routine.walk(g, term, &origins);
         g.locals = outer;
@@ -485,11 +495,31 @@ impl Routine<'_> {
             checker: self.checker,
             name: n.to_owned(),
             owner: n,
+            captures: None,
         };
         let p = routine.walk(g, body, &Locals::default());
         g.locals = outer;
         g.link(p, entry);
         g.active.remove(n);
+    }
+
+    // A lambda calling an already stored callback descends through
+    // its environment. The argument may change, and the same callback
+    // may be invoked more than once. Require the original parameter
+    // and its lexical point to exclude fresh binders and aliases.
+    fn calls_capture(&self, f: &T, target: Point) -> bool {
+        let (Some(outer), Local(k)) = (self.captures, &**f) else {
+            return false;
+        };
+        outer.get(k) == Some(&target)
+            && self.checker.headers.get(self.owner).is_some_and(|h| {
+                h.params.iter().any(|p| {
+                    &p.key == k
+                        && !p.erased
+                        && !p.upper
+                        && matches!(&*p.ty, Pi(_, purity, _) if purity.is_pure())
+                })
+            })
     }
 
     fn walk(&mut self, g: &mut Graph, term: &T, env: &Locals) -> Point {
@@ -532,6 +562,7 @@ impl Routine<'_> {
                         name,
                         owner: self.owner,
                         checker: self.checker,
+                        captures: Some(&outer),
                     };
                     // Captured functions keep their identities, but a parent
                     // routine's input positions are not this lambda's inputs.
@@ -656,6 +687,9 @@ impl Routine<'_> {
                         pairs.insert((i, Parameter::Receiver), c);
                     }
                     if matches!(&**term, Call(..)) {
+                        if self.calls_capture(f, target) {
+                            pairs.insert((Parameter::Closure, Parameter::Closure), Change::Smaller);
+                        }
                         self.checker
                             .compare_measures(&self.name, f, args, &env.facts, &mut pairs);
                     }
@@ -685,6 +719,13 @@ impl Routine<'_> {
                             }
                         })
                         .collect();
+                    #[cfg(test)]
+                    if let Some(calls) = &mut g.local_calls
+                        && matches!(&**term, Call(..))
+                        && matches!(&**f, Local(_))
+                    {
+                        calls.push((Rc::as_ptr(&term.0), g.sites.len()));
+                    }
                     g.sites.push(Apply {
                         caller: self.name.clone(),
                         target,

@@ -1,0 +1,84 @@
+name: CE - Benchmark
+
+on:
+  push:
+    branches: [main]
+  # The next layer in a stack targets the previous PR. Manifold checks the root.
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Admit only one run at a time, including main baselines and reruns.
+concurrency:
+  group: manifold-macos-arm64-full
+  queue: max
+
+jobs:
+  benchmark:
+    name: Spore benchmark
+    # Enable only after the Manifold rule and isolated runner have been verified.
+    if: >-
+      github.repository == 'spore-lang/spore' &&
+      vars.MANIFOLD_MACOS_BENCHMARKS == 'true' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: [manifold-macos-arm64-full, "manifold-run-${{ github.run_id }}-${{ github.run_attempt }}"]
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+      SPORE_CACHE: "off"
+    steps:
+      - name: Require an Apple Silicon macOS guest
+        run: |
+          test "$RUNNER_OS/$RUNNER_ARCH" = macOS/ARM64
+          model=$(sysctl -n hw.model)
+          case "$model" in
+            VirtualMac*) echo "Guest model $model" ;;
+            *) echo "Expected a disposable macOS VM, got $model" >&2; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out a fixed Mathlib consumer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spore-lang/mathlib
+          ref: 2390de4a439e86637ae7ab2ca7e4d532fa654814
+          path: target/mathlib
+          persist-credentials: false
+
+      - name: Record the toolchain
+        run: |
+          sw_vers
+          sysctl hw.model machdep.cpu.brand_string
+          rustup toolchain install --no-self-update
+          rustc -Vv
+
+      - name: Build release commands and verify edit results
+        run: |
+          cargo build --release --locked -p spore --bin spore
+          cargo build --release --locked -p sporec-typeck --example check_edits
+          cargo test --release --locked -p sporec-typeck --example check_edits
+
+      - name: Build native programs and verify their answers
+        run: |
+          target/release/spore build --script tools/benchmarks/segments.sp -o target/segments
+          target/release/spore build --script tools/benchmarks/snapshots.sp -o target/snapshots
+          target/release/spore build target/mathlib/tests/consumer/spore.toml -o target/mathlib-consumer
+          endpoints=$(target/segments)
+          total=$(target/snapshots)
+          test "$endpoints" = '(80001, -39995, 80003, -39996)'
+          test "$total" = 12000
+          target/mathlib-consumer
+
+      - name: Measure CLI checks, editor sessions and native programs
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
+        with:
+          mode: walltime
+          cache-instruments: false
+          config: codspeed.yaml
