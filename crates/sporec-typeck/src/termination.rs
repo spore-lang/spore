@@ -3,6 +3,8 @@
 use super::*;
 mod flow;
 pub use flow::CheckSession;
+#[cfg(test)]
+pub(super) use flow::{InputGraph, structural_inputs};
 mod groups;
 mod measures;
 
@@ -19,6 +21,8 @@ enum Change {
 enum Parameter {
     Receiver,
     Fold,
+    // The called closure itself. Never compose this with an input slot.
+    Closure,
     Input(usize),
     Measure(usize),
 }
@@ -229,6 +233,12 @@ fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals:
     }
 }
 
+// Retain only a loop that caused rejection. Exhausting the work
+// budget must never provide a counterexample for the proof reader.
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct RejectedLoops(std::cell::RefCell<Vec<Edge>>);
+
 #[derive(Clone, Default, PartialEq, Eq, Debug, serde::Serialize)]
 struct Calls {
     edges: BTreeSet<Edge>,
@@ -265,6 +275,8 @@ impl Calls {
                     .iter()
                     .any(|(&(i, j), change)| i == j && *change == Change::Smaller)
             {
+                #[cfg(test)]
+                c.rejected_loops.0.borrow_mut().push(edge);
                 return Ok(false);
             }
             if closed.len() > 4096 {

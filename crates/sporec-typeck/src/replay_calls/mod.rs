@@ -1,5 +1,7 @@
-//! Emit safe Agda obligations for selected first-order calls. No source
+//! Emit safe Agda obligations for selected calls and definition groups. No source
 //! substring, compiler diagnostic or pretty-printed term enters Agda.
+mod program;
+pub(crate) use program::LeafChecks;
 mod readback;
 mod source;
 
@@ -197,6 +199,8 @@ module Links{n} = A.Audit.Links audit{n} lib{lib} refl using (unfold-at)",
     fn agda(self) -> String {
         let mut out = "{-# OPTIONS --safe --without-K --two-level #-}
 module ObservedCalls where
+import ObservedPrograms
+import ObservedEliminations
 open import Cartesian.ExpressionFaces
 import Cartesian.CallContext as K
 import Cartesian.ExpressionCore
@@ -548,6 +552,7 @@ fn emit() {
     let root = PathBuf::from(env::var_os("SPORE_SPEC").expect("missing spec checkout"))
         .join("spec/conformance/cases/static");
     let dir = PathBuf::from(env::var_os("SPORE_REPLAY_DIR").expect("missing scratch directory"));
+    program::emit(&root, &dir);
     let mut output = Replay::default();
     for &(case, callers) in CASES {
         let text = fs::read_to_string(root.join(case).with_extension("sp")).expect("missing case");

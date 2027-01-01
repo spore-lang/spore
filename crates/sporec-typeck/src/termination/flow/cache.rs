@@ -98,6 +98,7 @@ impl Layout {
                         checker: c,
                         owner: name,
                         name: name.clone(),
+                        captures: None,
                     }
                     .expand_instance(&mut local, name, entry);
                 } else {
@@ -304,6 +305,62 @@ mod tests {
             _ => panic!("incremental and fresh checking disagree"),
         }
         actual
+    }
+
+    #[test]
+    fn captured_calls_keep_their_targets_without_requiring_smaller_arguments() {
+        let mut session = CheckSession::default();
+        let down = "fn down(n: Nat, use: Bool -> Bool) -> Bool {
+            match n {
+                Nat.Zero {} => use(true),
+                Nat.Succ { previous: let k } => down(k, x => use(x)),
+            }
+        }
+        static main = down(Nat.Succ { previous: Nat.Zero {} }, x => x);";
+        check(&mut session, down).unwrap();
+        check(&mut session, &down.replace("x => use(x)", "use")).unwrap();
+
+        let relay = "fn relay(f: Bool -> Bool, x: Bool) -> Bool { run(y => f(y), x) }
+             fn run(g: Bool -> Bool, x: Bool) -> Bool { g(x) }
+             fn cycle(x: Bool) -> Bool { relay(cycle, x) }";
+        let twice = down.replace("use(x)", "use(use(x))");
+        check(&mut session, &twice).unwrap();
+        // A contextual entry decreases n. Both callback applications
+        // re-enter the lexical lambda, but only the inner one preserves x.
+        let calls = &session.previous.as_ref().unwrap().calls;
+        let loops: BTreeSet<_> = calls
+            .edges
+            .iter()
+            .filter(|e| e.from == e.to && calls.owners[&e.from].ends_with(".down"))
+            .map(|e| e.pairs.clone())
+            .collect();
+        let saved = ((Parameter::Closure, Parameter::Closure), Change::Smaller);
+        let input = (Parameter::Input(0), Parameter::Input(0));
+        assert_eq!(
+            loops,
+            BTreeSet::from([
+                Changes::from([(input, Change::Smaller)]),
+                Changes::from([saved]),
+                Changes::from([saved, (input, Change::Same)]),
+            ])
+        );
+        check(&mut session, &down.replace("use(x)", "use(false)")).unwrap();
+
+        // A captured call cannot pay for nondecreasing recursion in
+        // the owner, or for a cycle through a named callback.
+        for bad in [
+            down.replace("down(k,", "down(n,"),
+            twice.replace("down(k,", "down(n,"),
+            down.replace("use: Bool -> Bool", "use: Bool ~> Bool"),
+            relay.to_owned(),
+            relay.replace("f(y)", "f(f(y))"),
+        ] {
+            assert_eq!(
+                check(&mut session, &bad).err().unwrap().code,
+                "purity_mismatch"
+            );
+            check(&mut session, down).unwrap();
+        }
     }
 
     #[test]

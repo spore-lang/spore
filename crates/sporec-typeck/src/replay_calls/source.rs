@@ -18,7 +18,7 @@ fn small_universe(n: &str, levels: &[Level]) -> bool {
     n == "Type" && matches!(levels, [Level::Number(l)] if l == "0")
 }
 
-fn plain(param: &Param) -> Option<&Expr> {
+pub(super) fn plain(param: &Param) -> Option<&Expr> {
     if param.upper || param.erased || param.variance != 0 || !param.generics.is_empty() {
         return None;
     }
@@ -70,11 +70,11 @@ impl Scope<'_> {
     }
 }
 
-fn user_name(n: &str) -> bool {
+pub(super) fn user_name(n: &str) -> bool {
     !matches!(n, "_" | "Path" | "refl") && builtin(n).is_none()
 }
 
-fn ordinary(f: &Item) -> bool {
+pub(super) fn ordinary(f: &Item) -> bool {
     let mut bound = std::collections::BTreeSet::new();
     f.generics.iter().chain(&f.params).all(|p| {
         let n = &p.name.node;
@@ -154,7 +154,7 @@ impl<'a> Dependencies<'a> {
     }
 }
 
-fn bare(expr: &Expr) -> Option<&str> {
+pub(super) fn bare(expr: &Expr) -> Option<&str> {
     match &expr.node {
         Term::Name(name, levels) if levels.is_empty() => Some(name),
         _ => None,

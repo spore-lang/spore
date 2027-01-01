@@ -319,6 +319,8 @@ struct Checker {
     declaring: BTreeSet<String>,
     resolving: BTreeSet<String>,
     measures: BTreeMap<String, Vec<T>>,
+    #[cfg(test)]
+    rejected_loops: termination::RejectedLoops,
     necessary: BTreeMap<String, Purity>,
     summaries: BTreeMap<String, Purity>,
     erased_reads: BTreeSet<T>,

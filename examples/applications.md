@@ -47,8 +47,12 @@ spore run --allow-argv-exec '1,:::' examples/sprout -- 5 /bin/echo hello
 
 ## Build machine code
 
-The commands above already build machine code. Compare the two execution
-paths with the same source and permissions:
+`spore build` produces a native executable. The application selects a platform
+that defines its interface to the host. The launcher chooses a provider and
+grants access to host resources. [Follow one write](write-cli/README.md#follow-one-write)
+to see how the pieces fit together.
+
+Run the same source with the same permissions in both modes.
 
 ```sh
 spore run examples/semver -- compare 1.0.0-rc.2 1.0.0-rc.10
@@ -94,11 +98,15 @@ the call uses the source definition. A fallback can repeat pure work after
 the workers finish. Errors follow the same right-to-left evaluation order
 as `List.fold_right`.
 
-### Export a scalar function to C
+## Export a pure function
 
-For compiler development, the separate `sporec` binary also exposes an
-experimental scalar backend. This is **not** the default `spore` backend.
-Use fresh output paths:
+The experimental `sporec` commands below export a single pure function for
+another program to call. They support first-order `Int`, `Bool` and `Unit`
+computations with checked signed 64-bit arithmetic and no platform I/O.
+
+### Call a native scalar function from C
+
+Use fresh output paths for the native object and the standalone example.
 
 ```sh
 cargo build --locked -p spore --bin sporec
@@ -107,16 +115,23 @@ target/debug/sporec build examples/calendar.sp -o target/calendar
 target/calendar
 ```
 
-`--object` emits a host object without calling `cc`. For a two-argument
-`fn main(x: Int, y: Int) -> Int`, call `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`
-with a writable result slot. Status 0 means success (`Bool` uses 0/1 and
-`Unit` uses 0); status 1 means arithmetic failure. Ignore the slot on failure.
-See the [external caller tests](../crates/spore/tests/native.rs).
-The default scalar target links a no-argument entry with `cc`. The scalar cache reuses
-individual functions and resolves relocations for each new object.
+`--object` emits a relocatable object containing machine code for the current
+host. It exports `spore_main` with the C ABI. The compiler generates no C
+source for the function and needs no `cc` for this step.
 
-Only pure first-order `Int`, `Bool` and `Unit` computations are supported.
-Out-of-range signed 64-bit constants fail compilation; out-of-range intermediate
+For `calendar.o`, declare `int32_t spore_main(int64_t *out)` in the caller
+and link it with the object. A successful call stores `146097` in `*out`.
+For a two-argument `fn main(x: Int, y: Int) -> Int`, call `int32_t spore_main(int64_t *out, int64_t x, int64_t y)`
+with a writable result slot. Status 0 means success (`Bool` uses 0/1 and
+`Unit` uses 0). Status 1 means arithmetic failure. Ignore the slot on failure.
+See the [external caller tests](../crates/spore/tests/native.rs).
+
+Without a target flag, `sporec build` uses `cc` to link its object with a
+[small C launcher](../crates/sporec-driver/src/entry.c) for a no-argument
+entry. The scalar cache reuses individual functions and resolves relocations
+for each new object.
+
+Out-of-range signed 64-bit constants fail compilation. Out-of-range intermediate
 results fail at runtime. Remainders remain nonnegative. For unbounded integers
 use `spore build` or `sporec build --managed` for a script. `sporec run` is
 the reference evaluator.

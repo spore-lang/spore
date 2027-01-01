@@ -312,7 +312,7 @@ fn snapshot(
     // Only a reviewed opt-in on main can move public reads to the index branch.
     let Some(config) = document(repo, policy, "publish.toml")? else {
         if subject.is_some() {
-            return Err("signed publication is not enabled in this registry".into());
+            return Err("trusted publication is not enabled in this registry".into());
         }
         return Ok((read_index(repo, policy, tool)?, None));
     };

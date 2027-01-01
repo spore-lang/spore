@@ -62,7 +62,7 @@ fn archive(
         fs::write(
             dir.join("spore.lock"),
             toml::to_string(&toml::toml! {
-                format=2
+                format="0.2"
                 [roots]
                 tool = (root.clone())
             })
@@ -75,11 +75,11 @@ fn archive(
     assert!(result.status.success(), "{result:?}");
     let bytes = fs::read(out).unwrap();
     let hash = sha256(&bytes);
-    let dest = p.registry.join("v2/archives").join(&hash);
+    let dest = p.registry.join("v0.2/archives").join(&hash);
     fs::create_dir_all(&dest).unwrap();
     let path = dest.join(format!("{stem}.tar.gz"));
     fs::write(&path, &bytes).unwrap();
-    let mut contents = format!("spore-{role}-v2\0").into_bytes();
+    let mut contents = format!("spore-{role}-v0.2\0").into_bytes();
     for (name, source) in files {
         for field in [name, &source] {
             contents.extend((field.len() as u64).to_be_bytes());
@@ -98,7 +98,7 @@ fn release(p: &Project, version: &str, targets: toml::Table, rev: &str, checksum
     let dir = p.registry.join("releases/talk");
     fs::create_dir_all(&dir).unwrap();
     let record = toml::toml! {
-        format = 2
+        format = "0.2"
         version = (version)
         git = "https://github.com/example/console"
         rev = (rev)
@@ -119,7 +119,7 @@ fn one_release_serves_a_library_platform_and_tool_without_cross_installing() {
     p.register(
         "packages/talk",
         "targets=['library','platform','tool']",
-        &"A".repeat(40),
+        "cd-release.yml",
     );
     commit(&p.registry);
     let src = p.app.join("src");
