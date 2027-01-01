@@ -4,10 +4,6 @@ benchmarks:
     exec: target/release/spore check --deny-warnings examples/algebra.sp
   - name: CLI / semver
     exec: target/release/spore check --deny-warnings examples/semver/src/precedence.sp
-  - name: Native / advance line segments
-    exec: target/segments
-  - name: Native / patch shared buffers
-    exec: target/snapshots
   - name: Native / Mathlib consumer
     exec: target/mathlib-consumer
     options:

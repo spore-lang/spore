@@ -14,9 +14,9 @@ a specification; do not link to them from formal docs. Use real dates in
 [EVOLUTION.md](EVOLUTION.md) for changes in project direction, not routine edits.
 
 Use the [CodSpeed report](docs/benchmarks.md) for PR comparisons with main.
-Use Linux CPU simulation for type checking and Manifold macOS walltime for
-the CLI and native programs. Coordinate local performance experiments so
-only one runs at a time.
+Use Linux CPU simulation for type checking and the segment and buffer loops.
+Use Manifold macOS walltime for the CLI and Mathlib consumer. Coordinate local
+performance experiments so only one runs at a time.
 
 ## Maintainer skills
 

@@ -17,10 +17,11 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: 0
+  SPORE_CACHE: "off"
 
 jobs:
   simulation:
-    name: Type checking (CPU simulation)
+    name: Type checking and native loops (CPU simulation)
     if: >-
       github.repository == 'spore-lang/spore' &&
       (github.ref == 'refs/heads/main' ||
@@ -40,7 +41,17 @@ jobs:
           cargo build --release --locked -p sporec-typeck --example check_edits
           cargo test --release --locked -p sporec-typeck --example check_edits
 
-      - name: Simulate type checking
+      - name: Build native loops and verify their answers
+        run: |
+          cargo build --release --locked -p spore --bin spore
+          target/release/spore build --script tools/benchmarks/segments.sp -o target/segments
+          target/release/spore build --script tools/benchmarks/snapshots.sp -o target/snapshots
+          endpoints=$(target/segments)
+          total=$(target/snapshots)
+          test "$endpoints" = '(80001, -39995, 80003, -39996)'
+          test "$total" = 12000
+
+      - name: Simulate type checking and native loops
         uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
           mode: simulation
@@ -61,8 +72,6 @@ jobs:
       group: manifold-macos-arm64-full
       queue: max
     timeout-minutes: 30
-    env:
-      SPORE_CACHE: "off"
     steps:
       - name: Require an Apple Silicon macOS guest
         run: |
@@ -95,18 +104,12 @@ jobs:
       - name: Build the release CLI
         run: cargo build --release --locked -p spore --bin spore
 
-      - name: Build native programs and verify their answers
+      - name: Build and verify the Mathlib consumer
         run: |
-          target/release/spore build --script tools/benchmarks/segments.sp -o target/segments
-          target/release/spore build --script tools/benchmarks/snapshots.sp -o target/snapshots
           target/release/spore build target/mathlib/tests/consumer/spore.toml -o target/mathlib-consumer
-          endpoints=$(target/segments)
-          total=$(target/snapshots)
-          test "$endpoints" = '(80001, -39995, 80003, -39996)'
-          test "$total" = 12000
           target/mathlib-consumer
 
-      - name: Measure CLI checks and native programs
+      - name: Measure CLI checks and the Mathlib consumer
         uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
           mode: walltime

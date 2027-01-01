@@ -5,3 +5,7 @@ benchmarks:
     exec: target/release/examples/check_edits callback
   - name: Type checking / change shared apply
     exec: target/release/examples/check_edits shared
+  - name: Native / advance line segments
+    exec: target/segments
+  - name: Native / patch shared buffers
+    exec: target/snapshots
