@@ -53,7 +53,7 @@ enum Node {
     Type(Label),
     Level(levels::Level),
     Bytes(Rc<Vec<u8>>, usize),
-    Buffer(buffer::ByteBuffer),
+    ByteArray(buffer::ByteArray),
     Handle(Box<dyn std::any::Any>),
     Reference(usize),
     Ticket {
@@ -134,6 +134,9 @@ impl Value {
     }
     pub fn text(s: impl Into<String>) -> Self {
         Self(Rc::new(Node::Text(s.into())))
+    }
+    pub(crate) fn byte_rc(bytes: Rc<Vec<u8>>) -> Self {
+        Self(Rc::new(Node::Bytes(bytes, 0)))
     }
     pub fn as_str(&self) -> Result<&str> {
         match &*self.0 {
@@ -285,7 +288,7 @@ impl Value {
                 Node::Handle(_) => text.push_str("<host handle>"),
                 Node::Ticket { .. } => text.push_str("<ticket>"),
                 Node::Reference(_) => text.push_str("<ref>"),
-                Node::Buffer(_) => text.push_str("<byte buffer>"),
+                Node::ByteArray(_) => text.push_str("<byte array>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
                 Node::Compiled(..) | Node::Closure(..) | Node::Primitive(_) => {

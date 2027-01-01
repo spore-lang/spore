@@ -17,8 +17,11 @@ impl Lower<'_> {
     // Include their tags so inferred display types can supply aliases, too.
     pub(super) fn primitive_records(&mut self, name: &str) {
         let opt_inner = match name {
-            "builtin.ByteBuffer.new" => T::builtin("ByteBuffer"),
-            "builtin.ByteBuffer.snapshot" => {
+            "builtin.ByteArray.new" | "builtin.ByteArray.set" | "builtin.ByteArray.write" => {
+                T::builtin("ByteArray")
+            }
+            "builtin.ByteArray.get" => T::global("builtin.Byte"),
+            "builtin.ByteArray.slice" => {
                 let byte = T::global("builtin.Byte");
                 for tag in ["builtin.List.Empty", "builtin.List.Item"] {
                     self.records.insert(
@@ -28,21 +31,15 @@ impl Lower<'_> {
                 }
                 Nominal("builtin.List".into(), vec![byte]).into()
             }
-            "builtin.ByteBuffer.read_u8" => T::global("builtin.Byte"),
-            "builtin.ByteBuffer.read_u16_le" | "builtin.ByteBuffer.read_u16_be" => {
-                T::named("numeric.U16")
-            }
-            "builtin.ByteBuffer.read_u32_le" | "builtin.ByteBuffer.read_u32_be" => {
-                T::named("numeric.U32")
-            }
-            "builtin.ByteBuffer.read_u64_le" | "builtin.ByteBuffer.read_u64_be" => {
-                T::named("numeric.U64")
-            }
-            "builtin.ByteBuffer.read_f32_le" | "builtin.ByteBuffer.read_f32_be" => {
-                T::named("numeric.F32")
-            }
-            "builtin.ByteBuffer.read_f64_le" | "builtin.ByteBuffer.read_f64_be" => {
-                T::named("numeric.F64")
+            "builtin.ByteArray.to_list" => {
+                let byte = T::global("builtin.Byte");
+                for tag in ["builtin.List.Empty", "builtin.List.Item"] {
+                    self.records.insert(
+                        Nominal(tag.into(), vec![byte.clone()]).into(),
+                        Origin::Runtime,
+                    );
+                }
+                return;
             }
             "builtin.Scalar.try_from_int" | "builtin.Scalar.try_from_u32" => T::builtin("Scalar"),
             "numeric.F32.to_rat" | "numeric.F64.to_rat" => T::builtin("Rat"),

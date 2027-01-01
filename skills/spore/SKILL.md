@@ -111,4 +111,4 @@ Read on demand when debugging or designing larger modules:
 - [references/architecture.md](references/architecture.md) — layering pure core, refinements, tasks, state machines, Platform hosts, and practical engineering boundaries.
 - [references/proving.md](references/proving.md) — term-mode proof patterns, `Bool`/branch reduction workarounds, cubical path boundaries, and induction recipes.
 - [references/errors.md](references/errors.md) — compiler diagnostic codes, root causes, and exact fixes.
-- [references/stdlib.md](references/stdlib.md) — `builtin`, `numeric`, `os`, and `task` APIs, inductors, and path bridges.
+- [references/stdlib.md](references/stdlib.md) — `builtin`, `bytes`, `numeric`, `os`, and `task` APIs, inductors, and path bridges.

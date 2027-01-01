@@ -233,6 +233,7 @@ pub enum Form {
     Scalar(char),
     MachineInt(super::numeric::MachineInt),
     Float(super::numeric::FloatBits),
+    ByteArray(Rc<Vec<u8>>),
     Text(String),
     Bool(bool),
     Unit,
@@ -847,7 +848,7 @@ impl T {
             Predicate(tests) => tests.iter().any(|(_, x)| visit(x)),
             Cube(_, ty, faces) => visit(ty) || faces.iter().any(|(_, x)| visit(x)),
             Universe(_) | Local(_) | Integer(_) | Rational(_) | Scalar(_) | MachineInt(_)
-            | Float(_) | Text(_) | Bool(_) | Unit | Natural(_) | Meta(_) => false,
+            | Float(_) | ByteArray(_) | Text(_) | Bool(_) | Unit | Natural(_) | Meta(_) => false,
         }
     }
     pub(super) fn free(&self, key: &str) -> bool {
@@ -1090,6 +1091,7 @@ impl fmt::Display for T {
             MachineInt(m) => m.fmt(f),
             Float(x) => x.fmt(f),
             Natural(n) => write!(f, "Nat({n})"),
+            ByteArray(bs) => write!(f, "ByteArray({})", bs.len()),
             Text(s) => write!(f, "{s:?}"),
             Bool(b) => write!(f, "{b}"),
             Unit => f.write_str("()"),

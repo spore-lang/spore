@@ -506,6 +506,7 @@ impl Checker {
             MachineInt(m) => Some(T::named(m.ty_name())),
             Float(f) => Some(T::named(f.ty_name())),
             Natural(_) => Some(T::builtin("Nat")),
+            ByteArray(_) => Some(T::builtin("ByteArray")),
             Text(_) => Some(T::builtin("Str")),
             Unit => Some(T::builtin("Unit")),
             Record(h, _) => Some(h.clone()),

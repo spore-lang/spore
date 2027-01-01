@@ -12,7 +12,7 @@ use Control::{Apply, Eval, Return};
 use spore_rt::{
     Result,
     aot::Script,
-    buffer::{ByteBuffer, ByteList},
+    buffer::{ByteArray, ByteList},
     task::{After, Executor, TaskValue},
 };
 use sporec_exec::{
@@ -187,6 +187,9 @@ impl<'a> Machine<'a> {
     fn eval(&mut self, t: T, env: Context) -> Result<Control> {
         Ok(match &*t {
             Natural(n) => Return(Data::Natural(n.clone()).into()),
+            sporec_typeck::core::Form::ByteArray(bs) => {
+                Return(Data::ByteArray(ByteArray::from_rc(Rc::clone(bs))).into())
+            }
             Local(n) => Return(
                 env.locals
                     .get(n)

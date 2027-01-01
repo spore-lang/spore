@@ -18,9 +18,34 @@ members = ["numeric.U8", "numeric.U16", "numeric.U32", "numeric.U64", "numeric.I
 title = "IEEE 754 floats"
 members = ["numeric.F32", "numeric.F64"]
 
-[groups.buffers]
-title = "Mutable byte buffers"
-members = ["builtin.ByteBuffer"]
+[groups.byte_arrays]
+title = "Pure byte arrays"
+members = ["builtin.ByteArray"]
+
+[groups.bytes_codecs]
+title = "Wire codecs"
+members = [
+  "bytes.read_u16_le",
+  "bytes.write_u16_le",
+  "bytes.read_u16_be",
+  "bytes.write_u16_be",
+  "bytes.read_u32_le",
+  "bytes.write_u32_le",
+  "bytes.read_u32_be",
+  "bytes.write_u32_be",
+  "bytes.read_u64_le",
+  "bytes.write_u64_le",
+  "bytes.read_u64_be",
+  "bytes.write_u64_be",
+  "bytes.read_f32_le",
+  "bytes.write_f32_le",
+  "bytes.read_f32_be",
+  "bytes.write_f32_be",
+  "bytes.read_f64_le",
+  "bytes.write_f64_le",
+  "bytes.read_f64_be",
+  "bytes.write_f64_be",
+]
 
 [groups.inductive_data]
 title = "Inductive data"

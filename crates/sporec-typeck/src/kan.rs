@@ -508,7 +508,7 @@ impl Checker {
             }
             Nominal(q, args) => {
                 match q.as_str() {
-                    "builtin.Ref" | "builtin.HostHandle" | "builtin.ByteBuffer" => {
+                    "builtin.Ref" | "builtin.HostHandle" => {
                         return Err(invalid());
                     }
                     "builtin.Id" => return Ok(()),

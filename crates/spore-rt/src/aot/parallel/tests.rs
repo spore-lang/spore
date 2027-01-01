@@ -80,6 +80,7 @@ fn program() -> Program {
             keys: vec![],
             view: Default::default(),
             functions: (0..5).map(|offset| Function { offset, slots: 0 }).collect(),
+            byte_arrays: vec![],
         }),
         request: |_, _, _| panic!("the host must remain on the caller's thread"),
         invoke: |mode, frame: &mut Frame<'_>| {

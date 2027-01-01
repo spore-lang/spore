@@ -206,6 +206,13 @@ impl ByteList for Value {
         }
     }
 
+    fn compact_whole(&self) -> Option<Rc<Vec<u8>>> {
+        match &*self.0 {
+            Node::Bytes(bytes, 0) => Some(Rc::clone(bytes)),
+            _ => None,
+        }
+    }
+
     fn uncons(&self) -> Result<Option<(u8, Self)>> {
         // The normal constructor order lets us inspect the byte in place
         // and retain only the tail. Keep named lookup for other layouts.
@@ -309,14 +316,16 @@ fn array_index_keeps_compact_storage_but_not_the_list_spine() -> Result<()> {
 }
 
 #[test]
-fn retaining_an_index_does_not_force_a_later_buffer_write_to_detach() -> Result<()> {
-    let buffer = crate::buffer::ByteBuffer::new(&8.into()).unwrap();
-    let bytes = buffer.snapshot(&0.into(), &8.into()).unwrap();
+fn retaining_an_index_does_not_force_a_later_array_write_to_detach() -> Result<()> {
+    let array = crate::buffer::ByteArray::new(&8.into()).unwrap();
+    let bytes = array.slice(&0.into(), &8.into()).unwrap();
     let storage = Rc::as_ptr(&bytes);
     let get = Value(Rc::new(Node::Bytes(bytes, 0))).array_index()?;
-    assert!(buffer.write_bytes(&0.into(), &1u32.to_le_bytes()));
+    let updated = array
+        .write(&0.into(), &Value::bytes(1u32.to_le_bytes().to_vec()))?
+        .unwrap();
     assert_eq!(
-        Rc::as_ptr(&buffer.snapshot(&0.into(), &8.into()).unwrap()),
+        Rc::as_ptr(&updated.slice(&0.into(), &8.into()).unwrap()),
         storage
     );
     let old = Runtime::default().call(get, vec![Value::int(0), Value::byte(7)])?;

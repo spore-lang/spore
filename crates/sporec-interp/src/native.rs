@@ -91,6 +91,13 @@ impl ByteList for Value {
         }
     }
 
+    fn compact_whole(&self) -> Option<Rc<Vec<u8>>> {
+        match &**self {
+            Data::Bytes(bytes, 0) => Some(Rc::clone(bytes)),
+            _ => None,
+        }
+    }
+
     fn uncons(&self) -> Result<Option<(u8, Self)>> {
         match self.tag() {
             Some("builtin.List.Empty") => Ok(None),
@@ -121,13 +128,6 @@ pub(super) fn byte_list(bytes: &[u8]) -> Value {
 }
 
 impl Value {
-    fn buffer(&self) -> Result<&ByteBuffer> {
-        match &**self {
-            Data::Buffer(b) => Ok(b),
-            _ => Err("not a byte buffer".into()),
-        }
-    }
-
     fn option(value: Option<Self>, ty: T) -> Self {
         match value {
             Some(v) => Self::record(
@@ -149,137 +149,72 @@ impl Value {
     }
 }
 
-fn buffer_read(method: &str, buf: &ByteBuffer, offset: &BigInt) -> Result<Value> {
+fn byte_array_native(method: &str, args: Vec<Value>) -> Result<Value> {
+    let mut iter = args.into_iter();
+    let first = iter.next().ok_or("missing byte array argument")?;
     Ok(match method {
-        "read_u8" => Value::option(
-            buf.read_bytes::<1>(offset).map(|[b]| byte(b)),
-            T::global("builtin.Byte"),
-        ),
-        "read_u16_le" => Value::option(
-            buf.read_bytes::<2>(offset)
-                .map(|b| atom(MachineInt(Fixed::U16(u16::from_le_bytes(b))))),
-            T::named("numeric.U16"),
-        ),
-        "read_u16_be" => Value::option(
-            buf.read_bytes::<2>(offset)
-                .map(|b| atom(MachineInt(Fixed::U16(u16::from_be_bytes(b))))),
-            T::named("numeric.U16"),
-        ),
-        "read_u32_le" => Value::option(
-            buf.read_bytes::<4>(offset)
-                .map(|b| atom(MachineInt(Fixed::U32(u32::from_le_bytes(b))))),
-            T::named("numeric.U32"),
-        ),
-        "read_u32_be" => Value::option(
-            buf.read_bytes::<4>(offset)
-                .map(|b| atom(MachineInt(Fixed::U32(u32::from_be_bytes(b))))),
-            T::named("numeric.U32"),
-        ),
-        "read_u64_le" => Value::option(
-            buf.read_bytes::<8>(offset)
-                .map(|b| atom(MachineInt(Fixed::U64(u64::from_le_bytes(b))))),
-            T::named("numeric.U64"),
-        ),
-        "read_u64_be" => Value::option(
-            buf.read_bytes::<8>(offset)
-                .map(|b| atom(MachineInt(Fixed::U64(u64::from_be_bytes(b))))),
-            T::named("numeric.U64"),
-        ),
-        "read_f32_le" => Value::option(
-            buf.read_bytes::<4>(offset)
-                .map(|b| atom(Float(FloatBits::F32(u32::from_le_bytes(b))))),
-            T::named("numeric.F32"),
-        ),
-        "read_f32_be" => Value::option(
-            buf.read_bytes::<4>(offset)
-                .map(|b| atom(Float(FloatBits::F32(u32::from_be_bytes(b))))),
-            T::named("numeric.F32"),
-        ),
-        "read_f64_le" => Value::option(
-            buf.read_bytes::<8>(offset)
-                .map(|b| atom(Float(FloatBits::F64(u64::from_le_bytes(b))))),
-            T::named("numeric.F64"),
-        ),
-        "read_f64_be" => Value::option(
-            buf.read_bytes::<8>(offset)
-                .map(|b| atom(Float(FloatBits::F64(u64::from_be_bytes(b))))),
-            T::named("numeric.F64"),
-        ),
-        _ => return Err(format!("unknown ByteBuffer read '{method}'")),
-    })
-}
-
-fn buffer_write(method: &str, buf: &ByteBuffer, offset: &BigInt, value: &Value) -> Result<Value> {
-    let ok = match method {
-        "write_u8" => {
-            let Fixed::U8(v) = machine_int(value)? else {
+        "new" => {
+            let value = ByteArray::new(&integer(&first)?).map(|b| Data::ByteArray(b).into());
+            Value::option(value, T::builtin("ByteArray"))
+        }
+        "from_list" => Data::ByteArray(ByteArray::from_list(&first)?).into(),
+        "length" => atom(Integer(first.byte_array()?.length().into())),
+        "get" => {
+            let off = iter.next().ok_or("missing offset")?;
+            let value = first.byte_array()?.get(&integer(&off)?).map(byte);
+            Value::option(value, T::global("builtin.Byte"))
+        }
+        "set" => {
+            let off = iter.next().ok_or("missing offset")?;
+            let val = iter.next().ok_or("missing byte value")?;
+            let offset = integer(&off)?;
+            let Fixed::U8(b) = machine_int(&val)? else {
                 return Err("expected Byte".into());
             };
-            buf.write_bytes(offset, &[v])
+            let arr = first.into_byte_array()?;
+            let updated = arr.set(&offset, b).map(|u| Data::ByteArray(u).into());
+            Value::option(updated, T::builtin("ByteArray"))
         }
-        "write_u16_le" => {
-            let Fixed::U16(v) = machine_int(value)? else {
-                return Err("expected U16".into());
+        "write" => {
+            let off = iter.next().ok_or("missing offset")?;
+            let src = iter.next().ok_or("missing source bytes")?;
+            let offset = integer(&off)?;
+            let arr = first.into_byte_array()?;
+            let updated = arr.write(&offset, &src)?.map(|u| Data::ByteArray(u).into());
+            Value::option(updated, T::builtin("ByteArray"))
+        }
+        "slice" => {
+            let off = iter.next().ok_or("missing offset")?;
+            let n = iter.next().ok_or("missing length")?;
+            let value = first
+                .byte_array()?
+                .slice(&integer(&off)?, &integer(&n)?)
+                .map(|bytes| Data::Bytes(bytes, 0).into());
+            Value::option(
+                value,
+                Nominal("builtin.List".into(), vec![T::global("builtin.Byte")]).into(),
+            )
+        }
+        "to_list" => Data::Bytes(first.byte_array()?.to_list(), 0).into(),
+        "push" => {
+            let val = iter.next().ok_or("missing byte value")?;
+            let Fixed::U8(b) = machine_int(&val)? else {
+                return Err("expected Byte".into());
             };
-            buf.write_bytes(offset, &v.to_le_bytes())
+            Data::ByteArray(first.into_byte_array()?.push(b)?).into()
         }
-        "write_u16_be" => {
-            let Fixed::U16(v) = machine_int(value)? else {
-                return Err("expected U16".into());
-            };
-            buf.write_bytes(offset, &v.to_be_bytes())
+        "append" => {
+            let right = iter.next().ok_or("missing right byte array")?;
+            let left = first.into_byte_array()?;
+            let right = right.into_byte_array()?;
+            Data::ByteArray(left.append(right)?).into()
         }
-        "write_u32_le" => {
-            let Fixed::U32(v) = machine_int(value)? else {
-                return Err("expected U32".into());
-            };
-            buf.write_bytes(offset, &v.to_le_bytes())
+        "same" => {
+            let right = iter.next().ok_or("missing right byte array")?;
+            atom(Bool(first.byte_array()?.same(right.byte_array()?)))
         }
-        "write_u32_be" => {
-            let Fixed::U32(v) = machine_int(value)? else {
-                return Err("expected U32".into());
-            };
-            buf.write_bytes(offset, &v.to_be_bytes())
-        }
-        "write_u64_le" => {
-            let Fixed::U64(v) = machine_int(value)? else {
-                return Err("expected U64".into());
-            };
-            buf.write_bytes(offset, &v.to_le_bytes())
-        }
-        "write_u64_be" => {
-            let Fixed::U64(v) = machine_int(value)? else {
-                return Err("expected U64".into());
-            };
-            buf.write_bytes(offset, &v.to_be_bytes())
-        }
-        "write_f32_le" => {
-            let FloatBits::F32(v) = float_val(value)? else {
-                return Err("expected F32".into());
-            };
-            buf.write_bytes(offset, &v.to_le_bytes())
-        }
-        "write_f32_be" => {
-            let FloatBits::F32(v) = float_val(value)? else {
-                return Err("expected F32".into());
-            };
-            buf.write_bytes(offset, &v.to_be_bytes())
-        }
-        "write_f64_le" => {
-            let FloatBits::F64(v) = float_val(value)? else {
-                return Err("expected F64".into());
-            };
-            buf.write_bytes(offset, &v.to_le_bytes())
-        }
-        "write_f64_be" => {
-            let FloatBits::F64(v) = float_val(value)? else {
-                return Err("expected F64".into());
-            };
-            buf.write_bytes(offset, &v.to_be_bytes())
-        }
-        _ => return Err(format!("unknown ByteBuffer write '{method}'")),
-    };
-    Ok(atom(Bool(ok)))
+        _ => return Err(format!("unknown ByteArray operation '{method}'")),
+    })
 }
 
 fn from_scalars(xs: &Value) -> Result<Value> {
@@ -478,6 +413,9 @@ impl Machine<'_> {
         if let Some(op) = name.strip_prefix("#file.") {
             return Ok(Return(file_read::request(op, &args)?));
         }
+        if let Some(method) = name.strip_prefix("builtin.ByteArray.") {
+            return Ok(Return(byte_array_native(method, args)?));
+        }
         let out = match (name, args.as_slice()) {
             ("builtin.Ref.new", [v]) => {
                 let slot = self.heap.len();
@@ -489,35 +427,6 @@ impl Machine<'_> {
                 self.heap[r.reference()?] = v.clone();
                 Value::unit()
             }
-            ("builtin.ByteBuffer.new", [n]) => {
-                let value = ByteBuffer::new(&integer(n)?).map(|b| Data::Buffer(b).into());
-                Value::option(value, T::builtin("ByteBuffer"))
-            }
-            ("builtin.ByteBuffer.length", [b]) => atom(Integer(b.buffer()?.length().into())),
-            ("builtin.ByteBuffer.write", [b, offset, bytes]) => {
-                atom(Bool(b.buffer()?.write(&integer(offset)?, bytes)?))
-            }
-            ("builtin.ByteBuffer.snapshot", [b, offset, n]) => {
-                let value = b
-                    .buffer()?
-                    .snapshot(&integer(offset)?, &integer(n)?)
-                    .map(|bytes| Data::Bytes(bytes, 0).into());
-                Value::option(
-                    value,
-                    Nominal("builtin.List".into(), vec![T::global("builtin.Byte")]).into(),
-                )
-            }
-            (op, [b, offset]) if op.starts_with("builtin.ByteBuffer.read_") => buffer_read(
-                op.strip_prefix("builtin.ByteBuffer.").unwrap(),
-                b.buffer()?,
-                &integer(offset)?,
-            )?,
-            (op, [b, offset, val]) if op.starts_with("builtin.ByteBuffer.write_") => buffer_write(
-                op.strip_prefix("builtin.ByteBuffer.").unwrap(),
-                b.buffer()?,
-                &integer(offset)?,
-                val,
-            )?,
             ("task.run", [driver, root]) => return self.run_task(driver.clone(), root.clone()),
             ("builtin.Int.negate", [v]) => atom(Integer(-integer(v)?)),
             ("builtin.Int.is_nonzero", [v]) => atom(Bool(integer(v)?.sign() != Sign::NoSign)),

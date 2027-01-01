@@ -3,6 +3,7 @@
 The compiler bundles the following modules.
 
 - **`builtin`** — preloaded automatically in every module (no `import` needed).
+- **`bytes`** — opt-in via `import bytes;`.
 - **`numeric`** — opt-in via `import numeric;`.
 - **`os`** — opt-in via `import os;`.
 - **`task`** — opt-in via `import task;`.
@@ -31,6 +32,7 @@ Ordinary definitions unfold within their module. Across modules, `pub` controls 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.induct`).
 - `Byte` is an alias for `numeric.U8`. Host channels carry `List[Byte]` without text conversion.
+- `ByteArray` is a pure, value-semantic contiguous byte sequence (`->`, Kan-eligible, compile-time reducible) with `RC == 1` copy-on-write in-place updates (`new`, `from_list`, `length`, `get`, `set`, `write`, `slice`, `to_list`, `push`, `append`, `same`). Older values and `slice` results remain isolated.
 - `Scalar` is a Unicode scalar value. `Scalar.to_int(c)` returns the code point. `Scalar.try_from_int(n)` returns `Option[Scalar]` and rejects surrogate code points.
 - `Str.scalars(text)` returns `List[Scalar]`. `Str.from_scalars(xs)` reverses the conversion. `Str.same` compares scalar sequences without normalization.
 - `Option[A]` has variants `Option[A].Some { value: x }` and `Option[A].None {}`.
@@ -53,17 +55,14 @@ Use `match` directly for custom inductive types. The standard library supplies `
 - `is_contr(A)`, `is_prop(A)` and `is_set(A)` use paths. `Id.is_prop(A)` and `Id.is_set(A)` use identity proofs; neither kind of uniqueness is implicit.
 - `Id.funext` (also `funext`) and `Path.funext` turn pointwise identities and paths into equality of pure functions. `Id.pointwise(p)(x)` and `Path.pointwise(p)(x)` go the other way at input `x`.
 
-### Mutable State and Host Handles
+### Mutable State and Host Handles (`~>` Primitives)
 
-- `Ref[A]` — runtime mutable cells (`~>` only):
+Runtime effectful primitives converge to two orthogonal types, both excluded from Kan carriers:
+
+- `Ref[A]` — in-language runtime mutable cell (`~>` only):
   - `Ref.new[A](initial: A) ~> Ref[A]`
   - `Ref.get[A](cell: Ref[A]) ~> A`
   - `Ref.set[A](cell: Ref[A], value: A) ~> Unit`
-- `ByteBuffer` holds a fixed number of mutable bytes. Operations use `~>`.
-  - `ByteBuffer.new(n)` returns `Option[ByteBuffer]`. A fresh buffer contains only zeroes.
-  - `ByteBuffer.write(b, offset, bytes)` copies a `List[Byte]`. `ByteBuffer.write_u32_le(b, offset, 256u32)` writes four bytes in little-endian order. A failed write returns `false` and leaves all bytes unchanged.
-  - `ByteBuffer.read_u32_le(b, offset)` returns `Option[numeric.U32]`. Multi-byte operations have both `_le` and `_be` forms.
-  - `ByteBuffer.snapshot(b, offset, n)` returns `Option[List[Byte]]`. Aliases share writes. Earlier snapshots retain their contents. Empty ranges are valid at the end of the buffer.
 - `HostHandle` — opaque host-issued resource token checked for owner, generation, and liveness.
 - `HandleResult[A]` — `HandleResult[A].Ok { value: v }` or `HandleResult[A].StaleHandle {}`.
 
@@ -83,6 +82,14 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
 - Pick the overflow behavior at the call site. For `255u8` plus `1u8`, `numeric.U8.add_sat` returns `255u8`, `numeric.U8.add_wrap` returns `0u8`, and `numeric.U8.add_checked` returns `None`.
 - `numeric.U8.to_int` converts a byte to an exact integer. `numeric.U8.try_from_int` returns `Option[numeric.U8]`.
 - `numeric.F32` and `numeric.F64` hold IEEE 754 values. Use `0.25f32` or `0.25f64` for a floating-point literal.
+
+## `bytes` (`import bytes;`)
+
+Pure `pub open fn` little-endian (`_le`) and big-endian (`_be`) wire codecs over `ByteArray` and `numeric` fixed-width values (`->`, compile-time reducible):
+
+- Integer codecs: `read_u16_le`, `write_u16_le`, `read_u16_be`, `write_u16_be`, `read_u32_le`, `write_u32_le`, `read_u32_be`, `write_u32_be`, `read_u64_le`, `write_u64_le`, `read_u64_be`, `write_u64_be`.
+- IEEE 754 float codecs: `read_f32_le`, `write_f32_le`, `read_f32_be`, `write_f32_be`, `read_f64_le`, `write_f64_le`, `read_f64_be`, `write_f64_be`.
+- Every codec returns `Option[...]` and returns `None` cleanly when out of bounds.
 
 ## `os` (`import os;`)
 

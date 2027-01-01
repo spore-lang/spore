@@ -31,6 +31,7 @@ pub enum StandardModule {
     Os,
     Task,
     Numeric,
+    Bytes,
 }
 
 pub fn check_standard(module: StandardModule, input: &ast::Module) -> Result<()> {
@@ -39,6 +40,7 @@ pub fn check_standard(module: StandardModule, input: &ast::Module) -> Result<()>
         StandardModule::Os => ("os", None),
         StandardModule::Task => ("task", Some("task.run")),
         StandardModule::Numeric => ("numeric", None),
+        StandardModule::Bytes => ("bytes", None),
     };
     if let Some(op) = &input.conflict {
         return Err(error(
@@ -336,6 +338,7 @@ mod tests {
             StandardModule::Os,
             StandardModule::Task,
             StandardModule::Numeric,
+            StandardModule::Bytes,
         ]
         .into_iter()
         .zip(sporec_stdlib::MODULES)
@@ -376,5 +379,42 @@ mod tests {
                 .code,
             "unknown_primitive"
         );
+    }
+
+    #[test]
+    fn bytes_module_codecs_reduce_definitionally_for_clients() {
+        let source = ast::parse(
+            r#"
+            import bytes;
+            import numeric;
+
+            static init: ByteArray = match ByteArray.new(12) {
+                Option.Some { value: let b } => b,
+                Option.None {} => ByteArray.from_list([])
+            };
+            static after_u32: ByteArray = match bytes.write_u32_le(init, 0, 0x04030201u32) {
+                Option.Some { value: let b } => b,
+                Option.None {} => init
+            };
+            static after_u64: ByteArray = match bytes.write_u64_be(after_u32, 4, 0x0102030405060708u64) {
+                Option.Some { value: let b } => b,
+                Option.None {} => after_u32
+            };
+            static want_u32: Option[numeric.U32] = Option[numeric.U32].Some { value: 0x04030201u32 };
+            static want_u64: Option[numeric.U64] = Option[numeric.U64].Some { value: 0x0102030405060708u64 };
+            static want_none: Option[numeric.U32] = Option[numeric.U32].None {};
+            static check_u32: bytes.read_u32_le(after_u64, 0) ~= want_u32 = refl(want_u32);
+            static check_u64: bytes.read_u64_be(after_u64, 4) ~= want_u64 = refl(want_u64);
+            static check_oob: bytes.read_u32_le(after_u64, 10) ~= want_none = refl(want_none);
+            fn float_codec_checks(b: ByteArray) -> Option[numeric.F64] {
+                match bytes.write_f64_be(b, 0, 1.0f64) {
+                    Option.None {} => Option[numeric.F64].None {},
+                    Option.Some { value: let next } => bytes.read_f64_be(next, 0)
+                }
+            }
+            "#,
+        )
+        .unwrap();
+        check(&[source]).unwrap();
     }
 }

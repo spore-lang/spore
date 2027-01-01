@@ -547,85 +547,40 @@ pub primitive type@<u> Ref[A: Type@<u>] {
     pub primitive fn@<v> set[T: Type@<v>](cell: Ref[T], value: T) ~> Unit;
 }
 
-## A fixed-length mutable byte buffer. Aliases share writes. Snapshots remain immutable.
-pub primitive type ByteBuffer {
-    ## Allocates a fresh zero-filled buffer. Returns `None` for an invalid length or failed reservation.
-    pub primitive fn new(length: Int) ~> Option[ByteBuffer];
+## A pure, value-semantic contiguous byte sequence supporting in-place updates when uniquely owned.
+pub primitive type ByteArray {
+    ## Allocates a fresh zero-filled byte array. Returns `None` for a negative length or failed reservation.
+    pub primitive fn new(length: Int) -> Option[ByteArray];
 
-    ## Returns the number of bytes in the buffer.
-    pub primitive fn length(buffer: ByteBuffer) ~> Int;
+    ## Converts a list of bytes into a contiguous byte array preserving element order.
+    pub primitive fn from_list(bytes: List[Byte]) -> ByteArray;
 
-    ## Reads one byte at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_u8(buffer: ByteBuffer, offset: Int) ~> Option[Byte];
+    ## Returns the number of bytes in `bytes`.
+    pub primitive fn length(bytes: ByteArray) -> Int;
 
-    ## Writes one byte at `offset`. Returns `false` without changes when out of bounds.
-    pub primitive fn write_u8(buffer: ByteBuffer, offset: Int, value: Byte) ~> Bool;
+    ## Returns the byte at `offset`, or `None` when out of bounds.
+    pub primitive fn get(bytes: ByteArray, offset: Int) -> Option[Byte];
 
-    ## Copies all bytes starting at offset. Returns `false` without changes on failure.
-    pub primitive fn write(buffer: ByteBuffer, offset: Int, bytes: List[Byte]) ~> Bool;
+    ## Returns an updated array with `value` stored at `offset`, or `None` when out of bounds.
+    pub primitive fn set(bytes: ByteArray, offset: Int, value: Byte) -> Option[ByteArray];
 
-    ## Reads a little-endian unsigned 16-bit integer at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_u16_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U16];
+    ## Returns an updated array with `source` written starting at `offset`, or `None` on failure.
+    pub primitive fn write(bytes: ByteArray, offset: Int, source: List[Byte]) -> Option[ByteArray];
 
-    ## Writes a little-endian unsigned 16-bit integer at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_u16_le(buffer: ByteBuffer, offset: Int, value: numeric.U16) ~> Bool;
+    ## Extracts `length` bytes starting at `offset` as `List[Byte]`, or `None` when out of bounds.
+    pub primitive fn slice(bytes: ByteArray, offset: Int, length: Int) -> Option[List[Byte]];
 
-    ## Reads a big-endian unsigned 16-bit integer at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_u16_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U16];
+    ## Returns all bytes in order as `List[Byte]`.
+    pub primitive fn to_list(bytes: ByteArray) -> List[Byte];
 
-    ## Writes a big-endian unsigned 16-bit integer at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_u16_be(buffer: ByteBuffer, offset: Int, value: numeric.U16) ~> Bool;
+    ## Returns a new array with `value` appended at the end.
+    pub primitive fn push(bytes: ByteArray, value: Byte) -> ByteArray;
 
-    ## Reads a little-endian unsigned 32-bit integer at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_u32_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U32];
+    ## Returns the concatenation of `left` followed by `right`.
+    pub primitive fn append(left: ByteArray, right: ByteArray) -> ByteArray;
 
-    ## Writes a little-endian unsigned 32-bit integer at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_u32_le(buffer: ByteBuffer, offset: Int, value: numeric.U32) ~> Bool;
-
-    ## Reads a big-endian unsigned 32-bit integer at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_u32_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U32];
-
-    ## Writes a big-endian unsigned 32-bit integer at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_u32_be(buffer: ByteBuffer, offset: Int, value: numeric.U32) ~> Bool;
-
-    ## Reads a little-endian unsigned 64-bit integer at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_u64_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U64];
-
-    ## Writes a little-endian unsigned 64-bit integer at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_u64_le(buffer: ByteBuffer, offset: Int, value: numeric.U64) ~> Bool;
-
-    ## Reads a big-endian unsigned 64-bit integer at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_u64_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.U64];
-
-    ## Writes a big-endian unsigned 64-bit integer at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_u64_be(buffer: ByteBuffer, offset: Int, value: numeric.U64) ~> Bool;
-
-    ## Reads a little-endian IEEE 754 binary32 at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_f32_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F32];
-
-    ## Writes a little-endian IEEE 754 binary32 at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_f32_le(buffer: ByteBuffer, offset: Int, value: numeric.F32) ~> Bool;
-
-    ## Reads a big-endian IEEE 754 binary32 at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_f32_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F32];
-
-    ## Writes a big-endian IEEE 754 binary32 at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_f32_be(buffer: ByteBuffer, offset: Int, value: numeric.F32) ~> Bool;
-
-    ## Reads a little-endian IEEE 754 binary64 at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_f64_le(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F64];
-
-    ## Writes a little-endian IEEE 754 binary64 at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_f64_le(buffer: ByteBuffer, offset: Int, value: numeric.F64) ~> Bool;
-
-    ## Reads a big-endian IEEE 754 binary64 at `offset`. Returns `None` when out of bounds.
-    pub primitive fn read_f64_be(buffer: ByteBuffer, offset: Int) ~> Option[numeric.F64];
-
-    ## Writes a big-endian IEEE 754 binary64 at `offset`. Failure leaves the buffer unchanged.
-    pub primitive fn write_f64_be(buffer: ByteBuffer, offset: Int, value: numeric.F64) ~> Bool;
-
-    ## Captures exactly `length` bytes starting at `offset`. Returns `None` on failure.
-    pub primitive fn snapshot(buffer: ByteBuffer, offset: Int, length: Int) ~> Option[List[Byte]];
+    ## Tests byte-for-byte structural equality of two byte arrays.
+    pub primitive fn same(left: ByteArray, right: ByteArray) -> Bool;
 }
 
 ## Natural numbers generated by zero and successor.

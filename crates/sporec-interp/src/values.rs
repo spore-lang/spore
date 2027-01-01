@@ -46,7 +46,7 @@ pub(super) enum Data {
     Handle(sporec_exec::platform::Handle),
     // A compact List[Byte] spine for arbitrarily long host buffers.
     Bytes(Rc<Vec<u8>>, usize),
-    Buffer(ByteBuffer),
+    ByteArray(ByteArray),
     // Keep the original index even when the request closes over functions.
     Ticket {
         id: BigInt,
@@ -168,7 +168,7 @@ impl Value {
             | Data::Reference(_)
             | Data::Handle(_)
             | Data::Bytes(..)
-            | Data::Buffer(_)
+            | Data::ByteArray(_)
             | Data::Ticket { .. } => return self.clone(),
             Data::Record(tag, fields) => Data::Record(
                 tag.sub(levels),
@@ -210,11 +210,31 @@ impl Value {
         };
         Self(Rc::new(data))
     }
+    pub(super) fn byte_array(&self) -> Result<&ByteArray> {
+        match &**self {
+            Data::ByteArray(b) => Ok(b),
+            _ => Err("not a byte array".into()),
+        }
+    }
+    pub(super) fn into_byte_array(mut self) -> Result<ByteArray> {
+        thread_local! {
+            static EMPTY: Rc<Vec<u8>> = Rc::new(Vec::new());
+        }
+        if let Some(Data::ByteArray(b)) = Rc::get_mut(&mut self.0) {
+            let empty = ByteArray::from_rc(EMPTY.with(Rc::clone));
+            return Ok(std::mem::replace(b, empty));
+        }
+        match &*self.0 {
+            Data::ByteArray(b) => Ok(b.clone()),
+            _ => Err("not a byte array".into()),
+        }
+    }
     pub(super) fn reflect(&self) -> Option<T> {
         match &**self {
             Data::Atom(t) => Some(t.clone()),
             Data::ArrayIndex { closure, .. } => closure.reflect(),
             Data::Natural(n) => Some(Natural(n.clone()).into()),
+            Data::ByteArray(b) => Some(sporec_typeck::core::Form::ByteArray(b.as_rc()).into()),
             Data::Closure(ps, b, closed) => {
                 let t = b.lambda(ps);
                 Some(t.sub(&indices(&t, closed)))

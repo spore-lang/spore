@@ -40,6 +40,8 @@ pub struct Data {
     pub keys: Vec<Vec<u32>>,
     pub view: super::display::View,
     pub functions: Vec<Function>,
+    #[serde(default)]
+    pub byte_arrays: Vec<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -325,14 +327,33 @@ services! {
         let subst = s.pairs(keys);
         s.put(d, s.get(i).at_levels(&subst))
     }
-    Arg(s,d,i,_z) { s.put(d, s.args[i as usize].clone()) }
+    Arg(s,d,i,_z) {
+        let val = std::mem::replace(&mut s.args[i as usize], Value::unit());
+        s.put(d, val)
+    }
     Capture(s,d,i,_z) { s.put(d, s.env[i as usize].clone()) }
-    Copy(s,d,i,_z) { s.put(d, s.get(i).clone()) }
-    Push(s,i,_y,_z) {
+    Copy(s,d,i,take) {
+        let val = if take != 0 {
+            s.slots[i as usize]
+                .take()
+                .expect("initialized native local")
+        } else {
+            s.get(i).clone()
+        };
+        s.put(d, val)
+    }
+    Push(s,i,take,_z) {
         if s.inputs.capacity() == 0 {
             s.inputs = s.vm.scratch.arguments.pop().unwrap_or_default();
         }
-        s.inputs.push(s.get(i).clone());
+        let val = if take != 0 {
+            s.slots[i as usize]
+                .take()
+                .expect("initialized native local")
+        } else {
+            s.get(i).clone()
+        };
+        s.inputs.push(val);
         Ok(true)
     }
     Closure(s,d,id,_z) {
@@ -440,6 +461,14 @@ services! {
         let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
         Ok(s.get(i).machine_int()? == width.from_bits(raw))
     }
+    ByteArray(s,d,i,_z) {
+        let bytes = s.data.byte_arrays[i as usize].clone();
+        s.put(d, Value::byte_array_val(super::buffer::ByteArray::from_vec(bytes)))
+    }
+    Drop(s,i,_y,_z) {
+        s.slots[i as usize] = None;
+        Ok(true)
+    }
 }
 
 #[cfg(test)]
@@ -460,6 +489,7 @@ mod tests {
                 offset: 0,
                 slots: 1,
             }],
+            byte_arrays: vec![],
         });
         let program = Program {
             data: &DATA,
@@ -514,6 +544,7 @@ mod tests {
                 offset: 0,
                 slots: 2,
             }],
+            byte_arrays: vec![],
         });
         fn invoke(_: usize, frame: &mut Frame<'_>) {
             assert!(frame.slots.iter().all(Option::is_none));
@@ -556,6 +587,7 @@ mod tests {
                 offset: 0,
                 slots: 1,
             }],
+            byte_arrays: vec![],
         });
 
         fn invoke(_: usize, f: &mut Frame<'_>) {
