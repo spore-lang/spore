@@ -29,7 +29,7 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       commit: ${{ steps.meta.outputs.commit }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
-      docs_only: ${{ steps.docs.outputs.only }}
+      docs_only: ${{ steps.docs.outputs.docs_only }}
       readme: ${{ steps.docs.outputs.readme }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,15 +41,9 @@ jobs:
         with:
           python-version-file: pyproject.toml
 
-      - name: Check documentation scope
+      - id: docs
         if: github.event_name == 'pull_request'
-        id: docs
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git diff --quiet HEAD^ HEAD -- scripts/ci_docs.py; then
-            python3 -I scripts/ci_docs.py "$BASE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          fi
+        uses: ./.github/actions/detect-changes
 
       - name: Resolve and verify release metadata
         id: meta

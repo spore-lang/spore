@@ -25,7 +25,18 @@ jobs:
   docs:
     name: Test scope
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    uses: ./.github/workflows/ci-docs.yml
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only: ${{ steps.changes.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: changes
+        uses: ./.github/actions/detect-changes
 
   # Cache reuse is restricted to pushes by github-merge-queue[bot].
   changes:
