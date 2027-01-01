@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+# Keep baselines and each PR's reports in order without blocking other refs.
+concurrency:
+  group: ce-benchmark-${{ github.ref }}
+  queue: max
+
 env:
   CARGO_INCREMENTAL: 0
 
@@ -51,7 +56,7 @@ jobs:
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: [manifold-macos-arm64-full, "manifold-run-${{ github.run_id }}-${{ github.run_attempt }}"]
-    # Only real-time measurements need the exclusive Mac queue.
+    # Only walltime measurements need the exclusive Mac queue.
     concurrency:
       group: manifold-macos-arm64-full
       queue: max
