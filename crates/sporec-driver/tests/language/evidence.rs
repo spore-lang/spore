@@ -241,6 +241,8 @@ fn transparent_decisions_keep_their_identity() {
     check(
         "fn nz(d:Int) -> Int { let zero=0; if d == zero {0} else {1/d} }
            fn mixed(d:Int,b:Bool) -> Int { let ok=d!=0; let p=(b,ok); if p {1/d} else {0} }
+           fn guarded(d:Int,b:Bool) -> Int { let ok=d!=0; let p=(b,ok); match b { _ when p => 1/d, _ => 0 } }
+           fn split(d:Int,b:Bool) -> Int { let ok=d!=0; let p=(b,ok); match p { (Bool.True {},Bool.True {}) => 1/d, _ => 0 } }
            fn nested(d:Int,b:Bool) -> Int { if ((b,d!=0),true) {1/d} else {0} }",
     );
     reject(

@@ -1,12 +1,12 @@
 use serde::Deserialize;
 use std::{
-    io::{self, Write},
-    process::{Command, Output, Stdio},
+    env, io,
+    process::Command,
     thread,
     time::{Duration, Instant},
 };
 
-const ENDPOINT: &str = "https://registry.spore-lang.dev/v1/publish";
+const ENDPOINT: &str = "https://registry.spore-lang.dev/v0.1/publish";
 
 pub(super) enum Receipt {
     Accepted,
@@ -16,39 +16,59 @@ pub(super) enum Receipt {
     Unknown(String),
 }
 
-fn input(cmd: &mut Command, data: &[u8]) -> io::Result<Output> {
-    let mut child = cmd
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let written = child.stdin.take().unwrap().write_all(data);
-    let output = child.wait_with_output()?;
-    written?;
-    Ok(output)
-}
-
-// The tag is public. Only a publisher may authorize submitting it for indexing.
-pub(super) fn sign(registry: &str, tag: &str, oid: &str, signer: &str) -> Result<Vec<u8>, String> {
-    let intent = format!("spore-submit-v1\nregistry {registry}\ntag {tag}\nobject {oid}\n");
-    let result = input(
-        Command::new("gpg").args(["--armor", "--detach-sign", "--local-user", signer]),
-        intent.as_bytes(),
-    )
-    .map_err(|e| format!("cannot sign submission with gpg: {e}"))?;
-    if !result.status.success() {
+fn acquire_oidc_token(workflow: &str, tag: &str) -> Result<String, String> {
+    let (Ok(url), Ok(token)) = (
+        env::var("ACTIONS_ID_TOKEN_REQUEST_URL"),
+        env::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+    ) else {
         return Err(format!(
-            "cannot sign submission: {}",
-            String::from_utf8_lossy(&result.stderr).trim()
+            "GitHub Actions OIDC credentials are unavailable here; push tag '{tag}' to run workflow '{workflow}' with `id-token: write`"
+        ));
+    };
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let request_url = format!("{url}{separator}audience=https://registry.spore-lang.dev");
+    let output = Command::new("curl")
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--proto",
+            "=https",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "65536",
+            "--header",
+            &format!("Authorization: Bearer {token}"),
+            &request_url,
+        ])
+        .output()
+        .map_err(|e| format!("cannot run curl for OIDC token: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "failed to request GitHub Actions OIDC token ({})",
+            output.status
         ));
     }
-    Ok(result.stdout)
+    #[derive(Deserialize)]
+    struct TokenReply {
+        value: String,
+    }
+    let reply: TokenReply = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("invalid GitHub Actions OIDC token response: {e}"))?;
+    if reply.value.trim().is_empty() {
+        return Err("empty GitHub Actions OIDC token".into());
+    }
+    Ok(reply.value)
 }
 
 fn request(
-    tag: &str,
-    oid: &str,
-    signature: Option<&[u8]>,
+    subject: &str,
+    version: &str,
+    rev: &str,
+    bearer_token: Option<&str>,
     timeout: u64,
 ) -> Result<Receipt, String> {
     let mut curl = Command::new("curl");
@@ -65,22 +85,17 @@ fn request(
         "4096",
         "--write-out",
         "\n%{http_code}",
-        &format!("{ENDPOINT}/{tag}/{oid}"),
     ]);
-    let result = if let Some(proof) = signature {
-        input(
-            curl.args([
-                "--header",
-                "Content-Type: application/pgp-signature",
-                "--data-binary",
-                "@-",
-            ]),
-            proof,
-        )
-    } else {
-        curl.output()
-    };
-    let result = match result {
+    if let Some(jwt) = bearer_token {
+        curl.args([
+            "--request",
+            "POST",
+            "--header",
+            &format!("Authorization: Bearer {jwt}"),
+        ]);
+    }
+    curl.arg(format!("{ENDPOINT}/{subject}/v{version}/{rev}"));
+    let result = match curl.output() {
         Ok(output) => output,
         Err(e)
             if matches!(
@@ -93,7 +108,7 @@ fn request(
         Err(e) => return Ok(Receipt::Unknown(e.to_string())),
     };
     match result.status.code() {
-        Some(0) => response(&result.stdout, oid, signature.is_some()),
+        Some(0) => response(&result.stdout, rev, bearer_token.is_some()),
         Some(code @ (5..=7 | 35 | 60)) => Err(format!("cannot connect to registry (curl {code})")),
         _ => Ok(Receipt::Unknown(format!(
             "registry connection interrupted ({})",
@@ -102,10 +117,10 @@ fn request(
     }
 }
 
-fn response(bytes: &[u8], expected: &str, post: bool) -> Result<Receipt, String> {
+fn response(bytes: &[u8], expected_rev: &str, post: bool) -> Result<Receipt, String> {
     #[derive(Deserialize)]
     struct Reply {
-        oid: String,
+        rev: String,
         status: String,
         message: Option<String>,
     }
@@ -121,7 +136,7 @@ fn response(bytes: &[u8], expected: &str, post: bool) -> Result<Receipt, String>
             "invalid registry response (HTTP {code})"
         )));
     };
-    if reply.oid != expected {
+    if reply.rev != expected_rev {
         return invalid();
     }
     Ok(match (code, reply.status.as_str()) {
@@ -140,13 +155,21 @@ fn response(bytes: &[u8], expected: &str, post: bool) -> Result<Receipt, String>
     })
 }
 
-pub(super) fn status(tag: &str, oid: &str) -> Result<Receipt, String> {
-    request(tag, oid, None, 15)
+pub(super) fn status(subject: &str, version: &str, rev: &str) -> Result<Receipt, String> {
+    request(subject, version, rev, None, 15)
 }
 
-pub(super) fn submit(tag: &str, oid: &str, signature: &[u8]) -> Result<Receipt, String> {
-    let mut receipt = request(tag, oid, Some(signature), 15)
-        .map_err(|e| format!("tag pushed but submission failed: {e}; retry `spore publish`"))?;
+pub(super) fn submit(
+    subject: &str,
+    version: &str,
+    rev: &str,
+    workflow: &str,
+    tag: &str,
+) -> Result<Receipt, String> {
+    let jwt = acquire_oidc_token(workflow, tag)?;
+    let mut receipt = request(subject, version, rev, Some(&jwt), 15).map_err(|e| {
+        format!("submission failed: {e}; retry `spore publish` or check `spore publish --status`")
+    })?;
     let deadline = Instant::now() + Duration::from_secs(30);
     while matches!(receipt, Receipt::Accepted) {
         thread::sleep(
@@ -156,7 +179,7 @@ pub(super) fn submit(tag: &str, oid: &str, signature: &[u8]) -> Result<Receipt, 
         if remaining == 0 {
             break;
         }
-        receipt = match request(tag, oid, None, remaining.min(15)) {
+        receipt = match request(subject, version, rev, None, remaining.min(15)) {
             Ok(Receipt::Unpublished) => {
                 Receipt::Unknown("submission accepted but receipt missing".into())
             }
