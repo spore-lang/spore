@@ -4,9 +4,10 @@ This directory holds the Rust compiler's black-box conformance runner and Agda
 observation replay harness against a local checkout of
 [`spore-lang/spore-spec`](https://github.com/spore-lang/spore-spec).
 
-[Conformance CI](../../.github/workflows/ci-conformance.yml) runs the complete
-catalog with `observe` on pull requests and merge groups. On every push to
-`main`, [CI - Tests](../../.github/workflows/ci-tests.yml) runs `observe_native`
+[CI - Tests](../../.github/workflows/ci-tests.yml) calls the
+[conformance workflow](../../.github/workflows/ci-conformance.yml) once per
+pull request or merge group. The test gate requires the complete catalog to
+pass with `observe`. On every push to `main`, CI - Tests runs `observe_native`
 (built with `--release`) against the same specification. After a queued merge
 it repeats `observe` only when Rust cache inputs change. Other pushes and
 manual runs of CI - Tests run both observers. Use the Conformance workflow

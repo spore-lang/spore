@@ -1,6 +1,7 @@
 [default]
 extend-ignore-words-re = ["^[a-zA-Z]{1,3}$"]
 extend-ignore-re = [
+  "re-actors/alls-green",
   "(?Rm)^.*(#|//)\\s*typos:\\s*disable-line$",
   "(?s)(#|//)\\s*typos:\\s*off.*?\\n\\s*(#|//)\\s*typos:\\s*on",
 ]

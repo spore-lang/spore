@@ -1,6 +1,9 @@
 name: CI - Static Checks
 
 on:
+  merge_group:
+    branches: [main]
+    types: [checks_requested]
   push:
     branches: [main]
   pull_request:
@@ -19,6 +22,7 @@ env:
 
 jobs:
   codeql:
+    if: github.event_name != 'merge_group'
     name: CodeQL (${{ matrix.language }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -48,3 +52,16 @@ jobs:
       - uses: github/codeql-action/analyze@cdf488f595d80d6e07e03d4674febd5ab45fa938 # v4.37.9
         with:
           category: /language:${{ matrix.language }}
+
+  required:
+    name: All Required Checks Passed (Static Checks)
+    needs: [codeql]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
+        with:
+          jobs: ${{ toJSON(needs) }}
+          allowed-skips: ${{ github.event_name == 'merge_group' && 'codeql' || '' }}
