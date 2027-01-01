@@ -19,27 +19,61 @@ fn member(expr: &Expr) -> Option<(&Expr, &str)> {
     levels.is_empty().then_some((base, name.as_str()))
 }
 
-// A tuple literal can acquire a componentwise view during checking.
-// Recover its fields only for the exact let v = (x,y) in (v.0,v.1)
-// expansion. Neither arbitrary coercions nor neutral pairs are erased.
+// Both the closed and the dependent projections use the same column
+// convention, including a skipped field before the next test.
+pub(super) fn columns(kind: &str, mut tests: Vec<(usize, String)>) -> Option<String> {
+    let Some((last, mut tail)) = tests.pop() else {
+        return Some("wild".into());
+    };
+    (last == 0).then_some(())?;
+    for (width, (index, p)) in tests.into_iter().rev().enumerate() {
+        // For two columns the field is simply on the left or right.
+        // Otherwise pass the counts on each side to the proof.
+        let op = match (index, width) {
+            (0, _) => "fields".into(),
+            (1, 0) => "swapped".into(),
+            _ => format!(
+                "ordered (column {index} {})",
+                (width + 1).checked_sub(index)?
+            ),
+        };
+        tail = format!("({op} {kind} {p} {tail})");
+    }
+    Some(tail)
+}
+
+// The checker may repackage a tuple through let v = input; (v.0, ...).
+// Only remove an exact view. The caller must also check the input.
+pub(super) fn tuple_view(t: &T, arity: usize) -> Option<&T> {
+    let Form::Let(key, value, body) = &**t else {
+        return None;
+    };
+    let Form::Record(tag, cells) = &**body else {
+        return None;
+    };
+    let local = T::local(key);
+    (tag == &T::named("#tuple")
+        && cells.len() == arity
+        && cells
+            .iter()
+            .enumerate()
+            .all(|(i, (k, x))| k == &i.to_string() && *x == local.select(k)))
+    .then_some(value)
+}
+
 pub(super) fn tuple(t: &T) -> Option<(&T, &T)> {
-    fn fields(t: &T) -> Option<(&T, &T)> {
-        let Form::Record(tag, cells) = &**t else {
-            return None;
-        };
-        let [(a, x), (b, y)] = cells.as_slice() else {
-            return None;
-        };
-        (tag == &T::named("#tuple") && a == "0" && b == "1").then_some((x, y))
-    }
-    if let Form::Let(key, value, body) = &**t {
-        let (x, y) = fields(body)?;
-        let local = T::local(key);
-        (x == &local.select("0") && y == &local.select("1")).then_some(())?;
-        fields(value)
+    let value = if matches!(&**t, Form::Let(..)) {
+        tuple_view(t, 2)?
     } else {
-        fields(t)
-    }
+        t
+    };
+    let Form::Record(tag, cells) = &**value else {
+        return None;
+    };
+    let [(a, x), (b, y)] = cells.as_slice() else {
+        return None;
+    };
+    (tag == &T::named("#tuple") && a == "0" && b == "1").then_some((x, y))
 }
 
 // A pattern telescope is pushed as a block, in field order. A second
@@ -114,20 +148,7 @@ impl<'a> Scope<'a> {
         }
         // An omitted field, unlike an explicit wildcard, is never forced.
         tests.extend(available.iter().map(|_| (0, "omitted".to_owned())));
-        let Some((_, mut tail)) = tests.pop() else {
-            return Some("wild".into());
-        };
-        for (width, (index, p)) in tests.into_iter().rev().enumerate() {
-            // For two columns the field is simply on the left or right.
-            // Otherwise pass the counts on each side to the proof.
-            let op = match (index, width) {
-                (0, _) => "fields".into(),
-                (1, 0) => "swapped".into(),
-                _ => format!("ordered (column {index} {})", width + 1 - index),
-            };
-            tail = format!("({op} {kind} {p} {tail})");
-        }
-        Some(tail)
+        columns(kind, tests)
     }
 
     fn pattern(&mut self, pat: &Pattern, checked: &Pat) -> Option<String> {

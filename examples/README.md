@@ -5,8 +5,10 @@ run a release check, validate raw input or try the verified stack compiler.
 Use `spore fetch` with Git to obtain pinned packages. After that, `spore`
 alone can build and run the examples. The executables require neither tool.
 Use `spore run --interpret` for a reference result instead of native execution.
-To package a basic-cli project as WebAssembly, see the
-[Web Worker example](web/README.md).
+To trace a call from an application through its platform and provider to the
+host, start with [write-cli](write-cli/README.md). The separate
+[Web Worker example](web/README.md) uses a development tool to package a
+`basic-cli` project and its runtime as WebAssembly.
 
 Run these commands from the repository root with Rust 1.95. Each file
 in the table contains its own entry point. For multi-file applications
@@ -25,7 +27,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 
 | File | Expected value | What to inspect |
 | --- | --- | --- |
-| [calendar.sp](calendar.sp) | `146097` | Days in a Gregorian cycle and the [scalar C interface](applications.md#export-a-scalar-function-to-c) |
+| [calendar.sp](calendar.sp) | `146097` | Days in a Gregorian cycle. [Call this native function from C](applications.md#call-a-native-scalar-function-from-c) |
 | [grow.sp](grow.sp) | `42` | A proof that the result is one greater than the input for every integer |
 | [tick.sp](tick.sp) | `23` | A shared cell and a purity-polymorphic callback |
 | [products.sp](products.sp) | `(12, 12, 12)` | Strict tuple construction and reuse across arms |

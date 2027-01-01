@@ -215,7 +215,7 @@ impl Project {
         )
     }
 
-    fn register(&self, subject: &str, role: &str, fingerprint: &str) {
+    fn register(&self, subject: &str, role: &str, workflow: &str) {
         fs::write(
             self.registry.join("publish.toml"),
             "format=1\nregistry='local'\n",
@@ -224,7 +224,7 @@ impl Project {
         let path = self.registry.join(format!("publishers/{subject}.toml"));
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let rule = format!(
-            "repository='example/console'\nrepository-id=12\nowner-id=34\n{role}\n[publish]\nkeys=['{fingerprint}']\n"
+            "repository='example/console'\nrepository-id=12\nowner-id=34\n{role}\n[publish]\nworkflow='{workflow}'\n"
         );
         fs::write(path, rule).unwrap();
     }
@@ -274,9 +274,9 @@ impl Project {
 }
 
 #[test]
-fn publication_preserves_the_compiler_requirement_in_the_signed_source() {
+fn publication_preserves_the_compiler_requirement_in_the_source() {
     let p = Project::new();
-    p.register("packages/math", "type='package'", &"A".repeat(40));
+    p.register("packages/math", "type='package'", "cd-release.yml");
     commit(&p.registry);
     let lib = p.app.join("math");
     fs::create_dir_all(lib.join("src")).unwrap();
@@ -344,7 +344,7 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
     git(&console, &["init", "--template=", "-q"]);
     let rev = commit(&console);
     commit(&p.registry);
-    p.register("packages/console", "type='platform'", &"A".repeat(40));
+    p.register("packages/console", "type='platform'", "cd-release.yml");
     p.reject(&["publish", "console"], "not enabled");
     commit(&p.registry);
     let inspect = |flag: &str, code| {
@@ -358,8 +358,12 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
     assert_eq!(preview["status"], "preview");
     assert_eq!(preview["registry"], "local");
     assert_eq!(preview["rev"], rev);
-    assert_eq!(preview["tag"], "spore/packages/console/v0.0.1-alpha.1");
+    assert_eq!(preview["tag"], "v0.0.1-alpha.1");
+    assert_eq!(preview["workflow"], "cd-release.yml");
     assert!(git(&console, &["tag", "--list"]).is_empty());
+    fs::write(console.join("OTHER"), "other\n").unwrap();
+    let first = commit(&console);
+    git(&console, &["switch", "--detach", &rev]);
     git(
         &console,
         &[
@@ -367,9 +371,10 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
             "tag.gpgsign=false",
             "tag",
             preview["tag"].as_str().unwrap(),
+            &first,
         ],
     );
-    p.reject(&["publish", "console"], "signed annotated tag");
+    p.reject(&["publish", "console"], "conflicting publication tag");
     let path = p.console();
     let mut record = read(&path);
     assert_eq!(preview["sha256"], record["sha256"].as_str().unwrap());
@@ -386,119 +391,67 @@ fn publication_needs_committed_authorization_and_an_exact_index_record() {
     p.reject(&["publish", "console"], "immutable release");
 }
 
-struct SigningHome(tempfile::TempDir);
-
-impl Drop for SigningHome {
-    fn drop(&mut self) {
-        let _ = Command::new("gpgconf")
-            .env("GNUPGHOME", self.0.path())
-            .args(["--kill", "gpg-agent"])
-            .status();
-    }
-}
-
-fn signer() -> (SigningHome, String) {
-    let keys = tempfile::tempdir().unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(keys.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    }
-    let keys = SigningHome(keys);
-    let key = run(
-        keys.command(Command::new("gpg"), keys.0.path()).args([
-            "--batch",
-            "--status-fd=1",
-            "--passphrase",
-            "",
-            "--quick-generate-key",
-            "Example <example@example.org>",
-            "ed25519",
-            "sign",
-            "1d",
-        ]),
-        0,
-    );
-    let status = String::from_utf8(key.stdout).unwrap();
-    let fingerprint = status
-        .lines()
-        .find_map(|line| line.strip_prefix("[GNUPG:] KEY_CREATED P "))
-        .unwrap();
-    (keys, fingerprint.to_owned())
-}
-
-impl SigningHome {
-    fn command(&self, mut cmd: Command, cwd: &Path) -> Command {
-        cmd.current_dir(cwd)
-            .env("HOME", self.0.path())
-            .env("GNUPGHOME", self.0.path())
-            .env("GIT_CONFIG_GLOBAL", self.0.path().join("gitconfig"))
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_COMMITTER_NAME", "Example")
-            .env("GIT_COMMITTER_EMAIL", "example@example.org");
-        cmd
-    }
-}
-
 #[test]
-fn signed_publication_reuses_only_the_request_for_the_current_registration() {
+fn trusted_publication_tracks_local_tags_and_policy_validation() {
     let p = Project::new();
     let console = p.app.join("console");
     git(&console, &["init", "--template=", "-q"]);
     let rev = commit(&console);
-    let (keys, fingerprint) = signer();
-    let publish = || keys.command(p.command(), &console);
-    p.register("packages/console", "type='platform'", &fingerprint);
-    let policy = commit(&p.registry);
-    let rule = fs::read(p.registry.join("publishers/packages/console.toml")).unwrap();
+    p.register("packages/console", "type='platform'", "cd-release.yml");
+    commit(&p.registry);
 
-    let request = json(publish().args(["publish", "--json"]), 3);
+    let mut cmd = p.command();
+    cmd.current_dir(&console).args(["publish", "--json"]);
+    let request = json(&mut cmd, 3);
     assert_eq!(request["status"], "pending");
+    assert_eq!(request["workflow"], "cd-release.yml");
     let tag = request["tag"].as_str().unwrap();
-    let oid = git(&console, &["rev-parse", tag]);
-    run(
-        keys.command(Command::new("git"), &console)
-            .args(["verify-tag", &oid]),
-        0,
-    );
+    assert_eq!(tag, "v0.0.1-alpha.1");
     assert_eq!(
         git(&console, &["rev-parse", &format!("{tag}^{{commit}}")]),
         rev
     );
-    let object = git(&console, &["cat-file", "tag", &oid]);
-    let (_, body) = object.split_once("\n\n").unwrap();
-    assert_eq!(
-        body.split_once("-----BEGIN PGP SIGNATURE-----").unwrap().0,
-        format!(
-            "spore-publish-v1\nregistry local\nregistration {}\nsource {}\n",
-            sha256(&rule),
-            request["sha256"].as_str().unwrap()
-        )
-    );
 
-    // Preparing the same local tag again must not re-sign it.
-    git(
-        &console,
-        &["config", "user.signingkey", "absent@example.org"],
-    );
-    run(publish().arg("publish"), 3);
-    assert_eq!(git(&console, &["rev-parse", tag]), oid);
-    assert_eq!(git(&p.registry, &["rev-parse", "HEAD"]), policy);
+    // Repeating local publish on the same commit is idempotent.
+    let mut again = p.command();
+    again.current_dir(&console).arg("publish");
+    run(&mut again, 3);
 
-    p.register("packages/console", "type='platform'", &"B".repeat(40));
+    // Changing tag-prefix is reflected in preview and rejected on invalid policy.
+    let rule = p.registry.join("publishers/packages/console.toml");
+    fs::write(
+        &rule,
+        "repository='example/console'\nrepository-id=12\nowner-id=34\ntype='platform'\n[publish]\nworkflow='release.yaml'\ntag-prefix='console-v'\nenvironment='release'\n",
+    )
+    .unwrap();
     commit(&p.registry);
-    let stale = run(publish().arg("publish"), 1);
-    assert!(String::from_utf8_lossy(&stale.stderr).contains("conflicting publication tag"));
-    assert_eq!(git(&console, &["rev-parse", tag]), oid);
+    let mut prefixed = p.command();
+    prefixed
+        .current_dir(&console)
+        .args(["publish", "--dry-run", "--json"]);
+    let prefixed = json(&mut prefixed, 0);
+    assert_eq!(prefixed["tag"], "console-v0.0.1-alpha.1");
+    assert_eq!(prefixed["workflow"], "release.yaml");
 
-    let path = console.join("spore.toml");
-    let mut manifest = read(&path);
-    manifest["package"]["version"] = "1.0.0".into();
-    write_table(&path, &manifest);
-    commit(&console);
-    git(&console, &["config", "user.signingkey", &fingerprint]);
-    let revoked = run(publish().arg("publish"), 1);
-    assert!(String::from_utf8_lossy(&revoked.stderr).contains("not signed by a registered"));
+    for bad in [
+        "[publish]\nworkflow='../release.yml'\n",
+        "[publish]\nworkflow='release.sh'\n",
+        "[publish]\nworkflow='release.yml'\ntag-prefix='/v'\n",
+        "[publish]\nworkflow='release.yml'\nenvironment=''\n",
+        "[publish]\nkeys=['AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA']\n",
+    ] {
+        fs::write(
+            &rule,
+            format!("repository='example/console'\nrepository-id=12\nowner-id=34\ntype='platform'\n{bad}"),
+        )
+        .unwrap();
+        commit(&p.registry);
+        let mut rejected = p.command();
+        rejected
+            .current_dir(&console)
+            .args(["publish", "--dry-run"]);
+        run(&mut rejected, 1);
+    }
 }
 
 #[cfg(unix)]
@@ -588,8 +541,6 @@ fn public_publication_requires_a_receipt_then_the_exact_git_record() {
     let source = p.app.join("console");
     git(&source, &["init", "--template=", "-q"]);
     let rev = commit(&source);
-    let (keys, fingerprint) = signer();
-    git(&source, &["config", "user.signingkey", &fingerprint]);
     git(
         &source,
         &[
@@ -599,36 +550,50 @@ fn public_publication_requires_a_receipt_then_the_exact_git_record() {
             "https://github.com/example/console",
         ],
     );
-    p.register("packages/console", "type='platform'", &fingerprint);
+    p.register("packages/console", "type='platform'", "cd-release.yml");
     fs::write(p.registry.join("publish.toml"), PUBLIC_SCOPE).unwrap();
     commit(&p.registry);
-    let bin = keys.0.path();
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path();
     let command = public_registry(&p, bin);
     git(&p.registry, &["branch", "index"]);
-    let remote = bin.join("source.git");
     git(bin, &["init", "--bare", "--template=", "-q", "source.git"]);
+    let remote = bin.join("source.git");
+    git(&remote, &["symbolic-ref", "HEAD", "refs/heads/main"]);
     shim(
         bin,
         "curl",
         r#"
-tag=spore/packages/console/v0.0.1-alpha.1
-oid=$(git --git-dir="$HOME/source.git" rev-parse "refs/tags/$tag")
 method=GET
+auth=""
+url=""
+prev=""
 for arg in "$@"; do
+  case "$prev" in
+    --request) method=$arg ;;
+    --header) auth=$arg ;;
+  esac
   case "$arg" in
     https://*) url=$arg ;;
-    @-) method=POST ;;
   esac
+  prev=$arg
 done
-test "$url" = "https://registry.spore-lang.dev/v1/publish/$tag/$oid"
+case "$url" in
+  https://oidc.example.test/token*)
+    test "$auth" = "Authorization: Bearer actions-tok"
+    printf '{"value":"mock.oidc.jwt"}'
+    exit 0
+    ;;
+esac
+rev="$TARGET_REV"
+test "$url" = "https://registry.spore-lang.dev/v0.1/publish/packages/console/v0.0.1-alpha.1/$rev"
 if test "$method" = POST; then
-  tee "$HOME/proof" >/dev/null
-  printf 'spore-submit-v1\nregistry https://github.com/spore-lang/spore-registry\ntag %s\nobject %s\n' "$tag" "$oid" | gpg --verify "$HOME/proof" -
-  echo "$oid" >> "$HOME/log"
+  test "$auth" = "Authorization: Bearer mock.oidc.jwt"
+  echo "$rev" >> "$HOME/log"
   case "$REPLY" in
     connect) exit 7 ;;
     timeout) exit 28 ;;
-    wrong) oid=wrong ;;
+    wrong) rev=wrong ;;
     success|lost|disconnect|throttled) REPLY=accepted ;;
   esac
 fi
@@ -644,20 +609,92 @@ case "$REPLY" in
   success) git -C "$REGISTRY" update-ref refs/heads/index HEAD; code=200; REPLY=indexed ;;
   *) code=200 ;;
 esac
-printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$code""#,
+printf '{"rev":"%s","status":"%s","message":"tag moved"}\n%s' "$rev" "$REPLY" "$code""#,
     );
-    let publish = |checkout: &Path, args: &[&str], reply, code| {
-        let mut cmd = keys.command(command(), checkout);
-        cmd.env("REPLY", reply)
+    let publish_with_oidc = |checkout: &Path, args: &[&str], reply, code, with_oidc| {
+        let mut cmd = command();
+        cmd.current_dir(checkout)
+            .env("TARGET_REV", &rev)
+            .env("REPLY", reply)
             .args(["publish", "--json"])
             .args(args);
+        if with_oidc {
+            cmd.env(
+                "ACTIONS_ID_TOKEN_REQUEST_URL",
+                "https://oidc.example.test/token",
+            )
+            .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "actions-tok");
+        } else {
+            cmd.env_remove("ACTIONS_ID_TOKEN_REQUEST_URL")
+                .env_remove("ACTIONS_ID_TOKEN_REQUEST_TOKEN");
+        }
         json(&mut cmd, code)
+    };
+    let publish = |checkout: &Path, args: &[&str], reply, code| {
+        publish_with_oidc(checkout, args, reply, code, true)
     };
     let run = |args: &[&str], reply, code| publish(&source, args, reply, code);
     let preview = run(&["--dry-run"], "", 0);
     let status = ["--status"];
-    assert_eq!(run(&status, "", 3)["status"], "unpublished");
+    assert_eq!(run(&status, "missing", 3)["status"], "unpublished");
     assert!(!bin.join("log").exists());
+
+    // Without remote tag, public submit rejects clearly before requesting OIDC token.
+    let missing_tag = run(&[], "", 1);
+    assert!(
+        missing_tag["message"]
+            .as_str()
+            .unwrap()
+            .contains("release tag 'v0.0.1-alpha.1' is not pushed"),
+        "{missing_tag}"
+    );
+    assert!(!bin.join("log").exists());
+
+    // Push lightweight tag to a wrong commit -> conflict rejected.
+    fs::write(source.join("OTHER"), "other\n").unwrap();
+    let other_rev = commit(&source);
+    let upstream = remote.to_str().unwrap();
+    git(
+        &source,
+        &[
+            "push",
+            upstream,
+            &format!("{other_rev}:refs/tags/v0.0.1-alpha.1"),
+        ],
+    );
+    git(&source, &["switch", "--detach", &rev]);
+    let conflict = run(&[], "", 1);
+    assert!(
+        conflict["message"]
+            .as_str()
+            .unwrap()
+            .contains("conflicting publication tag"),
+        "{conflict}"
+    );
+
+    // Move remote tag (and main branch for fresh clone fixtures) to the target commit.
+    git(
+        &source,
+        &[
+            "push",
+            "--force",
+            upstream,
+            &format!("{rev}:refs/tags/v0.0.1-alpha.1"),
+            &format!("{rev}:refs/heads/main"),
+        ],
+    );
+
+    // Without Actions OIDC credentials, submit instructs user to trigger workflow via tag push.
+    let no_oidc = publish_with_oidc(&source, &[], "", 1, false);
+    assert!(
+        no_oidc["message"]
+            .as_str()
+            .unwrap()
+            .contains("cd-release.yml"),
+        "{no_oidc}"
+    );
+    assert!(!bin.join("log").exists());
+
     let failures = ["connect", "unavailable"];
     for fault in failures {
         let failed = run(&[], fault, 1);
@@ -669,7 +706,6 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
                 .contains("retry `spore publish`")
         );
     }
-    let oid = git(&remote, &["rev-parse", preview["tag"].as_str().unwrap()]);
     let unknown = [
         ("timeout", "interrupted"),
         ("wrong", "invalid registry receipt"),
@@ -682,7 +718,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     for (fault, reason) in unknown {
         let result = run(&[], fault, 1);
         assert_eq!(result["status"], "unknown", "{result}");
-        assert_eq!(result["oid"], oid);
+        assert_eq!(result["rev"], rev);
         let message = result["message"].as_str().unwrap();
         assert!(
             message.contains(reason) && message.contains("--status"),
@@ -692,7 +728,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     let submissions = || fs::read_to_string(bin.join("log")).unwrap();
     let attempts = failures.len() + unknown.len();
 
-    // A new CI job has only the source commit, not the previous job's tag.
+    // A fresh CI job checks out the tagged commit directly without modifying refs or FETCH_HEAD.
     let fresh = bin.join("fresh");
     git(
         bin,
@@ -700,7 +736,7 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
             "clone",
             "--depth=1",
             "--no-tags",
-            &format!("file://{}", source.display()),
+            &format!("file://{}", remote.display()),
             "fresh",
         ],
     );
@@ -713,11 +749,13 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
             "https://github.com/example/console",
         ],
     );
-    git(&fresh, &["config", "user.signingkey", "absent@example.org"]);
     let before = git(&fresh, &["show-ref"]);
     let unavailable = bin.join("unavailable.git");
     fs::rename(&remote, &unavailable).unwrap();
-    assert_eq!(publish(&fresh, &status, "", 1)["status"], "error");
+    assert_eq!(
+        publish(&fresh, &status, "accepted", 3)["status"],
+        "accepted"
+    );
     assert_eq!(publish(&fresh, &[], "", 1)["status"], "error");
     assert_eq!(git(&fresh, &["show-ref"]), before);
     fs::rename(unavailable, &remote).unwrap();
@@ -725,15 +763,15 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     fs::write(&fetch_head, b"previous fetch").unwrap();
     let receipt = publish(&fresh, &status, "accepted", 3);
     assert_eq!(receipt["status"], "accepted");
-    assert_eq!(receipt["oid"], oid);
-    assert_eq!(submissions(), format!("{oid}\n").repeat(attempts));
+    assert_eq!(receipt["rev"], rev);
+    assert_eq!(submissions(), format!("{rev}\n").repeat(attempts));
     let retry = publish(&fresh, &[], "timeout", 1);
     assert_eq!(retry["status"], "unknown", "{retry}");
-    assert_eq!(retry["oid"], oid);
+    assert_eq!(retry["rev"], rev);
     assert_eq!(git(&fresh, &["show-ref"]), before);
     assert_eq!(fs::read(fetch_head).unwrap(), b"previous fetch");
     let attempts = attempts + 1;
-    assert_eq!(submissions(), format!("{oid}\n").repeat(attempts));
+    assert_eq!(submissions(), format!("{rev}\n").repeat(attempts));
     let reject_conflict = || {
         let error = publish(&fresh, &[], "", 1);
         assert!(
@@ -745,20 +783,11 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
         );
     };
     let rule = p.registry.join("publishers/packages/console.toml");
-    let original = fs::read_to_string(&rule).unwrap();
-    fs::write(&rule, format!("{original}\n")).unwrap();
-    commit(&p.registry);
-    reject_conflict();
-    fs::write(&rule, original).unwrap();
-    commit(&p.registry);
     fs::write(fresh.join("README"), "new revision").unwrap();
     commit(&fresh);
     reject_conflict();
     assert!(git(&fresh, &["tag", "--list"]).is_empty());
-    assert_eq!(
-        git(&remote, &["rev-parse", preview["tag"].as_str().unwrap()]),
-        oid
-    );
+    git(&fresh, &["switch", "--detach", &rev]);
     for fault in ["malformed", "mismatch", "failed"] {
         assert_eq!(run(&status, fault, 1)["status"], "unknown");
     }
@@ -788,9 +817,12 @@ printf '{"oid":"%s","status":"%s","message":"tag moved"}\n%s' "$oid" "$REPLY" "$
     assert_eq!(run(&["--dry-run"], "", 1)["status"], "error");
     fs::remove_file(rule).unwrap();
     commit(&p.registry);
-    assert_eq!(run(&status, "", 0), published);
+    let removed = run(&status, "", 0);
+    assert_eq!(removed["status"], "published");
+    assert_eq!(removed["git"], preview["git"]);
+    assert_eq!(removed["rev"], preview["rev"]);
     assert_eq!(run(&[], "", 1)["status"], "error");
-    assert_eq!(submissions(), format!("{oid}\n").repeat(attempts + 1));
+    assert_eq!(submissions(), format!("{rev}\n").repeat(attempts + 1));
 
     fs::write(source.join("README"), "same package bytes, new revision").unwrap();
     commit(&source);
@@ -820,7 +852,7 @@ fn tool_publication_checks_the_registered_directory_entry_and_active_pins() {
     p.register(
         "tools/echo",
         "type='application'\ndirectory='apps/echo'",
-        &"A".repeat(40),
+        "cd-release.yml",
     );
     commit(&p.registry);
     git(&p.app, &["init", "--template=", "-q"]);
@@ -1762,7 +1794,7 @@ fn target_tool_locks_its_own_library_and_checks_the_project_offline() {
     p.register(
         "packages/talk",
         "targets=['library','tool']",
-        &"A".repeat(40),
+        "cd-release.yml",
     );
     commit(&p.registry);
     let dir = p.app.join("cmd");
@@ -1782,7 +1814,7 @@ fn target_tool_locks_its_own_library_and_checks_the_project_offline() {
     p.ok(&["sync"]);
     let path = p.app.join("spore.lock");
     let lock = read(&path);
-    assert_eq!(lock["format"].as_integer(), Some(2));
+    assert_eq!(lock["format"].as_str(), Some("0.2"));
     let pins = &lock["roots"]["tool"]["packages"];
     assert_eq!(pins["talk"]["version"].as_str(), Some("1.0.0"));
     assert!(
@@ -1799,7 +1831,7 @@ fn target_tool_locks_its_own_library_and_checks_the_project_offline() {
     git(&p.app, &["init", "--template=", "-q"]);
     commit(&p.app);
     let signed = p.preview(&["publish"]);
-    assert_eq!(signed["tag"], "spore/packages/talk/v1.0.0");
+    assert_eq!(signed["tag"], "v1.0.0");
     fs::rename(&p.registry, p.registry.with_file_name("offline")).unwrap();
     p.ok(&["check", "."]);
     assert_eq!(p.ok(&["run", ".", "--", "ok"]), b"ok");

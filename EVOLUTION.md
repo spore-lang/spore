@@ -287,7 +287,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 变化
 
-包名、来源和发布密钥仍由 [Registry](https://github.com/spore-lang/spore-registry) 评审。启用签名发布后，维护者在源码仓库运行 [`spore publish`](examples/platform/README.md#signed-publication)。命令推送签名标签，再单独签名提交请求，等索引验收。提交失败和结果未知分开报告，只有索引收录才算发布。
+包名、来源和发布密钥仍由 [Registry](https://github.com/spore-lang/spore-registry) 评审。启用签名发布后，维护者在源码仓库运行 [`spore publish`](examples/platform/README.md#trusted-publication)。命令推送签名标签，再单独签名提交请求，等索引验收。提交失败和结果未知分开报告，只有索引收录才算发布。
 
 增加定长的 `ByteBuffer`。写入前检查完整范围，支持按小端序写入无符号 32 位整数。[回填计数示例](examples/byte_buffer.sp) 用同一个缓冲区的两个别名读写，并保留原有内容的不可变快照。
 
