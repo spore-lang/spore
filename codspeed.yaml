@@ -16,3 +16,5 @@ benchmarks:
     exec: target/snapshots
   - name: Native / Mathlib consumer
     exec: target/mathlib-consumer
+    options:
+      max-time: 15s

@@ -1,6 +1,6 @@
 # CLI, Packages, Scripts, Local Caches, and HoleReport v1
 
-Load this reference when working with `spore.toml` projects, lockfiles, `# /// script` headers, `spx` registry tools, signed publishing, caching checks and builds, or the `HoleReport v1` / `check-fill` protocol.
+Load this reference when working with `spore.toml` projects, lockfiles, `# /// script` headers, `spx` registry tools, trusted publishing, caching checks and builds, or the `HoleReport v1` / `check-fill` protocol.
 
 ## Multi-File Platform Projects (`spore.toml`)
 
@@ -65,7 +65,7 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 - After editing registry dependencies, run `spore sync --script FILE.sp` and commit the sidecar `FILE.sp.lock` next to `FILE.sp`.
 - Put host grants (`--allow-*`) **before** the script path; metadata cannot grant permissions.
 
-## Shortcuts, Registry Tools (`spx`), and Signed Publishing
+## Shortcuts, Registry Tools (`spx`), and Trusted Publishing
 
 - Installed CLI shortcuts: `sp` is `spore`; `spx` and `sporex` are `spore x`; `spc` is the compiler `sporec`.
 - Use `spore search [QUERY] --json` to check package and tool pins without downloading sources. This does not check compiler compatibility.
@@ -73,7 +73,7 @@ Standalone `.sp` files can declare dependencies and a platform in a leading TOML
 - `spore uninstall NAME` removes all prepared versions offline. Use `NAME@VERSION` for just one exact version. Removing the default never selects a replacement. This leaves project dependencies and shared caches intact; use `spore remove` for a project dependency.
 - `spore x` (`spx`) runs an explicit local path (`spx ./path`) or an already-prepared registry tool (`spx name`).
 - **Never add `--fetch` implicitly**: `spx --fetch` authorizes fetching **and executing** a tool with its own lock. An unversioned fetch prefers a stable release, falling back to the newest active prerelease if no stable release exists. Put host grants before the target, never in application arguments.
-- For signed registry publication, use `spore publish --dry-run` to preview committed sources. Only submit on explicit user request: `spore publish` pushes a signed tag and submits a separate signed request. Only `published` confirms an active pin. On `accepted` or `unknown`, check `spore publish --status` at the same commit; never move the tag.
+- For trusted registry publication, use `spore publish --dry-run` to preview committed sources. Only trigger releases on explicit user request: push the registered release tag (e.g. `vX.Y.Z`) to run GitHub Actions OIDC (`id-token: write`), or run `spore publish` inside that registered workflow. Only `published` confirms an active pin. On `accepted` or `unknown`, check `spore publish --status` at the same commit; never move the tag.
 
 ## Native Builds and Local Caches
 
