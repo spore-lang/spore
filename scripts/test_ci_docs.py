@@ -52,6 +52,7 @@ class DocumentationScope(unittest.TestCase):
         self.assertEqual(self.classify(guide, packaged), {"only": "true", "readme": "true"})
         self.assertEqual(self.classify(self.base, packaged)["only"], "false")
         self.assertEqual(self.classify(guide, guide)["only"], "false")
+        self.assertEqual(self.classify("", packaged)["only"], "false")
 
     def test_source_change_beyond_first_300_paths(self):
         for i in range(301):

@@ -5,18 +5,17 @@ import subprocess
 import sys
 
 
-def git(*args):
-    return subprocess.check_output(["git", *args])
-
-
 def docs_only(base, head):
     # A PR merge can have a synthetic stack parent. Never guess a missing base.
-    if not base or git("rev-parse", "HEAD", "HEAD^1").decode().splitlines() != [head, base]:
+    revisions = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD^1"])
+    if revisions.decode().splitlines() != [head, base]:
         return False, False
 
     # NUL records keep even unusual Git paths intact. With no rename detection,
     # moving a source file into docs also reports its deletion.
-    diff = git("diff", "--raw", "-z", "--no-renames", "--ignore-submodules=none", base, head, "--")
+    diff = subprocess.check_output([
+        "git", "diff", "--raw", "-z", "--no-renames", "--ignore-submodules=none", "HEAD^1", "HEAD", "--",
+    ])
     records = iter(diff.split(b"\0"))
     readme = False
     for header in records:
