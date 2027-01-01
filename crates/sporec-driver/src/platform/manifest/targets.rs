@@ -1,4 +1,4 @@
-//! Project a single role from a signed multi-target package. A tool's own
+//! Project a single role from a published multi-target package. A tool's own
 //! dependencies come from its upstream lock, never the caller's working tree.
 use super::*;
 use registry::{Index, Release};
@@ -23,7 +23,7 @@ struct Pin {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Lock {
-    pub format: u32,
+    pub format: String,
     pub roots: BTreeMap<String, Root>,
 }
 
@@ -361,7 +361,7 @@ pub(in super::super) fn tool(
     let a = pin.archive.as_ref().ok_or("missing target")?;
     let mut lock: Lock = toml::from_str(pkg.lock.as_deref().ok_or("missing tool lock")?)
         .map_err(|e| e.to_string())?;
-    if lock.format != 2 || lock.roots.len() != 1 {
+    if lock.format != "0.2" || lock.roots.len() != 1 {
         return Err("expected one tool lock root".into());
     }
     let root = lock.roots.remove("tool").ok_or("missing tool root")?;
@@ -485,7 +485,8 @@ impl Source {
                     .ok_or("missing committed tool lock")?,
             )
             .map_err(|e| e.to_string())?;
-            if lock.format != 2 || lock.roots.keys().any(|role| !self.roles.contains_key(role)) {
+            if lock.format != "0.2" || lock.roots.keys().any(|role| !self.roles.contains_key(role))
+            {
                 return Err("unexpected lock root".into());
             }
             let root = lock.roots.get("tool").ok_or("missing tool root")?;
@@ -513,7 +514,7 @@ impl Source {
                 return Err("incorrect platform pin".into());
             }
         }
-        Ok(registry::archive::checksum("spore-release-v2", inputs))
+        Ok(registry::archive::checksum("spore-release-v0.2", inputs))
     }
 }
 
@@ -622,12 +623,12 @@ impl Source {
         let mut lock = match &original {
             Some(s) => toml::from_str::<Lock>(s).map_err(|e| e.to_string())?,
             None => Lock {
-                format: 2,
+                format: "0.2".into(),
                 roots: BTreeMap::new(),
             },
         };
-        if lock.format != 2 || lock.roots.keys().any(|role| !self.roles.contains_key(role)) {
-            return Err("invalid format 2 tool lock".into());
+        if lock.format != "0.2" || lock.roots.keys().any(|role| !self.roles.contains_key(role)) {
+            return Err("invalid format 0.2 tool lock".into());
         }
         let prior = lock.roots.remove("tool");
         let strict = matches!(command, None | Some(Packages::Fetch { locked: true }))

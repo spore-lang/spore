@@ -40,7 +40,8 @@
       "additionalProperties": false,
       "properties": {
         "format": {
-          "const": 2
+          "type": "string",
+          "const": "0.2"
         },
         "roots": {
           "type": "object",
