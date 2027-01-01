@@ -78,6 +78,32 @@ fn native_buffer_views_keep_wire_bits_and_snapshot_isolation() {
 }
 
 #[test]
+fn float_calls_preserve_payloads_across_rendering_and_classification() {
+    for (width, payload) in [(32, U32(0x7f80_0001)), (64, U64(0xfff0_0000_0000_0042))] {
+        let op = |key: &str, arg| call(&format!("numeric.F{width}.{key}"), vec![arg]);
+        let value = op("from_bits", V::machine_int_val(payload));
+        assert_eq!(
+            value.render().unwrap(),
+            format!("numeric.F{width}.from_bits({payload})")
+        );
+        assert!(op("is_finite", value.clone()).is_bool(false));
+        assert_eq!(op("bits", value).machine_int().unwrap(), payload);
+    }
+}
+
+#[test]
+fn float_calls_reject_mismatched_values_and_widths() {
+    let narrow = call("numeric.F32.from_int", vec![V::int(1)]);
+    let wide = call("numeric.F64.from_int", vec![V::int(2)]);
+    assert!(invoke("numeric.F32.add", vec![narrow.clone(), wide.clone()]).is_err());
+    assert!(invoke("numeric.F32.from_f64", vec![narrow]).is_err());
+    assert!(invoke("numeric.F64.from_f32", vec![wide]).is_err());
+    assert!(invoke("numeric.F32.bits", vec![V::int(7)]).is_err());
+    assert!(invoke("numeric.F64.from_bits", vec![V::machine_int_val(U32(1))]).is_err());
+    assert!(primitive("numeric.F32.unregistered").is_none());
+}
+
+#[test]
 fn a_mistyped_host_write_never_mutates_the_buffer() {
     let buf = some(call("builtin.ByteBuffer.new", vec![V::int(8)]));
     let zero = V::int(0);
