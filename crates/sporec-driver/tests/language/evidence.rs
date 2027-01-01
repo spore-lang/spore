@@ -102,6 +102,39 @@ fn contradiction_search_checks_the_complete_condition_and_accepts_alternatives()
 }
 
 #[test]
+fn checking_a_saved_condition_keeps_its_original_decision() {
+    // A neutral decision can still be compared with another spelling
+    // of the same input. Its positive premise must not erase the input.
+    let aliases = "fn keep(i: Int) -> Int { i }
+        fn valid(i: Int) -> Bool { match i { 0 => false, _ => true, } }
+        fn proof(i: Int, j: Int) -> Int {
+            let a = keep(i);
+            let b = keep(a);
+            if h: valid(b) {
+                let _: when (valid(keep(a))) = h;
+                1
+            } else { 0 }
+        }";
+    check(aliases);
+    reject(
+        &aliases.replace("valid(keep(a))", "valid(keep(j))"),
+        "type_mismatch",
+    );
+
+    // Even the successful arm of an impossible test must be checked.
+    // Its bound proof has type Empty because the condition computes.
+    let known = "fn absurd(erased e: Empty) -> Int { match e {} }
+        type Switch { pub field on: Bool; }
+        fn wrap(b: Bool) -> Switch { Switch { on: b } }
+        fn smaller(x: Int) -> Bool { match x { 2 => false, _ => true, } }
+        fn main() -> Int {
+            if h: wrap(smaller(2)).on { absurd(h) } else { 7 }
+        }";
+    check(known);
+    reject(&known.replace("smaller(2)", "smaller(1)"), "type_mismatch");
+}
+
+#[test]
 fn a_false_condition_can_supply_empty_without_an_intermediate_binding() {
     assert_eq!(
         run("fn main() -> Int {

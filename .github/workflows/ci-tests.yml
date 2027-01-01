@@ -22,8 +22,12 @@ env:
   RUSTUP_MAX_RETRIES: 10
 
 jobs:
-  # 118344674 is github-merge-queue[bot]. Other events leave the outputs
-  # empty, so PRs, merge groups and manual rebuilds run every check.
+  docs:
+    name: Test scope
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    uses: ./.github/workflows/ci-docs.yml
+
+  # Cache reuse is restricted to pushes by github-merge-queue[bot].
   changes:
     name: Check cache inputs
     if: github.event_name == 'push' && github.actor_id == '118344674' && !github.event.forced
@@ -63,7 +67,7 @@ jobs:
           fi
 
   prek:
-    needs: changes
+    needs: [changes, docs]
     if: ${{ !cancelled() && needs.changes.outputs.skip_prek != 'true' }}
     name: Pre-commit Checks
     runs-on: ubuntu-latest
@@ -74,9 +78,11 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust toolchain
+        if: needs.docs.outputs.only != 'true'
         run: rustup toolchain install --no-self-update
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.docs.outputs.only != 'true'
 
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
 
@@ -88,17 +94,23 @@ jobs:
             ~/.cache/prek
           key: python-hooks-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'mise.lock', 'prek.toml') }}
 
+      - name: Check documentation, local links and secrets
+        if: needs.docs.outputs.only == 'true'
+        run: prek run --files README.md README.zh-CN.md docs/*.md
+
       - name: Run repository static checks
+        if: needs.docs.outputs.only != 'true'
         run: mise run check
 
       - name: Lint GitHub Actions workflows
+        if: needs.docs.outputs.only != 'true'
         uses: jdx/arbitre@e96132ce6c8d7f0053b56b652f86d8b5ae3e8ef5 # v3.1.0
         with:
           online: "false"
 
   dependencies:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
+    needs: [changes, docs]
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && needs.docs.outputs.only != 'true' }}
     name: Rust Dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -121,8 +133,8 @@ jobs:
         run: cargo deny check advisories
 
   native:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' }}
+    needs: [changes, docs]
+    if: ${{ !cancelled() && needs.changes.outputs.queued != 'true' && needs.docs.outputs.only != 'true' }}
     name: Native applications
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -143,8 +155,8 @@ jobs:
           cargo test --release --locked -p spore --test applications --test semver
 
   msrv:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.skip_rust != 'true' }}
+    needs: [changes, docs]
+    if: ${{ !cancelled() && needs.changes.outputs.skip_rust != 'true' && needs.docs.outputs.only != 'true' }}
     name: MSRV (Rust 1.95)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -162,6 +174,8 @@ jobs:
         run: cargo check --workspace --all-targets --locked
 
   test:
+    needs: docs
+    if: ${{ !cancelled() && needs.docs.outputs.only != 'true' }}
     name: Workspace tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -214,8 +228,8 @@ jobs:
 
   conformance:
     name: Spec observers
-    needs: changes
-    if: ${{ !cancelled() }}
+    needs: [changes, docs]
+    if: ${{ !cancelled() && needs.docs.outputs.only != 'true' }}
     uses: ./.github/workflows/ci-conformance.yml
     with:
       observer: >-
@@ -224,7 +238,7 @@ jobs:
 
   required:
     name: All Required Checks Passed (Tests)
-    needs: [prek, dependencies, native, msrv, test, conformance]
+    needs: [docs, prek, dependencies, native, msrv, test, conformance]
     if: ${{ always() && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -233,6 +247,9 @@ jobs:
       - uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
         with:
           jobs: ${{ toJSON(needs) }}
+          allowed-skips: >-
+            ${{ github.event_name == 'workflow_dispatch' && 'docs' ||
+                needs.docs.outputs.only == 'true' && 'dependencies,native,msrv,test,conformance' || '' }}
 
   # Keep the original branch rule on the same verdict throughout the migration.
   tests:

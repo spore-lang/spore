@@ -46,6 +46,7 @@ Change only the body of `grow` to `n + 2` and run `spore check grow.sp` again. T
 | Which inputs are valid? | `Int when (self >= 0)` requires evidence that the integer is nonnegative. |
 | What can a function do? | `->` marks pure, total computation. `~>` allows mutation, host calls and general recursion. [Callbacks can carry their own purity.](examples/tick.sp) |
 | What must stay true? | Express equality with `~=` or describe [cubical paths](examples/paths.sp) with `~~`. The compiler checks [erased evidence](examples/README.md#check-the-laws-of-a-family) before dropping it at runtime. |
+| How do I reduce precision without shrinking a bounding box? | [Round the endpoints outward](examples/float_bounds.sp) from `numeric.F64` to `numeric.F32` and check that they enclose the original coordinate. |
 | What if the implementation is missing? | Write `@{}`. Inspect the goal with `spore check --json grow.sp` and [check a proposed fill](docs/hole-report.md) without editing the file. |
 | Who cleans up a cancelled task? | `task` and `await` describe work. A driver runs it and coordinates [cancellation and cleanup](examples/README.md#cancel-an-acquisition). |
 
