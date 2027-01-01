@@ -182,6 +182,39 @@ fn a_dependent_prefix_uses_the_exact_fields_and_stops_at_the_bad_operand() {
 }
 
 #[test]
+fn a_recursive_result_keeps_its_single_dependent_argument() {
+    let src = "fn latest(xs: List[Int], seed: Int) -> Int {
+        match xs {
+            List[Int].Empty {} => seed,
+            List[Int].Item { value: let x, rest: let tail } => latest(tail, x),
+        }
+    }
+    fn@<u, v> deliver[B: Int -> Type@<u>, C: (i: Int, x: B(i)) -> Type@<v>](
+        xs: List[Int], seed: Int, p: B(latest(xs, seed)), k: (i: Int, x: B(i)) -> C(i, x),
+    ) -> C(latest(xs, seed), p) {
+        match xs {
+            List[Int].Empty {} => k(seed, p),
+            List[Int].Item { value: let x, rest: let tail } => deliver[B, C](tail, x, p, k),
+        }
+    }";
+    let good = project(src, Convert).unwrap();
+    assert_eq!(
+        good.matches("(0 , ([]) , true) ∷ (1 , (0 ∷ []) , true)")
+            .count(),
+        2
+    );
+    assert!(good.contains("fieldCount = 1"));
+    assert!(good.contains("Recursion.with-fields fieldCount"));
+    assert!(good.contains("Family.WithFields fieldCount refl"));
+
+    let changed = src.replace("(tail, x, p, k)", "(tail, seed, p, k)");
+    let bad = project(&changed, Mismatch).unwrap();
+    assert!(bad.contains("failed-path localFailure ≡ (1 ∷ [])"));
+    assert!(bad.contains("fieldChecks = Parameters.failed-check localFailure"));
+    assert!(!bad.contains("Family.WithFields"));
+}
+
+#[test]
 fn an_unvisited_recursive_call_has_no_transfer() {
     let src = "fn@<u> relay[C: Int -> Type@<u>](
         xs: List[Int], a: Int, b: Int, k: (i: Int) -> C(i),
@@ -194,6 +227,7 @@ fn an_unvisited_recursive_call_has_no_transfer() {
     let good = project(src, Convert).unwrap();
     assert!(good.contains("Positions.again ((var 0) ∷ (var 2) ∷ (var 3) ∷ [])"));
     assert!(good.contains("fieldCount = 0"));
+    assert!(good.contains("Family.WithFields fieldCount refl using (module Bind; module Supply;"));
     assert!(good.contains("Recursion.with-fields fieldCount"));
     let bad = project(&src.replace("=> k(a)", "=> k(b)"), Mismatch).unwrap();
     assert!(bad.contains("Positions.deferred"));

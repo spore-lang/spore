@@ -898,14 +898,11 @@ certificate = Example.full\n");
   module Chosen = Family.Selected
   module Samples = Family.Examples tt\n",
                 );
-                if let Some(i) = &source.indexed {
-                    out.push_str(indexed::KERNEL);
-                    if i.count() > 0 {
-                        out.push_str("  module Suffix = Family.WithFields fieldCount refl using (module Supply; checked-fields)\n");
-                    }
+                out.push_str(if source.indexed.is_some() {
+                    indexed::KERNEL
                 } else {
-                    out.push_str(ID_KERNEL);
-                }
+                    ID_KERNEL
+                });
             }
         }
         Some(())

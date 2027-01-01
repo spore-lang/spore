@@ -273,4 +273,5 @@ impl<'a> Callee<'a> {
 pub(super) const KERNEL: &str =
     "  module Result = Family.Application using (call; computes; module After)
   module Branch = Family.AtSite.Indexed using (call; computes)
+  module Suffix = Family.WithFields fieldCount refl using (module Bind; module Supply; checked-fields)
 ";

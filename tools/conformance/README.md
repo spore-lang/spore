@@ -536,10 +536,16 @@ a finite path to a final application for every related input.
 The same completion record handles direct and recursive results.
 `Selected.applies` requires the last site to be a direct call.
 `Application.After.from-site` identifies its result after any later
-kernel substitution. `WithFields` checks the telescope length and
-applies the dependent arguments to this same callback. For a recursive
-`Id`, `Identity` records both endpoint comparisons at each site and
-`Iteration.Equation` propagates the second along the same execution.
+kernel substitution. Every indexed return uses `Family.WithFields`,
+including a call with no further arguments. It checks the length of
+the field telescope against `fieldCount`. `Suffix.Bind` opens its fields as
+kernel variables and `Suffix.Supply` applies typed arguments to the same
+callback. `Supply.After.same-result` shows that assigning those arguments
+to the variables gives the same result in the dependent target type.
+
+For a recursive `Id`, `Identity` records both endpoint comparisons at
+each site and `Iteration.Equation` propagates the second along the same
+execution.
 A separate source may reuse this endpoint proof via `Family.Via` only
 for the same checked program, direct matrix table and two endpoints.
 A proof for all inputs still cannot license a blocked `refl`.
