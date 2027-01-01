@@ -534,7 +534,17 @@ cannot supply strict descent. Induction on the resulting order yields
 a finite path to a final application for every related input.
 
 The same completion record handles direct and recursive results.
-`Selected.applies` requires the last site to be a direct call.
+`Chosen.calls` lists the selected positions, data arguments and captures
+for a given caller. Agda derives the list from the return tree, the
+machine probes and the recursive transfers. Rust checks even unreachable
+rows. A run can skip such a row or visit another row several times.
+`Chosen.Along` recovers the local typing and the index equation at each
+occurrence. `Chosen.readback` shows that encoding the recovered callers
+gives the recorded arguments in order and preserves the initial index.
+`Chosen.Later.same-calls` compares any successful run after assigning
+machine slots with the original calls under that assignment.
+
+`Chosen.applies` requires the last site to be a direct call.
 `Application.After.from-site` identifies its result after any later
 kernel substitution. Every indexed return uses `Family.WithFields`,
 including a call with no further arguments. It checks the length of
@@ -545,7 +555,11 @@ to the variables gives the same result in the dependent target type.
 
 For a recursive `Id`, `Identity` records both endpoint comparisons at
 each site and `Iteration.Equation` propagates the second along the same
-execution.
+execution. The projected query compares the left endpoint with itself
+while deriving the shared recursion. The exporter selects
+`Result.Chosen` from the equation proved for the original right endpoint.
+Consequently each step of `Chosen.recorded` compares both original
+endpoints, including when the data arguments occur in a different order.
 A separate source may reuse this endpoint proof via `Family.Via` only
 for the same checked program, direct matrix table and two endpoints.
 A proof for all inputs still cannot license a blocked `refl`.

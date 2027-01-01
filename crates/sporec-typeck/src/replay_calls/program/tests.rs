@@ -353,6 +353,10 @@ fn the_second_endpoint_follows_the_actual_recursive_arguments() {
     }";
     let good = project(src, Convert).unwrap();
     assert!(good.contains("Endpoint.Proven (Open.other-end resultTyping)"));
+    // Choosing directly from the projection would compare seed with
+    // itself at every call, even though the kernel proves the full Id.
+    assert!(good.contains("module Result = Family.Equation (Query.right-end problem) full"));
+    assert!(good.contains("module Chosen = Result.Chosen"));
     // On a neutral tail, comparing the two recursive hold bodies
     // consumes the comparison budget. A diagnostic by itself cannot
     // certify either endpoint as unequal.

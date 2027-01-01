@@ -818,9 +818,9 @@ impl Probe<'_> {
   module Agreement = OnCaller.Converted full
   module General = Families.Sound group edges problem full using (all-inputs; related; head-result; pointwise)
   module Family = BranchKernel group edges Checking.projection certified
-  module Chosen = Family.Selected
+  module Result = Family.Equation (Query.right-end problem) full using (proof; module Natural; module Chosen)
+  module Chosen = Result.Chosen
   module Samples = Family.Examples tt
-  module Result = Family.Equation (Query.right-end problem) full using (proof; module Natural)
 certificate = Example.full\n");
         } else if matches!(obligation, Obligation::Counterexample(_)) {
             // Use the very same checked input if a compiler probe
