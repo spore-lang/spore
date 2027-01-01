@@ -10,12 +10,53 @@ on:
 permissions:
   contents: read
 
-# Admit only one run at a time, including main baselines and reruns.
+# Keep baselines and each PR's reports in order without blocking other refs.
 concurrency:
-  group: manifold-macos-arm64-full
+  group: ce-benchmark-${{ github.ref }}
   queue: max
 
+env:
+  CARGO_INCREMENTAL: 0
+  SPORE_CACHE: "off"
+
 jobs:
+  simulation:
+    name: Type checking and native loops (CPU simulation)
+    if: >-
+      github.repository == 'spore-lang/spore' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and verify editor sessions
+        run: |
+          rustup toolchain install --no-self-update
+          rustc -Vv
+          cargo build --release --locked -p sporec-typeck --example check_edits
+          cargo test --release --locked -p sporec-typeck --example check_edits
+
+      - name: Build native loops and verify their answers
+        run: |
+          cargo build --release --locked -p spore --bin spore
+          target/release/spore build --script tools/benchmarks/segments.sp -o target/segments
+          target/release/spore build --script tools/benchmarks/snapshots.sp -o target/snapshots
+          endpoints=$(target/segments)
+          total=$(target/snapshots)
+          test "$endpoints" = '(80001, -39995, 80003, -39996)'
+          test "$total" = 12000
+
+      - name: Simulate type checking and native loops
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
+        with:
+          mode: simulation
+          config: codspeed-simulation.yaml
+
   benchmark:
     name: Spore benchmark
     # Enable only after the Manifold rule and isolated runner have been verified.
@@ -26,10 +67,11 @@ jobs:
        (github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: [manifold-macos-arm64-full, "manifold-run-${{ github.run_id }}-${{ github.run_attempt }}"]
+    # Only walltime measurements need the exclusive Mac queue.
+    concurrency:
+      group: manifold-macos-arm64-full
+      queue: max
     timeout-minutes: 30
-    env:
-      CARGO_INCREMENTAL: 0
-      SPORE_CACHE: "off"
     steps:
       - name: Require an Apple Silicon macOS guest
         run: |
@@ -59,24 +101,15 @@ jobs:
           rustup toolchain install --no-self-update
           rustc -Vv
 
-      - name: Build release commands and verify edit results
-        run: |
-          cargo build --release --locked -p spore --bin spore
-          cargo build --release --locked -p sporec-typeck --example check_edits
-          cargo test --release --locked -p sporec-typeck --example check_edits
+      - name: Build the release CLI
+        run: cargo build --release --locked -p spore --bin spore
 
-      - name: Build native programs and verify their answers
+      - name: Build and verify the Mathlib consumer
         run: |
-          target/release/spore build --script tools/benchmarks/segments.sp -o target/segments
-          target/release/spore build --script tools/benchmarks/snapshots.sp -o target/snapshots
           target/release/spore build target/mathlib/tests/consumer/spore.toml -o target/mathlib-consumer
-          endpoints=$(target/segments)
-          total=$(target/snapshots)
-          test "$endpoints" = '(80001, -39995, 80003, -39996)'
-          test "$total" = 12000
           target/mathlib-consumer
 
-      - name: Measure CLI checks, editor sessions and native programs
+      - name: Measure CLI checks and the Mathlib consumer
         uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
           mode: walltime
