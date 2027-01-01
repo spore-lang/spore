@@ -96,7 +96,7 @@ Only warning-free checks enter the cache. Force a fresh check with `SPORE_CACHE=
 
 ## Build a platform
 
-An application defines what to do. A platform defines the I/O interface it can use. A provider implements that interface, and the launcher selects the provider. An application manifest cannot grant itself permissions.
+An application selects a platform in `spore.toml`. The platform defines the interface the app can use and how the host starts it. The launcher selects a provider to implement the operations and decides which permissions to grant. The app cannot grant itself access.
 
 From the root of a [matching source checkout](https://github.com/spore-lang/spore/releases), compare the same [application](examples/write-cli/README.md) before and after selecting its stdout provider:
 
@@ -106,9 +106,9 @@ spore audit examples/write-cli/app --host examples/write-cli/host.toml --json
 spore run examples/write-cli/app --host examples/write-cli/host.toml
 ```
 
-The first audit lists an unresolved external. The second traces the binding to `stdout.write`. Neither audit runs the program. Only the last command prints `Hi, 孢子!`.
+The app calls `cli.write`. The first audit shows that the platform’s `native.write` has no provider yet. With `--host`, the second traces the binding to the host operation `stdout.write_some` and lists `stdout.write` as a required capability. Both audits inspect dependencies without running the app. Only the last command prints `Hi, 孢子!`.
 
-[Platform guide](https://docs.spore-lang.dev/platforms/) · [Implement a driver](examples/platform/README.md#implement-a-driver) · [Native, C and WebAssembly targets](examples/applications.md#build-machine-code)
+[Platform guide](https://docs.spore-lang.dev/platforms/) · [Implement a driver](examples/platform/README.md#implement-a-driver) · [Build a native application](examples/applications.md#build-machine-code)
 
 ## How Spore compares
 
