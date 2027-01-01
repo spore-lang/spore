@@ -335,6 +335,8 @@ struct Checker {
     input_kinds: Subst,
     level_solutions: Subst,
     fresh: usize,
+    // Conversion locals never become source keys or escape a comparison.
+    comparison_locals: std::cell::Cell<usize>,
 }
 impl Checker {
     // Headers and bodies are elaborated lazily, possibly while checking a caller

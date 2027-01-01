@@ -42,6 +42,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 | [algebra.sp](algebra.sp) | `41` | Three dependent structures with checked, erased laws |
 | [monad.sp](monad.sp) | `(Option[Int].Some { value: 41 }, Option[Int].None {})` | A higher-kinded family, its bind laws and functor laws by function extensionality |
 | [exprc.sp](exprc.sp) | `-41` and a stack containing `-41` | Direct evaluation and a proved compiler to a stack machine |
+| [float_bounds.sp](float_bounds.sp) | `Enclosure[tenth].Bounds` with bit patterns `1036831948u32` and `1036831949u32` | Round outward from `numeric.F64` to `numeric.F32` and store erased evidence that the interval contains the input |
 | [directory.sp](directory.sp) | `true` in an accessible directory | Explicit Unix host access, described below |
 
 ## Observe which computations run

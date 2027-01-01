@@ -46,6 +46,7 @@ spore run grow.sp
 | 哪些输入有效？ | `Int when (self >= 0)` 要求提供整数非负的证据。 |
 | 函数能做什么？ | `->` 表示纯计算且保证终止，`~>` 允许修改状态、调用宿主和一般递归。[高阶函数可以继承回调的纯度。](examples/tick.sp) |
 | 哪些性质必须保持？ | 用 `~=` 表达相等，用 `~~` 描述[立方路径](examples/paths.sp)。编译器先检查[可以擦除的证据](examples/README.md#check-the-laws-of-a-family)，运行时不必保留它。 |
+| 缩窄坐标精度时，怎样让包围盒仍包含原坐标？ | 从 `numeric.F64` 转为 `numeric.F32` 时[向外舍入两个端点](examples/float_bounds.sp)，再检查原坐标是否落在区间内。 |
 | 实现还没写完怎么办？ | 用 `@{}` 留一个洞。通过 `spore check --json grow.sp` 查看目标，还可以[不改文件就验证候选表达式](docs/hole-report.md)。 |
 | 任务取消后谁来清理？ | `task` 和 `await` 描述工作，驱动负责执行，协调[取消与资源清理](examples/README.md#cancel-an-acquisition)。 |
 

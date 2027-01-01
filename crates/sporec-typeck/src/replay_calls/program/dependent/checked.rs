@@ -73,7 +73,9 @@ pub(super) fn observe<'a>(
     accept: bool,
 ) -> Option<Vec<Visit>> {
     let spans: Vec<_> = rows.flat_map(|r| r.sites.iter().copied()).collect();
-    let (result, trace) = local::Trace::collect(module, spans.clone(), Visit::capture);
+    let (result, trace) = local::Trace::collect(module, spans.clone(), |_, c, env, ty, v| {
+        Visit::capture(c, env, ty, v)
+    });
     let failed = match result {
         Ok(_) if accept => None,
         Err(e) if !accept && e.code == "type_mismatch" && e.file.is_none_or(|f| f == 0) => {
