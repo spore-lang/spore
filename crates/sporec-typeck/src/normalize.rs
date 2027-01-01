@@ -1241,6 +1241,18 @@ impl Checker {
                     })
             }
             (At(p, is, _), At(q, js, _)) => is == js && child(p, q),
+            (Rec(xs, a), Rec(ys, b)) if xs.len() == ys.len() => {
+                let mut rename = Subst::new();
+                for ((x, _), (y, _)) in xs.iter().zip(ys) {
+                    if x != "_" {
+                        rename.insert(x.clone(), T::local(y));
+                    }
+                }
+                xs.iter()
+                    .zip(ys)
+                    .all(|((_, x), (_, y))| same(&x.sub(&rename), y))
+                    && same(&a.sub(&rename), b)
+            }
             _ => false,
         }
     }

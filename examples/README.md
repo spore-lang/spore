@@ -36,6 +36,7 @@ cargo run --locked -p spore -- run examples/algebra.sp
 | [cancellation.sp](cancellation.sp) | `(19, 197)` | The same timeout wins twice, but only one acquisition needs cleanup |
 | [plan.sp](plan.sp) | `(125, 1253, 3)` | A first run that hands back a task after cleanup and a second run that executes it |
 | [counter.sp](counter.sp) | `1` | A structural decrease through the receiver of a method |
+| [cyclic_graph.sp](cyclic_graph.sp) | `42` | Explicit `cyclic type` nodes, `rec { ... }` graph construction, and deterministic SCC reclamation |
 | [byte_buffer.sp](byte_buffer.sp) | `(255, 256)` | A little-endian header, an immutable snapshot and a later write through an alias |
 | [projection.sp](projection.sp) | `7` | A parent view, a definitional equality and an erased proof |
 | [paths.sp](paths.sp) | `9` | A dimension lambda applied at the right endpoint |

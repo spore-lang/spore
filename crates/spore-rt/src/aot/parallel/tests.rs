@@ -162,6 +162,7 @@ fn service_reassembles_the_outer_list_with_the_original_callee() {
         slots: vec![Some(callee), None],
         inputs: vec![compiled(4, vec![]), input],
         result: None,
+        rec_depth: 0,
     };
     let call = SERVICES[Api::MapBytes as usize];
     assert_eq!(call(&mut frame, 1, 0, 0), 1);

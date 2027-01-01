@@ -232,3 +232,165 @@ fn ref_cells_drop_deep_values_iteratively() -> spore_rt::Result<()> {
     drop(cell);
     Ok(())
 }
+
+#[test]
+fn scc_ring_reclaims_deterministically_on_external_drop_and_renders_cycles() -> spore_rt::Result<()>
+{
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct DropProbe(Arc<AtomicUsize>);
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let mut vm = Runtime::default();
+    vm.rec_begin(2);
+    let slot_a = vm.rec_slot(0)?;
+    let slot_b = vm.rec_slot(1)?;
+    let node_a = Value::record(
+        "Node",
+        "Node",
+        vec![
+            ("value", Value::int(1)),
+            ("probe", Value::handle(DropProbe(dropped.clone()))),
+            ("next", slot_b),
+        ],
+    );
+    let node_b = Value::record(
+        "Node",
+        "Node",
+        vec![("value", Value::int(2)), ("next", slot_a)],
+    );
+    vm.rec_bind(0, node_a)?;
+    vm.rec_bind(1, node_b)?;
+    let sealed = vm.rec_seal()?;
+    let root = sealed[0].clone();
+    drop(sealed);
+    assert_eq!(dropped.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        root.render()?,
+        "Node { value: 1, probe: <host handle>, next: Node { value: 2, next: <cycle> } }"
+    );
+    let pair = Value::record(
+        "#tuple",
+        "#tuple",
+        vec![("0", root.clone()), ("1", root.clone())],
+    );
+    assert_eq!(
+        pair.render()?,
+        "(Node { value: 1, probe: <host handle>, next: Node { value: 2, next: <cycle> } }, <shared>)"
+    );
+    drop(pair);
+    assert_eq!(dropped.load(Ordering::Relaxed), 0);
+    drop(root);
+    assert_eq!(dropped.load(Ordering::Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn scc_closure_node_mutual_cycle_calls_and_reclaims_cleanly() -> spore_rt::Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct DropProbe(Arc<AtomicUsize>);
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let mut vm = Runtime::default();
+    vm.rec_begin(2);
+    let s_get = vm.rec_slot(0)?;
+    let s_node = vm.rec_slot(1)?;
+    let get = Value::closure(
+        |_, env, _| Ok(Next::Done(env[0].required("value")?)),
+        vec![s_node.clone(), Value::handle(DropProbe(dropped.clone()))],
+    );
+    let node = Value::record(
+        "CallbackNode",
+        "CallbackNode",
+        vec![("value", Value::int(42)), ("get", s_get), ("next", s_node)],
+    );
+    vm.rec_bind(0, get)?;
+    vm.rec_bind(1, node)?;
+    let sealed = vm.rec_seal()?;
+    let root = sealed[1].clone();
+    drop(sealed);
+    assert_eq!(vm.call(root.required("get")?, vec![])?.render()?, "42");
+    assert_eq!(dropped.load(Ordering::Relaxed), 0);
+    drop(root);
+    assert_eq!(dropped.load(Ordering::Relaxed), 1);
+    Ok(())
+}
+
+#[test]
+fn acyclic_wrapper_over_chained_scc_groups_reclaims_both_blocks() -> spore_rt::Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct DropProbe(Arc<AtomicUsize>);
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let mut vm = Runtime::default();
+
+    vm.rec_begin(1);
+    let sb = vm.rec_slot(0)?;
+    vm.rec_bind(
+        0,
+        Value::record(
+            "Node",
+            "Node",
+            vec![
+                ("probe", Value::handle(DropProbe(dropped.clone()))),
+                ("next", sb),
+            ],
+        ),
+    )?;
+    let b = vm.rec_seal()?.into_iter().next().unwrap();
+
+    vm.rec_begin(1);
+    let sa = vm.rec_slot(0)?;
+    vm.rec_bind(
+        0,
+        Value::record(
+            "Node",
+            "Node",
+            vec![
+                ("probe", Value::handle(DropProbe(dropped.clone()))),
+                ("down", b),
+                ("next", sa),
+            ],
+        ),
+    )?;
+    let a = vm.rec_seal()?.into_iter().next().unwrap();
+
+    let wrapper = Value::record(
+        "Outer",
+        "Outer",
+        vec![
+            ("probe", Value::handle(DropProbe(dropped.clone()))),
+            ("entry", a),
+        ],
+    );
+    assert_eq!(dropped.load(Ordering::Relaxed), 0);
+    drop(wrapper);
+    assert_eq!(dropped.load(Ordering::Relaxed), 3);
+    Ok(())
+}

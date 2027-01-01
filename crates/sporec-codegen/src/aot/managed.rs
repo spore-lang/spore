@@ -526,6 +526,33 @@ impl<'a> Lower<'a> {
                 }
                 return self.term(body, scope, out, dest);
             }
+            Rec(bindings, body) => {
+                let kept: Vec<&(String, T)> = bindings
+                    .iter()
+                    .filter(|(k, v)| self.layout.variables.contains(k) || strict(v))
+                    .collect();
+                if kept.is_empty() {
+                    return self.term(body, scope, out, dest);
+                }
+                out.call(Api::RecBegin, kept.len() as u32, 0, 0);
+                let mut regs = Vec::with_capacity(kept.len());
+                let mut inner = scope.clone();
+                for (i, (k, _)) in kept.iter().enumerate() {
+                    let reg = out.slot();
+                    out.call(Api::RecSlot, reg, i as u32, 0);
+                    if k != "_" {
+                        inner.insert(k.clone(), reg);
+                    }
+                    regs.push(reg);
+                }
+                for (i, (_, init)) in kept.iter().enumerate() {
+                    let val = self.value(init, &mut inner, out)?;
+                    out.call(Api::RecBind, i as u32, val, 0);
+                }
+                let keys = self.keys(regs);
+                out.call(Api::RecSeal, keys, 0, 0);
+                return self.term(body, &mut inner, out, dest);
+            }
             At(path, coords, _) => {
                 return self.term(
                     &path.call(sporec_exec::coordinates(coords)),

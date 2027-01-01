@@ -159,10 +159,12 @@ pub struct Frame<'a> {
     slots: Vec<Option<Value>>,
     inputs: Vec<Value>,
     result: Option<Result<Next>>,
+    rec_depth: usize,
 }
 
 impl Drop for Frame<'_> {
     fn drop(&mut self) {
+        self.vm.rec_stack.truncate(self.rec_depth);
         let scratch = &mut self.vm.scratch;
         recycle(&mut scratch.arguments, std::mem::take(&mut self.args));
         recycle(&mut scratch.locals, std::mem::take(&mut self.slots));
@@ -175,6 +177,7 @@ pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -
     let f = &program.data.functions[id as usize];
     let mut slots = vm.scratch.locals.pop().unwrap_or_default();
     slots.resize(f.slots, None);
+    let rec_depth = vm.rec_stack.len();
     let mut frame = Frame {
         vm,
         data: program.data,
@@ -183,6 +186,7 @@ pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -
         slots,
         inputs: vec![],
         result: None,
+        rec_depth,
     };
     loop {
         (program.invoke)(f.offset, &mut frame);
@@ -439,6 +443,27 @@ services! {
         let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
         let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
         Ok(s.get(i).machine_int()? == width.from_bits(raw))
+    }
+    RecBegin(s,count,_y,_z) {
+        s.vm.rec_begin(count as usize);
+        Ok(true)
+    }
+    RecSlot(s,d,idx,_z) {
+        let v = s.vm.rec_slot(idx as usize)?;
+        s.put(d, v)
+    }
+    RecBind(s,idx,val,_z) {
+        let v = s.get(val).clone();
+        s.vm.rec_bind(idx as usize, v)?;
+        Ok(true)
+    }
+    RecSeal(s,regs,_y,_z) {
+        let sealed = s.vm.rec_seal()?;
+        let slots = &s.data.keys[regs as usize];
+        for (&slot, val) in slots.iter().zip(sealed) {
+            s.put(slot, val)?;
+        }
+        Ok(true)
     }
 }
 

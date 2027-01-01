@@ -268,6 +268,7 @@ pub enum Form {
         value: T,
     },
     Let(String, T, T),
+    Rec(Vec<(String, T)>, T),
     Block(T),
     /// A local level-polymorphic binding was evaluated at its let site.
     /// Only its type indices and delayed code are specialized at each use.
@@ -665,6 +666,17 @@ impl T {
                 shadow_name(&mut inner, key);
                 Let(key.clone(), go(x, subst), go(r, &inner)).into()
             }
+            Rec(bindings, r) => {
+                let mut inner = Cow::Borrowed(subst);
+                for (key, _) in bindings {
+                    shadow_name(&mut inner, key);
+                }
+                let bindings = bindings
+                    .iter()
+                    .map(|(k, x)| (k.clone(), go(x, &inner)))
+                    .collect();
+                Rec(bindings, go(r, &inner)).into()
+            }
             Rebuild {
                 input,
                 recur,
@@ -777,6 +789,7 @@ impl T {
                     .collect(),
             ),
             Let(n, x, y) => Let(n.clone(), f(x), f(y)),
+            Rec(bs, y) => Rec(bs.iter().map(|(n, x)| (n.clone(), f(x))).collect(), f(y)),
             Block(t) => Block(f(t)),
             Specialized(q, args, body) => {
                 Specialized(q.clone(), args.iter().map(&mut *f).collect(), f(body))
@@ -836,6 +849,7 @@ impl T {
             }
             | Let(_, x, y)
             | At(x, _, y) => visit(x) || visit(y),
+            Rec(bs, y) => bs.iter().any(|(_, x)| visit(x)) || visit(y),
             Match(t, arms) => {
                 visit(t)
                     || arms.iter().any(|(head, body)| {
@@ -1208,6 +1222,13 @@ impl fmt::Display for T {
             AtLevels(x, _) => write!(f, "{x}"),
             Block(t) => write!(f, "{{ {t} }}"),
             Let(k, x, y) => write!(f, "let {} = {x}; {y}", name(k)),
+            Rec(bs, y) => {
+                f.write_str("rec { ")?;
+                for (k, x) in bs {
+                    write!(f, "let {} = {x}; ", name(k))?;
+                }
+                write!(f, "{y} }}")
+            }
         }
     }
 }

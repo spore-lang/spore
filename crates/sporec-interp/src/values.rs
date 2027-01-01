@@ -6,7 +6,7 @@ use std::ops::Deref;
 pub(super) type Bindings = BTreeMap<String, Value>;
 
 #[derive(Clone)]
-pub(super) struct Value(Rc<Data>);
+pub(super) struct Value(pub(super) Rc<Data>);
 impl Deref for Value {
     type Target = Data;
     fn deref(&self) -> &Data {
@@ -52,14 +52,15 @@ pub(super) enum Data {
         id: BigInt,
         request: Value,
     },
+    RecSlot(u64, usize),
+    SccNode {
+        group: Rc<scc::SccGroup>,
+        index: usize,
+    },
 }
 
-impl Drop for Data {
-    fn drop(&mut self) {
-        // User-defined trees can be as deep as lists. Drain only uniquely owned
-        // records and mutable cells, visiting heads before tails so long lists
-        // need constant space.
-        let mut pending = Vec::new();
+impl Data {
+    pub(super) fn detach(&mut self, pending: &mut Vec<Value>) {
         match self {
             Self::Record(_, fields) => {
                 pending.extend(fields.drain(..).rev().map(|(_, v)| v));
@@ -70,22 +71,26 @@ impl Drop for Data {
                     Self::Atom(Unit.into()).into(),
                 ));
             }
-            _ => return,
+            Self::SccNode { group, .. } => {
+                if let Some(grp) = Rc::get_mut(group) {
+                    grp.drain_external(pending);
+                }
+            }
+            _ => {}
         }
+    }
+}
+
+impl Drop for Data {
+    fn drop(&mut self) {
+        // User-defined trees can be as deep as lists. Drain only uniquely owned
+        // records and mutable cells, visiting heads before tails so long lists
+        // need constant space.
+        let mut pending = Vec::new();
+        self.detach(&mut pending);
         while let Some(mut child) = pending.pop() {
             if let Some(data) = Rc::get_mut(&mut child.0) {
-                match data {
-                    Self::Record(_, fields) => {
-                        pending.extend(fields.drain(..).rev().map(|(_, v)| v));
-                    }
-                    Self::Reference(cell) => {
-                        pending.push(std::mem::replace(
-                            cell.get_mut(),
-                            Self::Atom(Unit.into()).into(),
-                        ));
-                    }
-                    _ => {}
-                }
+                data.detach(&mut pending);
             }
         }
     }
@@ -94,8 +99,8 @@ impl Drop for Data {
 // Host byte lists may have an ordinary prefix and a compact suffix.
 // Only the prefix needs an index. Keep the suffix in its original storage.
 pub(super) struct ListIndex {
-    items: Vec<Value>,
-    tail: Value,
+    pub(super) items: Vec<Value>,
+    pub(super) tail: Value,
 }
 
 impl ListIndex {
@@ -175,6 +180,21 @@ impl Value {
         match &**self {
             Data::Closure(slots, ..) => slots.get(i),
             Data::ArrayIndex { closure, .. } => closure.slot(i),
+            Data::SccNode { group, index } => match &group.members[*index] {
+                scc::SccMember::Closure(slots, ..) => slots.get(i),
+                scc::SccMember::ArrayIndex {
+                    closure: scc::SccEdge::Internal(idx),
+                    ..
+                } => match &group.members[*idx] {
+                    scc::SccMember::Closure(slots, ..) => slots.get(i),
+                    _ => None,
+                },
+                scc::SccMember::ArrayIndex {
+                    closure: scc::SccEdge::External(closure),
+                    ..
+                } => closure.slot(i),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -228,6 +248,11 @@ impl Value {
                 step: value(step),
                 children: value(children),
             },
+            Data::RecSlot(..) => return self.clone(),
+            Data::SccNode { group, index } => Data::SccNode {
+                group: scc::at_levels_group(group, levels, &mut BTreeMap::new()),
+                index: *index,
+            },
         };
         Self(Rc::new(data))
     }
@@ -268,6 +293,11 @@ impl Value {
             } else {
                 "builtin.Nat.Succ"
             }),
+            Data::SccNode { group, index } => match &group.members[*index] {
+                scc::SccMember::Record(ty, _) => ty.head(),
+                scc::SccMember::Ticket { .. } => Some("task.Ticket"),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -285,6 +315,19 @@ impl Value {
             Data::Natural(k) if n == "previous" && k > &BigInt::from(0) => {
                 Some(Data::Natural(k - 1).into())
             }
+            Data::SccNode { group, index } => match &group.members[*index] {
+                scc::SccMember::Record(_, fs) => fs
+                    .iter()
+                    .find(|(k, _)| k == n)
+                    .map(|(_, edge)| edge.to_value(group)),
+                scc::SccMember::Ticket { request, .. } if n == "request" => {
+                    Some(request.to_value(group))
+                }
+                scc::SccMember::Ticket { id, .. } if n == "id" => {
+                    Some(Data::Atom(Integer(id.clone()).into()).into())
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -424,6 +467,96 @@ impl Machine<'_> {
                     step: step.clone(),
                 });
                 Ok(Apply(children.clone(), args, Convention::default()))
+            }
+            Data::SccNode { group, index } => {
+                let to_closed = |closed: &BTreeMap<String, scc::SccEdge>| -> Bindings {
+                    closed
+                        .iter()
+                        .map(|(k, e)| (k.clone(), e.to_value(group)))
+                        .collect()
+                };
+                match &group.members[*index] {
+                    scc::SccMember::ArrayIndex {
+                        closure,
+                        items,
+                        tail,
+                        ..
+                    } => {
+                        let closure = closure.to_value(group);
+                        if let [i, fallback] = args.as_slice()
+                            && let Ok(i) = native::integer(i)
+                        {
+                            let list_index = ListIndex {
+                                items: items.iter().map(|e| e.to_value(group)).collect(),
+                                tail: tail.to_value(group),
+                            };
+                            Ok(Return(
+                                list_index.get(i).unwrap_or_else(|| fallback.clone()),
+                            ))
+                        } else {
+                            Ok(Apply(closure, args, mode))
+                        }
+                    }
+                    scc::SccMember::Closure(ps, body, closed) => {
+                        let mut locals = to_closed(closed);
+                        let mut args = args.into_iter();
+                        for p in ps {
+                            if !mode.sends(self.layout, p) {
+                                continue;
+                            }
+                            let value = args.next().ok_or("missing runtime argument")?;
+                            if p.key != "_" {
+                                locals.insert(p.key.clone(), value);
+                            }
+                        }
+                        if args.next().is_some() {
+                            return Err("unexpected runtime argument".into());
+                        }
+                        Ok(Eval(body.clone(), Context::new(locals)))
+                    }
+                    scc::SccMember::Mapper {
+                        recur,
+                        input,
+                        body,
+                        closed,
+                    } => {
+                        let [arg] = args.as_slice() else {
+                            return Err("a structural map takes one value".into());
+                        };
+                        let mut locals = to_closed(closed);
+                        locals.insert(input.clone(), arg.clone());
+                        locals.insert(recur.clone(), f.clone());
+                        Ok(Eval(body.clone(), Context::new(locals)))
+                    }
+                    scc::SccMember::Line(a, b) => {
+                        let [coord] = args.as_slice() else {
+                            return Err("a path takes one coordinate".into());
+                        };
+                        match &**coord {
+                            Data::Atom(r) if r.is("0") => Ok(Return(a.to_value(group))),
+                            Data::Atom(r) if r.is("1") => Ok(Return(b.to_value(group))),
+                            _ => Err("invalid path coordinate".into()),
+                        }
+                    }
+                    scc::SccMember::Induction {
+                        motive,
+                        step,
+                        children,
+                    } => {
+                        let inductor =
+                            Data::Native("builtin.WellFoundedTree.induct".into(), vec![]).into();
+                        self.stack.push(Frame::Subtree {
+                            inductor,
+                            motive: motive.to_value(group),
+                            step: step.to_value(group),
+                        });
+                        Ok(Apply(children.to_value(group), args, Convention::default()))
+                    }
+                    _ => Err(format!(
+                        "runtime value {} cannot be called",
+                        f.display(self.image, None)?
+                    )),
+                }
             }
             _ => Err(format!(
                 "runtime value {} cannot be called",

@@ -1063,6 +1063,7 @@ fn record_field_owner(module: &Module, end: usize) -> Option<Option<String>> {
             Term::Member(root, ..)
             | Term::Project(root, _)
             | Term::Task(root)
+            | Term::Rec(root)
             | Term::Await(root) => in_expr(root, end),
             Term::Apply(f, args) | Term::Specialize(f, args) => {
                 in_expr(f, end).or_else(|| args.iter().find_map(|a| in_expr(a, end)))
