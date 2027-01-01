@@ -133,7 +133,7 @@ cd spore
 cargo run --locked -p spore -- check examples/grow.sp
 ```
 
-完整开发环境依次运行 `mise install`、`mise run setup`、`mise run check` 和 `mise run test`。包索引测试需要 Git 和 GnuPG，使用临时密钥，不需要个人签名密钥或索引账号。
+完整开发环境依次运行 `mise install`、`mise run setup`、`mise run check` 和 `mise run test`。包索引测试仅使用本地 Git 临时仓库，不需要签名密钥或索引账号。
 
 [驱动层](crates/sporec-driver)将[命令行工具](crates/spore)和[语言服务器](crates/spore-lsp)接入编译器。[原生后端](crates/sporec-codegen)和[解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。[实验性 Core 解释器](bootstrap/README.md)由 Spore 编写。
 

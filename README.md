@@ -133,7 +133,7 @@ cd spore
 cargo run --locked -p spore -- check examples/grow.sp
 ```
 
-For the full development environment, run `mise install`, `mise run setup`, `mise run check` and `mise run test`. Registry tests use Git and GnuPG with temporary keys. No personal signing key or registry account is needed.
+For the full development environment, run `mise install`, `mise run setup`, `mise run check` and `mise run test`. Registry tests use Git in local temporary repositories. No signing key or registry account is needed.
 
 The [driver](crates/sporec-driver) connects the [CLI](crates/spore) and [language server](crates/spore-lsp) to the compiler. The [native backend](crates/sporec-codegen) and [interpreter](crates/sporec-interp) share [execution contracts](crates/sporec-exec). The [experimental Core interpreter](bootstrap/README.md) is written in Spore.
 
