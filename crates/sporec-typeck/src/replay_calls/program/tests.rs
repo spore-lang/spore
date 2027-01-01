@@ -356,7 +356,8 @@ fn the_second_endpoint_follows_the_actual_recursive_arguments() {
     // Choosing directly from the projection would compare seed with
     // itself at every call, even though the kernel proves the full Id.
     assert!(good.contains("module Result = Family.Equation (Query.right-end problem) full"));
-    assert!(good.contains("module Chosen = Result.Chosen"));
+    assert!(good.contains("module OnCaller = Checking.Written 4096 tt accessOpen"));
+    assert!(good.contains("module Chosen = Result.Chosen OnCaller.observation"));
     // On a neutral tail, comparing the two recursive hold bodies
     // consumes the comparison budget. A diagnostic by itself cannot
     // certify either endpoint as unequal.
@@ -677,7 +678,7 @@ fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
     let good = project(&src, Convert).unwrap();
     assert!(good.contains("Checking.immediate 4096 tt localProof tt"));
     assert!(good.contains("Open.report localProof"));
-    assert!(good.contains("module Chosen = Family.Selected"));
+    assert!(good.contains("module Chosen = Family.Chosen OnCaller.observation"));
     assert!(good.contains("module Branch = Family.AtSite using (proof"));
     assert!(good.contains("module Samples = Family.Examples tt"));
     let blocked = src.replacen(
@@ -698,6 +699,8 @@ fn failure_keeps_the_original_branch_scope_and_stops_at_the_reported_leaf() {
         "failed-report localFailure ≡ (({scope} , true , true) ∷ ({scope} , false , false) ∷ [])"
     )));
     assert!(trace.contains("Open.stuck (there here) tt"));
+    assert!(trace.contains("Checking.Written 4096 tt accessOpen"));
+    assert!(!trace.contains("module Chosen ="));
     assert!(!trace.contains("Family.Ordered using (proof"));
     assert!(!trace.contains("Family.AtSite using (proof"));
     assert!(!trace.contains("Family.Examples"));

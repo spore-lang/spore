@@ -544,6 +544,21 @@ gives the recorded arguments in order and preserves the initial index.
 `Chosen.Later.same-calls` compares any successful run after assigning
 machine slots with the original calls under that assignment.
 
+`Checking.Written` takes `accessOpen`, the equality between the three
+reconstructed observations and the logs and heads emitted by the checker.
+The observation retains the original query and lookup policy.
+`Chosen.Replies` instantiates its saved arguments at each typed invocation.
+Forcing each of the three replies recovers the index of the initial call,
+even if the input list or the seed changed along the way.
+
+`Chosen.AccessLog.replay` permits a larger evaluation allowance and
+any changes outside the requested definitions. It needs the same answers
+at all requests, including denials. It preserves the complete open replies.
+Conversely, `requires` recovers those answers from the same three logs
+under two policies for the same declaration table. This converse does
+not apply across implementations. The recorded comparison verdicts
+remain separate from the local typing and conversion proofs.
+
 `Chosen.applies` requires the last site to be a direct call.
 `Application.After.from-site` identifies its result after any later
 kernel substitution. Every indexed return uses `Family.WithFields`,
@@ -557,7 +572,7 @@ For a recursive `Id`, `Identity` records both endpoint comparisons at
 each site and `Iteration.Equation` propagates the second along the same
 execution. The projected query compares the left endpoint with itself
 while deriving the shared recursion. The exporter selects
-`Result.Chosen` from the equation proved for the original right endpoint.
+`Result.Chosen` with `OnCaller.observation` from the original query.
 Consequently each step of `Chosen.recorded` compares both original
 endpoints, including when the data arguments occur in a different order.
 A separate source may reuse this endpoint proof via `Family.Via` only

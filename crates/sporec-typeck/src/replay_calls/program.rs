@@ -516,7 +516,12 @@ fn project(text: &str, expected: Expect) -> Option<String> {
         &obs.terms,
     )?;
     local::emit(&mut out, &schema, &raw, &prefix, failure)?;
-    out.push_str("  module OnCaller = Checking.Written 4096 tt using (module Converted; module Terms; Shared; transfer)\n  module Each = OnCaller.Terms Open.typed\n");
+    // Keep the report tied to the original query, including on the
+    // recursive Id path where the inductive pass projects the left side.
+    out.push_str(
+        "  module OnCaller = Checking.Written 4096 tt accessOpen using (observation; module Converted; module Terms; Shared; transfer)
+  module Each = OnCaller.Terms Open.typed\n",
+    );
     if matches!(expected, Expect::Blocked | Expect::PointwiseOnly) {
         let log = ReductionLog::default();
         let [x, _, z] = &obs.terms;
@@ -819,7 +824,7 @@ impl Probe<'_> {
   module General = Families.Sound group edges problem full using (all-inputs; related; head-result; pointwise)
   module Family = BranchKernel group edges Checking.projection certified
   module Result = Family.Equation (Query.right-end problem) full using (proof; module Natural; module Chosen)
-  module Chosen = Result.Chosen
+  module Chosen = Result.Chosen OnCaller.observation
   module Samples = Family.Examples tt
 certificate = Example.full\n");
         } else if matches!(obligation, Obligation::Counterexample(_)) {
@@ -895,7 +900,7 @@ certificate = Example.full\n");
                     "  module Agreement = OnCaller.Converted (Open.Sound.universal localProof)
   module Family = BranchKernel group edges problem certified
   module Exposed = Family.AtArm exposures
-  module Chosen = Family.Selected
+  module Chosen = Family.Chosen OnCaller.observation
   module Samples = Family.Examples tt\n",
                 );
                 out.push_str(if source.indexed.is_some() {
