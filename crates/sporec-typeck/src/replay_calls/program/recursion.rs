@@ -1,7 +1,11 @@
 //! A recursive result has the declaration's entire argument telescope.
 //! Specialize its written index, its resolved type and its termination
 //! matrix independently. Agda rechecks all three at the selected site.
-use super::{Probe, Source, bare, indexed::Indexed, matrix, seq};
+use super::{
+    Probe, Source, bare,
+    indexed::{Families, Indexed, Transfer},
+    matrix, seq,
+};
 use crate::{
     core::{Slot, Subst, T},
     termination,
@@ -18,22 +22,32 @@ pub(super) struct Caller<'a> {
 }
 
 impl Caller<'_> {
-    pub(super) fn recursive(&self, f: &Expr, args: &[Expr]) -> Option<(Expr, Vec<Expr>)> {
-        let xs = if let Some(i) = self.indexed {
-            i.forwarded(f, args)?
+    pub(super) fn recursive(
+        &self,
+        f: &Expr,
+        args: &[Expr],
+    ) -> Option<(Expr, Vec<Expr>, Option<Transfer>)> {
+        let (xs, families) = if let Some(i) = self.indexed {
+            i.recursive(f, args, self.goal)?
         } else {
             (bare(f)? == self.name).then_some(())?;
-            args
+            (args, Families::Retain)
         };
         (xs.len() == self.params.len()).then_some(())?;
         let mut index = self.goal.clone();
-        Instantiation {
-            formals: self.params,
-            xs,
-            bound: vec![],
+        if !families.constant() {
+            Instantiation {
+                formals: self.params,
+                xs,
+                bound: vec![],
+            }
+            .term(&mut index)?;
         }
-        .term(&mut index)?;
-        Some((index, xs.to_vec()))
+        let transfer = match self.indexed {
+            Some(i) => Some(i.transfer(families, &index, &args[xs.len()..])?),
+            None => None,
+        };
+        Some((index, xs.to_vec(), transfer))
     }
 }
 
@@ -138,35 +152,59 @@ pub(super) fn specialize(formals: &[Slot], args: &[T]) -> Option<Subst> {
 
 impl Source {
     pub(super) fn recursive(&self) -> bool {
-        self.leaves.iter().any(|leaf| leaf.arguments.is_some())
+        self.leaves.iter().any(|leaf| {
+            leaf.arguments.is_some() || leaf.block.as_ref().is_some_and(|b| b.recursive())
+        })
     }
 
     pub(super) fn recursive_id(&self) -> bool {
         self.indexed.is_none() && self.recursive()
     }
 
-    pub(super) fn iteration(&self, run: &Probe<'_>, out: &mut String) -> Option<()> {
-        let width = run.ends.slots.len() + self.indexed.as_ref().map_or(0, |i| i.count() + 1);
+    pub(super) fn iteration(
+        &self,
+        run: &Probe<'_>,
+        out: &mut String,
+        failure: Option<(&[usize], &[usize])>,
+    ) -> Option<()> {
+        let width = run.ends.slots.len() + self.indexed.as_ref().map_or(0, Indexed::width);
         let calls = termination::structural_inputs(
             &run.ends.checker,
             std::slice::from_ref(&self.owner),
             &[width],
+            self.indexed.as_ref().map_or(1, Indexed::closure_inputs),
         )?;
         let [callbacks] = calls.captures.as_slice() else {
             return None;
         };
-        // The final parameter may be forwarded, never replaced by
-        // a smaller closure or the result of a captured call.
-        (!calls.calls.is_empty()
-            && calls.rejected.is_empty()
-            && calls.cycles.is_empty()
-            && callbacks.iter().all(Option::is_none))
-        .then_some(())?;
+        // Only explicit data descent can license this transfer.
+        // Never use a synthetic closure edge for a new callback.
+        (!calls.calls.is_empty() && calls.rejected.is_empty() == failure.is_none()).then_some(())?;
+        if self.indexed.is_some() {
+            let slots = seq(callbacks.iter().map(|slot| {
+                Some(slot.map_or_else(|| "miss".to_owned(), |j| format!("(hit {j})")))
+            }))?;
+            writeln!(
+                out,
+                "  module Saved = OperandFlow group edges signature layout
+  capturedOperands : Saved.report ≡ {slots}
+  capturedOperands = refl"
+            )
+            .ok()?;
+            super::cycles(out, &calls, "Saved", "Saved", |_, i, j| {
+                format!("(Saved.source {i} {j} refl)")
+            })?;
+        } else {
+            (calls.cycles.is_empty() && callbacks.iter().all(Option::is_none)).then_some(())?;
+        }
         let matrices = seq(calls
             .calls
             .iter()
             .map(|(x, y, m)| ((*x, *y) == (0, 0)).then(|| matrix(m))))?;
-        let convention = if self.indexed.is_some() {
+        let convention = if self.changing() {
+            writeln!(out,"  module Recursion = Iteration group edges problem layout {} using (module Check; dependent)", run.boundary()).ok()?;
+            "(Recursion.dependent signature)"
+        } else if self.indexed.is_some() {
             writeln!(
                 out,
                 "  module Recursion = Iteration group edges problem layout {} using (module Check; with-fields)",
@@ -180,10 +218,42 @@ impl Source {
             );
             "Recursion.by-identity"
         };
+        if self.branching() {
+            writeln!(out,"  module Transfers = Recursion.Check declaration {convention} {matrices} using (module Branches; module Cycle)
+  module Split = Transfers.Branches signature resultMode refl").ok()?;
+            if let Some((leaf, call)) = failure {
+                let path = |p: &[usize]| seq(p.iter().map(|i| Some(i.to_string())));
+                let (owner, bad) = calls.rejected.first()?;
+                (*owner == 0 && calls.rejected.len() == 1).then_some(())?;
+                return writeln!(
+                    out,
+                    "  module Failed = Split.Refusal tt
+  typed = Failed.checked
+  nonDecreasing : Failed.address tt ≡ ({} , {})
+  nonDecreasing = refl
+  impossibleOrder = Failed.fails tt
+  impossibleClosure = Transfers.Cycle.refute {} tt",
+                    path(leaf)?,
+                    path(call)?,
+                    matrix(bad)
+                )
+                .ok();
+            }
+            let mut inputs = "Inlets.ordinary".to_owned();
+            for slot in run.ends.slots.iter().rev() {
+                if run.schema.binary(&slot.ty) {
+                    inputs = format!("(Inlets.binary {inputs})");
+                } else if inputs != "Inlets.ordinary" {
+                    inputs = format!("(Inlets.prepend {inputs})");
+                }
+            }
+            return writeln!(out,"  module Execution = Split.Accepted tt tt
+  module Results = Tree.Verified group edges problem {inputs} declaration signature resultMode Execution.formed Execution.execute using (module Sample)").ok();
+        }
         writeln!(
             out,
             "  module Transfers = Recursion.Check declaration {convention} {matrices} using (module Verified)
-  module Execution = Transfers.Verified tt tt using (certified; module Equation)
+  module Execution = Transfers.Verified tt tt using (certified; suffix; module Equation)
   certified = Execution.certified"
         )
         .ok()

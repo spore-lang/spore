@@ -4,7 +4,7 @@
 use super::super::source::{bare, plain, user_name};
 use crate::{
     Checker,
-    core::{Form, Slot, T},
+    core::{Form, Pat, Slot, T, plain_arm},
 };
 use sporec_parser::{ArrowPurity, Expr, Item, Kind, Param, Source, Term};
 
@@ -25,11 +25,13 @@ pub(super) fn binary(op: &str, parts: &[String], empty: &str) -> String {
 }
 
 pub(super) fn ordinary(x: &Item, k: Kind) -> bool {
+    x.levels.is_empty() && x.generics.is_empty() && parameterized(x, k)
+}
+
+pub(super) fn parameterized(x: &Item, k: Kind) -> bool {
     x.kind == k
         && x.source == Source::Ordinary
         && !x.erased
-        && x.levels.is_empty()
-        && x.generics.is_empty()
         && x.params.is_empty()
         && x.constraints.is_empty()
         && x.body.is_none()
@@ -89,6 +91,10 @@ impl Constructor<'_> {
 
     pub fn pattern(&self, payload: String) -> String {
         self.wrap(payload, Encoding::Pattern)
+    }
+
+    pub fn is_fork(&self) -> bool {
+        self.family.branch == Some(self.index)
     }
 
     pub fn data(&self, parts: &[String]) -> String {
@@ -221,6 +227,20 @@ impl Types {
         })
     }
 
+    fn family(&self, ty: &T) -> Option<&Family> {
+        let Form::Nominal(root, args) = &**ty else {
+            return None;
+        };
+        args.is_empty().then_some(())?;
+        let name = root.strip_prefix("#root.")?;
+        self.families.iter().find(|f| f.name == name)
+    }
+
+    pub fn binary(&self, ty: &T) -> bool {
+        self.family(ty)
+            .is_some_and(|f| f.branch.is_some_and(|i| f.fields[i] == "bool"))
+    }
+
     // Choose an ordinary constructor for a closed probe. Its fields
     // use exactly the headers checked when reading the declaration.
     pub fn probe(
@@ -230,13 +250,14 @@ impl Types {
         sample: usize,
         mut generate: impl FnMut(&T, usize) -> Option<T>,
     ) -> Option<T> {
-        let Form::Nominal(root, args) = &**ty else {
-            return None;
+        let root = ty.head()?;
+        let family = self.family(ty)?;
+        let index = match family.branch {
+            Some(i) if self.binary(ty) => 1 - i,
+            Some(_) => return None,
+            None => sample.min(family.cases.len() - 1),
         };
-        let name = root.strip_prefix("#root.")?;
-        let family = self.families.iter().find(|f| f.name == name)?;
-        (args.is_empty() && family.branch.is_none()).then_some(())?;
-        let (case, labels) = &family.cases[sample.min(family.cases.len() - 1)];
+        let (case, labels) = &family.cases[index];
         let tag = format!("{root}.{case}");
         let mut cells = vec![];
         for (j, label) in labels.iter().enumerate() {
@@ -247,7 +268,45 @@ impl Types {
                 .as_ref()?;
             cells.push((label.clone(), generate(field, j)?));
         }
-        Some(Form::Record(T::named(&tag), cells).into())
+        // Generate two genuinely different children. A leaf with a
+        // zero label can select a different row from its sibling.
+        let Some(i) = family.branch else {
+            return Some(Form::Record(T::named(&tag), cells).into());
+        };
+        let (constructor, names) = &family.cases[i];
+        let [name] = names.as_slice() else {
+            return None;
+        };
+        let fork = |l: T, r: T| {
+            let slot = Slot::new("#binary", T::builtin("Bool"));
+            let body = Form::Match(
+                slot.term(),
+                vec![
+                    plain_arm(Pat::Bool(true), l),
+                    plain_arm(Pat::Bool(false), r),
+                ],
+            );
+            let pair = T::from(Form::Lambda(vec![slot], body.into()));
+            T::from(Form::Record(
+                T::named(&format!("{root}.{constructor}")),
+                vec![(name.clone(), pair)],
+            ))
+        };
+        let leaf = |j: usize| {
+            let mut fields = cells.clone();
+            if let Some((_, t)) = fields.first_mut()
+                && matches!(&**t, Form::Integer(_))
+            {
+                *t = Form::Integer(j.into()).into();
+            }
+            T::from(Form::Record(T::named(&tag), fields))
+        };
+        Some(match sample {
+            0 => leaf(0),
+            1 => fork(leaf(1), leaf(2)),
+            2 => fork(leaf(0), leaf(1)),
+            _ => fork(fork(leaf(1), leaf(2)), leaf(0)),
+        })
     }
 
     pub fn record(&self, tag: &T) -> Option<Constructor<'_>> {
