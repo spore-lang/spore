@@ -71,36 +71,14 @@ PyPI description against the checkout. Tag builds always run the full pipeline.
 
 ## macOS runner selection
 
-Both macOS jobs default to GitHub-hosted `macos-26`. Only the arm64 build
-(6 CPUs, 8 GiB) and post-publish installation check (2 CPUs, 4 GiB) can use
-Manifold. Each runs in a fresh Tart VM, one at a time. Assembly, publication,
-PyPI OIDC and attestations stay on GitHub-hosted Ubuntu. A hosted attestation
-of the assembled bundle does not mean every input was built on a hosted runner.
-
-Before opting in, verify the dedicated release image, both VM sizes, cleanup
-on cancellation and the controller rules. Pin the executor, workflow, job names,
-actors and exact **bare** branches or tags on Manifold. The runner needs both
-`github.native` and `github.tart-release`; the CodSpeed rule and image are not
-sufficient. The controller rechecks the revision before issuing a one-use grant.
-
-Set the repository variable `MANIFOLD_MACOS_CD` to one exact `login:ref` per
-line, with the full Git ref and no wildcards. Start with only
-`maintainer:refs/heads/main` (replace `maintainer` with the actual login).
-Dispatch on the current main tip, verify the guest and both artifacts, and
-confirm the runner and clone are gone. This rehearsal does not publish.
-
-- For a direct PR into `main`, list the **source** branch, for example
-  `maintainer:refs/heads/ci/rehearsal`. The PR author, original actor and
-  triggering actor must be the same account. Forks use GitHub-hosted runners.
-- For a release, enable both rules for the exact version before listing e.g.
-  `maintainer:refs/tags/v1.2.3`. Use a signed annotated tag verified by GitHub
-  with no same-named branch. Only a tag push runs the installation check.
-
-Remove the entry before disabling the rules. New runs and partial reruns that
-reuse an earlier attempt's preparation use GitHub-hosted runners. GitHub does
-not reroute an already queued job. Drain outstanding work and reconcile VM
-cleanup first. If publication succeeded, retry only the failed installation
-check, not publication. Never move or repush a release tag to test a runner.
+The macOS `build` and `distribution` jobs default to GitHub-hosted `macos-26`.
+Setting the repository variable `MANIFOLD_MACOS_CD` to `true` routes
+same-repository macOS builds (`manifold-macos-arm64-build`) and post-publish
+checks (`manifold-macos-arm64-verify`) to disposable Manifold macOS VMs, using
+the run-attempt label so Manifold enforces job and revision policy. Fork PRs
+always stay on GitHub-hosted runners, and assembly, publication, PyPI OIDC, and
+attestations remain on GitHub-hosted Ubuntu. Unset `MANIFOLD_MACOS_CD` to
+revert new runs to `macos-26`.
 
 ## Consuming Published Releases
 
@@ -127,6 +105,6 @@ check, not publication. Never move or repush a release tag to test a runner.
   merged on `main`, then push the matching tag:
 
 ```sh
-git tag -s v0.0.1-alpha.1 -m "Spore v0.0.1-alpha.1"
+git tag -a v0.0.1-alpha.1 -m "Spore v0.0.1-alpha.1"
 git push origin v0.0.1-alpha.1
 ```
