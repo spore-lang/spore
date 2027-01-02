@@ -249,25 +249,35 @@ impl Checker {
         fields
     }
     pub(super) fn lookup_member(&self, ty: &T, n: &str) -> Option<(String, T)> {
+        self.resolve_member::<false>(ty, n)
+            .map(|(key, owner, _)| (key, owner))
+    }
+
+    fn resolve_member<const TRACE: bool>(&self, ty: &T, n: &str) -> Option<(String, T, Vec<T>)> {
         let owner = ty.head()?;
         let q = join(owner, n);
         let alt = join(owner, &format!("#instance:{n}"));
-        if self.world.defs.contains_key(&alt) {
-            return Some((alt, ty.clone()));
-        }
-        if self
+        let (key, owner, mut path) = if self.world.defs.contains_key(&alt) {
+            (alt, ty.clone(), Vec::new())
+        } else if self
             .world
             .defs
             .get(&q)
             .is_some_and(|d| instance(d.item.kind))
         {
-            return Some((q, ty.clone()));
+            (q, ty.clone(), Vec::new())
+        } else {
+            // A second path to an open slot cannot undo a fixed member.
+            self.parents(ty)
+                .into_iter()
+                .filter_map(|p| self.resolve_member::<TRACE>(&p, n))
+                .max_by_key(|(member, ..)| self.world.defs[member].item.kind != Kind::Field)?
+        };
+        // Unwind only along the winning path. No second search through parents.
+        if TRACE {
+            path.push(ty.clone());
         }
-        // A second path to an open slot cannot undo a fixed member.
-        self.parents(ty)
-            .into_iter()
-            .filter_map(|p| self.lookup_member(&p, n))
-            .max_by_key(|(member, _)| self.world.defs[member].item.kind != Kind::Field)
+        Some((key, owner, path))
     }
     pub(super) fn ensure_layout(&mut self, ty: &T) -> Result<()> {
         if let Some(q) = ty.head()
@@ -425,7 +435,12 @@ impl Checker {
             return Ok(Value::new(obj.term.select(&i.to_string()), ty).with(obj.flow));
         }
         self.ensure_layout(&view)?;
-        let Some((key, owner)) = self.lookup_member(&view, n) else {
+        let resolved = if self.selections.is_some() && !env.trusted {
+            self.resolve_member::<true>(&view, n)
+        } else {
+            self.resolve_member::<false>(&view, n)
+        };
+        let Some((key, owner, mut path)) = resolved else {
             return Err(error(
                 span,
                 "unknown_member",
@@ -456,6 +471,29 @@ impl Checker {
         };
         if decl.item.erased {
             self.erased_reads.insert(term.clone());
+        }
+        if let Some(selections) = &mut self.selections
+            && !env.trusted
+        {
+            path.reverse();
+            let site = SelectionSite {
+                file: env.file,
+                start: span.start,
+                end: span.end,
+                interpretation: matches!(decl.item.kind, Kind::AsType | Kind::AsFn),
+            };
+            selections.insert(
+                site,
+                MemberSelection {
+                    file: env.file,
+                    span,
+                    key: core::unqualify(&key).to_owned(),
+                    kind: decl.item.kind,
+                    path,
+                    self_type: complete,
+                    ty: ty.clone(),
+                },
+            );
         }
         Ok(Value::new(term, ty).with(obj.flow))
     }

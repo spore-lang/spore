@@ -2,7 +2,7 @@
 name = "spore-lang"
 description = "Spore language toolkit"
 readme = "README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "Zhan Rongrui" }]
 keywords = ["compiler", "language", "spore"]
@@ -14,7 +14,10 @@ classifiers = [
   "Operating System :: OS Independent",
   "Programming Language :: Python",
   "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Programming Language :: Rust",
   "Topic :: Software Development :: Compilers",
 ]

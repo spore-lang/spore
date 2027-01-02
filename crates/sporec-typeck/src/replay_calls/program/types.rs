@@ -4,7 +4,7 @@
 use super::super::source::{bare, plain, user_name};
 use crate::{
     Checker,
-    core::{Form, Slot, T},
+    core::{Form, Pat, Slot, T, plain_arm},
 };
 use sporec_parser::{ArrowPurity, Expr, Item, Kind, Param, Source, Term};
 
@@ -16,7 +16,7 @@ pub(super) fn list(expr: &Expr) -> Option<&Expr> {
     (bare(base)? == "List").then_some(ty)
 }
 
-fn binary(op: &str, parts: &[String], empty: &str) -> String {
+pub(super) fn binary(op: &str, parts: &[String], empty: &str) -> String {
     match parts {
         [] => empty.into(),
         [one] => one.clone(),
@@ -25,11 +25,13 @@ fn binary(op: &str, parts: &[String], empty: &str) -> String {
 }
 
 pub(super) fn ordinary(x: &Item, k: Kind) -> bool {
+    x.levels.is_empty() && x.generics.is_empty() && parameterized(x, k)
+}
+
+pub(super) fn parameterized(x: &Item, k: Kind) -> bool {
     x.kind == k
         && x.source == Source::Ordinary
         && !x.erased
-        && x.levels.is_empty()
-        && x.generics.is_empty()
         && x.params.is_empty()
         && x.constraints.is_empty()
         && x.body.is_none()
@@ -38,6 +40,7 @@ pub(super) fn ordinary(x: &Item, k: Kind) -> bool {
         && x.purity == ArrowPurity::Pure
 }
 
+#[derive(Clone)]
 struct Family {
     name: String,
     cases: Vec<(String, Vec<String>)>,
@@ -68,6 +71,20 @@ enum Encoding {
 }
 
 impl Constructor<'_> {
+    // Ordinary alternatives use a right-nested sum. A tree instead
+    // puts its recursive constructor on the right in either order.
+    pub fn outer_tag(&self) -> &'static str {
+        if self
+            .family
+            .branch
+            .map_or(self.index != 0, |i| self.index == i)
+        {
+            "right"
+        } else {
+            "left"
+        }
+    }
+
     pub fn construct(&self, parts: &[String]) -> String {
         self.wrap(binary("put tuple", parts, "sole"), Encoding::Expression)
     }
@@ -76,13 +93,17 @@ impl Constructor<'_> {
         self.wrap(payload, Encoding::Pattern)
     }
 
+    pub fn is_fork(&self) -> bool {
+        self.family.branch == Some(self.index)
+    }
+
     pub fn data(&self, parts: &[String]) -> String {
         self.wrap(binary("pack tuple", parts, "one"), Encoding::Data)
     }
 
     fn wrap(&self, payload: String, mode: Encoding) -> String {
         if let Some(i) = self.family.branch {
-            let s = if self.index == i { "right" } else { "left" };
+            let s = self.outer_tag();
             return match mode {
                 Encoding::Pattern => format!("(tag {s} {payload})"),
                 Encoding::Data => format!("(wrap {s} {payload})"),
@@ -113,7 +134,10 @@ impl Constructor<'_> {
 }
 
 #[derive(Default)]
-pub(super) struct Types(Vec<Family>);
+pub(super) struct Types {
+    families: Vec<Family>,
+    parameters: Vec<String>,
+}
 
 impl Types {
     pub fn read(items: &[Item], checker: &Checker) -> Option<Self> {
@@ -144,7 +168,7 @@ impl Types {
                     let key = format!("{root}.{}.{}", case.name.node, field.name.node);
                     let actual = checker.headers.get(&key)?.result.as_ref()?;
                     let annotation = field.annotation.as_ref()?;
-                    let shape = Shape::checked(annotation, actual)?;
+                    let shape = Shape::checked(annotation, actual, &table.parameters)?;
                     let ty = if let Shape::Arrow(input, result) = &shape
                         && **result == Shape::Named(name)
                     {
@@ -162,14 +186,35 @@ impl Types {
                 family.cases.push((case.name.node.clone(), labels));
                 family.fields.push(binary("product", &types, "unit"));
             }
-            table.0.push(family);
+            table.families.push(family);
         }
         Some(table)
     }
 
+    // Check the generic declaration before substituting. A and B
+    // can both be Int at a call without being the same binder.
+    pub(super) fn bind(&self, slots: &[Slot]) -> Option<Self> {
+        let mut parameters = vec![];
+        for slot in slots {
+            let name = slot.key.split_once('#')?.1;
+            (!matches!(name, "Int" | "Bool" | "Nat" | "List")
+                && !self.families.iter().any(|f| f.name == name))
+            .then_some(())?;
+            parameters.push(slot.key.clone());
+        }
+        Some(Self {
+            families: self.families.clone(),
+            parameters,
+        })
+    }
+
+    pub(super) fn generic(&self) -> bool {
+        !self.parameters.is_empty()
+    }
+
     pub fn constructor(&self, name: &str, case: &str, tag: &str) -> Option<Constructor<'_>> {
         (tag == format!("#root.{name}.{case}")).then_some(())?;
-        let family = self.0.iter().find(|f| f.name == name)?;
+        let family = self.families.iter().find(|f| f.name == name)?;
         let (index, (_, fields)) = family
             .cases
             .iter()
@@ -182,6 +227,20 @@ impl Types {
         })
     }
 
+    fn family(&self, ty: &T) -> Option<&Family> {
+        let Form::Nominal(root, args) = &**ty else {
+            return None;
+        };
+        args.is_empty().then_some(())?;
+        let name = root.strip_prefix("#root.")?;
+        self.families.iter().find(|f| f.name == name)
+    }
+
+    pub fn binary(&self, ty: &T) -> bool {
+        self.family(ty)
+            .is_some_and(|f| f.branch.is_some_and(|i| f.fields[i] == "bool"))
+    }
+
     // Choose an ordinary constructor for a closed probe. Its fields
     // use exactly the headers checked when reading the declaration.
     pub fn probe(
@@ -191,13 +250,14 @@ impl Types {
         sample: usize,
         mut generate: impl FnMut(&T, usize) -> Option<T>,
     ) -> Option<T> {
-        let Form::Nominal(root, args) = &**ty else {
-            return None;
+        let root = ty.head()?;
+        let family = self.family(ty)?;
+        let index = match family.branch {
+            Some(i) if self.binary(ty) => 1 - i,
+            Some(_) => return None,
+            None => sample.min(family.cases.len() - 1),
         };
-        let name = root.strip_prefix("#root.")?;
-        let family = self.0.iter().find(|f| f.name == name)?;
-        (args.is_empty() && family.branch.is_none()).then_some(())?;
-        let (case, labels) = &family.cases[sample.min(family.cases.len() - 1)];
+        let (case, labels) = &family.cases[index];
         let tag = format!("{root}.{case}");
         let mut cells = vec![];
         for (j, label) in labels.iter().enumerate() {
@@ -208,7 +268,45 @@ impl Types {
                 .as_ref()?;
             cells.push((label.clone(), generate(field, j)?));
         }
-        Some(Form::Record(T::named(&tag), cells).into())
+        // Generate two genuinely different children. A leaf with a
+        // zero label can select a different row from its sibling.
+        let Some(i) = family.branch else {
+            return Some(Form::Record(T::named(&tag), cells).into());
+        };
+        let (constructor, names) = &family.cases[i];
+        let [name] = names.as_slice() else {
+            return None;
+        };
+        let fork = |l: T, r: T| {
+            let slot = Slot::new("#binary", T::builtin("Bool"));
+            let body = Form::Match(
+                slot.term(),
+                vec![
+                    plain_arm(Pat::Bool(true), l),
+                    plain_arm(Pat::Bool(false), r),
+                ],
+            );
+            let pair = T::from(Form::Lambda(vec![slot], body.into()));
+            T::from(Form::Record(
+                T::named(&format!("{root}.{constructor}")),
+                vec![(name.clone(), pair)],
+            ))
+        };
+        let leaf = |j: usize| {
+            let mut fields = cells.clone();
+            if let Some((_, t)) = fields.first_mut()
+                && matches!(&**t, Form::Integer(_))
+            {
+                *t = Form::Integer(j.into()).into();
+            }
+            T::from(Form::Record(T::named(&tag), fields))
+        };
+        Some(match sample {
+            0 => leaf(0),
+            1 => fork(leaf(1), leaf(2)),
+            2 => fork(leaf(0), leaf(1)),
+            _ => fork(fork(leaf(1), leaf(2)), leaf(0)),
+        })
     }
 
     pub fn record(&self, tag: &T) -> Option<Constructor<'_>> {
@@ -232,12 +330,12 @@ impl Types {
     }
 
     pub fn annotated(&self, e: &Expr, t: &T) -> Option<String> {
-        self.encode(&Shape::checked(e, t)?)
+        self.encode(&Shape::checked(e, t, &self.parameters)?)
     }
 
     // List literals and inferred lambda parameters may lack annotations.
     pub fn carrier(&self, t: &T) -> Option<String> {
-        self.encode(&Shape::core(t)?)
+        self.encode(&Shape::core(t, &self.parameters)?)
     }
 
     fn encode(&self, ty: &Shape<'_>) -> Option<String> {
@@ -245,9 +343,25 @@ impl Types {
             Shape::Named("Int") => "int".into(),
             Shape::Named("Bool") => "bool".into(),
             Shape::Named("Nat") => "(list unit)".into(),
-            Shape::Named(n) => self.0.iter().find(|f| f.name == *n)?.ty(),
+            Shape::Named(n) => {
+                if let Some(i) = self
+                    .parameters
+                    .iter()
+                    .position(|key| key.split_once('#').is_some_and(|(_, name)| name == *n))
+                {
+                    format!("param{i}")
+                } else {
+                    self.families.iter().find(|f| f.name == *n)?.ty()
+                }
+            }
             Shape::List(a) => format!("(list {})", self.encode(a)?),
-            Shape::Pair(a, b) => format!("(product {} {})", self.encode(a)?, self.encode(b)?),
+            Shape::Tuple(xs) => {
+                let parts = xs
+                    .iter()
+                    .map(|x| self.encode(x))
+                    .collect::<Option<Vec<_>>>()?;
+                binary("product", &parts, "unit")
+            }
             Shape::Arrow(a, b) => format!("({} ⇒ {})", self.encode(a)?, self.encode(b)?),
         })
     }
@@ -259,27 +373,25 @@ impl Types {
 enum Shape<'a> {
     Named(&'a str),
     List(Box<Self>),
-    Pair(Box<Self>, Box<Self>),
+    Tuple(Vec<Self>),
     Arrow(Box<Self>, Box<Self>),
 }
 
 impl<'a> Shape<'a> {
-    fn checked(e: &'a Expr, t: &T) -> Option<Self> {
+    fn checked(e: &'a Expr, t: &T, params: &[String]) -> Option<Self> {
         let source = Self::source(e)?;
-        (source == Shape::core(t)?).then_some(source)
+        (source == Shape::core(t, params)?).then_some(source)
     }
 
     fn source(e: &'a Expr) -> Option<Self> {
         match &e.node {
             Term::Name(..) => Some(Self::Named(bare(e)?)),
             Term::Specialize(..) => Some(Self::List(Box::new(Self::source(list(e)?)?))),
-            Term::TupleType(xs) => {
-                let [a, b] = xs.as_slice() else { return None };
-                Some(Self::Pair(
-                    Box::new(Self::source(plain(a)?)?),
-                    Box::new(Self::source(plain(b)?)?),
-                ))
-            }
+            Term::TupleType(xs) if xs.len() >= 2 => Some(Self::Tuple(
+                xs.iter()
+                    .map(|x| Self::source(plain(x)?))
+                    .collect::<Option<_>>()?,
+            )),
             Term::Arrow {
                 implicit: false,
                 params,
@@ -296,8 +408,9 @@ impl<'a> Shape<'a> {
         }
     }
 
-    fn core(t: &'a T) -> Option<Self> {
+    fn core(t: &'a T, params: &[String]) -> Option<Self> {
         match &**t {
+            Form::Local(key) if params.contains(key) => Some(Self::Named(key.split_once('#')?.1)),
             Form::Nominal(n, xs) if xs.is_empty() => {
                 let (prefix, name) = n.split_once('.')?;
                 let builtin = matches!(name, "Int" | "Bool" | "Nat");
@@ -305,22 +418,22 @@ impl<'a> Shape<'a> {
             }
             Form::Nominal(n, xs) if n == "builtin.List" => {
                 let [x] = xs.as_slice() else { return None };
-                Some(Self::List(Box::new(Self::core(x)?)))
+                Some(Self::List(Box::new(Self::core(x, params)?)))
             }
-            Form::Sigma(xs) => {
-                let [x, y] = xs.as_slice() else { return None };
-                (!x.upper && !x.erased && !y.upper && !y.erased).then_some(())?;
-                Some(Self::Pair(
-                    Box::new(Self::core(&x.ty)?),
-                    Box::new(Self::core(&y.ty)?),
+            Form::Sigma(xs) if xs.len() >= 2 => {
+                xs.iter().all(|x| !x.upper && !x.erased).then_some(())?;
+                Some(Self::Tuple(
+                    xs.iter()
+                        .map(|x| Self::core(&x.ty, params))
+                        .collect::<Option<_>>()?,
                 ))
             }
             Form::Pi(xs, p, r) if p.is_pure() => {
                 let [x] = xs.as_slice() else { return None };
                 (!x.upper && !x.erased).then_some(())?;
                 Some(Self::Arrow(
-                    Box::new(Self::core(&x.ty)?),
-                    Box::new(Self::core(r)?),
+                    Box::new(Self::core(&x.ty, params)?),
+                    Box::new(Self::core(r, params)?),
                 ))
             }
             _ => None,

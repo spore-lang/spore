@@ -106,6 +106,36 @@ pub struct InstanceMember {
     pub target: Option<(usize, Span)>,
 }
 
+/// A successful instance selection in user code, including implicit `as type`
+/// and `as fn` interpretations. Declaration and record labels are excluded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemberSelection {
+    /// Index of the module containing the use site.
+    pub file: usize,
+    /// Byte range of the expression being selected or interpreted.
+    pub span: Span,
+    /// Declaration key, with the same qualification as [`InstanceMember::key`].
+    pub key: String,
+    /// Field, property, method, or implicit interpretation.
+    pub kind: Kind,
+    /// Instantiated views from the lookup start to the defining owner, inclusive.
+    pub path: Vec<Type>,
+    /// Receiver type substituted for `Self`, which may differ from the owner.
+    pub self_type: Type,
+    /// Member type after binding the receiver, before any call arguments.
+    pub ty: Type,
+}
+
+// A retry replaces an earlier selection at the same site. An interpretation
+// can share its span with the field or property that supplies the receiver.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct SelectionSite {
+    file: usize,
+    start: usize,
+    end: usize,
+    interpretation: bool,
+}
+
 #[derive(Default, Debug)]
 pub struct Report {
     pub signatures: BTreeMap<String, T>,
@@ -307,6 +337,7 @@ struct Checker {
     fixed_captures: BTreeSet<String>,
     let_bindings: BTreeSet<String>,
     report: Report,
+    selections: Option<BTreeMap<SelectionSite, MemberSelection>>,
     fact_heads: Option<std::cell::RefCell<normalize::FactHeads>>,
     headers: BTreeMap<String, Header>,
     defaults: BTreeMap<String, Pat>,
@@ -335,6 +366,8 @@ struct Checker {
     input_kinds: Subst,
     level_solutions: Subst,
     fresh: usize,
+    // Conversion locals never become source keys or escape a comparison.
+    comparison_locals: std::cell::Cell<usize>,
 }
 impl Checker {
     // Headers and bodies are elaborated lazily, possibly while checking a caller
@@ -369,7 +402,26 @@ pub fn check(modules: &[ast::Module]) -> Result<Report> {
     check_world(World::collect(modules)?)
 }
 pub fn check_package(names: &[String], modules: &[ast::Module]) -> Result<Report> {
-    package(names, modules, None)
+    check_world(package(names, modules)?)
+}
+
+/// Check the same input as [`check_package`], also retaining member selections
+/// in source order. Only the final, successful checking pass is exposed.
+/// A selection precedes its implicit interpretation at the same span.
+pub fn check_package_with_selections(
+    names: &[String],
+    modules: &[ast::Module],
+) -> Result<(Report, Vec<MemberSelection>)> {
+    let mut checker = elaborate_with(package(names, modules)?, None, true)?;
+    let mut selections: Vec<_> = checker.selections.take().unwrap().into_values().collect();
+    for selection in &mut selections {
+        for view in &mut selection.path {
+            *view = checker.resolve_levels(view);
+        }
+        selection.self_type = checker.resolve_levels(&selection.self_type);
+        selection.ty = checker.resolve_levels(&selection.ty);
+    }
+    Ok((checker.report, selections))
 }
 
 impl CheckSession {
@@ -383,14 +435,11 @@ impl CheckSession {
     }
     /// Check a new complete set of modules, reusing termination work when possible.
     pub fn check_package(&mut self, names: &[String], modules: &[ast::Module]) -> Result<Report> {
-        self.commit(|next| package(names, modules, Some(next)))
+        let world = package(names, modules)?;
+        self.commit(|next| Ok(elaborate_with(world, Some(next), false)?.report))
     }
 }
-fn package(
-    names: &[String],
-    modules: &[ast::Module],
-    session: Option<&mut CheckSession>,
-) -> Result<Report> {
+fn package(names: &[String], modules: &[ast::Module]) -> Result<World> {
     if names.len() != modules.len() {
         return Err(error(
             Span::new(0, 0),
@@ -398,15 +447,19 @@ fn package(
             "each file needs a module identity",
         ));
     }
-    Ok(elaborate_with(World::package(modules, names)?, session)?.report)
+    World::package(modules, names)
 }
 fn check_world(world: World) -> Result<Report> {
     Ok(elaborate(world)?.report)
 }
 fn elaborate(world: World) -> Result<Checker> {
-    elaborate_with(world, None)
+    elaborate_with(world, None, false)
 }
-fn elaborate_with(world: World, mut session: Option<&mut CheckSession>) -> Result<Checker> {
+fn elaborate_with(
+    world: World,
+    mut session: Option<&mut CheckSession>,
+    record_selections: bool,
+) -> Result<Checker> {
     let mut checker = Checker {
         world: world.clone(),
         ..Checker::default()
@@ -414,6 +467,7 @@ fn elaborate_with(world: World, mut session: Option<&mut CheckSession>) -> Resul
     // A newly inferred recursive contract invalidates earlier uses,
     // including uses in types, callbacks, constants and implicit arguments.
     for _ in 0..=checker.world.defs.len() {
+        checker.selections = record_selections.then(BTreeMap::new);
         let report = checker.finish(session.as_deref_mut())?;
         if !checker.recheck {
             let mut report = report;

@@ -83,6 +83,9 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
 - Pick the overflow behavior at the call site. For `255u8` plus `1u8`, `numeric.U8.add_sat` returns `255u8`, `numeric.U8.add_wrap` returns `0u8`, and `numeric.U8.add_checked` returns `None`.
 - `numeric.U8.to_int` converts a byte to an exact integer. `numeric.U8.try_from_int` returns `Option[numeric.U8]`.
 - `numeric.F32` and `numeric.F64` hold IEEE 754 values. Use `0.25f32` or `0.25f64` for a floating-point literal.
+  - `bits` and `from_bits` use `numeric.U32` or `numeric.U64` and preserve signed zeros and NaN payloads. Arithmetic produces a canonical quiet NaN for a NaN result.
+  - `numeric.F32.from_f64` rounds to nearest with ties to even. Use `from_f64_down` and `from_f64_up` for outward bounds. Widen with `numeric.F64.from_f32`.
+  - `same`, `lt` and `le` return false for a NaN operand. Both zeros compare equal. Use a runtime guard for comparison evidence. The identity type `~=` is separate from IEEE comparison.
 
 ## `os` (`import os;`)
 

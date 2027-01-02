@@ -5,16 +5,6 @@ on:
     tags:
       - "v*"
   pull_request:
-    paths:
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "pyproject.toml"
-      - "crates/spore/Cargo.toml"
-      - "crates/spore/src/bin/**"
-      - "crates/spore-lsp/Cargo.toml"
-      - "scripts/release.py"
-      - "scripts/smoke.py"
-      - ".github/workflows/cd-publish.yml"
   workflow_dispatch:
 
 concurrency:
@@ -39,6 +29,8 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
       commit: ${{ steps.meta.outputs.commit }}
       tag_object: ${{ steps.meta.outputs.tag_object }}
+      docs_only: ${{ steps.docs.outputs.docs_only }}
+      readme: ${{ steps.docs.outputs.readme }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +40,10 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version-file: pyproject.toml
+
+      - id: docs
+        if: github.event_name == 'pull_request'
+        uses: ./.github/actions/detect-changes
 
       - name: Resolve and verify release metadata
         id: meta
@@ -78,6 +74,7 @@ jobs:
   build:
     name: build (${{ matrix.label }})
     needs: prepare
+    if: needs.prepare.outputs.docs_only != 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     strategy:
@@ -184,6 +181,7 @@ jobs:
   build-sdist:
     name: sdist
     needs: prepare
+    if: needs.prepare.outputs.docs_only != 'true' || needs.prepare.outputs.readme == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -206,7 +204,27 @@ jobs:
       - name: Build sdist
         run: maturin sdist --out dist
 
+      - name: Check the packaged README and PyPI description
+        if: needs.prepare.outputs.docs_only == 'true'
+        run: |
+          python3 -I - dist/*.tar.gz <<'PY'
+          import sys
+          import tarfile
+          from pathlib import Path
+
+          archive = Path(sys.argv[1])
+          root = archive.name.removesuffix(".tar.gz")
+          readme = Path("README.md").read_bytes()
+          with tarfile.open(archive) as package:
+              if package.extractfile(f"{root}/README.md").read() != readme:
+                  sys.exit("Source distribution README differs from README.md")
+              description = package.extractfile(f"{root}/PKG-INFO").read().partition(b"\n\n")[2]
+              if not readme.strip() or description.rstrip() != readme.rstrip():
+                  sys.exit("PyPI description differs from README.md")
+          PY
+
       - name: Smoke-test source distribution
+        if: needs.prepare.outputs.docs_only != 'true'
         env:
           EXPECTED_VERSION: ${{ needs.prepare.outputs.version }}
         run: |

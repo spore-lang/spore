@@ -5,14 +5,17 @@ use super::super::{
     readback::{empty_type, list_item, recursive::function},
     source::{bare, ordinary, user_name},
 };
-use super::{fin, integer, seq};
+use super::{
+    instances::{self, Instance},
+    integer, seq,
+};
 use crate::core::{Definition, Form, Pat, Slot, T};
-use sporec_parser::{Expr, Item, Kind, Located, Pattern, Statement, Term};
+use sporec_parser::{Expr, Item, Kind, Located, Param, Pattern, Statement, Term};
 use std::fmt::Write;
 
-use super::types::{Types, list};
+use super::types::{Types, binary, list};
 
-fn member(expr: &Expr) -> Option<(&Expr, &str)> {
+pub(super) fn member(expr: &Expr) -> Option<(&Expr, &str)> {
     let Term::Member(base, name, levels) = &expr.node else {
         return None;
     };
@@ -61,19 +64,43 @@ pub(super) fn tuple_view(t: &T, arity: usize) -> Option<&T> {
     .then_some(value)
 }
 
-pub(super) fn tuple(t: &T) -> Option<(&T, &T)> {
+pub(super) fn tuple(t: &T, arity: usize) -> Option<&[(String, T)]> {
     let value = if matches!(&**t, Form::Let(..)) {
-        tuple_view(t, 2)?
+        tuple_view(t, arity)?
     } else {
         t
     };
     let Form::Record(tag, cells) = &**value else {
         return None;
     };
-    let [(a, x), (b, y)] = cells.as_slice() else {
+    (arity >= 2
+        && tag == &T::named("#tuple")
+        && cells.len() == arity
+        && cells
+            .iter()
+            .enumerate()
+            .all(|(i, (k, _))| *k == i.to_string()))
+    .then_some(cells)
+}
+
+// Anonymous pure conditions elaborate to this exact two-row match.
+// A named condition also binds evidence and is not erased here.
+pub(super) fn conditional(e: &Expr) -> Option<Expr> {
+    let Term::If(None, test, yes, no) = &e.node else {
         return None;
     };
-    (tag == &T::named("#tuple") && a == "0" && b == "1").then_some((x, y))
+    let arm = |pattern, body: &Expr| sporec_parser::Branch {
+        pattern,
+        guard: None,
+        body: body.clone(),
+    };
+    Some(sporec_parser::expr(
+        Term::Match(
+            test.subject.clone(),
+            vec![arm(test.pattern.clone(), yes), arm(Pattern::Any, no)],
+        ),
+        e.span,
+    ))
 }
 
 // A pattern telescope is pushed as a block, in field order. A second
@@ -81,6 +108,7 @@ pub(super) fn tuple(t: &T) -> Option<(&T, &T)> {
 #[derive(Clone)]
 pub(super) struct Scope<'a> {
     types: &'a Types,
+    owner: &'a str,
     locals: Vec<(String, String)>,
 }
 
@@ -88,6 +116,7 @@ impl<'a> Scope<'a> {
     fn empty(types: &'a Types) -> Self {
         Self {
             types,
+            owner: "#root",
             locals: vec![],
         }
     }
@@ -100,22 +129,63 @@ impl<'a> Scope<'a> {
 
     pub(super) fn caller(
         types: &'a Types,
-        item: &Item,
+        params: &[Param],
         slots: &[Slot],
     ) -> Option<(Self, Vec<String>)> {
         let mut scope = Self::empty(types);
         let mut domains = Vec::with_capacity(slots.len());
-        (item.params.len() == slots.len()).then_some(())?;
-        for (p, x) in item.params.iter().zip(slots) {
+        (params.len() == slots.len()).then_some(())?;
+        for (p, x) in params.iter().zip(slots) {
             domains.push(types.parameter(p, x)?);
             scope.push(&p.name.node, &x.key)?;
         }
         Some((scope, domains))
     }
 
+    pub(super) fn lexical(types: &'a Types, slots: &[(&str, &T)]) -> Option<Self> {
+        let mut scope = Self::empty(types);
+        for (key, _) in slots {
+            let (_, name) = key.split_once('#')?;
+            // A later block can shadow an earlier name. slot order is
+            // the same order used by index() to check the resolved key.
+            scope.locals.push((name.to_owned(), (*key).to_owned()));
+        }
+        Some(scope)
+    }
+
     fn entered(&self, mut bindings: Self) -> Self {
+        bindings.owner = self.owner;
         bindings.locals.extend_from_slice(&self.locals);
         bindings
+    }
+
+    // Require a written name with the same path as the resolved
+    // declaration. A local variable cannot stand for a global of
+    // the same spelling, even in an inner module.
+    fn named(&self, names: &[Instance], e: &Expr, resolved: &str, args: &[T]) -> Option<String> {
+        fn path(e: &Expr) -> Option<String> {
+            if let Some(name) = bare(e) {
+                return Some(name.into());
+            }
+            let (base, name) = member(e)?;
+            Some(format!("{}.{}", path(base)?, name))
+        }
+        let head = if let Term::Specialize(f, written) = &e.node {
+            (written.len() == args.len()).then_some(())?;
+            for (arg, t) in written.iter().zip(args) {
+                self.types.annotated(arg, t)?;
+            }
+            f
+        } else {
+            e
+        };
+        let src = path(head)?;
+        let base = src.split('.').next()?;
+        (!self.locals.iter().any(|(s, _)| s == base)
+            && (resolved == format!("{}.{}", self.owner, src)
+                || resolved == format!("#root.{src}")))
+        .then_some(())?;
+        instances::reference(self.types, names, resolved, args)
     }
 
     fn index(&self, src: &str, key: &str) -> Option<usize> {
@@ -163,15 +233,17 @@ impl<'a> Scope<'a> {
                 Some(format!("(number {})", integer(i)))
             }
             (Pattern::Tuple(ps), Pat::Record(tag, fields)) if tag == "#tuple" => {
-                let ([p, q], [(a, l), (b, r)]) = (ps.as_slice(), fields.as_slice()) else {
-                    return None;
-                };
-                (a == "0" && b == "1").then_some(())?;
-                Some(format!(
-                    "(fields tuple {} {})",
-                    self.pattern(p, l)?,
-                    self.pattern(q, r)?
-                ))
+                (ps.len() >= 2 && fields.len() == ps.len()).then_some(())?;
+                let parts = ps
+                    .iter()
+                    .zip(fields)
+                    .enumerate()
+                    .map(|(i, (p, (key, actual)))| {
+                        (*key == i.to_string()).then_some(())?;
+                        self.pattern(p, actual)
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(binary("fields tuple", &parts, "wild"))
             }
             (Pattern::Record(tag, ps, false), Pat::Bool(b)) if ps.is_empty() => {
                 let (base, case) = member(tag)?;
@@ -222,7 +294,7 @@ impl<'a> Scope<'a> {
         Some((pattern, self.entered(bindings)))
     }
 
-    fn block(&self, names: &[String], ss: &[Statement], last: &Expr, t: &T) -> Option<String> {
+    fn block(&self, names: &[Instance], ss: &[Statement], last: &Expr, t: &T) -> Option<String> {
         let Some((s, rest)) = ss.split_first() else {
             return self.term(names, last, t);
         };
@@ -263,24 +335,24 @@ impl<'a> Scope<'a> {
         }
     }
 
-    pub(super) fn term(&self, names: &[String], e: &Expr, t: &T) -> Option<String> {
+    pub(super) fn term(&self, names: &[Instance], e: &Expr, t: &T) -> Option<String> {
         let go = |expr: &Expr, term: &T| self.term(names, expr, term);
         match (&e.node, &**t) {
             (Term::Block(ss, Some(last)), _) => self.block(names, ss, last, t.unblock()),
             (Term::Name(..), Form::Local(k)) => Some(format!("(var {})", self.index(bare(e)?, k)?)),
-            (Term::Name(..), Form::Global(n, levels)) if levels.is_empty() => {
-                let name = bare(e)?;
-                if self.locals.iter().any(|(s, _)| s == name) {
-                    return None;
-                }
-                if matches!(name, "true" | "false") && n == &format!("builtin.{name}") {
+            (Term::Name(..) | Term::Member(..), Form::Global(n, levels)) if levels.is_empty() => {
+                if let Some(name @ ("true" | "false")) = bare(e)
+                    && n == &format!("builtin.{name}")
+                    && !self.locals.iter().any(|(s, _)| s == name)
+                {
                     return Some(format!("(bit {name})"));
                 }
-                (n == &format!("#root.{name}")).then_some(())?;
-                Some(format!(
-                    "(entry {})",
-                    fin(names.iter().position(|q| q == n)?)
-                ))
+                Some(format!("(entry {})", self.named(names, e, n, &[])?))
+            }
+            (Term::Specialize(..) | Term::Name(..) | Term::Member(..), Form::Instantiate(..)) => {
+                let (n, levels, args) = super::global(t, 0)?;
+                levels.is_empty().then_some(())?;
+                Some(format!("(entry {})", self.named(names, e, n, args)?))
             }
             (Term::Number(n), Form::Integer(i)) if n == &i.to_string() => {
                 Some(format!("(integer {})", integer(i)))
@@ -311,10 +383,14 @@ impl<'a> Scope<'a> {
                 Some(result)
             }
             (Term::Tuple(xs), _) => {
-                let [x, y] = xs.as_slice() else { return None };
-                let (u, v) = tuple(t)?;
-                Some(format!("(put tuple {} {})", go(x, u)?, go(y, v)?))
+                let parts = xs
+                    .iter()
+                    .zip(tuple(t, xs.len())?)
+                    .map(|(e, (_, value))| go(e, value))
+                    .collect::<Option<Vec<_>>>()?;
+                Some(binary("put tuple", &parts, "sole"))
             }
+            (Term::If(None, ..), _) => go(&conditional(e)?, t),
             (Term::Record(head, fields), _) => {
                 let (base, case) = member(head)?;
                 if let Some(family) = bare(base) {
@@ -390,19 +466,19 @@ impl<'a> Scope<'a> {
                     self.entered(binding).term(names, body, b)?
                 ))
             }
-            (Term::Apply(f, xs), Form::Call(target, args))
-                if xs.len() == args.len() && !xs.is_empty() =>
-            {
+            (Term::Apply(f, xs), Form::Call(target, args)) if xs.len() == args.len() => {
                 let pairs = xs.iter().zip(args).map(|(x, y)| go(x, y));
-                if let Form::Global(n, levels) = &**target {
-                    let src = bare(f)?;
-                    (levels.is_empty()
-                        && n == &format!("#root.{src}")
-                        && !self.locals.iter().any(|(s, _)| s == src))
-                    .then_some(())?;
-                    let index = names.iter().position(|q| q == n)?;
-                    return Some(format!("(invoke {} {})", fin(index), seq(pairs)?));
+                if let Some((n, levels, hidden)) = super::global(target, 0) {
+                    levels.is_empty().then_some(())?;
+                    return Some(format!(
+                        "(invoke {} {})",
+                        self.named(names, f, n, hidden)?,
+                        seq(pairs)?
+                    ));
                 }
+                // A local function value needs a genuine first
+                // argument in the arrow fragment. Never drop ().
+                (!xs.is_empty()).then_some(())?;
                 let mut out = go(f, target)?;
                 for arg in pairs {
                     out = format!("(app {out} {})", arg?)
@@ -436,26 +512,26 @@ impl<'a> Scope<'a> {
     }
 }
 
-pub(super) fn plain_fn(item: &Item) -> bool {
+pub(super) fn helper(item: &Item) -> bool {
     ordinary(item)
         && item.kind == Kind::Fn
-        && item.generics.is_empty()
         && item.decreases.is_none()
         && user_name(&item.name.node)
 }
 
 pub(super) fn definition(
     types: &Types,
-    names: &[String],
+    names: &[Instance],
     item: &Item,
+    owner: &str,
     def: &Definition,
 ) -> Option<String> {
     let (slots, body, result) = function(def)?;
-    let (mut scope, domains) = Scope::caller(types, item, slots)?;
+    let (mut scope, domains) = Scope::caller(types, &item.params, slots)?;
+    scope.owner = owner;
     scope.locals.reverse();
     let ty = types.annotated(item.annotation.as_ref()?, result)?;
     let term = scope.term(names, item.body.as_ref()?, body)?;
-    let (first, rest) = domains.split_first()?;
-    let tail = seq(rest.iter().cloned().map(Some))?;
-    Some(format!("(define {first} {tail} {ty} {term})"))
+    let inputs = seq(domains.into_iter().map(Some))?;
+    Some(format!("(define {inputs} {ty} {term})"))
 }

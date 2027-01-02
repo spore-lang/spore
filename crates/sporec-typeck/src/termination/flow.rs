@@ -513,7 +513,10 @@ impl Routine<'_> {
         };
         outer.get(k) == Some(&target)
             && self.checker.headers.get(self.owner).is_some_and(|h| {
-                h.params.iter().any(|p| {
+                // Type families passed in the preceding implicit group
+                // are stored inputs too. As for explicit callbacks, the
+                // lexical point must denote that exact original value.
+                h.params.iter().chain(&h.generics).any(|p| {
                     &p.key == k
                         && !p.erased
                         && !p.upper

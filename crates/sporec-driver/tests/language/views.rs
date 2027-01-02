@@ -174,6 +174,37 @@ fn derived_members_share_the_receiver_in_signatures_and_captured_bodies() {
 }
 
 #[test]
+fn named_structures_share_a_carrier_but_keep_their_own_operations() {
+    assert_eq!(
+        run(r#"
+        type Choice {
+            pub field carrier: Type@<0>;
+            pub field op: (carrier, carrier) -> carrier;
+            as type = carrier;
+            as fn = op;
+        }
+        type Nat {
+            pub field n: Int;
+            pub static first: Choice = Choice { carrier: Nat, op: (x, y) => x };
+            pub static second: Choice = Choice { carrier: Nat, op: (x, y) => y };
+        }
+        fn combine(m: Choice, x: m, y: m) -> m { m(x, y) }
+        static a: Nat.first = Nat.first(Nat { n: 1 }, Nat { n: 2 });
+        static b: Nat.second = Nat.second(Nat { n: 1 }, Nat { n: 2 });
+        static main = 10 * combine(Nat.first, a, b).n + combine(Nat.second, a, b).n;
+    "#),
+        "12"
+    );
+    reject(
+        r#"
+        type Family { pub field carrier: Type@<0>; as super = carrier; as type = carrier; }
+        fn identity(t: Family, x: t) -> t { x }
+        "#,
+        "ambiguous_interpretation",
+    );
+}
+
+#[test]
 fn instance_and_container_members_never_retry_a_failed_selection() {
     let members = r#"
         type T {
@@ -292,6 +323,23 @@ fn cases_and_owner_shadowing_follow_separate_member_namespaces() {
         static main = T { n: 2 }.n + T.n.v;
         "#),
         "6"
+    );
+}
+
+#[test]
+fn inherited_self_uses_the_static_view_at_each_selection() {
+    let source = r#"
+        type Counter { pub field value: Int; pub method same() -> Self { self } }
+        type Child <: Counter;
+        static child = Child { value: 1 };
+        static view: Counter = child;
+    "#;
+    check(&format!(
+        "{source} static kept: Child = child.same(); static widened: Counter = view.same();"
+    ));
+    reject(
+        &format!("{source} static bad: Child = view.same();"),
+        "type_mismatch",
     );
 }
 

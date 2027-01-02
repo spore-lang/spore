@@ -1,0 +1,24 @@
+name: Detect changes
+description: Compare a checked-out pull request or merge group with its event base.
+
+outputs:
+  docs_only:
+    description: Only ordinary documentation files were added or edited.
+    value: ${{ steps.paths.outputs.only || 'false' }}
+  readme:
+    description: The documentation-only change includes the packaged README.md.
+    value: ${{ steps.paths.outputs.readme || 'false' }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compare the tested tree with the event base
+      id: paths
+      shell: bash
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      # Changes to the detector itself must use the full pipeline.
+      run: |
+        if git diff --quiet HEAD^ HEAD -- "$GITHUB_ACTION_PATH"; then
+          python3 -I "$GITHUB_ACTION_PATH/detect.py" "$BASE" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+        fi
