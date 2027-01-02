@@ -46,11 +46,10 @@ pub fn fill_expression(source: &str) -> Result<String> {
     let mut p = parser(source, lex::scan(source, |_| {})?)?;
     for (i, &span) in p.tokens.iter().enumerate() {
         if matches!(p.at(i), "@{}" | "import") || p.source_modifier(i) != Source::Ordinary {
-            return Err(ParseError {
+            return Err(ParseError::new(
                 span,
-                message: "a fill cannot add holes, assumptions or imports".into(),
-                help: None,
-            });
+                "a fill cannot add holes, assumptions or imports",
+            ));
         }
     }
     p.full()?;
@@ -90,22 +89,14 @@ fn parser(source: &str, tokens: Vec<Span>) -> Result<Parser<'_>> {
                 {
                     mate[j] = i;
                 } else {
-                    return Err(ParseError {
-                        span,
-                        message: "unmatched closing delimiter".into(),
-                        help: None,
-                    });
+                    return Err(ParseError::new(span, "unmatched closing delimiter"));
                 }
             }
             _ => {}
         }
     }
     if let Some((i, expected)) = pending.pop() {
-        return Err(ParseError {
-            span: tokens[i],
-            message: format!("missing '{expected}'"),
-            help: None,
-        });
+        return Err(ParseError::new(tokens[i], format!("missing '{expected}'")));
     }
     Ok(Parser {
         source,
@@ -179,11 +170,7 @@ impl<'s> Parser<'s> {
         }
     }
     fn error(&self, message: impl Into<String>) -> ParseError {
-        ParseError {
-            span: self.span(),
-            message: message.into(),
-            help: None,
-        }
+        ParseError::new(self.span(), message)
     }
     fn need(&mut self, s: &str) -> Result<()> {
         if self.eat(s) {

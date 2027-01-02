@@ -401,8 +401,12 @@ fn type_mismatch_help(expected: &T, actual: &T) -> Option<String> {
                 return None;
             };
             match (a.head()?, b.head()?) {
-                ("builtin.Int", "builtin.Scalar") | ("builtin.Scalar", "builtin.Int") => Some(
-                    "`Str.scalars` returns `List[Scalar]`; convert elements with `Scalar.to_int` or `Scalar.try_from_int`".into(),
+                ("builtin.Int", "builtin.Scalar") => Some(
+                    "`Str.scalars` returns `List[Scalar]`; convert elements with `Scalar.to_int`".into(),
+                ),
+                ("builtin.Scalar", "builtin.Int") => Some(
+                    "convert list elements to `Scalar` with `Scalar.try_from_int` (returns `Option[Scalar]`)"
+                        .into(),
                 ),
                 _ => None,
             }

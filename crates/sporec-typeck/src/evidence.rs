@@ -484,11 +484,11 @@ fn missing_evidence_help(goal: &T) -> Option<String> {
     let pred = q.strip_prefix("builtin.").unwrap_or(q);
     if q == "builtin.Int.is_nonzero" {
         Some(format!(
-            "guard the divisor with `if {pred}({arg}) {{ ... }} else {{ ... }}` or supply `Int.nonzero_of_pos({arg}, proof)`"
+            "guard the value with `if {pred}({arg}) {{ ... }} else {{ ... }}` or supply `Int.nonzero_of_pos({arg}, proof)`"
         ))
     } else {
         Some(format!(
-            "guard the divisor with `if {pred}({arg}) {{ ... }} else {{ ... }}`"
+            "guard the value with `if {pred}({arg}) {{ ... }} else {{ ... }}`"
         ))
     }
 }

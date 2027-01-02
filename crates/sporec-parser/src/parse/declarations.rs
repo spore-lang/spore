@@ -148,7 +148,15 @@ impl Parser<'_> {
             }
         }
         if !self.eat(";") {
-            self.need("{")?;
+            self.need("{").map_err(|err| {
+                if d.kind == Kind::Case && self.text() == "," && err.help.is_none() {
+                    err.with_help(
+                        "terminate branches in `cases { ... }` with `;` (or `{ ... }`), not `,`",
+                    )
+                } else {
+                    err
+                }
+            })?;
             d.members = self.items(Scope::Type, "}")?;
         }
         Ok(())
@@ -331,10 +339,6 @@ impl Parser<'_> {
                         if legacy_case && err.help.is_none() {
                             err.with_help(
                                 "omit `case` inside `cases { ... }`; write `Name;` or `Name { ... }` directly",
-                            )
-                        } else if self.text() == "," && err.help.is_none() {
-                            err.with_help(
-                                "terminate branches in `cases { ... }` with `;` (or `{ ... }`), not `,`",
                             )
                         } else {
                             err

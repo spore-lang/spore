@@ -224,11 +224,10 @@ impl<'s> Parser<'s> {
                     } else if let Some(escaped @ ('\\' | '"')) = chars.next() {
                         text.push(escaped);
                     } else {
-                        errors.push(ParseError {
-                            span: literal,
-                            message: format!("invalid escape in {name}"),
-                            help: None,
-                        });
+                        errors.push(ParseError::new(
+                            literal,
+                            format!("invalid escape in {name}"),
+                        ));
                     }
                 }
                 text
@@ -241,11 +240,7 @@ impl<'s> Parser<'s> {
             };
             if value.trim().is_empty() || duplicate {
                 let reason = if duplicate { "duplicate" } else { "empty" };
-                errors.push(ParseError {
-                    span,
-                    message: format!("{reason} {name}"),
-                    help: None,
-                });
+                errors.push(ParseError::new(span, format!("{reason} {name}")));
             } else {
                 match name {
                     "@doc.example" => entry.examples.push(value),
@@ -292,11 +287,10 @@ impl<'s> Parser<'s> {
             self.metadata(&mut entry, start, signature, &mut output.errors);
             if item.kind == Kind::Cases {
                 if start != signature {
-                    output.errors.push(ParseError {
+                    output.errors.push(ParseError::new(
                         span,
-                        message: "attach attributes to individual cases".into(),
-                        help: None,
-                    });
+                        "attach attributes to individual cases",
+                    ));
                 }
                 self.visit(&item.members, parent, visible, output);
                 continue;
@@ -320,11 +314,9 @@ impl<'s> Parser<'s> {
             let name = format!("{parent}.{local}");
             if !visible {
                 if entry.text.trim().is_empty() {
-                    output.errors.push(ParseError {
-                        span,
-                        message: format!("missing docstring: {name}"),
-                        help: None,
-                    });
+                    output
+                        .errors
+                        .push(ParseError::new(span, format!("missing docstring: {name}")));
                 }
             } else {
                 entry.name = name.clone();

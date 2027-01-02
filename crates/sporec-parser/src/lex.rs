@@ -334,11 +334,7 @@ pub(crate) fn scan<'s>(
         }
         let kind = scanner
             .token(start, &mut level)
-            .map_err(|message| ParseError {
-                message: message.to_owned(),
-                span: Span::new(start, scanner.pos),
-                help: None,
-            })?;
+            .map_err(|message| ParseError::new(Span::new(start, scanner.pos), message))?;
         emit(Item::Token {
             text: &s[start..scanner.pos],
             kind,
