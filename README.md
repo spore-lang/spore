@@ -54,6 +54,8 @@ For a larger proof, the [streaming UTF-8 decoder](examples/formats/text/src/utf8
 
 Using an agent? Give it the [Spore skill](skills/spore/SKILL.md) and ask it to fill only the hole, keeping signatures and proofs unchanged. Review the diff: [weakening the property](docs/verification.md#what-if-the-specification-is-wrong) can also make a check pass. To compare another implementation against a Spore specification, see [spore-verify](skills/spore-verify/SKILL.md).
 
+[Learn Spore with a working program](https://docs.spore-lang.dev/language/) · [Editor setup and troubleshooting](https://docs.spore-lang.dev/tooling/) · [Standard library reference](https://docs.spore-lang.dev/reference/stdlib/)
+
 ## Build an application
 
 Create a Unix command-line project in a fresh directory. The template pins a compatible [basic-cli](https://github.com/spore-lang/basic-cli) platform. The first fetch needs Git and a network connection.
@@ -136,7 +138,7 @@ cargo run --locked -p spore -- check examples/grow.sp
 
 For the full development environment, run `mise install`, `mise run setup`, `mise run check` and `mise run test`. Registry tests use Git in local temporary repositories. No signing key or registry account is needed.
 
-The [driver](crates/sporec-driver) connects the [CLI](crates/spore) and [language server](crates/spore-lsp) to the compiler. The [native backend](crates/sporec-codegen) and [interpreter](crates/sporec-interp) share [execution contracts](crates/sporec-exec). The [experimental Core interpreter](bootstrap/README.md) is written in Spore.
+[Follow a program through the compiler](docs/README.md) to find the right crate and tests for a change. The [driver](crates/sporec-driver) connects the [CLI](crates/spore) and [language server](crates/spore-lsp) to the compiler. The [native backend](crates/sporec-codegen) and [interpreter](crates/sporec-interp) share [execution contracts](crates/sporec-exec). The [experimental Core interpreter](bootstrap/README.md) is written in Spore.
 
 ## Formal verification
 
@@ -152,4 +154,4 @@ There is **no end-to-end proof of the Rust compiler or runtime**. See [verificat
 
 [Report a bug](https://github.com/spore-lang/spore/issues) with the command, version, expected result and a minimal example. Report security issues [privately](SECURITY.md).
 
-[Contributor guide](AGENTS.md) · [Design history](EVOLUTION.md) · [Releases](docs/release.md) · [MIT license](LICENSE)
+[Contributor guide](docs/README.md) · [Design history](EVOLUTION.md) · [Releases](docs/release.md) · [MIT license](LICENSE)
