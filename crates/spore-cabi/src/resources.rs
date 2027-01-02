@@ -30,6 +30,17 @@ pub extern "C" fn spore_resources_new() -> *mut SporeResourceTable {
 }
 
 /// # Safety
+/// `table` must be NULL or a valid `const SporeResourceTable *`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_resources_len(table: *const SporeResourceTable) -> usize {
+    // SAFETY: caller ensures pointer validity when non-NULL.
+    match unsafe { table.as_ref() } {
+        Some(table) => table.0.len(),
+        None => 0,
+    }
+}
+
+/// # Safety
 /// `table` must be NULL or an owned `SporeResourceTable *` not freed again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn spore_resources_free(table: *mut SporeResourceTable) {
@@ -106,6 +117,31 @@ pub unsafe extern "C" fn spore_lease_data(lease: *const SporeLease) -> *mut c_vo
 pub unsafe extern "C" fn spore_lease_free(lease: *mut SporeLease) {
     // SAFETY: caller yields ownership of `lease`.
     unsafe { drop_raw(lease) };
+}
+
+/// # Safety
+/// `table` and `handle` must be valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_resources_try_close(
+    table: *mut SporeResourceTable,
+    handle: *const SporeHandle,
+    out_err: *mut *mut SporeError,
+) -> SporeStatus {
+    // SAFETY: caller guarantees pointer contracts.
+    unsafe {
+        ffi_status(out_err, || {
+            let table = require_mut(table, "resource table")?;
+            let handle = require_ref(handle, "handle")?;
+            match table.0.try_close(&handle.0) {
+                Ok(Poll::Ready(())) => Ok(()),
+                Ok(Poll::Pending) => Err((
+                    SporeStatus::ErrPending,
+                    "resource still has active leases".into(),
+                )),
+                Err(_) => Err((SporeStatus::ErrStaleHandle, "stale host handle".into())),
+            }
+        })
+    }
 }
 
 /// # Safety

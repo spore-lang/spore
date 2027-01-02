@@ -10,9 +10,17 @@ impl From<DataValue> for Value {
             DataValue::Unit => Value::unit(),
             DataValue::Bool(b) => Data::Atom(Bool(b).into()).into(),
             DataValue::Int(n) => Data::Atom(Integer(n).into()).into(),
+            DataValue::Float(bits) => {
+                Data::Atom(Float(sporec_typeck::numeric::FloatBits::F64(bits)).into()).into()
+            }
             DataValue::Str(s) => string(s),
             DataValue::Bytes(bytes) => Data::Bytes(bytes.into(), 0).into(),
             DataValue::Handle(h) => Data::Handle(h).into(),
+            DataValue::Some(v) => Value::record(
+                T::named("builtin.Option.Some"),
+                vec![("value".into(), (*v).into())],
+            ),
+            DataValue::None(_) => Value::record(T::named("builtin.Option.None"), vec![]),
             DataValue::HandleOk(v) => Value::record(
                 T::named("builtin.HandleResult.Ok"),
                 vec![("value".into(), (*v).into())],
@@ -39,9 +47,24 @@ fn from_vm(value: &Value, ty: &Abi) -> Result<DataValue> {
             Ok(DataValue::Bool(*b))
         }
         Abi::Int => Ok(DataValue::Int(native::integer(value)?)),
+        Abi::Float => match native::float_val(value)? {
+            sporec_typeck::numeric::FloatBits::F64(bits) => Ok(DataValue::Float(bits)),
+            sporec_typeck::numeric::FloatBits::F32(_) => {
+                Err("expected numeric.F64 value for platform type Float".into())
+            }
+        },
         Abi::Str => Ok(DataValue::Str(native::text(value)?.to_owned())),
         Abi::Bytes => Ok(DataValue::Bytes(native::raw_bytes(value)?)),
         Abi::Handle if let Data::Handle(h) = &**value => Ok(DataValue::Handle(h.clone())),
+        Abi::Option(inner) if value.tag() == Some("builtin.Option.Some") => {
+            Ok(DataValue::Some(Box::new(from_vm(
+                &value.field("value").ok_or("missing option value")?,
+                inner,
+            )?)))
+        }
+        Abi::Option(inner) if value.tag() == Some("builtin.Option.None") => {
+            Ok(DataValue::None(*inner.clone()))
+        }
         Abi::HandleResult(ok) if value.tag() == Some("builtin.HandleResult.Ok") => {
             Ok(DataValue::HandleOk(Box::new(from_vm(
                 &value.field("value").ok_or("missing handle result")?,
@@ -109,6 +132,14 @@ impl<S> Linked<S> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceState {
+    Idle,
+    Waiting,
+    Closed,
+    Failed,
+}
+
 enum Phase {
     Idle,
     Waiting { wake: Wake, reply: Abi, output: Abi },
@@ -130,6 +161,14 @@ impl<S> Instance<'_, S> {
     }
     pub fn state_mut(&mut self) -> &mut S {
         &mut self.state
+    }
+    pub fn status(&self) -> InstanceState {
+        match self.phase {
+            Phase::Idle => InstanceState::Idle,
+            Phase::Waiting { .. } => InstanceState::Waiting,
+            Phase::Closed => InstanceState::Closed,
+            Phase::Failed => InstanceState::Failed,
+        }
     }
 
     pub fn start(&mut self, name: &str, inputs: Vec<DataValue>) -> Result<Progress> {

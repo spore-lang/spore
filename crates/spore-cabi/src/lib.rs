@@ -7,31 +7,35 @@ pub mod value;
 
 pub use glue::{spore_checked_emit_c_header, spore_string_free};
 pub use host::{
-    SporeBindings, SporeChecked, SporeInstance, SporeOps, SporeOrigin, SporePollKind,
-    SporePollResult, SporeProgram, SporeProgress, SporeProgressKind, SporeWake,
-    spore_bindings_add_export, spore_bindings_add_operation, spore_bindings_free,
+    SporeBindings, SporeChecked, SporeInstance, SporeInstanceState, SporeOperationFn,
+    SporeOperationOutFn, SporeOps, SporeOrigin, SporePollKind, SporePollResult, SporeProgram,
+    SporeProgress, SporeProgressKind, SporeWake, spore_bindings_add_export,
+    spore_bindings_add_operation, spore_bindings_add_operation_out, spore_bindings_free,
     spore_bindings_new, spore_checked_free, spore_checked_link, spore_checked_load,
-    spore_checked_name, spore_checked_origin, spore_instance_close, spore_instance_env,
-    spore_instance_free, spore_instance_pending_wake, spore_instance_resume, spore_instance_start,
-    spore_program_free, spore_program_instantiate, spore_wake_clone, spore_wake_eq,
-    spore_wake_free,
+    spore_checked_name, spore_checked_origin, spore_instance_call_sync, spore_instance_close,
+    spore_instance_env, spore_instance_free, spore_instance_pending_wake, spore_instance_resume,
+    spore_instance_start, spore_instance_state, spore_program_free, spore_program_instantiate,
+    spore_progress_free, spore_wake_clone, spore_wake_eq, spore_wake_free, spore_wake_id,
 };
 pub use resources::{
     SporeClosing, SporeLease, SporeResourceDropFn, SporeResourceTable, spore_closing_free,
     spore_lease_data, spore_lease_free, spore_resources_acquire, spore_resources_begin_close,
     spore_resources_finish_close, spore_resources_free, spore_resources_insert,
-    spore_resources_new,
+    spore_resources_len, spore_resources_new, spore_resources_try_close,
 };
 pub use value::{
     SporeAbiKind, SporeAbiType, SporeHandle, SporeValue, spore_abi_free, spore_abi_handle_result,
-    spore_abi_handle_result_ok, spore_abi_kind, spore_abi_primitive, spore_handle_clone,
-    spore_handle_eq, spore_handle_free, spore_value_as_bool, spore_value_as_bytes,
+    spore_abi_handle_result_ok, spore_abi_kind, spore_abi_option, spore_abi_option_some,
+    spore_abi_primitive, spore_handle_clone, spore_handle_eq, spore_handle_free,
+    spore_value_as_bool, spore_value_as_bytes, spore_value_as_f64, spore_value_as_f64_bits,
     spore_value_as_handle, spore_value_as_i64, spore_value_as_int_decimal, spore_value_as_str,
-    spore_value_bool, spore_value_bytes, spore_value_clone, spore_value_free, spore_value_handle,
-    spore_value_handle_ok, spore_value_handle_result_is_ok, spore_value_handle_result_ok,
-    spore_value_i64, spore_value_int_decimal, spore_value_kind, spore_value_stale_handle,
-    spore_value_str, spore_value_strings, spore_value_strings_get, spore_value_strings_len,
-    spore_value_u64, spore_value_unit,
+    spore_value_as_u64, spore_value_bool, spore_value_bytes, spore_value_clone, spore_value_f64,
+    spore_value_f64_bits, spore_value_free, spore_value_handle, spore_value_handle_ok,
+    spore_value_handle_result_is_ok, spore_value_handle_result_ok, spore_value_i64,
+    spore_value_int_decimal, spore_value_kind, spore_value_none, spore_value_option_is_some,
+    spore_value_option_some, spore_value_some, spore_value_stale_handle, spore_value_str,
+    spore_value_strings, spore_value_strings_get, spore_value_strings_len, spore_value_u64,
+    spore_value_unit,
 };
 
 use std::{
@@ -44,7 +48,7 @@ pub const SPORE_CABI_VERSION_MAJOR: u32 = 0;
 pub const SPORE_CABI_VERSION_MINOR: u32 = 1;
 pub const SPORE_CABI_VERSION: u32 = (SPORE_CABI_VERSION_MAJOR << 16) | SPORE_CABI_VERSION_MINOR;
 
-#[repr(C)]
+#[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SporeStatus {
     Ok = 0,
@@ -185,8 +189,8 @@ pub(crate) fn cstring_no_nul(text: &str, name: &str) -> FfiResult<CString> {
     CString::new(text).map_err(|_| invalid_arg(format!("{name} contains an interior NUL byte")))
 }
 
-pub(crate) unsafe fn write_cstr_view(
-    cstr: &CString,
+pub(crate) unsafe fn write_cstr_bytes_view(
+    bytes_with_nul: &[u8],
     out_ptr: *mut *const c_char,
     out_len: *mut usize,
 ) -> FfiResult<()> {
@@ -195,9 +199,9 @@ pub(crate) unsafe fn write_cstr_view(
     }
     // SAFETY: caller guarantees `out_ptr` (and optional `out_len`) are writable.
     unsafe {
-        *out_ptr = cstr.as_ptr();
+        *out_ptr = bytes_with_nul.as_ptr().cast();
         if !out_len.is_null() {
-            *out_len = cstr.as_bytes().len();
+            *out_len = bytes_with_nul.len().saturating_sub(1);
         }
     }
     Ok(())
@@ -213,6 +217,23 @@ pub(crate) unsafe fn drop_raw<T>(ptr: *mut T) {
 #[unsafe(no_mangle)]
 pub extern "C" fn spore_cabi_version() -> u32 {
     SPORE_CABI_VERSION
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spore_status_name(status: i32) -> *const c_char {
+    match status {
+        0 => c"SPORE_OK".as_ptr(),
+        1 => c"SPORE_ERR_INVALID_ARG".as_ptr(),
+        2 => c"SPORE_ERR_LOAD".as_ptr(),
+        3 => c"SPORE_ERR_TYPECHECK".as_ptr(),
+        4 => c"SPORE_ERR_ORIGIN_MISMATCH".as_ptr(),
+        5 => c"SPORE_ERR_LINK".as_ptr(),
+        6 => c"SPORE_ERR_RUNTIME".as_ptr(),
+        7 => c"SPORE_ERR_STALE_HANDLE".as_ptr(),
+        8 => c"SPORE_ERR_PENDING".as_ptr(),
+        9 => c"SPORE_ERR_PANIC".as_ptr(),
+        _ => c"SPORE_STATUS_UNKNOWN".as_ptr(),
+    }
 }
 
 /// # Safety

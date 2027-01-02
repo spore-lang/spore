@@ -107,10 +107,12 @@ fn format_abi_doc(abi: &Abi) -> String {
         Abi::Unit => "Unit".into(),
         Abi::Bool => "Bool".into(),
         Abi::Int => "Int".into(),
+        Abi::Float => "Float".into(),
         Abi::Str => "Str".into(),
         Abi::Strings => "List[Str]".into(),
         Abi::Bytes => "List[Byte]".into(),
         Abi::Handle => "HostHandle".into(),
+        Abi::Option(inner) => format!("Option[{}]", format_abi_doc(inner)),
         Abi::HandleResult(inner) => format!("HandleResult[{}]", format_abi_doc(inner)),
     }
 }
@@ -130,10 +132,12 @@ fn c_abi_primitive_name(abi: &Abi) -> &'static str {
         Abi::Unit => "SPORE_ABI_UNIT",
         Abi::Bool => "SPORE_ABI_BOOL",
         Abi::Int => "SPORE_ABI_INT",
+        Abi::Float => "SPORE_ABI_FLOAT",
         Abi::Str => "SPORE_ABI_STR",
         Abi::Strings => "SPORE_ABI_STRINGS",
         Abi::Bytes => "SPORE_ABI_BYTES",
         Abi::Handle => "SPORE_ABI_HANDLE",
+        Abi::Option(_) => "SPORE_ABI_OPTION",
         Abi::HandleResult(_) => "SPORE_ABI_HANDLE_RESULT",
     }
 }
@@ -147,6 +151,17 @@ fn emit_abi_expr(
     let var = format!("_abi_{counter}");
     *counter += 1;
     match abi {
+        Abi::Option(inner) => {
+            let inner_var = emit_abi_expr(inner, out, temps, counter);
+            let _ = writeln!(
+                out,
+                "  SporeAbiType *{var} = spore_abi_option({inner_var});"
+            );
+            let _ = writeln!(
+                out,
+                "  if (!{var}) {{ _status = SPORE_ERR_INVALID_ARG; goto cleanup; }}"
+            );
+        }
         Abi::HandleResult(inner) => {
             let inner_var = emit_abi_expr(inner, out, temps, counter);
             let _ = writeln!(
@@ -367,8 +382,172 @@ pub fn emit_c_header(
     let _ = writeln!(out, "  return _status;");
     let _ = writeln!(out, "}}");
     let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "static inline SporeOrigin {prefix}_expected_origin(const char *root_or_null) {{"
+    );
+    let _ = writeln!(out, "  SporeOrigin origin = {{");
+    let _ = writeln!(out, "    root_or_null,");
+    let _ = writeln!(out, "    {upper}_PLATFORM_PACKAGE,");
+    let _ = writeln!(out, "    {upper}_PLATFORM_VERSION,");
+    let _ = writeln!(out, "    {upper}_PLATFORM_MODULE,");
+    let _ = writeln!(out, "    {upper}_PLATFORM_TARGET");
+    let _ = writeln!(out, "  }};");
+    let _ = writeln!(out, "  return origin;");
+    let _ = writeln!(out, "}}");
+    for (name, sig) in exports {
+        emit_export_wrapper(&mut out, prefix, name, sig);
+    }
+    let _ = writeln!(out);
     let _ = writeln!(out, "#endif");
     Ok(out)
+}
+
+fn emit_export_wrapper(out: &mut String, prefix: &str, name: &str, sig: &Signature) {
+    let mut params = vec!["SporeInstance *instance".to_owned()];
+    let mut borrowed_checks = Vec::new();
+    let mut owned_vals = Vec::new();
+    let mut arg_exprs = Vec::with_capacity(sig.inputs.len());
+    let mut init_stmts = Vec::new();
+
+    for (i, input) in sig.inputs.iter().enumerate() {
+        let param = format!("arg{i}");
+        match input {
+            Abi::Unit => {
+                let var = format!("_val_{i}");
+                owned_vals.push(var.clone());
+                init_stmts.push(format!("  {var} = spore_value_unit();"));
+                init_stmts.push(format!(
+                    "  if (!{var}) {{ _status = SPORE_ERR_RUNTIME; goto cleanup; }}"
+                ));
+                arg_exprs.push(var);
+            }
+            Abi::Bool => {
+                params.push(format!("bool {param}"));
+                let var = format!("_val_{i}");
+                owned_vals.push(var.clone());
+                init_stmts.push(format!("  {var} = spore_value_bool({param});"));
+                init_stmts.push(format!(
+                    "  if (!{var}) {{ _status = SPORE_ERR_RUNTIME; goto cleanup; }}"
+                ));
+                arg_exprs.push(var);
+            }
+            Abi::Int => {
+                params.push(format!("int64_t {param}"));
+                let var = format!("_val_{i}");
+                owned_vals.push(var.clone());
+                init_stmts.push(format!("  {var} = spore_value_i64({param});"));
+                init_stmts.push(format!(
+                    "  if (!{var}) {{ _status = SPORE_ERR_RUNTIME; goto cleanup; }}"
+                ));
+                arg_exprs.push(var);
+            }
+            Abi::Float => {
+                params.push(format!("double {param}"));
+                let var = format!("_val_{i}");
+                owned_vals.push(var.clone());
+                init_stmts.push(format!("  {var} = spore_value_f64({param});"));
+                init_stmts.push(format!(
+                    "  if (!{var}) {{ _status = SPORE_ERR_RUNTIME; goto cleanup; }}"
+                ));
+                arg_exprs.push(var);
+            }
+            Abi::Str => {
+                params.push(format!("const char *{param}"));
+                params.push(format!("size_t {param}_len"));
+                let var = format!("_val_{i}");
+                owned_vals.push(var.clone());
+                init_stmts.push(format!(
+                    "  {var} = spore_value_str({param}, {param}_len, out_err);"
+                ));
+                init_stmts.push(format!(
+                    "  if (!{var}) {{ _status = SPORE_ERR_INVALID_ARG; goto cleanup; }}"
+                ));
+                arg_exprs.push(var);
+            }
+            Abi::Bytes => {
+                params.push(format!("const uint8_t *{param}"));
+                params.push(format!("size_t {param}_len"));
+                let var = format!("_val_{i}");
+                owned_vals.push(var.clone());
+                init_stmts.push(format!(
+                    "  {var} = spore_value_bytes({param}, {param}_len, out_err);"
+                ));
+                init_stmts.push(format!(
+                    "  if (!{var}) {{ _status = SPORE_ERR_INVALID_ARG; goto cleanup; }}"
+                ));
+                arg_exprs.push(var);
+            }
+            Abi::Handle => {
+                params.push(format!("const SporeHandle *{param}"));
+                let var = format!("_val_{i}");
+                owned_vals.push(var.clone());
+                init_stmts.push(format!("  {var} = spore_value_handle({param}, out_err);"));
+                init_stmts.push(format!(
+                    "  if (!{var}) {{ _status = SPORE_ERR_INVALID_ARG; goto cleanup; }}"
+                ));
+                arg_exprs.push(var);
+            }
+            Abi::Strings | Abi::Option(_) | Abi::HandleResult(_) => {
+                params.push(format!("const SporeValue *{param}"));
+                borrowed_checks.push(param.clone());
+                arg_exprs.push(param);
+            }
+        }
+    }
+    params.push("SporeProgress *out_progress".into());
+    params.push("SporeError **out_err".into());
+
+    let _ = writeln!(out);
+    let _ = writeln!(out, "/* {name}: {} */", format_sig_doc(sig));
+    let _ = writeln!(out, "static inline SporeStatus {prefix}_start_{name}(");
+    for (idx, param) in params.iter().enumerate() {
+        let suffix = if idx + 1 == params.len() { ") {" } else { "," };
+        let _ = writeln!(out, "    {param}{suffix}");
+    }
+    let _ = writeln!(out, "  if (out_err) *out_err = NULL;");
+    let _ = writeln!(
+        out,
+        "  if (!instance || !out_progress) return SPORE_ERR_INVALID_ARG;"
+    );
+    for param in &borrowed_checks {
+        let _ = writeln!(out, "  if (!{param}) return SPORE_ERR_INVALID_ARG;");
+    }
+    if arg_exprs.is_empty() {
+        let _ = writeln!(
+            out,
+            "  return spore_instance_start(instance, \"{name}\", NULL, 0, out_progress, out_err);"
+        );
+        let _ = writeln!(out, "}}");
+        return;
+    }
+    let _ = writeln!(out, "  SporeStatus _status = SPORE_OK;");
+    for var in &owned_vals {
+        let _ = writeln!(out, "  SporeValue *{var} = NULL;");
+    }
+    for stmt in &init_stmts {
+        let _ = writeln!(out, "{stmt}");
+    }
+    let _ = writeln!(out, "  {{");
+    let _ = writeln!(
+        out,
+        "    const SporeValue *_args[] = {{ {} }};",
+        arg_exprs.join(", ")
+    );
+    let _ = writeln!(
+        out,
+        "    _status = spore_instance_start(instance, \"{name}\", _args, {}, out_progress, out_err);",
+        arg_exprs.len()
+    );
+    let _ = writeln!(out, "  }}");
+    if !owned_vals.is_empty() {
+        let _ = writeln!(out, "cleanup:");
+        for var in owned_vals.iter().rev() {
+            let _ = writeln!(out, "  spore_value_free({var});");
+        }
+    }
+    let _ = writeln!(out, "  return _status;");
+    let _ = writeln!(out, "}}");
 }
 
 fn has_dynamic_cabi_lib(dir: &Path) -> bool {
@@ -448,6 +627,14 @@ pub fn format_pkg_config(
     } else {
         "-L${libdir} -lspore_cabi"
     };
+    #[cfg(target_os = "macos")]
+    let private_libs = "-liconv -lSystem -lc -lm";
+    #[cfg(target_os = "linux")]
+    let private_libs = "-lpthread -ldl -lm";
+    #[cfg(target_os = "windows")]
+    let private_libs = "-lws2_32 -luserenv -lbcrypt -lntdll";
+    #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+    let private_libs = "-lm";
     format!(
         "# Generated by Spore C ABI builder. Do not edit manually.\n\
          includedir={includedir}\n\
@@ -457,7 +644,8 @@ pub fn format_pkg_config(
          Description: Spore C ABI host SDK ({C_ABI_VERSION}) for {} ({})\n\
          Version: {C_ABI_VERSION}\n\
          Cflags: -I${{includedir}}\n\
-         Libs: {libs}\n",
+         Libs: {libs}\n\
+         Libs.private: {private_libs}\n",
         origin.package, origin.target
     )
 }
@@ -722,19 +910,42 @@ mod tests {
                     Abi::Handle,
                     Abi::Bool,
                     Abi::Int,
+                    Abi::Float,
                     Abi::Str,
                     Abi::Strings,
                     Abi::Bytes,
+                    Abi::Option(Box::new(Abi::Str)),
                 ],
                 Abi::HandleResult(Box::new(Abi::Unit)),
             ),
         );
         let mut exports = BTreeMap::new();
-        exports.insert("tick".into(), Signature::runtime([Abi::Unit], Abi::Int));
+        exports.insert(
+            "tick".into(),
+            Signature::runtime(
+                [
+                    Abi::Unit,
+                    Abi::Bool,
+                    Abi::Int,
+                    Abi::Float,
+                    Abi::Str,
+                    Abi::Bytes,
+                    Abi::Handle,
+                    Abi::Strings,
+                    Abi::Option(Box::new(Abi::Int)),
+                ],
+                Abi::Int,
+            ),
+        );
         let header = emit_c_header(&origin, &ops, &exports, "svc_ext").unwrap();
         assert!(header.contains("typedef struct SvcExtHostOps"));
         assert!(header.contains("svc_ext_register_bindings"));
+        assert!(header.contains("svc_ext_expected_origin"));
+        assert!(header.contains("svc_ext_start_tick"));
         assert!(header.contains("HandleResult[Unit]"));
+        assert!(header.contains("Option[Str]"));
+        assert!(header.contains("SPORE_ABI_FLOAT"));
+        assert!(header.contains("spore_abi_option("));
         assert!(header.contains("SPORE_ABI_STRINGS"));
     }
 
@@ -753,6 +964,7 @@ mod tests {
         assert!(dynamic_pc.contains("includedir=/opt/my\\ dir/with$$dollar/cabi\n"));
         assert!(dynamic_pc.contains("libdir=/opt/lib\\ dir/$$sdk\n"));
         assert!(dynamic_pc.contains("Libs: -L${libdir} -Wl,-rpath,${libdir} -lspore_cabi\n"));
+        assert!(dynamic_pc.contains("Libs.private: "));
 
         let static_pc = format_pkg_config(out, Some(lib), false, &origin);
         assert!(static_pc.contains("Libs: -L${libdir} -lspore_cabi\n"));

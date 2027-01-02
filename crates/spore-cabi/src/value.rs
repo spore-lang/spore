@@ -1,16 +1,11 @@
 use crate::{
-    FfiResult, SporeError, SporeStatus, bytes_from_ptr_len, cstring_no_nul, drop_raw, ffi_ptr,
-    ffi_status, invalid_arg, require_cstr, require_mut, require_ref, utf8_from_ptr_len,
-    write_cstr_view,
+    SporeError, SporeStatus, bytes_from_ptr_len, drop_raw, ffi_ptr, ffi_status, invalid_arg,
+    require_cstr, require_mut, require_ref, utf8_from_ptr_len, write_cstr_bytes_view,
 };
 use sporec_driver::platform::{Abi, BigInt, DataValue, Handle};
-use std::{
-    ffi::{CString, c_char, c_int},
-    ptr, slice,
-    sync::OnceLock,
-};
+use std::{ffi::c_char, ptr, slice, sync::OnceLock};
 
-#[repr(C)]
+#[repr(i32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SporeAbiKind {
     Invalid = -1,
@@ -22,18 +17,20 @@ pub enum SporeAbiKind {
     Bytes = 5,
     Handle = 6,
     HandleResult = 7,
+    Float = 8,
+    Option = 9,
 }
 
 pub struct SporeAbiType {
     pub(crate) inner: Abi,
-    ok_cache: OnceLock<Box<SporeAbiType>>,
+    inner_cache: OnceLock<Box<SporeAbiType>>,
 }
 
 impl SporeAbiType {
     fn new(inner: Abi) -> Self {
         Self {
             inner,
-            ok_cache: OnceLock::new(),
+            inner_cache: OnceLock::new(),
         }
     }
 
@@ -42,10 +39,12 @@ impl SporeAbiType {
             Abi::Unit => SporeAbiKind::Unit,
             Abi::Bool => SporeAbiKind::Bool,
             Abi::Int => SporeAbiKind::Int,
+            Abi::Float => SporeAbiKind::Float,
             Abi::Str => SporeAbiKind::Str,
             Abi::Strings => SporeAbiKind::Strings,
             Abi::Bytes => SporeAbiKind::Bytes,
             Abi::Handle => SporeAbiKind::Handle,
+            Abi::Option(_) => SporeAbiKind::Option,
             Abi::HandleResult(_) => SporeAbiKind::HandleResult,
         }
     }
@@ -55,9 +54,16 @@ pub struct SporeHandle(pub(crate) Handle);
 
 pub struct SporeValue {
     pub(crate) inner: DataValue,
-    text_cache: OnceLock<CString>,
-    strings_cache: OnceLock<Vec<CString>>,
-    ok_cache: OnceLock<Box<SporeValue>>,
+    text_cache: OnceLock<Vec<u8>>,
+    strings_cache: OnceLock<Vec<Vec<u8>>>,
+    inner_cache: OnceLock<Box<SporeValue>>,
+}
+
+fn c_bytes_with_nul(text: &str) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(text.len() + 1);
+    buf.extend_from_slice(text.as_bytes());
+    buf.push(0);
+    buf
 }
 
 impl SporeValue {
@@ -66,7 +72,7 @@ impl SporeValue {
             inner,
             text_cache: OnceLock::new(),
             strings_cache: OnceLock::new(),
-            ok_cache: OnceLock::new(),
+            inner_cache: OnceLock::new(),
         }
     }
 
@@ -75,36 +81,31 @@ impl SporeValue {
             DataValue::Unit => SporeAbiKind::Unit,
             DataValue::Bool(_) => SporeAbiKind::Bool,
             DataValue::Int(_) => SporeAbiKind::Int,
+            DataValue::Float(_) => SporeAbiKind::Float,
             DataValue::Str(_) => SporeAbiKind::Str,
             DataValue::Strings(_) => SporeAbiKind::Strings,
             DataValue::Bytes(_) => SporeAbiKind::Bytes,
             DataValue::Handle(_) => SporeAbiKind::Handle,
+            DataValue::Some(_) | DataValue::None(_) => SporeAbiKind::Option,
             DataValue::HandleOk(_) | DataValue::StaleHandle(_) => SporeAbiKind::HandleResult,
         }
     }
 
-    fn text_cached<'a>(&'a self, text: &str, name: &str) -> FfiResult<&'a CString> {
-        if let Some(cached) = self.text_cache.get() {
-            return Ok(cached);
-        }
-        let owned = cstring_no_nul(text, name)?;
-        Ok(self.text_cache.get_or_init(|| owned))
+    fn text_cached(&self, text: &str) -> &[u8] {
+        self.text_cache
+            .get_or_init(|| c_bytes_with_nul(text))
+            .as_slice()
     }
 
-    fn strings_cached<'a>(&'a self, items: &[String]) -> FfiResult<&'a [CString]> {
-        if let Some(cached) = self.strings_cache.get() {
-            return Ok(cached.as_slice());
-        }
-        let owned = items
-            .iter()
-            .map(|s| cstring_no_nul(s, "Strings item"))
-            .collect::<FfiResult<Vec<_>>>()?;
-        Ok(self.strings_cache.get_or_init(|| owned).as_slice())
+    fn strings_cached(&self, items: &[String]) -> &[Vec<u8>] {
+        self.strings_cache
+            .get_or_init(|| items.iter().map(|s| c_bytes_with_nul(s)).collect())
+            .as_slice()
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn spore_abi_primitive(kind: c_int) -> *mut SporeAbiType {
+pub extern "C" fn spore_abi_primitive(kind: i32) -> *mut SporeAbiType {
     let abi = match kind {
         0 => Abi::Unit,
         1 => Abi::Bool,
@@ -113,9 +114,23 @@ pub extern "C" fn spore_abi_primitive(kind: c_int) -> *mut SporeAbiType {
         4 => Abi::Strings,
         5 => Abi::Bytes,
         6 => Abi::Handle,
+        8 => Abi::Float,
         _ => return ptr::null_mut(),
     };
     Box::into_raw(Box::new(SporeAbiType::new(abi)))
+}
+
+/// # Safety
+/// `some_type` must be a valid `const SporeAbiType *`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_abi_option(some_type: *const SporeAbiType) -> *mut SporeAbiType {
+    // SAFETY: caller guarantees `some_type` is valid if non-NULL.
+    let Some(inner) = (unsafe { some_type.as_ref() }) else {
+        return ptr::null_mut();
+    };
+    Box::into_raw(Box::new(SporeAbiType::new(Abi::Option(Box::new(
+        inner.inner.clone(),
+    )))))
 }
 
 /// # Safety
@@ -148,6 +163,24 @@ pub unsafe extern "C" fn spore_abi_kind(ty: *const SporeAbiType) -> SporeAbiKind
 /// `ty` must be NULL or a valid `const SporeAbiType *`. The returned pointer is
 /// borrowed from `ty`.
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_abi_option_some(ty: *const SporeAbiType) -> *const SporeAbiType {
+    // SAFETY: caller guarantees `ty` is valid if non-NULL.
+    let Some(ty) = (unsafe { ty.as_ref() }) else {
+        return ptr::null();
+    };
+    let Abi::Option(inner) = &ty.inner else {
+        return ptr::null();
+    };
+    let cached = ty
+        .inner_cache
+        .get_or_init(|| Box::new(SporeAbiType::new((**inner).clone())));
+    cached.as_ref()
+}
+
+/// # Safety
+/// `ty` must be NULL or a valid `const SporeAbiType *`. The returned pointer is
+/// borrowed from `ty`.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn spore_abi_handle_result_ok(
     ty: *const SporeAbiType,
 ) -> *const SporeAbiType {
@@ -159,7 +192,7 @@ pub unsafe extern "C" fn spore_abi_handle_result_ok(
         return ptr::null();
     };
     let cached = ty
-        .ok_cache
+        .inner_cache
         .get_or_init(|| Box::new(SporeAbiType::new((**inner).clone())));
     cached.as_ref()
 }
@@ -190,6 +223,16 @@ pub extern "C" fn spore_value_i64(value: i64) -> *mut SporeValue {
 #[unsafe(no_mangle)]
 pub extern "C" fn spore_value_u64(value: u64) -> *mut SporeValue {
     Box::into_raw(Box::new(SporeValue::new(DataValue::Int(value.into()))))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spore_value_f64(value: f64) -> *mut SporeValue {
+    Box::into_raw(Box::new(SporeValue::new(DataValue::Float(value.to_bits()))))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spore_value_f64_bits(bits: u64) -> *mut SporeValue {
+    Box::into_raw(Box::new(SporeValue::new(DataValue::Float(bits))))
 }
 
 /// # Safety
@@ -301,6 +344,40 @@ pub unsafe extern "C" fn spore_value_handle(
 }
 
 /// # Safety
+/// `some_value` must be a valid `const SporeValue *`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_value_some(
+    some_value: *const SporeValue,
+    out_err: *mut *mut SporeError,
+) -> *mut SporeValue {
+    // SAFETY: delegated to caller's pointer contracts.
+    unsafe {
+        ffi_ptr(out_err, || {
+            let inner = require_ref(some_value, "some_value")?;
+            Ok(SporeValue::new(DataValue::Some(Box::new(
+                inner.inner.clone(),
+            ))))
+        })
+    }
+}
+
+/// # Safety
+/// `some_type` must be a valid `const SporeAbiType *`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_value_none(
+    some_type: *const SporeAbiType,
+    out_err: *mut *mut SporeError,
+) -> *mut SporeValue {
+    // SAFETY: delegated to caller's pointer contracts.
+    unsafe {
+        ffi_ptr(out_err, || {
+            let ty = require_ref(some_type, "some_type")?;
+            Ok(SporeValue::new(DataValue::None(ty.inner.clone())))
+        })
+    }
+}
+
+/// # Safety
 /// `ok_value` must be a valid `const SporeValue *`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn spore_value_handle_ok(
@@ -407,6 +484,69 @@ pub unsafe extern "C" fn spore_value_as_i64(
 }
 
 /// # Safety
+/// `value` and `out_value` must be valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_value_as_u64(
+    value: *const SporeValue,
+    out_value: *mut u64,
+) -> SporeStatus {
+    // SAFETY: caller guarantees pointer validity.
+    unsafe {
+        ffi_status(ptr::null_mut(), || {
+            let value = require_ref(value, "value")?;
+            let out = require_mut(out_value, "out_value")?;
+            let DataValue::Int(n) = &value.inner else {
+                return Err(invalid_arg("SporeValue is not Int"));
+            };
+            *out = u64::try_from(n).map_err(|_| invalid_arg("Int outside u64 range"))?;
+            Ok(())
+        })
+    }
+}
+
+/// # Safety
+/// `value` and `out_value` must be valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_value_as_f64(
+    value: *const SporeValue,
+    out_value: *mut f64,
+) -> SporeStatus {
+    // SAFETY: caller guarantees pointer validity.
+    unsafe {
+        ffi_status(ptr::null_mut(), || {
+            let value = require_ref(value, "value")?;
+            let out = require_mut(out_value, "out_value")?;
+            let DataValue::Float(bits) = &value.inner else {
+                return Err(invalid_arg("SporeValue is not Float"));
+            };
+            *out = f64::from_bits(*bits);
+            Ok(())
+        })
+    }
+}
+
+/// # Safety
+/// `value` and `out_bits` must be valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_value_as_f64_bits(
+    value: *const SporeValue,
+    out_bits: *mut u64,
+) -> SporeStatus {
+    // SAFETY: caller guarantees pointer validity.
+    unsafe {
+        ffi_status(ptr::null_mut(), || {
+            let value = require_ref(value, "value")?;
+            let out = require_mut(out_bits, "out_bits")?;
+            let DataValue::Float(bits) = &value.inner else {
+                return Err(invalid_arg("SporeValue is not Float"));
+            };
+            *out = *bits;
+            Ok(())
+        })
+    }
+}
+
+/// # Safety
 /// `value` and `out_digits` must be valid pointers; `out_len` may be NULL.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn spore_value_as_int_decimal(
@@ -421,8 +561,7 @@ pub unsafe extern "C" fn spore_value_as_int_decimal(
             let DataValue::Int(n) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Int"));
             };
-            let cstr = value.text_cached(&n.to_string(), "Int decimal")?;
-            write_cstr_view(cstr, out_digits, out_len)
+            write_cstr_bytes_view(value.text_cached(&n.to_string()), out_digits, out_len)
         })
     }
 }
@@ -442,8 +581,7 @@ pub unsafe extern "C" fn spore_value_as_str(
             let DataValue::Str(text) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Str"));
             };
-            let cstr = value.text_cached(text, "Str")?;
-            write_cstr_view(cstr, out_utf8, out_len)
+            write_cstr_bytes_view(value.text_cached(text), out_utf8, out_len)
         })
     }
 }
@@ -485,11 +623,11 @@ pub unsafe extern "C" fn spore_value_strings_get(
             let DataValue::Strings(items) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Strings"));
             };
-            let cached = value.strings_cached(items)?;
-            let item = cached
+            let item = value
+                .strings_cached(items)
                 .get(index)
                 .ok_or_else(|| invalid_arg("Strings index out of bounds"))?;
-            write_cstr_view(item, out_utf8, out_len)
+            write_cstr_bytes_view(item, out_utf8, out_len)
         })
     }
 }
@@ -541,6 +679,57 @@ pub unsafe extern "C" fn spore_value_as_handle(
 }
 
 /// # Safety
+/// `value` and `out_is_some` must be valid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_value_option_is_some(
+    value: *const SporeValue,
+    out_is_some: *mut bool,
+) -> SporeStatus {
+    // SAFETY: caller guarantees pointer validity.
+    unsafe {
+        ffi_status(ptr::null_mut(), || {
+            let value = require_ref(value, "value")?;
+            let out = require_mut(out_is_some, "out_is_some")?;
+            *out = match &value.inner {
+                DataValue::Some(_) => true,
+                DataValue::None(_) => false,
+                _ => return Err(invalid_arg("SporeValue is not Option")),
+            };
+            Ok(())
+        })
+    }
+}
+
+/// # Safety
+/// `value` and `out_some_value` must be valid pointers. Returns
+/// `SPORE_ERR_INVALID_ARG` if `value` is `None` or not an `Option`. The borrowed
+/// `*out_some_value` stays valid while `value` lives.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn spore_value_option_some(
+    value: *const SporeValue,
+    out_some_value: *mut *const SporeValue,
+) -> SporeStatus {
+    // SAFETY: caller guarantees pointer validity.
+    unsafe {
+        ffi_status(ptr::null_mut(), || {
+            let value = require_ref(value, "value")?;
+            let out = require_mut(out_some_value, "out_some_value")?;
+            match &value.inner {
+                DataValue::Some(inner) => {
+                    let cached = value
+                        .inner_cache
+                        .get_or_init(|| Box::new(SporeValue::new((**inner).clone())));
+                    *out = cached.as_ref();
+                    Ok(())
+                }
+                DataValue::None(_) => Err(invalid_arg("Option is None")),
+                _ => Err(invalid_arg("SporeValue is not Option")),
+            }
+        })
+    }
+}
+
+/// # Safety
 /// `value` and `out_is_ok` must be valid pointers.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn spore_value_handle_result_is_ok(
@@ -579,7 +768,7 @@ pub unsafe extern "C" fn spore_value_handle_result_ok(
             match &value.inner {
                 DataValue::HandleOk(inner) => {
                     let cached = value
-                        .ok_cache
+                        .inner_cache
                         .get_or_init(|| Box::new(SporeValue::new((**inner).clone())));
                     *out = cached.as_ref();
                     Ok(())

@@ -131,12 +131,48 @@ default-entry = "go"
 path = "main.sp"
 binding = "main"
 
-[build]
-target = "c-abi"
-
 [dependencies]
 my-device = { path = "platform" }
 "#;
+    let pf_with_cabi = r#"
+[package]
+name = "my-device"
+version = "1.0.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = ["api"]
+target = "dev-v1"
+
+[platform.c-abi]
+prefix = "custom_dev"
+"#;
+    write_files(
+        dir.path(),
+        &[("spore.toml", app_manifest), ("src/main.sp", MAIN)],
+    );
+    write_files(&dir.path().join("platform"), &platform_files(pf_with_cabi));
+
+    // App automatically inherits C ABI target & prefix from [platform.c-abi] without `[build]`.
+    let checked = Checked::load(dir.path()).unwrap();
+    assert!(!checked.is_platform_only());
+    let spec = checked.cabi_build().unwrap();
+    assert_eq!(spec.prefix, "custom_dev");
+    assert_eq!(spec.header, "custom_dev_host.h");
+    assert_eq!(spec.out_dir, PathBuf::from("target/cabi"));
+
+    // Explicit `[build] target = "executable"` opts out even when `[platform.c-abi]` is present.
+    fs::write(
+        dir.path().join("spore.toml"),
+        format!("{app_manifest}\n[build]\ntarget = \"executable\"\n"),
+    )
+    .unwrap();
+    assert!(Checked::load(dir.path()).unwrap().cabi_build().is_none());
+
+    // When platform omits [platform.c-abi], app `[build] target = "c-abi"` normalizes hyphenated platform name.
     let pf_manifest = r#"
 [package]
 name = "my-device"
@@ -152,7 +188,10 @@ target = "dev-v1"
 "#;
     write_files(
         dir.path(),
-        &[("spore.toml", app_manifest), ("src/main.sp", MAIN)],
+        &[(
+            "spore.toml",
+            &format!("{app_manifest}\n[build]\ntarget = \"c-abi\"\n"),
+        )],
     );
     write_files(&dir.path().join("platform"), &platform_files(pf_manifest));
 
@@ -378,4 +417,200 @@ prefix = "multi_dev"
         ),
         "{err}"
     );
+}
+
+#[test]
+fn float_and_option_platform_values_and_lifecycle_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    write_files(
+        dir.path(),
+        &[
+            (
+                "spore.toml",
+                r#"
+[package]
+name = "num-app"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "num-pf"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+num-pf = { path = "platform" }
+"#,
+            ),
+            (
+                "src/main.sp",
+                r#"
+import api;
+import numeric;
+
+fn main(x: Option[numeric.F64]) ~> Option[numeric.F64] {
+    match x {
+        Option.None {} => Option[numeric.F64].None {},
+        Option.Some { value: let v } => api.scale(v, x),
+    }
+}
+"#,
+            ),
+            (
+                "platform/spore.toml",
+                r#"
+[package]
+name = "num-pf"
+version = "0.1.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = ["api"]
+target = "num-v1"
+
+[platform.c-abi]
+prefix = "num_pf"
+"#,
+            ),
+            (
+                "platform/src/native.sp",
+                r#"
+import numeric;
+pub extern fn scale(x: numeric.F64, factor: Option[numeric.F64]) ~> Option[numeric.F64];
+"#,
+            ),
+            (
+                "platform/src/api.sp",
+                r#"
+import native;
+import numeric;
+pub open static App = Option[numeric.F64] ~> Option[numeric.F64];
+pub fn scale(x: numeric.F64, factor: Option[numeric.F64]) ~> Option[numeric.F64] {
+    native.scale(x, factor)
+}
+"#,
+            ),
+            (
+                "platform/src/bridge.sp",
+                r#"
+import api;
+import numeric;
+type Exports {
+    pub field eval: Option[numeric.F64] ~> Option[numeric.F64];
+}
+fn connect(app: api.App) -> Exports {
+    Exports { eval: app }
+}
+"#,
+            ),
+        ],
+    );
+
+    let checked = Checked::load(dir.path()).unwrap();
+    let origin = checked.origin().clone();
+    assert!(origin.matches_logical(&Origin {
+        root: PathBuf::from("/different/root"),
+        ..origin.clone()
+    }));
+
+    let mut host = Bindings::<Option<Wake>>::new();
+    host.export(
+        "eval",
+        Signature::runtime(
+            [Abi::Option(Box::new(Abi::Float))],
+            Abi::Option(Box::new(Abi::Float)),
+        ),
+    )
+    .unwrap();
+    host.operation(
+        "scale",
+        Signature::runtime(
+            [Abi::Float, Abi::Option(Box::new(Abi::Float))],
+            Abi::Option(Box::new(Abi::Float)),
+        ),
+        |pending, args, wake| {
+            let [DataValue::Float(xb), opt] = args.as_slice() else {
+                panic!("unexpected args");
+            };
+            let DataValue::Some(inner) = opt else {
+                return Ok(Poll::Ready(DataValue::None(Abi::Float)));
+            };
+            let DataValue::Float(fb) = &**inner else {
+                panic!("unexpected inner float");
+            };
+            assert!(wake.id() != 0);
+            if f64::from_bits(*xb) < 0.0 {
+                *pending = Some(wake);
+                return Ok(Poll::Pending);
+            }
+            Ok(Poll::Ready(DataValue::Some(Box::new(DataValue::Float(
+                (f64::from_bits(*xb) * f64::from_bits(*fb)).to_bits(),
+            )))))
+        },
+    )
+    .unwrap();
+
+    let program = checked.link(&origin, host).unwrap();
+    let mut inst = program.instantiate(None).unwrap();
+    assert_eq!(inst.status(), InstanceState::Idle);
+
+    // None round-trips synchronously.
+    let res_none = inst
+        .start("eval", vec![DataValue::None(Abi::Float)])
+        .unwrap();
+    assert_eq!(res_none, Progress::Returned(DataValue::None(Abi::Float)));
+
+    // Positive float squares itself.
+    let res_pos = inst
+        .start(
+            "eval",
+            vec![DataValue::Some(Box::new(DataValue::Float(
+                3.0_f64.to_bits(),
+            )))],
+        )
+        .unwrap();
+    assert_eq!(
+        res_pos,
+        Progress::Returned(DataValue::Some(Box::new(DataValue::Float(
+            9.0_f64.to_bits()
+        ))))
+    );
+
+    // Negative float suspends, tracks InstanceState::Waiting and matching wake.id(), then resumes.
+    let Progress::Waiting(wake) = inst
+        .start(
+            "eval",
+            vec![DataValue::Some(Box::new(DataValue::Float(
+                (-2.0_f64).to_bits(),
+            )))],
+        )
+        .unwrap()
+    else {
+        panic!("expected Waiting");
+    };
+    assert_eq!(inst.status(), InstanceState::Waiting);
+    let stored = inst.state().as_ref().unwrap();
+    assert_eq!(stored.id(), wake.id());
+
+    let resumed = inst
+        .resume(
+            &wake,
+            DataValue::Some(Box::new(DataValue::Float(42.5_f64.to_bits()))),
+        )
+        .unwrap();
+    assert_eq!(
+        resumed,
+        Progress::Returned(DataValue::Some(Box::new(DataValue::Float(
+            42.5_f64.to_bits()
+        ))))
+    );
+    assert_eq!(inst.status(), InstanceState::Idle);
+    inst.close().unwrap();
+    assert_eq!(inst.status(), InstanceState::Closed);
 }

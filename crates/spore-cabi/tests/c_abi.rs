@@ -80,16 +80,43 @@ unsafe extern "C" fn bad_poll_op(
 fn version_and_abi_descriptors_round_trip() {
     assert_eq!(spore_cabi_version(), SPORE_CABI_VERSION);
     unsafe {
+        assert_eq!(
+            CStr::from_ptr(spore_status_name(SporeStatus::Ok as i32))
+                .to_str()
+                .unwrap(),
+            "SPORE_OK"
+        );
+        assert_eq!(
+            CStr::from_ptr(spore_status_name(SporeStatus::ErrPending as i32))
+                .to_str()
+                .unwrap(),
+            "SPORE_ERR_PENDING"
+        );
+        assert_eq!(
+            CStr::from_ptr(spore_status_name(999)).to_str().unwrap(),
+            "SPORE_STATUS_UNKNOWN"
+        );
+
         assert_eq!(spore_abi_kind(ptr::null()), SporeAbiKind::Invalid);
         assert!(spore_abi_handle_result_ok(ptr::null()).is_null());
         assert!(spore_abi_handle_result(ptr::null()).is_null());
+        assert!(spore_abi_option_some(ptr::null()).is_null());
+        assert!(spore_abi_option(ptr::null()).is_null());
         assert!(spore_abi_primitive(7).is_null());
+        assert!(spore_abi_primitive(9).is_null());
         assert!(spore_abi_primitive(99).is_null());
 
         let bytes = spore_abi_primitive(SporeAbiKind::Bytes as i32);
         assert!(!bytes.is_null());
         assert_eq!(spore_abi_kind(bytes), SporeAbiKind::Bytes);
         assert!(spore_abi_handle_result_ok(bytes).is_null());
+        assert!(spore_abi_option_some(bytes).is_null());
+
+        let opt = spore_abi_option(bytes);
+        assert!(!opt.is_null());
+        assert_eq!(spore_abi_kind(opt), SporeAbiKind::Option);
+        let opt_inner = spore_abi_option_some(opt);
+        assert_eq!(spore_abi_kind(opt_inner), SporeAbiKind::Bytes);
 
         let res = spore_abi_handle_result(bytes);
         assert!(!res.is_null());
@@ -97,13 +124,14 @@ fn version_and_abi_descriptors_round_trip() {
         let inner = spore_abi_handle_result_ok(res);
         assert_eq!(spore_abi_kind(inner), SporeAbiKind::Bytes);
 
-        for kind in [0, 1, 2, 3, 4, 5, 6] {
+        for kind in [0, 1, 2, 3, 4, 5, 6, 8] {
             let ty = spore_abi_primitive(kind);
             assert!(!ty.is_null());
             assert_eq!(spore_abi_kind(ty) as i32, kind);
             spore_abi_free(ty);
         }
 
+        spore_abi_free(opt);
         spore_abi_free(res);
         spore_abi_free(bytes);
         spore_abi_free(ptr::null_mut());
@@ -156,6 +184,9 @@ fn errors_and_values_handle_all_closed_variants_and_rejections() {
             spore_value_as_i64(big_u, &raw mut i64_out),
             SporeStatus::ErrInvalidArg
         );
+        let mut u64_out = 0u64;
+        assert_eq!(spore_value_as_u64(big_u, &raw mut u64_out), SporeStatus::Ok);
+        assert_eq!(u64_out, u64::MAX);
         assert_eq!(
             spore_value_as_int_decimal(big_u, &raw mut digits_ptr, &raw mut digits_len),
             SporeStatus::Ok
@@ -165,6 +196,35 @@ fn errors_and_values_handle_all_closed_variants_and_rejections() {
             u64::MAX.to_string()
         );
         spore_value_free(big_u);
+
+        let neg_i = spore_value_i64(-1);
+        assert_eq!(
+            spore_value_as_u64(neg_i, &raw mut u64_out),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_value_free(neg_i);
+
+        let fv = spore_value_f64(-3.5);
+        assert_eq!(spore_value_kind(fv), SporeAbiKind::Float);
+        let mut f64_out = 0.0_f64;
+        assert_eq!(spore_value_as_f64(fv, &raw mut f64_out), SporeStatus::Ok);
+        assert_eq!(f64_out, -3.5);
+        let mut f64_bits = 0u64;
+        assert_eq!(
+            spore_value_as_f64_bits(fv, &raw mut f64_bits),
+            SporeStatus::Ok
+        );
+        assert_eq!(f64_bits, (-3.5_f64).to_bits());
+        spore_value_free(fv);
+
+        let nan_bits = 0x7ff8_0000_0000_0042_u64;
+        let nan_v = spore_value_f64_bits(nan_bits);
+        assert_eq!(
+            spore_value_as_f64_bits(nan_v, &raw mut f64_bits),
+            SporeStatus::Ok
+        );
+        assert_eq!(f64_bits, nan_bits);
+        spore_value_free(nan_v);
 
         let mut err = ptr::null_mut();
         let big_text = "123456789012345678901234567890";
@@ -204,8 +264,14 @@ fn errors_and_values_handle_all_closed_variants_and_rejections() {
         assert!(!sv_nul.is_null());
         assert_eq!(
             spore_value_as_str(sv_nul, &raw mut s_ptr, &raw mut s_len),
-            SporeStatus::ErrInvalidArg
+            SporeStatus::Ok
         );
+        assert_eq!(s_len, 3);
+        assert_eq!(
+            std::slice::from_raw_parts(s_ptr.cast::<u8>(), s_len),
+            b"a\0b"
+        );
+        assert_eq!(*s_ptr.add(s_len), 0);
         spore_value_free(sv_nul);
 
         let items = [c"alpha".as_ptr(), c"beta".as_ptr()];
@@ -283,6 +349,42 @@ fn errors_and_values_handle_all_closed_variants_and_rejections() {
         );
         assert_eq!(i64_out, 7);
         spore_value_free(ok_res);
+
+        let float_ty = spore_abi_primitive(SporeAbiKind::Float as i32);
+        let opt_none = spore_value_none(float_ty, &raw mut err);
+        assert_eq!(spore_value_kind(opt_none), SporeAbiKind::Option);
+        let mut is_some = true;
+        assert_eq!(
+            spore_value_option_is_some(opt_none, &raw mut is_some),
+            SporeStatus::Ok
+        );
+        assert!(!is_some);
+        let mut some_borrowed = ptr::null();
+        assert_eq!(
+            spore_value_option_some(opt_none, &raw mut some_borrowed),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_value_free(opt_none);
+
+        let inner_f = spore_value_f64(2.25);
+        let opt_some = spore_value_some(inner_f, &raw mut err);
+        spore_value_free(inner_f);
+        assert_eq!(
+            spore_value_option_is_some(opt_some, &raw mut is_some),
+            SporeStatus::Ok
+        );
+        assert!(is_some);
+        assert_eq!(
+            spore_value_option_some(opt_some, &raw mut some_borrowed),
+            SporeStatus::Ok
+        );
+        assert_eq!(
+            spore_value_as_f64(some_borrowed, &raw mut f64_out),
+            SporeStatus::Ok
+        );
+        assert_eq!(f64_out, 2.25);
+        spore_value_free(opt_some);
+        spore_abi_free(float_ty);
     }
 }
 
@@ -292,6 +394,8 @@ fn resource_table_enforces_leases_generations_and_destructors() {
     unsafe {
         let table = spore_resources_new();
         let other = spore_resources_new();
+        assert_eq!(spore_resources_len(table), 0);
+        assert_eq!(spore_resources_len(ptr::null()), 0);
         let mut err = ptr::null_mut();
         let mut h1 = ptr::null_mut();
         let mut res_val = 123u64;
@@ -305,6 +409,46 @@ fn resource_table_enforces_leases_generations_and_destructors() {
             ),
             SporeStatus::Ok
         );
+        assert_eq!(spore_resources_len(table), 1);
+
+        let mut tmp_lease = ptr::null_mut();
+        assert_eq!(
+            spore_resources_acquire(table, h1, &raw mut tmp_lease, &raw mut err),
+            SporeStatus::Ok
+        );
+        assert_eq!(
+            spore_resources_try_close(table, h1, &raw mut err),
+            SporeStatus::ErrPending
+        );
+        spore_error_free(err);
+        assert_eq!(spore_resources_len(table), 1);
+        spore_lease_free(tmp_lease);
+        assert_eq!(
+            spore_resources_try_close(table, h1, &raw mut err),
+            SporeStatus::Ok
+        );
+        assert_eq!(spore_resources_len(table), 0);
+        assert_eq!(DROP_COUNT.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            spore_resources_try_close(table, h1, &raw mut err),
+            SporeStatus::ErrStaleHandle
+        );
+        spore_error_free(err);
+        spore_handle_free(h1);
+
+        DROP_COUNT.store(0, Ordering::SeqCst);
+        h1 = ptr::null_mut();
+        assert_eq!(
+            spore_resources_insert(
+                table,
+                (&raw mut res_val).cast(),
+                Some(count_resource_drop),
+                &raw mut h1,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+        assert_eq!(spore_resources_len(table), 1);
 
         let h1_clone = spore_handle_clone(h1);
         assert!(spore_handle_eq(h1, h1_clone));
@@ -949,5 +1093,421 @@ fn standalone_platform_emits_header_with_abi_guard_and_rejects_link() {
         assert!(bindings.is_null());
         assert!(prog.is_null());
         spore_error_free(err);
+    }
+}
+
+unsafe extern "C" fn float_scale_op(
+    env: *mut c_void,
+    _op_ctx: *mut c_void,
+    args: *const *const SporeValue,
+    argc: usize,
+    wake: *const SporeWake,
+) -> SporePollResult {
+    unsafe {
+        assert_eq!(argc, 2);
+        let slice = std::slice::from_raw_parts(args, argc);
+        let mut x = 0.0_f64;
+        assert_eq!(spore_value_as_f64(slice[0], &raw mut x), SporeStatus::Ok);
+        let mut has_factor = false;
+        assert_eq!(
+            spore_value_option_is_some(slice[1], &raw mut has_factor),
+            SporeStatus::Ok
+        );
+        if !has_factor {
+            let float_ty = spore_abi_primitive(SporeAbiKind::Float as i32);
+            let none = spore_value_none(float_ty, ptr::null_mut());
+            spore_abi_free(float_ty);
+            return SporePollResult {
+                kind: SporePollKind::Ready as i32,
+                value: none,
+                error_message: ptr::null(),
+                error_len: 0,
+            };
+        }
+        if x < 0.0 {
+            let slot = &mut *env.cast::<*mut SporeWake>();
+            *slot = spore_wake_clone(wake);
+            assert_ne!(spore_wake_id(*slot), 0);
+            return SporePollResult {
+                kind: SporePollKind::Pending as i32,
+                value: ptr::null_mut(),
+                error_message: ptr::null(),
+                error_len: 0,
+            };
+        }
+        let mut inner_ptr = ptr::null();
+        assert_eq!(
+            spore_value_option_some(slice[1], &raw mut inner_ptr),
+            SporeStatus::Ok
+        );
+        let mut factor = 0.0_f64;
+        assert_eq!(
+            spore_value_as_f64(inner_ptr, &raw mut factor),
+            SporeStatus::Ok
+        );
+        let out = spore_value_f64(x * factor);
+        let wrapped = spore_value_some(out, ptr::null_mut());
+        spore_value_free(out);
+        SporePollResult {
+            kind: SporePollKind::Ready as i32,
+            value: wrapped,
+            error_message: ptr::null(),
+            error_len: 0,
+        }
+    }
+}
+
+#[test]
+fn float_option_instance_lifecycle_and_python_host_work_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    for (rel, content) in [
+        (
+            "spore.toml",
+            r#"
+[package]
+name = "num-app"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "num-pf"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+num-pf = { path = "platform" }
+"#,
+        ),
+        (
+            "src/main.sp",
+            r#"
+import api;
+import numeric;
+
+fn main(x: Option[numeric.F64]) ~> Option[numeric.F64] {
+    match x {
+        Option.None {} => Option[numeric.F64].None {},
+        Option.Some { value: let v } => api.scale(v, x),
+    }
+}
+"#,
+        ),
+        (
+            "platform/spore.toml",
+            r#"
+[package]
+name = "num-pf"
+version = "0.1.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = ["api"]
+target = "num-v1"
+
+[platform.c-abi]
+prefix = "num_pf"
+"#,
+        ),
+        (
+            "platform/src/native.sp",
+            "import numeric;\npub extern fn scale(x: numeric.F64, factor: Option[numeric.F64]) ~> Option[numeric.F64];\n",
+        ),
+        (
+            "platform/src/api.sp",
+            "import native;\nimport numeric;\npub open static App = Option[numeric.F64] ~> Option[numeric.F64];\npub fn scale(x: numeric.F64, factor: Option[numeric.F64]) ~> Option[numeric.F64] { native.scale(x, factor) }\n",
+        ),
+        (
+            "platform/src/bridge.sp",
+            "import api;\nimport numeric;\ntype Exports { pub field eval: Option[numeric.F64] ~> Option[numeric.F64]; }\nfn connect(app: api.App) -> Exports { Exports { eval: app } }\n",
+        ),
+    ] {
+        let p = dir.path().join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, content).unwrap();
+    }
+
+    unsafe {
+        let dir_c = CString::new(dir.path().to_str().unwrap()).unwrap();
+        let mut checked = ptr::null_mut();
+        let mut err = ptr::null_mut();
+        assert_eq!(
+            spore_checked_load(dir_c.as_ptr(), &raw mut checked, &raw mut err),
+            SporeStatus::Ok
+        );
+
+        let float_ty = spore_abi_primitive(SporeAbiKind::Float as i32);
+        let opt_float = spore_abi_option(float_ty);
+
+        let mut bindings = spore_bindings_new();
+        let exp_inputs = [opt_float as *const SporeAbiType];
+        assert_eq!(
+            spore_bindings_add_export(
+                bindings,
+                c"eval".as_ptr(),
+                exp_inputs.as_ptr(),
+                1,
+                opt_float,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+        let op_inputs = [
+            float_ty as *const SporeAbiType,
+            opt_float as *const SporeAbiType,
+        ];
+        assert_eq!(
+            spore_bindings_add_operation(
+                bindings,
+                c"scale".as_ptr(),
+                op_inputs.as_ptr(),
+                2,
+                opt_float,
+                Some(float_scale_op),
+                ptr::null_mut(),
+                None,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+
+        // Logical mismatch on root == NULL fails cleanly.
+        let bad_origin = SporeOrigin {
+            root: ptr::null(),
+            package: c"num-pf".as_ptr(),
+            version: c"0.1.0".as_ptr(),
+            module: c"native".as_ptr(),
+            target: c"wrong-target".as_ptr(),
+        };
+        let mut prog = ptr::null_mut();
+        assert_eq!(
+            spore_checked_link(
+                &raw mut checked,
+                &raw const bad_origin,
+                &raw mut bindings,
+                &raw mut prog,
+                &raw mut err,
+            ),
+            SporeStatus::ErrOriginMismatch
+        );
+        spore_error_free(err);
+
+        // Reload and link with origin.root == NULL.
+        assert_eq!(
+            spore_checked_load(dir_c.as_ptr(), &raw mut checked, &raw mut err),
+            SporeStatus::Ok
+        );
+        bindings = spore_bindings_new();
+        assert_eq!(
+            spore_bindings_add_export(
+                bindings,
+                c"eval".as_ptr(),
+                exp_inputs.as_ptr(),
+                1,
+                opt_float,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+        assert_eq!(
+            spore_bindings_add_operation(
+                bindings,
+                c"scale".as_ptr(),
+                op_inputs.as_ptr(),
+                2,
+                opt_float,
+                Some(float_scale_op),
+                ptr::null_mut(),
+                None,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+        let logical_origin = SporeOrigin {
+            root: ptr::null(),
+            package: c"num-pf".as_ptr(),
+            version: c"0.1.0".as_ptr(),
+            module: c"native".as_ptr(),
+            target: c"num-v1".as_ptr(),
+        };
+        assert_eq!(
+            spore_checked_link(
+                &raw mut checked,
+                &raw const logical_origin,
+                &raw mut bindings,
+                &raw mut prog,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+
+        let mut pending_wake: *mut SporeWake = ptr::null_mut();
+        let ops = SporeOps {
+            abi_version: SPORE_CABI_VERSION,
+            env: (&raw mut pending_wake).cast(),
+            drop_env: None,
+        };
+        let mut inst = ptr::null_mut();
+        assert_eq!(
+            spore_program_instantiate(prog, &raw const ops, &raw mut inst, &raw mut err),
+            SporeStatus::Ok
+        );
+        assert_eq!(
+            spore_instance_state(ptr::null()),
+            SporeInstanceState::Invalid
+        );
+        assert_eq!(spore_instance_state(inst), SporeInstanceState::Idle);
+        assert_eq!(spore_wake_id(ptr::null()), 0);
+
+        // Synchronous call with Some(4.0) returns Some(16.0).
+        let four = spore_value_f64(4.0);
+        let some_four = spore_value_some(four, &raw mut err);
+        spore_value_free(four);
+        let sync_args = [some_four as *const SporeValue];
+        let mut sync_out = ptr::null_mut();
+        assert_eq!(
+            spore_instance_call_sync(
+                inst,
+                c"eval".as_ptr(),
+                sync_args.as_ptr(),
+                1,
+                &raw mut sync_out,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+        let mut got_some = ptr::null();
+        assert_eq!(
+            spore_value_option_some(sync_out, &raw mut got_some),
+            SporeStatus::Ok
+        );
+        let mut got_f64 = 0.0_f64;
+        assert_eq!(
+            spore_value_as_f64(got_some, &raw mut got_f64),
+            SporeStatus::Ok
+        );
+        assert_eq!(got_f64, 16.0);
+        spore_value_free(sync_out);
+        spore_value_free(some_four);
+
+        // Call with None returns None synchronously.
+        let none_arg = spore_value_none(float_ty, &raw mut err);
+        let none_args = [none_arg as *const SporeValue];
+        assert_eq!(
+            spore_instance_call_sync(
+                inst,
+                c"eval".as_ptr(),
+                none_args.as_ptr(),
+                1,
+                &raw mut sync_out,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+        let mut is_some = true;
+        assert_eq!(
+            spore_value_option_is_some(sync_out, &raw mut is_some),
+            SporeStatus::Ok
+        );
+        assert!(!is_some);
+        spore_value_free(sync_out);
+        spore_value_free(none_arg);
+
+        // Negative float suspends under call_sync and transitions to Waiting.
+        let neg = spore_value_f64(-2.0);
+        let some_neg = spore_value_some(neg, &raw mut err);
+        spore_value_free(neg);
+        let wait_args = [some_neg as *const SporeValue];
+        assert_eq!(
+            spore_instance_call_sync(
+                inst,
+                c"eval".as_ptr(),
+                wait_args.as_ptr(),
+                1,
+                &raw mut sync_out,
+                &raw mut err,
+            ),
+            SporeStatus::ErrPending
+        );
+        assert!(sync_out.is_null());
+        spore_error_free(err);
+        spore_value_free(some_neg);
+        assert_eq!(spore_instance_state(inst), SporeInstanceState::Waiting);
+        assert!(!pending_wake.is_null());
+
+        let half = spore_value_f64(0.5);
+        let some_half = spore_value_some(half, &raw mut err);
+        spore_value_free(half);
+        let mut progress = SporeProgress {
+            kind: SporeProgressKind::Returned,
+            value: ptr::null_mut(),
+            wake: ptr::null_mut(),
+        };
+        assert_eq!(
+            spore_instance_resume(
+                inst,
+                pending_wake,
+                some_half,
+                &raw mut progress,
+                &raw mut err
+            ),
+            SporeStatus::Ok
+        );
+        assert_eq!(progress.kind, SporeProgressKind::Returned);
+        assert_eq!(
+            spore_value_option_some(progress.value, &raw mut got_some),
+            SporeStatus::Ok
+        );
+        assert_eq!(
+            spore_value_as_f64(got_some, &raw mut got_f64),
+            SporeStatus::Ok
+        );
+        assert_eq!(got_f64, 0.5);
+        spore_progress_free(&raw mut progress);
+        spore_progress_free(ptr::null_mut());
+        assert!(progress.value.is_null());
+        assert!(progress.wake.is_null());
+        spore_value_free(some_half);
+        spore_wake_free(pending_wake);
+
+        assert_eq!(spore_instance_close(inst, &raw mut err), SporeStatus::Ok);
+        assert_eq!(spore_instance_state(inst), SporeInstanceState::Closed);
+
+        spore_instance_free(inst);
+        spore_program_free(prog);
+        spore_abi_free(opt_float);
+        spore_abi_free(float_ty);
+    }
+
+    #[cfg(unix)]
+    if Command::new("python3").arg("--version").output().is_ok() {
+        let crate_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let lib_dir = find_spore_cabi_lib_dir();
+        let lib_name = if cfg!(target_os = "macos") {
+            "libspore_cabi.dylib"
+        } else {
+            "libspore_cabi.so"
+        };
+        let lib_path = lib_dir.join(lib_name);
+        let services_root = crate_root.join("../../examples/services");
+        let py_out = Command::new("python3")
+            .arg("-I")
+            .arg(crate_root.join("tests/python_host.py"))
+            .arg(&lib_path)
+            .arg(&services_root)
+            .output()
+            .unwrap();
+        assert!(
+            py_out.status.success(),
+            "python_host failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&py_out.stdout),
+            String::from_utf8_lossy(&py_out.stderr)
+        );
+        assert_eq!(String::from_utf8(py_out.stdout).unwrap(), "320\n");
     }
 }

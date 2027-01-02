@@ -14,10 +14,13 @@ pub enum DataValue {
     Unit,
     Bool(bool),
     Int(BigInt),
+    Float(u64),
     Str(String),
     Strings(Vec<String>),
     Bytes(Vec<u8>),
     Handle(Handle),
+    Some(Box<DataValue>),
+    None(Abi),
     HandleOk(Box<DataValue>),
     /// Carries the expected success type, including for suspended replies.
     StaleHandle(Abi),
@@ -29,10 +32,13 @@ impl DataValue {
             Self::Unit => Abi::Unit,
             Self::Bool(_) => Abi::Bool,
             Self::Int(_) => Abi::Int,
+            Self::Float(_) => Abi::Float,
             Self::Str(_) => Abi::Str,
             Self::Strings(_) => Abi::Strings,
             Self::Bytes(_) => Abi::Bytes,
             Self::Handle(_) => Abi::Handle,
+            Self::Some(v) => Abi::Option(Box::new(v.abi())),
+            Self::None(ty) => Abi::Option(Box::new(ty.clone())),
             Self::HandleOk(v) => Abi::HandleResult(Box::new(v.abi())),
             Self::StaleHandle(ty) => Abi::HandleResult(Box::new(ty.clone())),
         }
@@ -44,6 +50,12 @@ impl DataValue {
 /// This wake identifies a VM call, independently of a task.Driver ticket.
 #[derive(Clone, Debug)]
 pub struct Wake(Arc<()>);
+
+impl Wake {
+    pub fn id(&self) -> u64 {
+        Arc::as_ptr(&self.0) as usize as u64
+    }
+}
 
 impl PartialEq for Wake {
     fn eq(&self, other: &Self) -> bool {

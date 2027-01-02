@@ -35,6 +35,26 @@ fn to_host(value: &Value, ty: &Abi) -> Result<Data> {
                 .collect::<Result<_>>()?,
         ),
         Abi::Handle => Data::Handle(value.as_handle::<Handle>()?.clone()),
+        Abi::Float => {
+            let spore_rt::float::FloatBits::F64(bits) = value.float_bits()? else {
+                return Err("expected F64".into());
+            };
+            Data::Float(bits)
+        }
+        Abi::Option(inner) => match value.tag() {
+            Some("builtin.Option.Some") => {
+                Data::Some(Box::new(to_host(&value.required("value")?, inner)?))
+            }
+            Some("builtin.Option.None") => Data::None(*inner.clone()),
+            _ => return Err(format!("expected Option value for {ty:?}")),
+        },
+        Abi::HandleResult(inner) => match value.tag() {
+            Some("builtin.HandleResult.Ok") => {
+                Data::HandleOk(Box::new(to_host(&value.required("value")?, inner)?))
+            }
+            Some("builtin.HandleResult.StaleHandle") => Data::StaleHandle(*inner.clone()),
+            _ => return Err(format!("expected HandleResult value for {ty:?}")),
+        },
         _ => return Err(format!("unsupported CLI parameter: {ty:?}")),
     })
 }
@@ -44,6 +64,7 @@ fn from_host(value: Data) -> Result<Value> {
         Data::Unit => Value::unit(),
         Data::Bool(b) => Value::boolean(b),
         Data::Int(n) => Value::int(n),
+        Data::Float(bits) => Value::float_val(spore_rt::float::FloatBits::F64(bits)),
         Data::Str(s) => Value::text(s),
         Data::Strings(items) => Value::list(
             "List[Str].Empty",
@@ -52,6 +73,12 @@ fn from_host(value: Data) -> Result<Value> {
         ),
         Data::Bytes(bytes) => Value::bytes(bytes),
         Data::Handle(h) => Value::handle(h),
+        Data::Some(v) => Value::record(
+            "builtin.Option.Some",
+            "Option.Some",
+            vec![("value", from_host(*v)?)],
+        ),
+        Data::None(_) => Value::record("builtin.Option.None", "Option.None", vec![]),
         Data::HandleOk(v) => Value::record(
             "builtin.HandleResult.Ok",
             "HandleResult.Ok",

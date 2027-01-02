@@ -46,7 +46,7 @@ pub(super) fn machine_int(value: &Value) -> Result<Fixed> {
     }
 }
 
-fn float_val(value: &Value) -> Result<FloatBits> {
+pub(super) fn float_val(value: &Value) -> Result<FloatBits> {
     match &**value {
         Data::Atom(t) if let Float(f) = &**t => Ok(*f),
         Data::Record(ty, _) if ty.is("builtin.Refined") => {

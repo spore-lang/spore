@@ -17,8 +17,8 @@ pub use sporec_exec::platform::{
     Abi, BigInt, Bindings, Closing, DataValue, Handle, Lease, Operation, Progress, Resources,
     Signature, StaleHandle, Wake,
 };
-pub use sporec_interp::platform::Instance;
 use sporec_interp::platform::Linked;
+pub use sporec_interp::platform::{Instance, InstanceState};
 use sporec_typeck::platform::{self, Assembly, CheckedImage};
 use std::{
     collections::BTreeMap,
@@ -32,6 +32,15 @@ pub struct Origin {
     pub version: String,
     pub module: String,
     pub target: String,
+}
+
+impl Origin {
+    pub fn matches_logical(&self, other: &Self) -> bool {
+        self.package == other.package
+            && self.version == other.version
+            && self.module == other.module
+            && self.target == other.target
+    }
 }
 
 /// A closed, offline-validated graph, before elaboration. Only the resolver

@@ -26,29 +26,38 @@ fn verify_c_header_compiles(out_dir: &Path, header_name: &str) {
     let c_probe = probe_dir.path().join("probe.c");
     fs::write(
         &c_probe,
-        format!("#include \"{header_name}\"\nint main(void) {{ return 0; }}\n"),
+        format!(
+            "#include \"{header_name}\"\n\
+             _Static_assert(sizeof(SporeStatus) == 4, \"SporeStatus width\");\n\
+             _Static_assert(sizeof(SporeAbiKind) == 4, \"SporeAbiKind width\");\n\
+             _Static_assert(sizeof(SporeInstanceState) == 4, \"SporeInstanceState width\");\n\
+             int main(void) {{ return 0; }}\n"
+        ),
     )
     .unwrap();
     if Command::new("cc").arg("--version").output().is_ok() {
-        let out = Command::new("cc")
-            .args([
-                "-std=c11",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-pedantic",
-                "-fsyntax-only",
-            ])
-            .arg("-I")
-            .arg(out_dir)
-            .arg(&c_probe)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "C11 syntax check failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        for extra in [&[][..], &["-fshort-enums"][..]] {
+            let out = Command::new("cc")
+                .args([
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pedantic",
+                    "-fsyntax-only",
+                ])
+                .args(extra)
+                .arg("-I")
+                .arg(out_dir)
+                .arg(&c_probe)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "C11 syntax check ({extra:?}) failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
     if Command::new("c++").arg("--version").output().is_ok() {
         let cpp_probe = probe_dir.path().join("probe.cpp");
@@ -145,8 +154,13 @@ fn cabi_examples_check_audit_run_and_build_end_to_end() {
         }
         verify_c_header_compiles(out.path(), "memory_host.h");
 
+        let host_h = fs::read_to_string(out.path().join("memory_host.h")).unwrap();
+        assert!(host_h.contains("memory_expected_origin"), "{host_h}");
+        assert!(host_h.contains("memory_start_run"), "{host_h}");
+
         let pc = fs::read_to_string(out.path().join("spore-cabi.pc")).unwrap();
         assert!(pc.contains("-Wl,-rpath,${libdir} -lspore_cabi"), "{pc}");
+        assert!(pc.contains("Libs.private: "), "{pc}");
         assert!(pc.contains("Name: spore-cabi"), "{pc}");
 
         let manifest: serde_json::Value = serde_json::from_str(

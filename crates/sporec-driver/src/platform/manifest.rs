@@ -646,14 +646,16 @@ fn resolve_cabi_build(
     build: Option<&BuildConfig>,
 ) -> Result<Option<cabi::CAbiBuild>, String> {
     let active = match kind {
-        Kind::Application => build.is_some_and(|b| {
-            b.target == Some(BuildTarget::CAbi) || (b.target.is_none() && b.c_abi.is_some())
-        }),
+        Kind::Application => {
+            if build.is_some_and(|b| b.target == Some(BuildTarget::Executable)) {
+                return Ok(None);
+            }
+            platform.c_abi.is_some()
+                || build.is_some_and(|b| b.target == Some(BuildTarget::CAbi) || b.c_abi.is_some())
+        }
         Kind::Platform => {
             platform.c_abi.is_some()
-                || build.is_some_and(|b| {
-                    b.target == Some(BuildTarget::CAbi) || (b.target.is_none() && b.c_abi.is_some())
-                })
+                || build.is_some_and(|b| b.target == Some(BuildTarget::CAbi) || b.c_abi.is_some())
         }
         Kind::Package => false,
     };

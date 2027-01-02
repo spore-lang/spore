@@ -229,8 +229,9 @@ int main(int argc, char **argv) {
   if (strcmp(MEMORY_PLATFORM_PACKAGE, "memory") != 0 ||
       strcmp(MEMORY_PLATFORM_VERSION, "0.0.1-alpha.1") != 0 ||
       strcmp(MEMORY_PLATFORM_MODULE, "native") != 0 ||
-      strcmp(MEMORY_PLATFORM_TARGET, "memory-v1") != 0) {
-    fprintf(stderr, "generated header macros mismatch\n");
+      strcmp(MEMORY_PLATFORM_TARGET, "memory-v1") != 0 ||
+      strcmp(spore_status_name(SPORE_OK), "SPORE_OK") != 0) {
+    fprintf(stderr, "generated header macros or status names mismatch\n");
     return 1;
   }
 
@@ -251,6 +252,16 @@ int main(int argc, char **argv) {
     goto cleanup;
   }
 
+  SporeOrigin loaded_origin = {0};
+  if (spore_checked_origin(checked, &loaded_origin, &err) != SPORE_OK) {
+    fail("spore_checked_origin", err);
+    goto cleanup;
+  }
+  if (!loaded_origin.root || strcmp(loaded_origin.root, argv[2]) != 0) {
+    fprintf(stderr, "unexpected loaded origin root\n");
+    goto cleanup;
+  }
+
   bindings = spore_bindings_new();
   if (!bindings) goto cleanup;
 
@@ -266,13 +277,7 @@ int main(int argc, char **argv) {
     goto cleanup;
   }
 
-  SporeOrigin expected_origin = {
-      .root = argv[2],
-      .package = MEMORY_PLATFORM_PACKAGE,
-      .version = MEMORY_PLATFORM_VERSION,
-      .module = MEMORY_PLATFORM_MODULE,
-      .target = MEMORY_PLATFORM_TARGET,
-  };
+  SporeOrigin expected_origin = memory_expected_origin(NULL);
   if (spore_checked_link(&checked, &expected_origin, &bindings, &program, &err) != SPORE_OK) {
     fail("spore_checked_link", err);
     goto cleanup;
@@ -287,28 +292,39 @@ int main(int argc, char **argv) {
     fail("spore_program_instantiate", err);
     goto cleanup;
   }
+  if (spore_instance_state(instance) != SPORE_INSTANCE_IDLE) {
+    fprintf(stderr, "expected IDLE state before start\n");
+    goto cleanup;
+  }
 
   SporeProgress progress = {0};
-  if (spore_instance_start(instance, "run", NULL, 0, &progress, &err) != SPORE_OK) {
-    fail("spore_instance_start", err);
+  if (memory_start_run(instance, &progress, &err) != SPORE_OK) {
+    fail("memory_start_run", err);
     goto cleanup;
   }
   if (progress.kind != SPORE_PROGRESS_RETURNED) {
     fprintf(stderr, "expected synchronous return from services example\n");
-    spore_wake_free(progress.wake);
-    spore_value_free(progress.value);
+    spore_progress_free(&progress);
     goto cleanup;
   }
   int64_t answer = 0;
   if (spore_value_as_i64(progress.value, &answer) != SPORE_OK) {
-    spore_value_free(progress.value);
+    spore_progress_free(&progress);
     fprintf(stderr, "expected i64 result\n");
     goto cleanup;
   }
-  spore_value_free(progress.value);
+  spore_progress_free(&progress);
 
+  if (spore_resources_len(state.table) != 0) {
+    fprintf(stderr, "expected zero remaining live resources\n");
+    goto cleanup;
+  }
   if (spore_instance_close(instance, &err) != SPORE_OK) {
     fail("spore_instance_close", err);
+    goto cleanup;
+  }
+  if (spore_instance_state(instance) != SPORE_INSTANCE_CLOSED) {
+    fprintf(stderr, "expected CLOSED state after close\n");
     goto cleanup;
   }
 
