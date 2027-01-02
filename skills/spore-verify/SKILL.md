@@ -27,6 +27,8 @@ Enable Spore only when the target logic matches at least one criterion on the le
 | **Exact byte / interval / index / layout math** (chunking windows, time windows, offset alignment) | Large I/O, RPC, tensor/GPU numerics, or per-call subprocess forks in production hot paths |
 | **Unresolved design trade-off**: pin outer laws and compare candidate policies via `@{}` decision holes | Single obvious fix, or simple branching already covered by 1-2 parameterized host unit tests |
 
+Inside the `spore` repository itself, this same gate applies to non-Spore compiler, driver, CLI, C-ABI, and release/tooling decision kernels (never for pure `.sp` language tests, which belong to `spore`), pointing `SPORE_BIN` at a locally built `spore` binary when iterating on unreleased changes.
+
 ## Hard Guardrails
 
 1. **Size cap:** Inline contract excerpts stay within **15-30 lines**; single-file sandbox `.sp` specs stay within **30-120 lines**. Exceeding this limit means the model is too broad — narrow it to the highest-risk invariants instead of mirroring ancillary structures.

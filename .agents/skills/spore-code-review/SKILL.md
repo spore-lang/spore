@@ -37,7 +37,10 @@ Select the invariants affected by the diff.
 Try to disprove a suspected defect using caller guards, existing tests and
 results for the reviewed revision. A clear code path can establish a finding.
 When behavior remains uncertain, use the smallest reproducer or focused test
-that could change the verdict. Reserve a full run for a specific unresolved
+that could change the verdict. When a diff alters multi-dimensional policy rules,
+stateful lifecycles, or exact layout/interval math in host crates, consider
+using `spore-verify` as a contract-first differential oracle alongside focused
+tests. Reserve a full run for a specific unresolved
 risk or an explicit request. Report pending CI separately from review findings.
 
 ## Report findings

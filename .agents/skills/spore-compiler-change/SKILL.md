@@ -61,4 +61,8 @@ During iteration, narrow the run with `cargo test --locked -p <crate> <filter>`.
 Use `spore-pre-push-checks` for workspace validation at handoff.
 
 When syntax, CLI flags or diagnostics change, check the affected docs,
-user-facing skills and observer output.
+user-facing skills and observer output. When a change updates a
+>=3-dimensional policy matrix, multi-state lifecycle, or exact
+byte/index/interval calculation in host crates (such as driver, CLI, or C-ABI
+glue), apply `spore-verify` in a scratch sandbox outside Git alongside focused
+host tests.
