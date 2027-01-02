@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions, type system & proof discussions
+    url: https://github.com/spore-lang/spore/discussions
+    about: Ask usage questions, discuss dependent types and cubical paths, or share what you built with Spore.
+  - name: Language design proposals (SEPs)
+    url: https://github.com/spore-lang/spore-evolution
+    about: Propose or discuss Spore Enhancement Proposals and language roadmap topics.
+  - name: Security vulnerabilities
+    url: https://github.com/spore-lang/spore/blob/main/SECURITY.md
+    about: Report security issues privately instead of opening a public issue.
