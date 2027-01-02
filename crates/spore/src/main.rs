@@ -6,7 +6,7 @@ mod native;
 mod target;
 mod util;
 
-use cli::Cmd;
+use cli::{Cmd, SelfCmd};
 use sporec_driver::platform::{self, Packages, Resolution};
 use std::process::ExitCode;
 
@@ -258,6 +258,17 @@ fn main() -> ExitCode {
             deny_warnings,
         } => exec::watch::exec_watch(&files, json, deny_warnings),
         Cmd::Format { check, diff, files } => exec::format::exec_format(check, diff, &files),
+        Cmd::SelfCmd(sub) => match sub {
+            SelfCmd::Info { json } => exec::self_cmd::info(json),
+            SelfCmd::Update {
+                version,
+                check,
+                json,
+            } => exec::self_cmd::update(version.as_deref(), check, json),
+            SelfCmd::Uninstall { purge_cache, json } => {
+                exec::self_cmd::uninstall(purge_cache, json)
+            }
+        },
     }
 }
 

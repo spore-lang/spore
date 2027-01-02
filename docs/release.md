@@ -71,8 +71,12 @@ PyPI description against the checkout. Tag builds always run the full pipeline.
 
 ## Consuming Published Releases
 
-- **`install.sh`** (pinned version + SHA-256 verification):
+- **`install.sh`** (pinned version + SHA-256 verification + standalone receipt):
   `curl -fsSL https://github.com/spore-lang/spore/releases/download/v<ver>/install.sh | sh`
+  writes `.spore-receipt.json` beside the 7 installed binaries so subsequent
+  updates and removals can run via `spore self update [VERSION]`,
+  `spore self info`, and `spore self uninstall` without overwriting
+  package-manager installations.
 - **GitHub Actions** ([`spore-lang/setup-spore`](https://github.com/spore-lang/setup-spore)):
   `uses: spore-lang/setup-spore@v0` with `version: <ver>` (downloads, verifies
   `SHA256SUMS`, caches in `RUNNER_TOOL_CACHE`, and adds all 7 binaries including

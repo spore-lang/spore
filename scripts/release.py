@@ -398,6 +398,7 @@ def render_install_script(
         )
     case_block = "\n".join(cases)
     bins_list = " ".join(BINARIES)
+    bins_json = json.dumps(list(BINARIES))
     return f"""#!/bin/sh
 set -eu
 
@@ -436,7 +437,7 @@ verify_sha256() {{
 }}
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+trap 'rm -rf "$TMP_DIR"; if [ -n "${{INSTALL_DIR:-}}" ]; then rm -f "$INSTALL_DIR"/*.tmp.$$ "$INSTALL_DIR"/.*.tmp.$$; fi' EXIT HUP INT TERM
 
 ARCHIVE="$TMP_DIR/$ASSET"
 case "$BASE_URL" in
@@ -465,6 +466,19 @@ for bin in {bins_list}; do
   chmod 0755 "$INSTALL_DIR/$bin.tmp.$$"
   mv -f "$INSTALL_DIR/$bin.tmp.$$" "$INSTALL_DIR/$bin"
 done
+
+cat >"$INSTALL_DIR/.spore-receipt.json.tmp.$$" <<EOF
+{{
+  "schemaVersion": 1,
+  "installer": "standalone",
+  "version": "$VERSION",
+  "target": "$TARGET",
+  "repository": "$REPO",
+  "binaries": {bins_json}
+}}
+EOF
+chmod 0644 "$INSTALL_DIR/.spore-receipt.json.tmp.$$"
+mv -f "$INSTALL_DIR/.spore-receipt.json.tmp.$$" "$INSTALL_DIR/.spore-receipt.json"
 
 printf 'Installed Spore %s (%s) to %s\\n' "$VERSION" "$TARGET" "$INSTALL_DIR"
 case ":${{PATH:-}}:" in

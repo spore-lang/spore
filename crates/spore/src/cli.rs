@@ -157,6 +157,23 @@ pub(crate) enum Cmd {
         diff: bool,
         files: Vec<String>,
     },
+    SelfCmd(SelfCmd),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum SelfCmd {
+    Info {
+        json: bool,
+    },
+    Update {
+        version: Option<String>,
+        check: bool,
+        json: bool,
+    },
+    Uninstall {
+        purge_cache: bool,
+        json: bool,
+    },
 }
 
 fn json_flag() -> impl Parser<bool> {
@@ -570,6 +587,52 @@ fn build_parser() -> OptionParser<Cmd> {
             .long("fmt")
     };
 
+    let self_cmd = {
+        let info = {
+            let json = json_flag();
+            construct!(SelfCmd::Info { json })
+                .to_options()
+                .descr("Show installation source, paths and version details")
+                .command("info")
+        };
+        let update = {
+            let check = long("check")
+                .help("Check for an update without modifying installed binaries")
+                .switch();
+            let json = json_flag();
+            let version = positional::<String>("VERSION")
+                .help("Target Spore release version (default: latest published)")
+                .optional();
+            construct!(SelfCmd::Update {
+                check,
+                json,
+                version,
+            })
+            .to_options()
+            .descr("Update a standalone Spore installation and verify its SHA-256")
+            .footer(
+                "Only standalone installations created by install.sh are replaced in place.\n  \
+                 Package-manager installations (uv, pip, Homebrew, mise) report their own upgrade command.",
+            )
+            .command("update")
+        };
+        let uninstall = {
+            let purge_cache = long("purge-cache")
+                .help("Also remove local Spore check and native cache directories")
+                .switch();
+            let json = json_flag();
+            construct!(SelfCmd::Uninstall { purge_cache, json })
+                .to_options()
+                .descr("Remove the binaries managed by a standalone Spore installation")
+                .command("uninstall")
+        };
+        construct!([info, update, uninstall])
+            .map(Cmd::SelfCmd)
+            .to_options()
+            .descr("Inspect, update or remove this Spore installation")
+            .command("self")
+    };
+
     let doc_cmd = doc::parser().map(Cmd::Doc);
     let cache_cmd = sporec_driver::cli::cache_command().map(Cmd::Cache);
     let projects = construct!([
@@ -596,8 +659,15 @@ fn build_parser() -> OptionParser<Cmd> {
         publish_cmd
     ])
     .group_help("Packages");
-    let tools =
-        construct!([install_cmd, uninstall_cmd, tool_cmd, host_cmd, cache_cmd]).group_help("Tools");
+    let tools = construct!([
+        install_cmd,
+        uninstall_cmd,
+        tool_cmd,
+        host_cmd,
+        cache_cmd,
+        self_cmd
+    ])
+    .group_help("Tools");
     construct!([projects, packages, tools])
     .to_options()
     .descr("Spore · projects, packages and native builds (spore or sp)")

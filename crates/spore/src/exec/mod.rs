@@ -5,4 +5,5 @@ pub(crate) mod doc;
 pub(crate) mod format;
 pub(crate) mod run;
 pub(crate) mod scaffold;
+pub(crate) mod self_cmd;
 pub(crate) mod watch;
