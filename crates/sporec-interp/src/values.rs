@@ -59,29 +59,31 @@ impl Drop for Data {
         // User-defined trees can be as deep as lists. Drain only uniquely owned
         // records and mutable cells, visiting heads before tails so long lists
         // need constant space.
-        let mut pending = Vec::new();
-        match self {
+        let mut pending: Vec<(String, Value)> = match self {
             Self::Record(_, fields) => {
-                pending.extend(fields.drain(..).rev().map(|(_, v)| v));
+                if fields.is_empty() {
+                    return;
+                }
+                let mut taken = std::mem::take(fields);
+                taken.reverse();
+                taken
             }
-            Self::Reference(cell) => {
-                pending.push(std::mem::replace(
-                    cell.get_mut(),
-                    Self::Atom(Unit.into()).into(),
-                ));
-            }
+            Self::Reference(cell) => vec![(
+                String::new(),
+                std::mem::replace(cell.get_mut(), Self::Atom(Unit.into()).into()),
+            )],
             _ => return,
-        }
-        while let Some(mut child) = pending.pop() {
+        };
+        while let Some((_, mut child)) = pending.pop() {
             if let Some(data) = Rc::get_mut(&mut child.0) {
                 match data {
-                    Self::Record(_, fields) => {
-                        pending.extend(fields.drain(..).rev().map(|(_, v)| v));
+                    Self::Record(_, fields) if !fields.is_empty() => {
+                        pending.extend(fields.drain(..).rev());
                     }
                     Self::Reference(cell) => {
-                        pending.push(std::mem::replace(
-                            cell.get_mut(),
-                            Self::Atom(Unit.into()).into(),
+                        pending.push((
+                            String::new(),
+                            std::mem::replace(cell.get_mut(), Self::Atom(Unit.into()).into()),
                         ));
                     }
                     _ => {}
@@ -480,5 +482,18 @@ mod tests {
                 sporec_typeck::numeric::MachineInt::U8(want)
             );
         }
+    }
+
+    #[test]
+    fn deep_reference_and_record_chain_drops_without_stack_overflow() {
+        let mut current: Value = Data::Atom(Unit.into()).into();
+        for i in 0..15_000 {
+            current = if i % 2 == 0 {
+                Data::Reference(std::cell::RefCell::new(current)).into()
+            } else {
+                Data::Record(Unit.into(), vec![("rest".into(), current)]).into()
+            };
+        }
+        drop(current);
     }
 }

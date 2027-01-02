@@ -319,6 +319,11 @@ fn ref_requires_acyclic_element_types() {
         "fn bad[p: Purity](r: Ref[Int -[p]-> Int]) -> Unit { () }",
         "type Group[A: Type] { pub field items: List[A]; } fn bad(r: Ref[List[Group[Ref[Int]]]]) -> Unit { () }",
         "type Nest[A: Type] { cases { End; More { pub field next: Nest[List[A]]; } } } fn bad(r: Ref[Nest[Int]]) -> Unit { () }",
+        "fn bad(r: Ref[(T: Type@<0>, : T)]) -> Unit { () }",
+        "fn bad(r: Ref[(f: Bool -> Type@<0>, : f(true))]) -> Unit { () }",
+        "fn ok[T: Type](r: Ref[T]) -> Unit { () } fn use_ok(r: Ref[Int]) -> Unit { ok[Int](r) } fn bad(r: Ref[(T: Type@<0>, : T)]) -> Unit { () }",
+        "fn bad(r: Ref[[A: Type@<0>] -> A -> Int]) -> Unit { () }",
+        "fn bad(r: Ref[@i -> Int]) -> Unit { () }",
     ] {
         reject(source, "non_acyclic_ref");
     }

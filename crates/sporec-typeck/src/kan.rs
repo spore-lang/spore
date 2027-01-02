@@ -162,7 +162,7 @@ fn form_children(form: &core::Form) -> Vec<&T> {
 pub(super) struct Obligations {
     carriers: Vec<(Origin, T)>,
     acyclic_carriers: Vec<(Origin, T)>,
-    checked: BTreeSet<(CarrierKind, String, T)>,
+    checked: BTreeSet<(CarrierKind, String, Vec<String>, T)>,
     expanded_locals: BTreeSet<(CarrierKind, String)>,
     instances: BTreeMap<String, Vec<Site>>,
     callbacks: Vec<Callback>,
@@ -523,12 +523,19 @@ impl Checker {
         mode: CarrierKind,
     ) -> Result<()> {
         let ty = self.reduce(env, input);
+        let arbitrary_for_ty: Vec<String> = self
+            .kan
+            .arbitrary
+            .iter()
+            .filter(|k| ty.contains(k))
+            .cloned()
+            .collect();
         // A structurally recursive type family can expose the same neutral
         // match again under a constructor arm, even without a nominal cycle.
         if !self
             .kan
             .checked
-            .insert((mode, env.scope.clone(), ty.clone()))
+            .insert((mode, env.scope.clone(), arbitrary_for_ty, ty.clone()))
         {
             return Ok(());
         }
@@ -659,18 +666,40 @@ impl Checker {
                 self.check_carrier(env, body, span, active, mode)?;
             }
             Sigma(ps) => {
-                for p in ps {
-                    if mode == CarrierKind::Acyclic && p.erased {
-                        continue;
+                let mut added = vec![];
+                let result = (|| {
+                    for p in ps {
+                        if !(mode == CarrierKind::Acyclic && p.erased) {
+                            self.check_carrier(env, &p.ty, span, active, mode)?;
+                        }
+                        if p.key != "_" && self.kan.arbitrary.insert(p.key.clone()) {
+                            added.push(p.key.clone());
+                        }
                     }
-                    self.check_carrier(env, &p.ty, span, active, mode)?;
+                    Ok(())
+                })();
+                for key in added {
+                    self.kan.arbitrary.remove(&key);
                 }
+                result?;
             }
             Cube(..) if mode == CarrierKind::Acyclic => return Err(invalid()),
             Cube(_, body, _) => self.check_carrier(env, body, span, active, mode)?,
             Match(_, arms) => {
-                for (_, body) in arms {
-                    self.check_carrier(env, body, span, active, mode)?;
+                for (arm_head, body) in arms {
+                    let mut binders = vec![];
+                    arm_head.pattern.binders(&mut binders);
+                    let mut added = vec![];
+                    for key in binders {
+                        if key != "_" && self.kan.arbitrary.insert(key.clone()) {
+                            added.push(key);
+                        }
+                    }
+                    let result = self.check_carrier(env, body, span, active, mode);
+                    for key in added {
+                        self.kan.arbitrary.remove(&key);
+                    }
+                    result?;
                 }
             }
             Nominal(q, args) => {
@@ -824,5 +853,56 @@ mod tests {
             Slot::unnamed(int),
         ]));
         assert!(embeds(&two, &three));
+    }
+
+    #[test]
+    fn erased_sigma_binders_remain_arbitrary_for_later_acyclic_slots() {
+        let mut checker = Checker {
+            module: "builtin".into(),
+            ..Checker::default()
+        };
+        let env = Env {
+            scope: "builtin".into(),
+            ..Env::default()
+        };
+        let mut active = Active::default();
+        let bad_sigma = T::from(Sigma(vec![
+            Slot {
+                key: "T".into(),
+                ty: T::universe(0),
+                erased: true,
+                upper: false,
+            },
+            Slot::unnamed(T::local("T")),
+        ]));
+        let err = checker
+            .check_carrier(
+                &env,
+                &bad_sigma,
+                Span::new(0, 1),
+                &mut active,
+                CarrierKind::Acyclic,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "non_acyclic_ref");
+
+        let ok_sigma = T::from(Sigma(vec![
+            Slot {
+                key: "hidden".into(),
+                ty: T::from(Nominal("builtin.Ref".into(), vec![T::builtin("Int")])),
+                erased: true,
+                upper: false,
+            },
+            Slot::unnamed(T::builtin("Int")),
+        ]));
+        checker
+            .check_carrier(
+                &env,
+                &ok_sigma,
+                Span::new(0, 1),
+                &mut active,
+                CarrierKind::Acyclic,
+            )
+            .unwrap();
     }
 }
