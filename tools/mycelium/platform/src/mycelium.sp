@@ -52,6 +52,17 @@ pub type ScriptRun {
     }
 }
 
+pub type FileStat {
+    cases {
+        Missing;
+        Ok {
+            pub field size: Str;
+            pub field sha256: Str;
+        }
+        Err { pub field message: Str; }
+    }
+}
+
 pub open static App = List[Str] ~> Exit;
 
 pub fn println_out(text: Str) ~> Unit {
@@ -168,5 +179,35 @@ pub fn run_verify_script(spore_bin: Str, env_mode: Str, args: List[Str]) ~> Scri
         List.Item { value: _, rest: List.Item { value: let msg, ... } } =>
             ScriptRun.Err { message: msg },
         _ => ScriptRun.Err { message: "unexpected host reply running verify script" },
+    }
+}
+
+pub fn list_dist_files(dist_dir: Str) ~> ListReply {
+    decode_list(native.list_dist_files(dist_dir), "failed to list release directory")
+}
+
+pub fn read_dist_text(dist_dir: Str, filename: Str) ~> TextReply {
+    decode_text(native.read_dist_text(dist_dir, filename), "unexpected host reply reading release file")
+}
+
+pub fn stat_dist_file(dist_dir: Str, filename: Str) ~> FileStat {
+    match native.stat_dist_file(dist_dir, filename) {
+        List.Item {
+            value: let tag,
+            rest: List.Item {
+                value: let size,
+                rest: List.Item { value: let sha256, ... },
+            },
+        } => if tag == "ok" { FileStat.Ok { size: size, sha256: sha256 } }
+        else { FileStat.Err { message: size } },
+        List.Item { value: let tag, rest: let tail } =>
+            if tag == "missing" { FileStat.Missing {} }
+        else {
+            match tail {
+                List.Item { value: let msg, ... } => FileStat.Err { message: msg },
+                _ => FileStat.Err { message: "unexpected host reply hashing release file" },
+            }
+        },
+        _ => FileStat.Err { message: "unexpected host reply hashing release file" },
     }
 }

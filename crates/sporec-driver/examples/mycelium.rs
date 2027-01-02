@@ -1,10 +1,12 @@
 //! Capability-bounded host for the Spore-written `mycelium` repository tool.
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sporec_driver::platform::{
     Abi, BigInt, Bindings, Checked, DataValue, Origin, Program, Signature,
 };
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
     process::{Command, ExitCode},
     task::Poll,
@@ -548,6 +550,110 @@ fn op_run_verify_script(
     }
 }
 
+fn canonical_dist_dir(dist_dir: &str) -> Result<PathBuf, String> {
+    let path = Path::new(dist_dir);
+    let canon = path
+        .canonicalize()
+        .map_err(|e| format!("cannot access release directory {dist_dir}: {e}"))?;
+    if !canon.is_dir() {
+        return Err(format!("release path is not a directory: {dist_dir}"));
+    }
+    Ok(canon)
+}
+
+fn bounded_dist_file(dist_dir: &str, filename: &str) -> Result<Option<PathBuf>, String> {
+    let mut comps = Path::new(filename).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => {}
+        _ => return Err(format!("invalid release filename: {filename}")),
+    }
+    let dir = canonical_dist_dir(dist_dir)?;
+    let candidate = dir.join(filename);
+    if !candidate.exists() {
+        return Ok(None);
+    }
+    let canon = candidate
+        .canonicalize()
+        .map_err(|e| format!("cannot access release file {filename}: {e}"))?;
+    if !canon.starts_with(&dir) {
+        return Err(format!("release file escapes dist directory: {filename}"));
+    }
+    if !canon.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(canon))
+}
+
+fn sha256_and_size(path: &Path) -> io::Result<(u64, String)> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 16 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total += n as u64;
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    Ok((total, hex))
+}
+
+fn op_list_dist_files(dist_dir: &str) -> Vec<String> {
+    let dir = match canonical_dist_dir(dist_dir) {
+        Ok(d) => d,
+        Err(msg) => return vec!["err".into(), msg],
+    };
+    let read_dir = match fs::read_dir(&dir) {
+        Ok(rd) => rd,
+        Err(e) => return vec!["err".into(), format!("failed to read {dist_dir}: {e}")],
+    };
+    let mut names = Vec::new();
+    for entry in read_dir.flatten() {
+        if entry.path().is_file()
+            && let Some(name) = entry.file_name().to_str()
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    let mut reply = Vec::with_capacity(names.len() + 1);
+    reply.push("ok".into());
+    reply.extend(names);
+    reply
+}
+
+fn op_read_dist_text(dist_dir: &str, filename: &str) -> Vec<String> {
+    let path = match bounded_dist_file(dist_dir, filename) {
+        Ok(Some(p)) => p,
+        Ok(None) => return vec!["missing".into()],
+        Err(msg) => return vec!["err".into(), msg],
+    };
+    match fs::read_to_string(&path) {
+        Ok(content) => vec!["ok".into(), content],
+        Err(e) => vec!["err".into(), format!("failed to read {filename}: {e}")],
+    }
+}
+
+fn op_stat_dist_file(dist_dir: &str, filename: &str) -> Vec<String> {
+    let path = match bounded_dist_file(dist_dir, filename) {
+        Ok(Some(p)) => p,
+        Ok(None) => return vec!["missing".into()],
+        Err(msg) => return vec!["err".into(), msg],
+    };
+    match sha256_and_size(&path) {
+        Ok((size, sha256)) => vec!["ok".into(), size.to_string(), sha256],
+        Err(e) => vec!["err".into(), format!("failed to hash {filename}: {e}")],
+    }
+}
+
 fn app_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/mycelium")
 }
@@ -597,6 +703,9 @@ fn program() -> Result<Program<HostState>, String> {
     bind_op!(host, "run_spore_snippet", [Abi::Str, Abi::Str, Abi::Str, Abi::Str] -> Abi::Strings, s(DataValue::Str(b), DataValue::Str(m), DataValue::Str(st), DataValue::Str(c)) => DataValue::Strings(op_run_spore_snippet(s, b, m, st, c)));
     bind_op!(host, "check_bash_syntax", [Abi::Str] -> Abi::Strings, s(DataValue::Str(r)) => DataValue::Strings(op_check_bash_syntax(s, r)));
     bind_op!(host, "run_verify_script", [Abi::Str, Abi::Str, Abi::Strings] -> Abi::Strings, s(DataValue::Str(b), DataValue::Str(m), DataValue::Strings(a)) => DataValue::Strings(op_run_verify_script(s, b, m, a)));
+    bind_op!(host, "list_dist_files", [Abi::Str] -> Abi::Strings, _s(DataValue::Str(d)) => DataValue::Strings(op_list_dist_files(d)));
+    bind_op!(host, "read_dist_text", [Abi::Str, Abi::Str] -> Abi::Strings, _s(DataValue::Str(d), DataValue::Str(f)) => DataValue::Strings(op_read_dist_text(d, f)));
+    bind_op!(host, "stat_dist_file", [Abi::Str, Abi::Str] -> Abi::Strings, _s(DataValue::Str(d), DataValue::Str(f)) => DataValue::Strings(op_stat_dist_file(d, f)));
 
     Checked::load(&root)
         .and_then(|app| app.link(&provider, host))
@@ -775,10 +884,339 @@ mod tests {
         let (help_code, help_out, _) = run_captured(&app, &default_repo_root(), &["--help"]);
         assert_eq!(help_code, 0);
         assert!(help_out.iter().any(|l| l.contains("check-skills")));
+        assert!(help_out.iter().any(|l| l.contains("check-release")));
 
         let (bad_code, _, bad_err) =
             run_captured(&app, &default_repo_root(), &["check-skills", "--spore-bin"]);
         assert_eq!(bad_code, 2);
         assert!(!bad_err.is_empty());
+
+        let (missing_tag, _, missing_err) = run_captured(
+            &app,
+            &default_repo_root(),
+            &["check-release", "--dist", "dist/release"],
+        );
+        assert_eq!(missing_tag, 2);
+        assert!(!missing_err.is_empty());
+    }
+
+    fn write_sha256sums(dist: &Path) {
+        let mut entries: Vec<String> = fs::read_dir(dist)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().is_file())
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| name != "SHA256SUMS")
+            .collect();
+        entries.sort();
+        let mut out = String::new();
+        for name in entries {
+            let (_, sha) = sha256_and_size(&dist.join(&name)).unwrap();
+            out.push_str(&format!("{sha}  {name}\n"));
+        }
+        fs::write(dist.join("SHA256SUMS"), out).unwrap();
+    }
+
+    fn write_release_bundle(dist: &Path, version: &str, pep440: &str, prerelease: bool) {
+        fs::create_dir_all(dist).unwrap();
+        let tag = format!("v{version}");
+        let targets = [
+            "x86_64-unknown-linux-musl",
+            "aarch64-unknown-linux-musl",
+            "aarch64-apple-darwin",
+        ];
+        let mut native_json = Vec::new();
+        let mut install_lines = vec![
+            "#!/bin/sh".to_owned(),
+            format!("VERSION='{version}'"),
+            format!("TAG='{tag}'"),
+        ];
+        for target in targets {
+            let asset = format!("spore-{version}-{target}.tar.gz");
+            fs::write(dist.join(&asset), format!("native-{target}")).unwrap();
+            let (size, sha) = sha256_and_size(&dist.join(&asset)).unwrap();
+            install_lines.push(format!("ASSET='{asset}'"));
+            install_lines.push(format!("SHA256='{sha}'"));
+            native_json.push(serde_json::json!({
+                "target": target,
+                "asset": asset,
+                "size": size,
+                "sha256": sha,
+            }));
+        }
+
+        let wheels = [
+            (
+                "linux-x86_64",
+                format!(
+                    "spore_lang-{pep440}-py3-none-manylinux_2_17_x86_64.musllinux_1_1_x86_64.whl"
+                ),
+            ),
+            (
+                "linux-aarch64",
+                format!(
+                    "spore_lang-{pep440}-py3-none-manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl"
+                ),
+            ),
+            (
+                "macos-arm64",
+                format!("spore_lang-{pep440}-py3-none-macosx_11_0_arm64.whl"),
+            ),
+        ];
+        let mut python_json = Vec::new();
+        for (platform, asset) in wheels {
+            fs::write(dist.join(&asset), platform).unwrap();
+            let (size, sha) = sha256_and_size(&dist.join(&asset)).unwrap();
+            python_json.push(serde_json::json!({
+                "kind": "wheel",
+                "platform": platform,
+                "asset": asset,
+                "size": size,
+                "sha256": sha,
+            }));
+        }
+        let sdist = format!("spore_lang-{pep440}.tar.gz");
+        fs::write(dist.join(&sdist), "sdist").unwrap();
+        let (sdist_size, sdist_sha) = sha256_and_size(&dist.join(&sdist)).unwrap();
+        python_json.push(serde_json::json!({
+            "kind": "sdist",
+            "asset": sdist,
+            "size": sdist_size,
+            "sha256": sdist_sha,
+        }));
+
+        fs::write(dist.join("install.sh"), install_lines.join("\n") + "\n").unwrap();
+        let (inst_size, inst_sha) = sha256_and_size(&dist.join("install.sh")).unwrap();
+
+        let manifest = serde_json::json!({
+            "schemaVersion": 1,
+            "repository": "spore-lang/spore",
+            "version": version,
+            "pep440Version": pep440,
+            "tag": tag,
+            "prerelease": prerelease,
+            "gitSha": "abc123",
+            "native": native_json,
+            "python": python_json,
+            "installer": {
+                "asset": "install.sh",
+                "size": inst_size,
+                "sha256": inst_sha,
+            },
+        });
+        fs::write(
+            dist.join("release-manifest.json"),
+            serde_json::to_string_pretty(&manifest).unwrap() + "\n",
+        )
+        .unwrap();
+        write_sha256sums(dist);
+    }
+
+    fn copy_dir_files(src: &Path, dst: &Path) {
+        fs::create_dir_all(dst).unwrap();
+        for entry in fs::read_dir(src).unwrap() {
+            let entry = entry.unwrap();
+            if entry.path().is_file() {
+                fs::copy(entry.path(), dst.join(entry.file_name())).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn check_release_accepts_valid_stable_and_prerelease_bundles() {
+        let app = program().unwrap();
+        for (version, pep440, prerelease) in [
+            ("1.2.3", "1.2.3", false),
+            ("0.0.1-alpha.6", "0.0.1a6", true),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dist = tmp.path().join("dist");
+            write_release_bundle(&dist, version, pep440, prerelease);
+            let tag = format!("v{version}");
+            let dist_str = dist.to_string_lossy().into_owned();
+            let (code, stdout, stderr) = run_captured(
+                &app,
+                &default_repo_root(),
+                &[
+                    "check-release",
+                    "--dist",
+                    &dist_str,
+                    "--tag",
+                    &tag,
+                    "--commit",
+                    "abc123",
+                    "--repo",
+                    "spore-lang/spore",
+                ],
+            );
+            assert_eq!(code, 0, "version={version} stderr={stderr:?}");
+            let summary: Value = serde_json::from_str(&stdout.join("")).unwrap();
+            assert_eq!(summary["tag"], tag);
+            assert_eq!(summary["version"], version);
+            assert_eq!(summary["pep440Version"], pep440);
+            assert_eq!(summary["assets"], 9);
+        }
+    }
+
+    #[test]
+    fn check_release_rejects_self_consistent_bad_python_matrices() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("base");
+        write_release_bundle(&base, "1.2.3", "1.2.3", false);
+        let app = program().unwrap();
+
+        let cases = [
+            (Some("linux-x86_64"), "platform", "macos-arm64"),
+            (
+                Some("linux-x86_64"),
+                "asset",
+                "spore_lang-1.2.3-py3-none-manylinux_2_17_x86_64.whl",
+            ),
+            (
+                Some("macos-arm64"),
+                "asset",
+                "spore_lang-1.2.3-py2-none-manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl",
+            ),
+            (
+                Some("macos-arm64"),
+                "asset",
+                "spore_lang-1.2.30-py3-none-macosx_11_0_arm64.whl",
+            ),
+            (None, "asset", "spore_lang-1.2.30.tar.gz"),
+        ];
+
+        for (idx, (platform, field, value)) in cases.into_iter().enumerate() {
+            let changed = tmp.path().join(format!("case-{idx}"));
+            copy_dir_files(&base, &changed);
+            let manifest_path = changed.join("release-manifest.json");
+            let mut manifest: Value =
+                serde_json::from_str(&fs::read_to_string(&manifest_path).unwrap()).unwrap();
+            let entry = manifest["python"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|e| e.get("platform").and_then(Value::as_str) == platform)
+                .unwrap();
+            if field == "asset" {
+                let old_name = entry["asset"].as_str().unwrap().to_owned();
+                fs::rename(changed.join(&old_name), changed.join(value)).unwrap();
+            }
+            entry[field] = Value::String(value.to_owned());
+            fs::write(&manifest_path, serde_json::to_string(&manifest).unwrap()).unwrap();
+            write_sha256sums(&changed);
+
+            let dist_str = changed.to_string_lossy().into_owned();
+            let (code, _, stderr) = run_captured(
+                &app,
+                &default_repo_root(),
+                &["check-release", "--dist", &dist_str, "--tag", "v1.2.3"],
+            );
+            assert_eq!(code, 1, "expected failure for case {value}");
+            assert!(
+                stderr.first().is_some_and(|l| l.starts_with("error:")),
+                "unexpected stderr for {value}: {stderr:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn check_release_rejects_tampered_files_pins_and_metadata() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = tmp.path().join("base");
+        write_release_bundle(&base, "1.2.3", "1.2.3", false);
+        let app = program().unwrap();
+
+        // 1. Tampered archive byte -> SHA-256 mismatch.
+        let tampered = tmp.path().join("tampered");
+        copy_dir_files(&base, &tampered);
+        fs::write(
+            tampered.join("spore-1.2.3-aarch64-apple-darwin.tar.gz"),
+            "tampered-bytes",
+        )
+        .unwrap();
+        let (code, _, stderr) = run_captured(
+            &app,
+            &default_repo_root(),
+            &[
+                "check-release",
+                "--dist",
+                &tampered.to_string_lossy(),
+                "--tag",
+                "v1.2.3",
+            ],
+        );
+        assert_eq!(code, 1);
+        assert!(stderr.join("\n").contains("mismatch"), "{stderr:?}");
+
+        // 2. Extra stray file included in SHA256SUMS -> unexpected file in release directory.
+        let extra = tmp.path().join("extra");
+        copy_dir_files(&base, &extra);
+        fs::write(extra.join("stray.txt"), "extra").unwrap();
+        write_sha256sums(&extra);
+        let (code, _, stderr) = run_captured(
+            &app,
+            &default_repo_root(),
+            &[
+                "check-release",
+                "--dist",
+                &extra.to_string_lossy(),
+                "--tag",
+                "v1.2.3",
+            ],
+        );
+        assert_eq!(code, 1);
+        assert!(stderr.join("\n").contains("Unexpected files"), "{stderr:?}");
+
+        // 3. Missing SHA256 pin inside install.sh (even with re-hashed manifest + SHA256SUMS).
+        let unpinned = tmp.path().join("unpinned");
+        copy_dir_files(&base, &unpinned);
+        fs::write(
+            unpinned.join("install.sh"),
+            "#!/bin/sh\nVERSION='1.2.3'\nTAG='v1.2.3'\n",
+        )
+        .unwrap();
+        let (inst_size, inst_sha) = sha256_and_size(&unpinned.join("install.sh")).unwrap();
+        let mut manifest: Value = serde_json::from_str(
+            &fs::read_to_string(unpinned.join("release-manifest.json")).unwrap(),
+        )
+        .unwrap();
+        manifest["installer"]["size"] = Value::from(inst_size);
+        manifest["installer"]["sha256"] = Value::String(inst_sha);
+        fs::write(
+            unpinned.join("release-manifest.json"),
+            serde_json::to_string(&manifest).unwrap(),
+        )
+        .unwrap();
+        write_sha256sums(&unpinned);
+        let (code, _, stderr) = run_captured(
+            &app,
+            &default_repo_root(),
+            &[
+                "check-release",
+                "--dist",
+                &unpinned.to_string_lossy(),
+                "--tag",
+                "v1.2.3",
+            ],
+        );
+        assert_eq!(code, 1);
+        assert!(stderr.join("\n").contains("install.sh"), "{stderr:?}");
+
+        // 4. Commit mismatch rejected.
+        let (code, _, stderr) = run_captured(
+            &app,
+            &default_repo_root(),
+            &[
+                "check-release",
+                "--dist",
+                &base.to_string_lossy(),
+                "--tag",
+                "v1.2.3",
+                "--commit",
+                "deadbeef",
+            ],
+        );
+        assert_eq!(code, 1);
+        assert!(stderr.join("\n").contains("gitSha"), "{stderr:?}");
     }
 }

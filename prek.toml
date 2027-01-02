@@ -190,4 +190,12 @@ hooks = [
     files = '^(skills/|\.agents/skills/|tools/mycelium/|crates/sporec-driver/examples/mycelium\.rs$)',
     pass_filenames = false,
   },
+  {
+    id = "mycelium-tests",
+    name = "Mycelium Spore and host tests",
+    entry = "cargo test --quiet --locked -p sporec-driver --example mycelium",
+    language = "system",
+    files = '^(tools/mycelium/|crates/sporec-driver/examples/mycelium\.rs$)',
+    pass_filenames = false,
+  },
 ]

@@ -9,3 +9,6 @@ pub extern fn resolve_spore(explicit: Str) ~> List[Str];
 pub extern fn run_spore_snippet(spore_bin: Str, mode: Str, stem: Str, code: Str) ~> List[Str];
 pub extern fn check_bash_syntax(rel_path: Str) ~> List[Str];
 pub extern fn run_verify_script(spore_bin: Str, env_mode: Str, args: List[Str]) ~> List[Str];
+pub extern fn list_dist_files(dist_dir: Str) ~> List[Str];
+pub extern fn read_dist_text(dist_dir: Str, filename: Str) ~> List[Str];
+pub extern fn stat_dist_file(dist_dir: Str, filename: Str) ~> List[Str];

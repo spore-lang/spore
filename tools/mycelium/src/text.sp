@@ -348,6 +348,128 @@ pub fn file_stem(rel_path: Str) -> Str {
     }
 }
 
+pub fn strip_suffix_scalars(xs: List[Scalar], suffix: List[Scalar]) -> Option[List[Scalar]] {
+    match strip_prefix_scalars(reverse[Scalar](xs), reverse[Scalar](suffix)) {
+        Option.None {} => Option[List[Scalar]].None {},
+        Option.Some { value: let rev_rest } =>
+            Option[List[Scalar]].Some { value: reverse[Scalar](rev_rest) },
+    }
+}
+
+pub fn strip_suffix(s: Str, suffix: Str) -> Option[Str] {
+    match strip_suffix_scalars(Str.scalars(s), Str.scalars(suffix)) {
+        Option.None {} => Option[Str].None {},
+        Option.Some { value: let rest } => Option[Str].Some { value: Str.from_scalars(rest) },
+    }
+}
+
+type SplitAllAcc {
+    pub field parts_rev: List[Str];
+    pub field current_rev: List[Scalar];
+}
+
+pub fn split_all_code(s: Str, delim: Int) -> List[Str] {
+    let acc = List.fold_left[Scalar, SplitAllAcc](
+        (st, c) => if Scalar.to_int(c) == delim {
+            SplitAllAcc {
+                parts_rev: push[Str](Str.from_scalars(reverse[Scalar](st.current_rev)), st.parts_rev),
+                current_rev: [],
+            }
+        } else {
+            SplitAllAcc {
+                parts_rev: st.parts_rev,
+                current_rev: push[Scalar](c, st.current_rev),
+            }
+        },
+        SplitAllAcc { parts_rev: [], current_rev: [] },
+        Str.scalars(s)
+    );
+    reverse[Str](push[Str](Str.from_scalars(reverse[Scalar](acc.current_rev)), acc.parts_rev))
+}
+
+pub fn compare_scalars(xs: List[Scalar], ys: List[Scalar]) -> Int {
+    match xs {
+        List.Empty {} => match ys {
+            List.Empty {} => 0,
+            _ => -1,
+        },
+        List.Item { value: let x, rest: let xt } => match ys {
+            List.Empty {} => 1,
+            List.Item { value: let y, rest: let yt } => {
+                let dx = Scalar.to_int(x);
+                let dy = Scalar.to_int(y);
+                if dx == dy { compare_scalars(xt, yt) } else { dx - dy }
+            },
+        },
+    }
+}
+
+pub fn compare_str(a: Str, b: Str) -> Int {
+    compare_scalars(Str.scalars(a), Str.scalars(b))
+}
+
+fn insert_sorted_str(x: Str, xs: List[Str]) -> List[Str] {
+    match xs {
+        List.Empty {} => [x],
+        List.Item { value: let y, rest: let tail } =>
+            if compare_str(x, y) <= 0 {
+                push[Str](x, xs)
+            } else {
+                push[Str](y, insert_sorted_str(x, tail))
+            },
+    }
+}
+
+pub fn sort_strs(xs: List[Str]) -> List[Str] {
+    List.fold_left[Str, List[Str]]((acc, x) => insert_sorted_str(x, acc), [], xs)
+}
+
+pub fn str_list_eq(xs: List[Str], ys: List[Str]) -> Bool {
+    match xs {
+        List.Empty {} => match ys {
+            List.Empty {} => true,
+            _ => false,
+        },
+        List.Item { value: let x, rest: let xt } => match ys {
+            List.Empty {} => false,
+            List.Item { value: let y, rest: let yt } =>
+                if x == y { str_list_eq(xt, yt) } else { false },
+        },
+    }
+}
+
+pub fn is_digit_code(n: Int) -> Bool {
+    if n >= 48, n <= 57 { true } else { false }
+}
+
+pub fn is_lower_hex_code(n: Int) -> Bool {
+    if n >= 48, n <= 57 { true }
+    else if n >= 97, n <= 102 { true }
+    else { false }
+}
+
+pub fn parse_nonneg_int(s: Str) -> Option[Int] {
+    let xs = Str.scalars(s);
+    match xs {
+        List.Empty {} => Option[Int].None {},
+        _ => List.fold_left[Scalar, Option[Int]](
+            (acc, c) => match acc {
+                Option.None {} => Option[Int].None {},
+                Option.Some { value: let total } => {
+                    let n = Scalar.to_int(c);
+                    if is_digit_code(n) {
+                        Option[Int].Some { value: total * 10 + (n - 48) }
+                    } else {
+                        Option[Int].None {}
+                    }
+                },
+            },
+            Option[Int].Some { value: 0 },
+            xs
+        ),
+    }
+}
+
 fn test_text_trim_and_quotes() -> Bool {
     if trim("  hello world \t\r ") == "hello world",
     strip_quotes("'\"spore\"'") == "spore",
