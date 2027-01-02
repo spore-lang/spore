@@ -1,6 +1,7 @@
 //! Next-edition platform projects. Select and read a source snapshot once,
 //! check the complete graph, then link it to an explicit provider.
 pub mod audit;
+pub mod cabi;
 pub mod console;
 mod git;
 mod manifest;
@@ -10,6 +11,7 @@ mod registry;
 pub mod worker;
 
 use crate::{CheckFailure, check::problem_diagnostic, diagnostics::diagnostics_for_parse_errors};
+pub use cabi::{CAbiArtifacts, CAbiBuild};
 use sporec_diagnostics::{Diagnostic, Severity, SourceFile};
 pub use sporec_exec::platform::{
     Abi, BigInt, Bindings, Closing, DataValue, Handle, Lease, Operation, Progress, Resources,
@@ -40,8 +42,9 @@ pub struct Snapshot {
     platform_archive: Option<String>,
     name: String,
     manifests: Vec<String>,
-    origin: Origin,
+    origin: Box<Origin>,
     provider: Option<Box<provider::Provider>>,
+    cabi_build: Option<Box<CAbiBuild>>,
     #[cfg(unix)]
     worker: Option<std::rc::Rc<worker::Bundle>>,
     pub(crate) names: Vec<String>,
@@ -55,6 +58,7 @@ pub struct Checked {
     name: String,
     origin: Origin,
     provider: Option<Box<provider::Provider>>,
+    cabi_build: Option<Box<CAbiBuild>>,
     #[cfg(unix)]
     worker: Option<std::rc::Rc<worker::Bundle>>,
     pub sources: Vec<SourceFile>,
@@ -160,6 +164,14 @@ impl Snapshot {
         &self.origin
     }
 
+    pub fn is_platform_only(&self) -> bool {
+        self.assembly.entry.is_none()
+    }
+
+    pub fn cabi_build(&self) -> Option<&CAbiBuild> {
+        self.cabi_build.as_deref()
+    }
+
     /// Checking parses and elaborates every module, including the private
     /// host declarations. Neither checking nor linking executes host code.
     pub fn check(self) -> Result<Checked, CheckFailure> {
@@ -174,6 +186,7 @@ impl Snapshot {
             manifests,
             origin,
             provider,
+            cabi_build,
             #[cfg(unix)]
             worker,
             names,
@@ -216,8 +229,9 @@ impl Snapshot {
             .collect();
         Ok(Checked {
             name,
-            origin,
+            origin: *origin,
             provider,
+            cabi_build,
             #[cfg(unix)]
             worker,
             sources,
@@ -251,6 +265,11 @@ impl Checked {
         bindings: &Bindings<S>,
         entry: spore_rt::aot::Entry,
     ) -> Result<sporec_codegen::aot::Program, String> {
+        if self.is_platform_only() {
+            return Err(
+                "cannot compile a standalone platform package without an application entry".into(),
+            );
+        }
         bindings.validate(&self.checked)?;
         sporec_codegen::aot::project(&self.checked, entry)
     }
@@ -271,6 +290,25 @@ impl Checked {
         &self.origin
     }
 
+    pub fn is_platform_only(&self) -> bool {
+        !self.checked.has_entry()
+    }
+
+    pub fn cabi_build(&self) -> Option<&CAbiBuild> {
+        self.cabi_build.as_deref()
+    }
+
+    pub fn emit_cabi_artifacts(
+        &self,
+        override_out_dir: Option<&Path>,
+    ) -> Result<CAbiArtifacts, String> {
+        let spec = self
+            .cabi_build
+            .as_deref()
+            .ok_or_else(|| format!("project '{}' does not configure C ABI output", self.name))?;
+        cabi::write_artifacts(self, spec, override_out_dir)
+    }
+
     pub fn operations(&self) -> &BTreeMap<String, Signature> {
         self.checked.operations()
     }
@@ -284,6 +322,11 @@ impl Checked {
         provider: &Origin,
         bindings: Bindings<S>,
     ) -> Result<Program<S>, CheckFailure> {
+        if self.is_platform_only() {
+            return Err(CheckFailure::Message(
+                "cannot link a standalone platform package without an application entry".into(),
+            ));
+        }
         if provider != &self.origin {
             return Err(CheckFailure::Message(format!(
                 "wrong platform source or target, expected {:?}, found {provider:?}",

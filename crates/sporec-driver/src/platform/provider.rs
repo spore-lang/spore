@@ -114,6 +114,9 @@ impl Snapshot {
     /// opt itself in by shipping a host.toml next to its manifest.
     pub fn with_host(mut self, path: &Path) -> Result<Self, CheckFailure> {
         let fail = CheckFailure::Message;
+        if self.is_platform_only() {
+            return Err(fail("--host requires an application project".into()));
+        }
         #[cfg(unix)]
         {
             if self.has_provider() || self.worker.is_some() {

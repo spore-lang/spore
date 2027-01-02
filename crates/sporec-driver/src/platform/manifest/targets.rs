@@ -56,6 +56,7 @@ pub(in super::super) fn validate_descriptor(
                     | "contract-module"
                     | "adapter-function"
                     | "host-module"
+                    | "c-abi"
             ),
             _ => false,
         };
@@ -150,6 +151,7 @@ fn common(data: &Value, name: &str, version: &Version, kind: Kind) -> Result<Man
         entries: BTreeMap::new(),
         platform: None,
         project: None,
+        build: None,
     })
 }
 
@@ -570,13 +572,27 @@ impl Source {
         use std::io::Write;
         let name = &self.package.name;
         let version = &self.package.version;
-        let tool = self
-            .roles
-            .get("tool")
-            .ok_or("a runnable package requires a tool target")?;
         if matches!(command, Some(Packages::Add(_) | Packages::Remove(_))) {
             return Err("edit the target dependencies in spore.toml and run `spore sync`".into());
         }
+        let Some(tool) = self.roles.get("tool") else {
+            if let Some(pf_data) = self.roles.get("platform") {
+                if !dependencies(pf_data)?.is_empty() {
+                    return Err(
+                        "standalone multi-target platform packages with dependencies require a tool target"
+                            .into(),
+                    );
+                }
+                let mut graph = Graph::new();
+                let pkg = self.files(root, &text, "platform")?;
+                graph.insert(
+                    name.clone(),
+                    library_or_platform(name, version, Kind::Platform, pf_data, pkg)?,
+                );
+                return assemble(graph, name.clone(), &registry::Releases::new());
+            }
+            return Err("a runnable package requires a tool target".into());
+        };
         let app = app(
             name,
             version,

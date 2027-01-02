@@ -14,6 +14,39 @@ C11 host SDK for embedding Spore platform applications from C, C++, or any langu
 
 ## Build and link
 
+### Declarative `spore.toml` + `spore build`
+
+Configure C ABI generation directly in your platform and/or application manifest:
+
+```toml
+# In a platform's spore.toml:
+[platform.c-abi]
+prefix = "memory"
+
+# In an application's spore.toml:
+[build]
+target = "c-abi"
+
+# Optional overrides (all fields optional; omitted settings use defaults):
+[build.c-abi]
+out-dir = "target/cabi"
+prefix = "memory"
+header = "memory_host.h"
+sdk-header = true
+pkg-config = true
+```
+
+Run `spore build` in either the application or a standalone `type = "platform"` directory to generate:
+
+- `target/cabi/spore.h` (matching the active toolchain version)
+- `target/cabi/<prefix>_host.h` (`<Prefix>HostOps` and `<prefix>_register_bindings` with a compile-time ABI version check)
+- `target/cabi/spore-cabi.pc` (`pkg-config` file pointing to `libspore_cabi`)
+- `target/cabi/cabi-manifest.json` (machine-readable inventory of generated artifacts, operations, and exports)
+
+Pass `-o <dir>` to redirect the artifact directory cleanly during external builds.
+
+### Linking manually
+
 ```sh
 cargo build --release --locked -p spore-cabi
 ```

@@ -99,8 +99,15 @@
                 "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
               },
               "description": "Public platform modules exposed to applications."
+            },
+            "c-abi": {
+              "$ref": "#/$defs/platformCAbi",
+              "description": "Optional C ABI contract configuration for host SDK glue generation."
             }
           }
+        },
+        "build": {
+          "$ref": "#/$defs/buildConfig"
         },
         "entries": {
           "type": "object",
@@ -145,6 +152,15 @@
           },
           "then": {
             "required": ["platform"],
+            "properties": {
+              "build": {
+                "properties": {
+                  "target": {
+                    "const": "c-abi"
+                  }
+                }
+              }
+            },
             "not": {
               "required": ["project"]
             }
@@ -185,7 +201,14 @@
           },
           "then": {
             "not": {
-              "required": ["platform"]
+              "anyOf": [
+                {
+                  "required": ["platform"]
+                },
+                {
+                  "required": ["build"]
+                }
+              ]
             }
           }
         }
@@ -306,6 +329,9 @@
             "host-module": {
               "type": "string",
               "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$"
+            },
+            "c-abi": {
+              "$ref": "#/$defs/platformCAbi"
             }
           }
         }
@@ -314,6 +340,79 @@
     }
   ],
   "$defs": {
+    "cIdentifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "platformCAbi": {
+      "type": "object",
+      "required": ["prefix"],
+      "additionalProperties": false,
+      "properties": {
+        "prefix": {
+          "$ref": "#/$defs/cIdentifier",
+          "description": "Default C identifier prefix for generated host bindings."
+        }
+      }
+    },
+    "buildConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "enum": ["executable", "c-abi"],
+          "description": "Build artifact target for `spore build`."
+        },
+        "c-abi": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "out-dir": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Project-relative output directory for C ABI artifacts."
+            },
+            "prefix": {
+              "$ref": "#/$defs/cIdentifier",
+              "description": "Override C identifier prefix for generated host symbols."
+            },
+            "header": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*$",
+              "not": {
+                "enum": ["spore.h", "spore-cabi.pc", "cabi-manifest.json"]
+              },
+              "description": "Filename for the generated platform header inside out-dir."
+            },
+            "sdk-header": {
+              "type": "boolean",
+              "description": "Whether to emit the toolchain spore.h header alongside the generated header."
+            },
+            "pkg-config": {
+              "type": "boolean",
+              "description": "Whether to emit spore-cabi.pc alongside the generated header."
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "target": {
+                "const": "executable"
+              }
+            },
+            "required": ["target"]
+          },
+          "then": {
+            "not": {
+              "required": ["c-abi"]
+            }
+          }
+        }
+      ]
+    },
     "dependency": {
       "oneOf": [
         {

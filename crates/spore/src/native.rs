@@ -24,10 +24,46 @@ pub(crate) fn build(
     let inline = target::script_mode(file, inline);
     let (package, program) = match target::resolve_with_host(file, inline, host) {
         Err(err) => return cli::report_failure(err, false),
-        Ok(ResolvedScript::Application(snapshot)) => (
-            (!inline).then(|| snapshot.name().to_owned()),
-            console::compile(snapshot, &permissions),
-        ),
+        Ok(ResolvedScript::Application(snapshot)) => {
+            if snapshot.cabi_build().is_some() {
+                if permissions != Permissions::default() {
+                    return fail_message(
+                        "basic-cli permissions are unavailable for C ABI builds",
+                        false,
+                    );
+                }
+                if host.is_some() {
+                    return fail_message("--host is unavailable for C ABI builds", false);
+                }
+                let checked = match snapshot.check() {
+                    Ok(checked) => checked,
+                    Err(err) => return cli::report_failure(err, false),
+                };
+                cli::report_warnings(&checked.sources, &checked.warnings, false);
+                let artifacts = match checked.emit_cabi_artifacts(output.as_deref()) {
+                    Ok(artifacts) => artifacts,
+                    Err(err) => return fail_message(&err, false),
+                };
+                println!("built C ABI artifacts in {}:", artifacts.out_dir.display());
+                for file in artifacts.files {
+                    println!("  {}", file.display());
+                }
+                return ExitCode::SUCCESS;
+            }
+            if snapshot.is_platform_only() {
+                return fail_message(
+                    &format!(
+                        "platform package '{}' requires [platform.c-abi] or [build.c-abi] to build C ABI artifacts",
+                        snapshot.name()
+                    ),
+                    false,
+                );
+            }
+            (
+                (!inline).then(|| snapshot.name().to_owned()),
+                console::compile(snapshot, &permissions),
+            )
+        }
         Ok(ResolvedScript::Standalone(files)) => {
             if permissions != Permissions::default() {
                 return fail_message("basic-cli permissions require a platform project", false);

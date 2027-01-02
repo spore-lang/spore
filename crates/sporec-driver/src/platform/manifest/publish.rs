@@ -224,6 +224,9 @@ fn manifest(source: &git::Package) -> Result<Manifest, String> {
     if source.sources.is_empty() || source.sources.iter().any(|(name, _)| !module_name(name)) {
         return Err("expected valid committed modules under src/".into());
     }
+    if manifest.build.is_some() {
+        return Err("published packages cannot declare [build]".into());
+    }
     if (package.kind == Kind::Platform) != manifest.platform.is_some()
         || (!tool && !manifest.entries.is_empty())
         || (manifest.platform.is_some() && manifest.project.is_some())
@@ -461,4 +464,73 @@ pub fn publish(root: &Path, mode: Publish) -> Result<Publication, String> {
         },
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_rejects_build_section_but_accepts_platform_c_abi() {
+        let dir = PathBuf::from("/tmp/dummy");
+        let with_build = git::Package {
+            root: dir.clone(),
+            manifest: r#"
+[package]
+name = "demo"
+version = "0.1.0"
+type = "application"
+
+[project]
+platform = "mem"
+default-entry = "app"
+
+[entries.app]
+path = "main.sp"
+binding = "main"
+
+[build]
+target = "c-abi"
+
+[dependencies]
+mem = "0.1.0"
+"#
+            .into(),
+            lock: None,
+            sources: vec![("main".into(), "fn main() -> Int { 0 }".into())],
+        };
+        let err = manifest(&with_build).err().unwrap();
+        assert!(
+            err.contains("published packages cannot declare [build]"),
+            "{err}"
+        );
+
+        let platform_with_cabi = git::Package {
+            root: dir,
+            manifest: r#"
+[package]
+name = "mem"
+version = "0.1.0"
+type = "platform"
+
+[platform]
+contract-module = "bridge"
+adapter-function = "connect"
+host-module = "native"
+exposes = ["api"]
+target = "mem-v1"
+
+[platform.c-abi]
+prefix = "mem"
+"#
+            .into(),
+            lock: None,
+            sources: vec![
+                ("api".into(), "pub static x = 1;".into()),
+                ("bridge".into(), "fn connect() -> Int { 0 }".into()),
+                ("native".into(), "pub extern fn op() ~> Unit;".into()),
+            ],
+        };
+        manifest(&platform_with_cabi).unwrap();
+    }
 }

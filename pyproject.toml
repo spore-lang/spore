@@ -37,6 +37,7 @@ include = [
   "stdlib/**/*.sp",
   "stdlib/**/*.toml",
   "stdlib/examples.json",
+  { path = "crates/spore-cabi/include/spore.h", format = "sdist" },
   { path = "bootstrap/interp/src/*.sp", format = "sdist" },
   { path = "bootstrap/interp/spore.toml", format = "sdist" },
 ]

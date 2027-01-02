@@ -9,3 +9,6 @@ adapter-function = "connect"
 host-module = "native"
 exposes = ["service"]
 target = "memory-v1"
+
+[platform.c-abi]
+prefix = "memory"

@@ -11,5 +11,8 @@ default-entry = "app"
 path = "main.sp"
 binding = "main"
 
+[build]
+target = "c-abi"
+
 [dependencies]
 memory = { path = "memory" }

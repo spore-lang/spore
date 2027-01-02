@@ -885,3 +885,69 @@ fn c11_resources_host_uses_generated_header_and_generational_handles() {
         );
     }
 }
+
+#[test]
+fn standalone_platform_emits_header_with_abi_guard_and_rejects_link() {
+    let crate_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let memory_root = crate_root
+        .join("../../examples/services/memory")
+        .canonicalize()
+        .unwrap();
+    let memory_c = CString::new(memory_root.to_str().unwrap()).unwrap();
+
+    unsafe {
+        let mut checked = ptr::null_mut();
+        let mut err = ptr::null_mut();
+        assert_eq!(
+            spore_checked_load(memory_c.as_ptr(), &raw mut checked, &raw mut err),
+            SporeStatus::Ok
+        );
+        assert!(err.is_null());
+
+        let mut header_ptr = ptr::null_mut();
+        let mut header_len = 0usize;
+        assert_eq!(
+            spore_checked_emit_c_header(
+                checked,
+                c"memory".as_ptr(),
+                &raw mut header_ptr,
+                &raw mut header_len,
+                &raw mut err,
+            ),
+            SporeStatus::Ok
+        );
+        let header = CStr::from_ptr(header_ptr).to_str().unwrap().to_owned();
+        assert_eq!(header.len(), header_len);
+        assert!(header.contains("SPORE_CABI_VERSION_MAJOR != 0u"));
+        assert!(header.contains("typedef struct MemoryHostOps"));
+        spore_string_free(header_ptr);
+
+        let mut origin = SporeOrigin {
+            root: ptr::null(),
+            package: ptr::null(),
+            version: ptr::null(),
+            module: ptr::null(),
+            target: ptr::null(),
+        };
+        assert_eq!(
+            spore_checked_origin(checked, &raw mut origin, &raw mut err),
+            SporeStatus::Ok
+        );
+        let mut bindings = spore_bindings_new();
+        let mut prog = ptr::null_mut();
+        assert_eq!(
+            spore_checked_link(
+                &raw mut checked,
+                &raw const origin,
+                &raw mut bindings,
+                &raw mut prog,
+                &raw mut err,
+            ),
+            SporeStatus::ErrLink
+        );
+        assert!(checked.is_null());
+        assert!(bindings.is_null());
+        assert!(prog.is_null());
+        spore_error_free(err);
+    }
+}

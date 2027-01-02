@@ -11,5 +11,8 @@ default-entry = "app"
 path = "inbox.sp"
 binding = "on_message"
 
+[build]
+target = "c-abi"
+
 [dependencies]
 mailbox = { path = "mailbox" }

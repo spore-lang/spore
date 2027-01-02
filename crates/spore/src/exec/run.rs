@@ -80,6 +80,21 @@ pub(crate) fn exec_run(
         Err(err) => return cli::report_failure(err, json),
         Ok(ResolvedScript::Standalone(files)) => files,
         Ok(ResolvedScript::Application(snapshot)) => {
+            if snapshot.is_platform_only() {
+                return fail_message(
+                    "cannot run a standalone platform package without an application entry",
+                    json,
+                );
+            }
+            if snapshot.cabi_build().is_some() && host.is_none() {
+                return fail_message(
+                    &format!(
+                        "application '{}' targets C ABI; run `spore build` and link it from a C host",
+                        snapshot.name()
+                    ),
+                    json,
+                );
+            }
             if allow_file_read || json {
                 return fail_message(
                     "platform projects do not accept --json or --allow-file-read",

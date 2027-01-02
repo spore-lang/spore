@@ -168,6 +168,7 @@ impl Script {
                 platform_packages: self.meta.platform_packages,
             }),
             platform: None,
+            build: None,
             entries: BTreeMap::from([(
                 "app".into(),
                 Entry {

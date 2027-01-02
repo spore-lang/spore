@@ -9,3 +9,6 @@ adapter-function = "connect"
 host-module = "queue"
 exposes = ["messages"]
 target = "event-loop-v1"
+
+[platform.c-abi]
+prefix = "mailbox"

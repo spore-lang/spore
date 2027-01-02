@@ -2,6 +2,7 @@ use sporec_driver::{CheckFailure, platform::*};
 use std::{fs, task::Poll};
 
 mod bytes;
+mod cabi;
 mod contract;
 mod executor;
 mod handles;

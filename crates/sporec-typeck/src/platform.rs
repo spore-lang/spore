@@ -6,7 +6,7 @@ use super::*;
 pub struct Assembly {
     /// Per file, map a source import to its package-qualified module.
     pub imports: Vec<Rc<BTreeMap<String, String>>>,
-    pub entry: String,
+    pub entry: Option<String>,
     pub adapter: String,
     pub host: String,
 }
@@ -61,6 +61,9 @@ impl CheckedImage {
     }
     pub fn exports(&self) -> &BTreeMap<String, Signature> {
         &self.exports
+    }
+    pub fn has_entry(&self) -> bool {
+        self.image.definitions.contains_key(CONNECTION)
     }
     pub fn image(&self) -> &Image {
         &self.image
@@ -197,29 +200,31 @@ fn check_with(
         return Err(bad_connect());
     }
     let exports = checker.export_fields(connect, result)?;
-    let (decl, ty) = definition(&entry)?;
-    let app = decl.clone();
-    let value = Value::new(T::global(&entry), ty.clone());
-    let site = Rc::new(ast::Located {
-        span: app.span(),
-        node: Term::Name(app.item.name.node.clone(), vec![]),
-    });
-    // Checking subtyping alone would lose the actual coercion for e.g.
-    // an entry returning a wrapper with an `as super` projection.
-    let argument = checker
-        .expect(&Env::at(&app), value, &input.ty, &site)
-        .map_err(|e| app.error("platform_entry", format!("entry '{entry}': {}", e.message)))?;
-    argument.flow.pure(site.span).map_err(|e| e.at(app.file))?;
-    // Use one ordinary, closed call as the root for runtime demand. Its
-    // argument can be private and all exported callbacks remain reachable.
-    checker.report.image.definitions.insert(
-        CONNECTION.into(),
-        core::Definition {
-            body: T::global(&adapter).call(vec![argument.term]),
-            levels: vec![],
-            ty: result.clone(),
-        },
-    );
+    if let Some(entry) = entry {
+        let (decl, ty) = definition(&entry)?;
+        let app = decl.clone();
+        let value = Value::new(T::global(&entry), ty.clone());
+        let site = Rc::new(ast::Located {
+            span: app.span(),
+            node: Term::Name(app.item.name.node.clone(), vec![]),
+        });
+        // Checking subtyping alone would lose the actual coercion for e.g.
+        // an entry returning a wrapper with an `as super` projection.
+        let argument = checker
+            .expect(&Env::at(&app), value, &input.ty, &site)
+            .map_err(|e| app.error("platform_entry", format!("entry '{entry}': {}", e.message)))?;
+        argument.flow.pure(site.span).map_err(|e| e.at(app.file))?;
+        // Use one ordinary, closed call as the root for runtime demand. Its
+        // argument can be private and all exported callbacks remain reachable.
+        checker.report.image.definitions.insert(
+            CONNECTION.into(),
+            core::Definition {
+                body: T::global(&adapter).call(vec![argument.term]),
+                levels: vec![],
+                ty: result.clone(),
+            },
+        );
+    }
     Ok((
         CheckedImage {
             image: checker.report.image,
