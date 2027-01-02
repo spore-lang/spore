@@ -469,15 +469,29 @@ fn projection(text: &str, expected: Expect) -> Option<Projection> {
             branching: false,
         });
     }
+    let module = parse(text).ok()?;
+    project_items(&module, &module.items, expected)
+}
+
+// Select the fold by its parsed prefix, but observe elaboration, conversion
+// and termination in the complete module that goes to code generation.
+fn application(input: &str, main: &str) -> Option<Projection> {
+    main.strip_prefix(input)?;
+    let module = parse(main).ok()?;
+    let prefix = parse(input).ok()?;
+    module.items.starts_with(&prefix.items).then_some(())?;
+    project_items(&module, &prefix.items, Convert)
+}
+
+fn project_items(module: &Module, items: &[Item], expected: Expect) -> Option<Projection> {
     let accept = matches!(
         expected,
         Expect::Convert | Expect::Forward | Expect::Portable(_)
     );
-    let module = parse(text).ok()?;
-    let (caller, declarations) = module.items.split_last()?;
-    let raw = syntax(&module.items)?;
+    let (caller, declarations) = items.split_last()?;
+    let raw = syntax(items)?;
     let name = &raw.owner;
-    let (checked, leaves) = local::Trace::run(&module, &raw);
+    let (checked, leaves) = local::Trace::run(module, &raw);
     let diagnostic = checked.as_ref().err().map(|e| e.span);
     let (obs, failure) = match checked {
         Ok(c) if accept => (
@@ -489,7 +503,7 @@ fn projection(text: &str, expected: Expect) -> Option<Projection> {
         ),
         Err(e) if matches!(expected, NonDecreasing(..)) && e.span == caller.name.span => {
             raw.branching().then_some(())?;
-            let c = termination_failure(&module, &e)?;
+            let c = termination_failure(module, &e)?;
             (raw.indexed.as_ref()?.accepted(c, &raw)?, None)
         }
         Err(e)
@@ -509,7 +523,7 @@ fn projection(text: &str, expected: Expect) -> Option<Projection> {
                         .as_ref()
                         .is_some_and(|k| k.sites.iter().any(|s| s.span == e.span))
             })?;
-            (rejected(&module, &raw)?, Some(i))
+            (rejected(module, &raw)?, Some(i))
         }
         _ => return None,
     };
@@ -1520,11 +1534,36 @@ import Syntax as K
 #[test]
 #[ignore = "requires a source snapshot via mise run replay:calls --fold"]
 fn emit_fold() {
+    emit_source(|_, text| projection(text, Convert));
+}
+
+#[test]
+#[ignore = "requires a complete program via mise run replay:native"]
+fn emit_application() {
+    emit_source(|dir, text| {
+        let main = std::fs::read_to_string(dir.join("main.sp")).expect("missing application");
+        let fold = application(text, &main)?;
+        // Bind the independent checker run to both the Agda reader and
+        // the driver's observations, including the closed caller.
+        assert!(main.is_ascii());
+        write_module(
+            dir,
+            "CheckedApplication",
+            &format!(
+                "open import Agda.Builtin.String using (String)\n\
+                 prefix source : String\nprefix = {text:?}\nsource = {main:?}\n"
+            ),
+        );
+        Some(fold)
+    });
+}
+
+fn emit_source(read: impl FnOnce(&std::path::Path, &str) -> Option<Projection>) {
     let dir = std::path::PathBuf::from(
         std::env::var_os("SPORE_REPLAY_DIR").expect("missing scratch directory"),
     );
     let text = std::fs::read_to_string(dir.join("input.sp")).expect("missing fold");
-    let fold = projection(&text, Convert)
+    let fold = read(&dir, &text)
         .filter(|p| p.branching)
         .expect("expected a supported, accepted branching fold");
     write_scope(&dir, fold.size);

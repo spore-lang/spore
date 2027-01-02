@@ -118,6 +118,17 @@ if [ "${usage_keep:-false}" = true ]; then
 fi
 '''
 
+[tasks."replay:native"]
+description = "Verify source folds against signed managed AArch64 executables"
+usage = 'flag "--keep" help="Keep the verified executables and proof modules"'
+tools = { "github:agda/agda" = "2.9.0" }
+run = '''
+set -eu
+set --
+if [ "${usage_keep:-false}" = true ]; then set -- --keep; fi
+python3 -I -B tools/conformance/replay_native.py "$@"
+'''
+
 [tasks.coverage]
 description = "Collect workspace Rust test coverage into .artifacts/quality/lcov.info"
 extends = "no-args"

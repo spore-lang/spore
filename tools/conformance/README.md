@@ -106,6 +106,17 @@ and stream fixtures. Pass `--batch-report FILE` for
 the optional Unix report example, or `--all-scalars` to compare all 1,112,064
 Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
+## Replay signed dependent folds
+
+On an Apple Silicon Mac, use the [native replay](native/README.md) with the
+specified checkout. It checks each selected fold inside its real caller,
+reconstructs the native instruction and constant tables from a signed
+managed executable, and connects the source answer to the entry point.
+
+```bash
+SPORE_SPEC=/path/to/spore-spec mise run replay:native --keep
+```
+
 ## Replay dependent expression trees
 
 Use a trusted local `spore-spec` checkout with `Cartesian.ExpressionAudit`,

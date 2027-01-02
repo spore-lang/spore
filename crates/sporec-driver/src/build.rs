@@ -2,6 +2,8 @@
 //! runtime and provider ABI are one distribution unit. A project cannot supply
 //! a linker, library or grant.
 mod cache;
+#[cfg(test)]
+mod replay;
 use crate::{CheckedFiles, Host, cli};
 pub use cache::Prepared;
 pub use spore_rt::aot::Entry;
