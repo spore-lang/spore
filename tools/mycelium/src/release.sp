@@ -2,6 +2,7 @@
 
 import json;
 import mycelium;
+import result;
 import text;
 
 pub type Options {
@@ -101,8 +102,8 @@ fn map_pre_kind(kind: Str) -> Option[Str] {
     else { Option[Str].None {} }
 }
 
-fn invalid_version_err(version: Str) -> text.Result[SemVerInfo] {
-    text.err[SemVerInfo](
+fn invalid_version_err(version: Str) -> result.Result[SemVerInfo, Str] {
+    result.err[SemVerInfo, Str](
         text.concat([
             "Unsupported release version '",
             version,
@@ -111,7 +112,7 @@ fn invalid_version_err(version: Str) -> text.Result[SemVerInfo] {
     )
 }
 
-pub fn semver_to_pep440(version: Str) -> text.Result[SemVerInfo] {
+pub fn semver_to_pep440(version: Str) -> result.Result[SemVerInfo, Str] {
     let split = match text.split_once_code(version, 45) {
         text.SplitResult.NotFound {} => (false, version, ""),
         text.SplitResult.Split { before: let base, after: let pre } => (true, base, pre),
@@ -125,7 +126,7 @@ pub fn semver_to_pep440(version: Str) -> text.Result[SemVerInfo] {
             },
         } => if is_canonical_nat(major), is_canonical_nat(minor), is_canonical_nat(patch) {
             if text.not(split.0) {
-                text.ok[SemVerInfo](SemVerInfo { pep440: split.1, prerelease: false })
+                result.ok[SemVerInfo, Str](SemVerInfo { pep440: split.1, prerelease: false })
             } else {
                 match text.split_all_code(split.2, 46) {
                     List.Item {
@@ -134,7 +135,7 @@ pub fn semver_to_pep440(version: Str) -> text.Result[SemVerInfo] {
                     } => match map_pre_kind(kind) {
                         Option.Some { value: let mapped } =>
                             if is_canonical_nat(num) {
-                                text.ok[SemVerInfo](SemVerInfo {
+                                result.ok[SemVerInfo, Str](SemVerInfo {
                                     pep440: text.cat3(split.1, mapped, num),
                                     prerelease: true,
                                 })
@@ -188,34 +189,30 @@ pub fn matches_wheel_platform(filename: Str, label: Str) -> Bool {
     }
 }
 
-fn filter_strs(xs: List[Str], pred: Str -> Bool) -> List[Str] {
-    text.reverse[Str](List.fold_left[Str, List[Str]]((acc, x) => if pred(x) { text.push[Str](x, acc) } else { acc }, [], xs))
-}
-
-pub fn expected_python_assets(names: List[Str], pep440: Str) -> text.Result[List[ExpectedPythonAsset]] {
+pub fn expected_python_assets(names: List[Str], pep440: Str) -> result.Result[List[ExpectedPythonAsset], Str] {
     let prefix = text.cat2("spore_lang-", pep440);
     let wheel_prefix = text.cat2(prefix, "-");
     let step_label = (collected: List[ExpectedPythonAsset], label: Str) => {
-        let matches = filter_strs(names, n => text.both(text.starts_with(n, wheel_prefix), matches_wheel_platform(n, label)));
+        let matches = text.filter[Str](names, n => text.both(text.starts_with(n, wheel_prefix), matches_wheel_platform(n, label)));
         let already = (name: Str) => List.fold_left[ExpectedPythonAsset, Bool]((f, e) => text.either(f, e.asset == name), false, collected);
         match matches {
             List.Item { value: let chosen, rest: List.Empty {} } =>
                 if already(chosen) {
-                    text.err[List[ExpectedPythonAsset]](text.concat(["Expected one distinct wheel for ", label, " (", pep440, "), duplicate match '", chosen, "'"]))
+                    result.err[List[ExpectedPythonAsset], Str](text.concat(["Expected one distinct wheel for ", label, " (", pep440, "), duplicate match '", chosen, "'"]))
                 } else {
-                    text.ok[List[ExpectedPythonAsset]](text.push[ExpectedPythonAsset](ExpectedPythonAsset { asset: chosen, kind: "wheel", platform: label }, collected))
+                    result.ok[List[ExpectedPythonAsset], Str](text.push[ExpectedPythonAsset](ExpectedPythonAsset { asset: chosen, kind: "wheel", platform: label }, collected))
                 },
-            _ => text.err[List[ExpectedPythonAsset]](text.concat(["Expected one distinct wheel for ", label, " (", pep440, "), found ", text.int_to_str(text.length[Str](matches))])),
+            _ => result.err[List[ExpectedPythonAsset], Str](text.concat(["Expected one distinct wheel for ", label, " (", pep440, "), found ", text.int_to_str(text.length[Str](matches))])),
         }
     };
-    text.bind[List[ExpectedPythonAsset], List[ExpectedPythonAsset], Pure](
-        text.try_fold[Str, List[ExpectedPythonAsset], Pure](step_label, [], wheel_platform_labels()),
+    result.bind[List[ExpectedPythonAsset], List[ExpectedPythonAsset], Str, Pure](
+        result.try_fold[Str, List[ExpectedPythonAsset], Str, Pure](step_label, [], wheel_platform_labels()),
         wheels_rev => {
             let sdist = text.cat2(prefix, ".tar.gz");
             if text.not(text.contains_str(names, sdist)) {
-                text.err[List[ExpectedPythonAsset]](text.cat3("Missing sdist '", sdist, "'"))
+                result.err[List[ExpectedPythonAsset], Str](text.cat3("Missing sdist '", sdist, "'"))
             } else {
-                text.ok[List[ExpectedPythonAsset]](
+                result.ok[List[ExpectedPythonAsset], Str](
                     text.reverse[ExpectedPythonAsset](
                         text.push[ExpectedPythonAsset](ExpectedPythonAsset { asset: sdist, kind: "sdist", platform: "" }, wheels_rev)
                     )
@@ -262,66 +259,66 @@ fn lookup_checksum(entries: List[ChecksumEntry], name: Str) -> Option[Str] {
     )
 }
 
-pub fn parse_checksums(content: Str) -> text.Result[List[ChecksumEntry]] {
+pub fn parse_checksums(content: Str) -> result.Result[List[ChecksumEntry], Str] {
     let step = (entries_rev: List[ChecksumEntry], line: Str) =>
         if line == "" {
-            text.ok[List[ChecksumEntry]](entries_rev)
+            result.ok[List[ChecksumEntry], Str](entries_rev)
         } else {
             match split_checksum_scalars(Str.scalars(line), 0, []) {
-                Option.None {} => text.err[List[ChecksumEntry]](text.cat3("Invalid SHA256SUMS line: '", line, "'")),
+                Option.None {} => result.err[List[ChecksumEntry], Str](text.cat3("Invalid SHA256SUMS line: '", line, "'")),
                 Option.Some { value: let entry } => match lookup_checksum(entries_rev, entry.name) {
-                    Option.Some { ... } => text.err[List[ChecksumEntry]](text.cat3("Duplicate SHA256SUMS entry for '", entry.name, "'")),
-                    Option.None {} => text.ok[List[ChecksumEntry]](text.push[ChecksumEntry](entry, entries_rev)),
+                    Option.Some { ... } => result.err[List[ChecksumEntry], Str](text.cat3("Duplicate SHA256SUMS entry for '", entry.name, "'")),
+                    Option.None {} => result.ok[List[ChecksumEntry], Str](text.push[ChecksumEntry](entry, entries_rev)),
                 },
             }
         };
-    text.map_ok[List[ChecksumEntry], List[ChecksumEntry]](
-        text.try_fold[Str, List[ChecksumEntry], Pure](step, [], text.split_lines_preserve(content)),
+    result.map[List[ChecksumEntry], List[ChecksumEntry], Str, Pure](
+        result.try_fold[Str, List[ChecksumEntry], Str, Pure](step, [], text.split_lines_preserve(content)),
         text.reverse[ChecksumEntry]
     )
 }
 
-fn req_str(ms: List[json.Member], key: Str) -> text.Result[Str] {
+fn req_str(ms: List[json.Member], key: Str) -> result.Result[Str, Str] {
     match json.object_get(ms, key) {
-        Option.Some { value: json.Value.Text { value: let s } } => text.ok[Str](s),
-        _ => text.err[Str](text.cat3("Missing or non-string manifest field '", key, "'")),
+        Option.Some { value: json.Value.Text { value: let s } } => result.ok[Str, Str](s),
+        _ => result.err[Str, Str](text.cat3("Missing or non-string manifest field '", key, "'")),
     }
 }
 
-fn req_int(ms: List[json.Member], key: Str) -> text.Result[Int] {
+fn req_int(ms: List[json.Member], key: Str) -> result.Result[Int, Str] {
     match json.object_get(ms, key) {
-        Option.Some { value: json.Value.Integer { value: let n } } => text.ok[Int](n),
-        _ => text.err[Int](text.cat3("Missing or non-integer manifest field '", key, "'")),
+        Option.Some { value: json.Value.Integer { value: let n } } => result.ok[Int, Str](n),
+        _ => result.err[Int, Str](text.cat3("Missing or non-integer manifest field '", key, "'")),
     }
 }
 
-fn req_bool(ms: List[json.Member], key: Str) -> text.Result[Bool] {
+fn req_bool(ms: List[json.Member], key: Str) -> result.Result[Bool, Str] {
     match json.object_get(ms, key) {
-        Option.Some { value: json.Value.Flag { value: let b } } => text.ok[Bool](b),
-        _ => text.err[Bool](text.cat3("Missing or non-boolean manifest field '", key, "'")),
+        Option.Some { value: json.Value.Flag { value: let b } } => result.ok[Bool, Str](b),
+        _ => result.err[Bool, Str](text.cat3("Missing or non-boolean manifest field '", key, "'")),
     }
 }
 
-fn req_array(ms: List[json.Member], key: Str) -> text.Result[List[json.Value]] {
+fn req_array(ms: List[json.Member], key: Str) -> result.Result[List[json.Value], Str] {
     match json.object_get(ms, key) {
-        Option.Some { value: json.Value.Array { items: let xs } } => text.ok[List[json.Value]](xs),
-        _ => text.err[List[json.Value]](text.cat3("Missing or non-array manifest field '", key, "'")),
+        Option.Some { value: json.Value.Array { items: let xs } } => result.ok[List[json.Value], Str](xs),
+        _ => result.err[List[json.Value], Str](text.cat3("Missing or non-array manifest field '", key, "'")),
     }
 }
 
-fn req_object(val: json.Value, label: Str) -> text.Result[List[json.Member]] {
+fn req_object(val: json.Value, label: Str) -> result.Result[List[json.Member], Str] {
     match val {
-        json.Value.Object { members: let ms } => text.ok[List[json.Member]](ms),
-        _ => text.err[List[json.Member]](text.cat2(label, " must be a JSON object")),
+        json.Value.Object { members: let ms } => result.ok[List[json.Member], Str](ms),
+        _ => result.err[List[json.Member], Str](text.cat2(label, " must be a JSON object")),
     }
 }
 
-fn parse_asset_ref(ms: List[json.Member]) -> text.Result[AssetRef] {
-    text.bind[Str, AssetRef, Pure](
+fn parse_asset_ref(ms: List[json.Member]) -> result.Result[AssetRef, Str] {
+    result.bind[Str, AssetRef, Str, Pure](
         req_str(ms, "asset"),
-        asset => text.bind[Int, AssetRef, Pure](
+        asset => result.bind[Int, AssetRef, Str, Pure](
             req_int(ms, "size"),
-            size => text.map_ok[Str, AssetRef](
+            size => result.map[Str, AssetRef, Str, Pure](
                 req_str(ms, "sha256"),
                 sha => AssetRef { asset: asset, size: size, sha256: sha }
             )
@@ -329,12 +326,12 @@ fn parse_asset_ref(ms: List[json.Member]) -> text.Result[AssetRef] {
     )
 }
 
-fn parse_native_entry(val: json.Value) -> text.Result[NativeEntry] {
-    text.bind[List[json.Member], NativeEntry, Pure](
+fn parse_native_entry(val: json.Value) -> result.Result[NativeEntry, Str] {
+    result.bind[List[json.Member], NativeEntry, Str, Pure](
         req_object(val, "Manifest native entry"),
-        ms => text.bind[Str, NativeEntry, Pure](
+        ms => result.bind[Str, NativeEntry, Str, Pure](
             req_str(ms, "target"),
-            target => text.map_ok[AssetRef, NativeEntry](
+            target => result.map[AssetRef, NativeEntry, Str, Pure](
                 parse_asset_ref(ms),
                 file => NativeEntry { target: target, file: file }
             )
@@ -342,21 +339,21 @@ fn parse_native_entry(val: json.Value) -> text.Result[NativeEntry] {
     )
 }
 
-fn parse_python_entry(val: json.Value) -> text.Result[PythonEntry] {
-    text.bind[List[json.Member], PythonEntry, Pure](
+fn parse_python_entry(val: json.Value) -> result.Result[PythonEntry, Str] {
+    result.bind[List[json.Member], PythonEntry, Str, Pure](
         req_object(val, "Manifest python entry"),
-        ms => text.bind[Str, PythonEntry, Pure](
+        ms => result.bind[Str, PythonEntry, Str, Pure](
             req_str(ms, "kind"),
             kind => {
                 let plat_res = match json.object_get(ms, "platform") {
-                    Option.None {} => text.ok[Option[Str]](Option[Str].None {}),
-                    Option.Some { value: json.Value.Null {} } => text.ok[Option[Str]](Option[Str].None {}),
-                    Option.Some { value: json.Value.Text { value: let p } } => text.ok[Option[Str]](Option[Str].Some { value: p }),
-                    _ => text.err[Option[Str]]("Manifest python entry platform must be a string"),
+                    Option.None {} => result.ok[Option[Str], Str](Option[Str].None {}),
+                    Option.Some { value: json.Value.Null {} } => result.ok[Option[Str], Str](Option[Str].None {}),
+                    Option.Some { value: json.Value.Text { value: let p } } => result.ok[Option[Str], Str](Option[Str].Some { value: p }),
+                    _ => result.err[Option[Str], Str]("Manifest python entry platform must be a string"),
                 };
-                text.bind[Option[Str], PythonEntry, Pure](
+                result.bind[Option[Str], PythonEntry, Str, Pure](
                     plat_res,
-                    platform => text.map_ok[AssetRef, PythonEntry](
+                    platform => result.map[AssetRef, PythonEntry, Str, Pure](
                         parse_asset_ref(ms),
                         file => PythonEntry { kind: kind, platform: platform, file: file }
                     )
@@ -366,10 +363,10 @@ fn parse_python_entry(val: json.Value) -> text.Result[PythonEntry] {
     )
 }
 
-fn parse_list[A: Type](items: List[json.Value], parser: json.Value -> text.Result[A]) -> text.Result[List[A]] {
-    text.map_ok[List[A], List[A]](
-        text.try_fold[json.Value, List[A], Pure](
-            (acc, item) => text.map_ok[A, List[A]](parser(item), v => text.push[A](v, acc)),
+fn parse_list[A: Type](items: List[json.Value], parser: json.Value -> result.Result[A, Str]) -> result.Result[List[A], Str] {
+    result.map[List[A], List[A], Str, Pure](
+        result.try_fold[json.Value, List[A], Str, Pure](
+            (acc, item) => result.map[A, List[A], Str, Pure](parser(item), v => text.push[A](v, acc)),
             [],
             items
         ),
@@ -377,31 +374,31 @@ fn parse_list[A: Type](items: List[json.Value], parser: json.Value -> text.Resul
     )
 }
 
-fn parse_manifest(raw_json: Str) -> text.Result[Manifest] {
-    text.bind[json.Value, Manifest, Pure](
+fn parse_manifest(raw_json: Str) -> result.Result[Manifest, Str] {
+    result.bind[json.Value, Manifest, Str, Pure](
         json.parse(raw_json),
-        val => text.bind[List[json.Member], Manifest, Pure](
+        val => result.bind[List[json.Member], Manifest, Str, Pure](
             req_object(val, "release-manifest.json"),
-            ms => text.bind[Int, Manifest, Pure](
+            ms => result.bind[Int, Manifest, Str, Pure](
                 req_int(ms, "schemaVersion"),
                 sv => if text.not(sv == 1) {
-                    text.err[Manifest](text.cat2("Unsupported manifest schemaVersion: ", text.int_to_str(sv)))
+                    result.err[Manifest, Str](text.cat2("Unsupported manifest schemaVersion: ", text.int_to_str(sv)))
                 } else {
-                    text.bind[Str, Manifest, Pure](req_str(ms, "repository"), repository =>
-                        text.bind[Str, Manifest, Pure](req_str(ms, "version"), version =>
-                            text.bind[Str, Manifest, Pure](req_str(ms, "pep440Version"), pep440 =>
-                                text.bind[Str, Manifest, Pure](req_str(ms, "tag"), tag =>
-                                    text.bind[Bool, Manifest, Pure](req_bool(ms, "prerelease"), prerelease =>
-                                        text.bind[Str, Manifest, Pure](req_str(ms, "gitSha"), git_sha =>
-                                            text.bind[List[json.Value], Manifest, Pure](req_array(ms, "native"), n_vals =>
-                                                text.bind[List[NativeEntry], Manifest, Pure](parse_list[NativeEntry](n_vals, parse_native_entry), native =>
-                                                    text.bind[List[json.Value], Manifest, Pure](req_array(ms, "python"), p_vals =>
-                                                        text.bind[List[PythonEntry], Manifest, Pure](parse_list[PythonEntry](p_vals, parse_python_entry), python =>
+                    result.bind[Str, Manifest, Str, Pure](req_str(ms, "repository"), repository =>
+                        result.bind[Str, Manifest, Str, Pure](req_str(ms, "version"), version =>
+                            result.bind[Str, Manifest, Str, Pure](req_str(ms, "pep440Version"), pep440 =>
+                                result.bind[Str, Manifest, Str, Pure](req_str(ms, "tag"), tag =>
+                                    result.bind[Bool, Manifest, Str, Pure](req_bool(ms, "prerelease"), prerelease =>
+                                        result.bind[Str, Manifest, Str, Pure](req_str(ms, "gitSha"), git_sha =>
+                                            result.bind[List[json.Value], Manifest, Str, Pure](req_array(ms, "native"), n_vals =>
+                                                result.bind[List[NativeEntry], Manifest, Str, Pure](parse_list[NativeEntry](n_vals, parse_native_entry), native =>
+                                                    result.bind[List[json.Value], Manifest, Str, Pure](req_array(ms, "python"), p_vals =>
+                                                        result.bind[List[PythonEntry], Manifest, Str, Pure](parse_list[PythonEntry](p_vals, parse_python_entry), python =>
                                                             match json.object_get(ms, "installer") {
-                                                                Option.None {} => text.err[Manifest]("Missing manifest field 'installer'"),
-                                                                Option.Some { value: let inst_val } => text.bind[List[json.Member], Manifest, Pure](
+                                                                Option.None {} => result.err[Manifest, Str]("Missing manifest field 'installer'"),
+                                                                Option.Some { value: let inst_val } => result.bind[List[json.Member], Manifest, Str, Pure](
                                                                     req_object(inst_val, "Manifest installer"),
-                                                                    ims => text.map_ok[AssetRef, Manifest](
+                                                                    ims => result.map[AssetRef, Manifest, Str, Pure](
                                                                         parse_asset_ref(ims),
                                                                         installer => Manifest {
                                                                             repository: repository,
@@ -441,14 +438,14 @@ fn pop_expected_python(
     }
 }
 
-fn verify_python_matrix(entries: List[PythonEntry], pep440: Str) -> text.Result[Unit] {
+fn verify_python_matrix(entries: List[PythonEntry], pep440: Str) -> result.Result[Unit, Str] {
     let names = List.map[PythonEntry, Str](e => e.file.asset, entries);
-    text.bind[List[ExpectedPythonAsset], Unit, Pure](
+    result.bind[List[ExpectedPythonAsset], Unit, Str, Pure](
         expected_python_assets(names, pep440),
-        expected => text.bind[List[ExpectedPythonAsset], Unit, Pure](
-            text.try_fold[PythonEntry, List[ExpectedPythonAsset], Pure](
+        expected => result.bind[List[ExpectedPythonAsset], Unit, Str, Pure](
+            result.try_fold[PythonEntry, List[ExpectedPythonAsset], Str, Pure](
                 (rem, entry) => match pop_expected_python(rem, entry.file.asset, []) {
-                    Option.None {} => text.err[List[ExpectedPythonAsset]](
+                    Option.None {} => result.err[List[ExpectedPythonAsset], Str](
                         text.cat3("Unexpected Python asset or platform: '", entry.file.asset, "'")
                     ),
                     Option.Some { value: let pair } => {
@@ -465,9 +462,9 @@ fn verify_python_matrix(entries: List[PythonEntry], pep440: Str) -> text.Result[
                             }
                         };
                         if entry.kind == exp.kind, plat_ok {
-                            text.ok[List[ExpectedPythonAsset]](pair.1)
+                            result.ok[List[ExpectedPythonAsset], Str](pair.1)
                         } else {
-                            text.err[List[ExpectedPythonAsset]](
+                            result.err[List[ExpectedPythonAsset], Str](
                                 text.cat3("Unexpected Python asset or platform: '", entry.file.asset, "'")
                             )
                         }
@@ -477,29 +474,29 @@ fn verify_python_matrix(entries: List[PythonEntry], pep440: Str) -> text.Result[
                 entries
             ),
             leftover => if text.is_empty[ExpectedPythonAsset](leftover) {
-                text.ok[Unit](())
+                result.ok[Unit, Str](())
             } else {
-                text.err[Unit]("Manifest Python matrix is incomplete")
+                result.err[Unit, Str]("Manifest Python matrix is incomplete")
             }
         )
     )
 }
 
-fn verify_installer_pins(installer_text: Str, version: Str, expected_tag: Str, native: List[NativeEntry]) -> text.Result[Unit] {
+fn verify_installer_pins(installer_text: Str, version: Str, expected_tag: Str, native: List[NativeEntry]) -> result.Result[Unit, Str] {
     if text.not(text.both(
         text.contains(installer_text, text.cat3("VERSION='", version, "'")),
         text.contains(installer_text, text.cat3("TAG='", expected_tag, "'"))
     )) {
-        text.err[Unit]("install.sh does not pin the exact release version/tag")
+        result.err[Unit, Str]("install.sh does not pin the exact release version/tag")
     } else {
-        text.try_fold[NativeEntry, Unit, Pure](
+        result.try_fold[NativeEntry, Unit, Str, Pure](
             (_, entry) => if text.both(
                 text.contains(installer_text, text.cat3("ASSET='", entry.file.asset, "'")),
                 text.contains(installer_text, text.cat3("SHA256='", entry.file.sha256, "'"))
             ) {
-                text.ok[Unit](())
+                result.ok[Unit, Str](())
             } else {
-                text.err[Unit](text.cat3("install.sh does not pin ", entry.file.asset, " and its SHA-256"))
+                result.err[Unit, Str](text.cat3("install.sh does not pin ", entry.file.asset, " and its SHA-256"))
             },
             (),
             native
@@ -507,36 +504,36 @@ fn verify_installer_pins(installer_text: Str, version: Str, expected_tag: Str, n
     }
 }
 
-fn verify_manifest_header(m: Manifest, opts: Options) -> text.Result[SemVerInfo] {
-    text.bind[SemVerInfo, SemVerInfo, Pure](
+fn verify_manifest_header(m: Manifest, opts: Options) -> result.Result[SemVerInfo, Str] {
+    result.bind[SemVerInfo, SemVerInfo, Str, Pure](
         semver_to_pep440(m.version),
         sv => if text.not(m.pep440_version == sv.pep440) {
-            text.err[SemVerInfo](text.concat(["Manifest pep440Version '", m.pep440_version, "' != '", sv.pep440, "'"]))
+            result.err[SemVerInfo, Str](text.concat(["Manifest pep440Version '", m.pep440_version, "' != '", sv.pep440, "'"]))
         } else if text.either(text.not(m.tag == opts.expected_tag), text.not(opts.expected_tag == text.cat2("v", m.version))) {
-            text.err[SemVerInfo](text.concat(["Manifest tag '", m.tag, "' does not match expected '", opts.expected_tag, "'"]))
-        } else if text.not(if m.prerelease { sv.prerelease } else { text.not(sv.prerelease) }) {
-            text.err[SemVerInfo]("Manifest prerelease flag disagrees with version")
+            result.err[SemVerInfo, Str](text.concat(["Manifest tag '", m.tag, "' does not match expected '", opts.expected_tag, "'"]))
+        } else if text.not(text.bool_eq(m.prerelease, sv.prerelease)) {
+            result.err[SemVerInfo, Str]("Manifest prerelease flag disagrees with version")
         } else if text.both(text.not(opts.expected_commit == ""), text.not(m.git_sha == opts.expected_commit)) {
-            text.err[SemVerInfo](text.concat(["Manifest gitSha '", m.git_sha, "' != expected '", opts.expected_commit, "'"]))
+            result.err[SemVerInfo, Str](text.concat(["Manifest gitSha '", m.git_sha, "' != expected '", opts.expected_commit, "'"]))
         } else if text.both(text.not(opts.expected_repo == ""), text.not(m.repository == opts.expected_repo)) {
-            text.err[SemVerInfo](text.concat(["Manifest repository '", m.repository, "' != expected '", opts.expected_repo, "'"]))
+            result.err[SemVerInfo, Str](text.concat(["Manifest repository '", m.repository, "' != expected '", opts.expected_repo, "'"]))
         } else {
-            text.ok[SemVerInfo](sv)
+            result.ok[SemVerInfo, Str](sv)
         }
     )
 }
 
-fn verify_native_metadata(version: Str, native: List[NativeEntry]) -> text.Result[Unit] {
+fn verify_native_metadata(version: Str, native: List[NativeEntry]) -> result.Result[Unit, Str] {
     if text.not(text.str_list_eq(List.map[NativeEntry, Str](e => e.target, native), native_targets())) {
-        text.err[Unit]("Manifest native targets do not match expected target matrix")
+        result.err[Unit, Str]("Manifest native targets do not match expected target matrix")
     } else {
-        text.try_fold[NativeEntry, Unit, Pure](
+        result.try_fold[NativeEntry, Unit, Str, Pure](
             (_, entry) => {
                 let expected = native_archive_name(version, entry.target);
                 if entry.file.asset == expected {
-                    text.ok[Unit](())
+                    result.ok[Unit, Str](())
                 } else {
-                    text.err[Unit](text.concat(["Unexpected native asset '", entry.file.asset, "', expected '", expected, "'"]))
+                    result.err[Unit, Str](text.concat(["Unexpected native asset '", entry.file.asset, "', expected '", expected, "'"]))
                 }
             },
             (),
@@ -545,75 +542,75 @@ fn verify_native_metadata(version: Str, native: List[NativeEntry]) -> text.Resul
     }
 }
 
-fn verify_dist_file(dist_dir: Str, file: AssetRef) ~> text.Result[Unit] {
+fn verify_dist_file(dist_dir: Str, file: AssetRef) ~> result.Result[Unit, Str] {
     match mycelium.stat_dist_file(dist_dir, file.asset) {
-        mycelium.FileStat.Missing {} => text.err[Unit](text.cat3("Missing artifact ", dist_dir, text.cat2("/", file.asset))),
-        mycelium.FileStat.Err { message: let msg } => text.err[Unit](msg),
+        mycelium.FileStat.Missing {} => result.err[Unit, Str](text.cat3("Missing artifact ", dist_dir, text.cat2("/", file.asset))),
+        mycelium.FileStat.Err { message: let msg } => result.err[Unit, Str](msg),
         mycelium.FileStat.Ok { size: let size_str, sha256: let actual_sha } => match text.parse_nonneg_int(size_str) {
-            Option.None {} => text.err[Unit](text.cat2("Invalid file size for ", file.asset)),
+            Option.None {} => result.err[Unit, Str](text.cat2("Invalid file size for ", file.asset)),
             Option.Some { value: let actual_size } =>
                 if text.either(actual_size <= 0, text.not(actual_size == file.size)) {
-                    text.err[Unit](text.concat(["Size mismatch for ", file.asset, ": ", text.int_to_str(actual_size), " != ", text.int_to_str(file.size)]))
+                    result.err[Unit, Str](text.concat(["Size mismatch for ", file.asset, ": ", text.int_to_str(actual_size), " != ", text.int_to_str(file.size)]))
                 } else if text.not(actual_sha == file.sha256) {
-                    text.err[Unit](text.concat(["SHA-256 mismatch for ", file.asset, ": ", actual_sha, " != ", file.sha256]))
+                    result.err[Unit, Str](text.concat(["SHA-256 mismatch for ", file.asset, ": ", actual_sha, " != ", file.sha256]))
                 } else {
-                    text.ok[Unit](())
+                    result.ok[Unit, Str](())
                 },
         },
     }
 }
 
-fn read_dist(dist_dir: Str, filename: Str) ~> text.Result[Str] {
+fn read_dist(dist_dir: Str, filename: Str) ~> result.Result[Str, Str] {
     match mycelium.read_dist_text(dist_dir, filename) {
-        mycelium.TextReply.Ok { value: let content } => text.ok[Str](content),
-        mycelium.TextReply.Missing {} => text.err[Str](text.concat(["Missing release file: ", dist_dir, "/", filename])),
-        mycelium.TextReply.Err { message: let msg } => text.err[Str](msg),
+        mycelium.TextReply.Ok { value: let content } => result.ok[Str, Str](content),
+        mycelium.TextReply.Missing {} => result.err[Str, Str](text.concat(["Missing release file: ", dist_dir, "/", filename])),
+        mycelium.TextReply.Err { message: let msg } => result.err[Str, Str](msg),
     }
 }
 
-fn verify_local_release(opts: Options) ~> text.Result[Str] {
-    text.bind[Str, Str, Runtime](read_dist(opts.dist_dir, "release-manifest.json"), manifest_text =>
-        text.bind[Str, Str, Runtime](read_dist(opts.dist_dir, "SHA256SUMS"), sums_text =>
-            text.bind[Str, Str, Runtime](read_dist(opts.dist_dir, "install.sh"), installer_text =>
-                text.bind[Manifest, Str, Runtime](parse_manifest(manifest_text), m =>
-                    text.bind[SemVerInfo, Str, Runtime](verify_manifest_header(m, opts), sv =>
-                        text.bind[Unit, Str, Runtime](verify_native_metadata(m.version, m.native), _ =>
-                            text.bind[Unit, Str, Runtime](verify_python_matrix(m.python, sv.pep440), _ =>
+fn verify_local_release(opts: Options) ~> result.Result[Str, Str] {
+    result.bind[Str, Str, Str, Runtime](read_dist(opts.dist_dir, "release-manifest.json"), manifest_text =>
+        result.bind[Str, Str, Str, Runtime](read_dist(opts.dist_dir, "SHA256SUMS"), sums_text =>
+            result.bind[Str, Str, Str, Runtime](read_dist(opts.dist_dir, "install.sh"), installer_text =>
+                result.bind[Manifest, Str, Str, Runtime](parse_manifest(manifest_text), m =>
+                    result.bind[SemVerInfo, Str, Str, Runtime](verify_manifest_header(m, opts), sv =>
+                        result.bind[Unit, Str, Str, Runtime](verify_native_metadata(m.version, m.native), _ =>
+                            result.bind[Unit, Str, Str, Runtime](verify_python_matrix(m.python, sv.pep440), _ =>
                                 if text.not(m.installer.asset == "install.sh") {
-                                    text.err[Str](text.cat3("Unexpected installer asset '", m.installer.asset, "'"))
+                                    result.err[Str, Str](text.cat3("Unexpected installer asset '", m.installer.asset, "'"))
                                 } else {
                                     let all_refs = List.append[AssetRef](
                                         List.map[NativeEntry, AssetRef](e => e.file, m.native),
                                         List.append[AssetRef](List.map[PythonEntry, AssetRef](e => e.file, m.python), [m.installer])
                                     );
-                                    text.bind[Unit, Str, Runtime](
-                                        text.try_fold[AssetRef, Unit, Runtime]((_, r) => verify_dist_file(opts.dist_dir, r), (), all_refs),
-                                        _ => text.bind[Unit, Str, Runtime](
+                                    result.bind[Unit, Str, Str, Runtime](
+                                        result.try_fold[AssetRef, Unit, Str, Runtime]((_, r) => verify_dist_file(opts.dist_dir, r), (), all_refs),
+                                        _ => result.bind[Unit, Str, Str, Runtime](
                                             verify_installer_pins(installer_text, m.version, opts.expected_tag, m.native),
-                                            _ => text.bind[List[ChecksumEntry], Str, Runtime](
+                                            _ => result.bind[List[ChecksumEntry], Str, Str, Runtime](
                                                 parse_checksums(sums_text),
                                                 checksums => match mycelium.list_dist_files(opts.dist_dir) {
                                                     mycelium.ListReply.Ok { items: let dist_files } => {
-                                                        let actual_files = text.sort_strs(filter_strs(dist_files, f => text.not(f == "SHA256SUMS")));
+                                                        let actual_files = text.sort_strs(text.filter[Str](dist_files, f => text.not(f == "SHA256SUMS")));
                                                         let sum_names = text.sort_strs(List.map[ChecksumEntry, Str](e => e.name, checksums));
                                                         let expected_assets = text.sort_strs(
                                                             List.append[Str](List.map[AssetRef, Str](r => r.asset, all_refs), ["release-manifest.json"])
                                                         );
                                                         if text.not(text.str_list_eq(sum_names, actual_files)) {
-                                                            text.err[Str](text.concat(["SHA256SUMS file list mismatch: [", text.join(", ", sum_names), "] != [", text.join(", ", actual_files), "]"]))
+                                                            result.err[Str, Str](text.concat(["SHA256SUMS file list mismatch: [", text.join(", ", sum_names), "] != [", text.join(", ", actual_files), "]"]))
                                                         } else if text.not(text.str_list_eq(actual_files, expected_assets)) {
-                                                            text.err[Str](text.concat(["Unexpected files in release directory: [", text.join(", ", actual_files), "] != [", text.join(", ", expected_assets), "]"]))
+                                                            result.err[Str, Str](text.concat(["Unexpected files in release directory: [", text.join(", ", actual_files), "] != [", text.join(", ", expected_assets), "]"]))
                                                         } else {
-                                                            text.bind[Unit, Str, Runtime](
-                                                                text.try_fold[Str, Unit, Runtime](
+                                                            result.bind[Unit, Str, Str, Runtime](
+                                                                result.try_fold[Str, Unit, Str, Runtime](
                                                                     (_, name) => match lookup_checksum(checksums, name) {
-                                                                        Option.None {} => text.err[Unit](text.cat2("Missing SHA256SUMS entry for ", name)),
+                                                                        Option.None {} => result.err[Unit, Str](text.cat2("Missing SHA256SUMS entry for ", name)),
                                                                         Option.Some { value: let expected_sha } => match mycelium.stat_dist_file(opts.dist_dir, name) {
                                                                             mycelium.FileStat.Ok { sha256: let actual_sha, ... } =>
-                                                                                if actual_sha == expected_sha { text.ok[Unit](()) }
-                                                                            else { text.err[Unit](text.concat(["SHA256SUMS mismatch for ", name, ": ", expected_sha, " != ", actual_sha])) },
-                                                                            mycelium.FileStat.Missing {} => text.err[Unit](text.cat2("Missing release file: ", name)),
-                                                                            mycelium.FileStat.Err { message: let msg } => text.err[Unit](msg),
+                                                                                if actual_sha == expected_sha { result.ok[Unit, Str](()) }
+                                                                            else { result.err[Unit, Str](text.concat(["SHA256SUMS mismatch for ", name, ": ", expected_sha, " != ", actual_sha])) },
+                                                                            mycelium.FileStat.Missing {} => result.err[Unit, Str](text.cat2("Missing release file: ", name)),
+                                                                            mycelium.FileStat.Err { message: let msg } => result.err[Unit, Str](msg),
                                                                         },
                                                                     },
                                                                     (),
@@ -621,7 +618,7 @@ fn verify_local_release(opts: Options) ~> text.Result[Str] {
                                                                 ),
                                                                 _ => {
                                                                     let count = text.length[AssetRef](all_refs) + 1;
-                                                                    text.ok[Str](
+                                                                    result.ok[Str, Str](
                                                                         text.concat([
                                                                             "{\"tag\":\"",
                                                                             m.tag,
@@ -638,8 +635,8 @@ fn verify_local_release(opts: Options) ~> text.Result[Str] {
                                                             )
                                                         }
                                                     },
-                                                    mycelium.ListReply.Missing {} => text.err[Str](text.cat2("Missing release directory: ", opts.dist_dir)),
-                                                    mycelium.ListReply.Err { message: let msg } => text.err[Str](msg),
+                                                    mycelium.ListReply.Missing {} => result.err[Str, Str](text.cat2("Missing release directory: ", opts.dist_dir)),
+                                                    mycelium.ListReply.Err { message: let msg } => result.err[Str, Str](msg),
                                                 }
                                             )
                                         )
@@ -649,11 +646,11 @@ fn verify_local_release(opts: Options) ~> text.Result[Str] {
 
 pub fn run(opts: Options) ~> mycelium.Exit {
     match verify_local_release(opts) {
-        text.Result.Ok { value: let summary } => {
+        result.Result.Ok { value: let summary } => {
             mycelium.println_out(summary);
             mycelium.Exit.Success {}
         },
-        text.Result.Err { reason: let reason } => {
+        result.Result.Err { error: let reason } => {
             mycelium.println_err(text.cat2("error: ", reason));
             mycelium.Exit.Failure {}
         },
@@ -662,15 +659,12 @@ pub fn run(opts: Options) ~> mycelium.Exit {
 
 fn test_semver_to_pep440() -> Bool {
     let ok_case = (v: Str, exp_p: Str, exp_pre: Bool) => match semver_to_pep440(v) {
-        text.Result.Ok { value: let sv } => {
-            let pre_match = if sv.prerelease { exp_pre } else { text.not(exp_pre) };
-            text.both(sv.pep440 == exp_p, pre_match)
-        },
-        text.Result.Err { ... } => false,
+        result.Result.Ok { value: let sv } => text.both(sv.pep440 == exp_p, text.bool_eq(sv.prerelease, exp_pre)),
+        result.Result.Err { ... } => false,
     };
     let bad_case = (v: Str) => match semver_to_pep440(v) {
-        text.Result.Err { ... } => true,
-        text.Result.Ok { ... } => false,
+        result.Result.Err { ... } => true,
+        result.Result.Ok { ... } => false,
     };
     if ok_case("1.2.3", "1.2.3", false),
     ok_case("0.0.1-alpha.6", "0.0.1a6", true),
@@ -702,12 +696,12 @@ fn test_wheel_platform_matching() -> Bool {
 fn test_parse_checksums_validation() -> Bool {
     let sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     let good_ok = match parse_checksums(text.concat([sha, "  install.sh\n", sha, "  release-manifest.json\n"])) {
-        text.Result.Ok { value: let xs } => text.length[ChecksumEntry](xs) == 2,
-        text.Result.Err { ... } => false,
+        result.Result.Ok { value: let xs } => text.length[ChecksumEntry](xs) == 2,
+        result.Result.Err { ... } => false,
     };
     let is_err = (s: Str) => match parse_checksums(s) {
-        text.Result.Err { ... } => true,
-        text.Result.Ok { ... } => false,
+        result.Result.Err { ... } => true,
+        result.Result.Ok { ... } => false,
     };
     if good_ok,
     is_err(text.concat([sha, "  install.sh\n", sha, "  install.sh\n"])),

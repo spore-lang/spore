@@ -2,13 +2,14 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sporec_driver::platform::{
-    Abi, BigInt, Bindings, Checked, DataValue, Origin, Program, Signature,
+    Abi, BigInt, Bindings, Checked, DataValue, Origin, Packages, Program, Signature,
 };
 use std::{
     fs,
     io::{self, Read},
     path::{Component, Path, PathBuf},
     process::{Command, ExitCode},
+    sync::Mutex,
     task::Poll,
 };
 
@@ -677,6 +678,30 @@ macro_rules! bind_op {
     };
 }
 
+static FETCH_LOCK: Mutex<()> = Mutex::new(());
+
+fn load_checked() -> Result<Checked, String> {
+    let root = app_root();
+    match Checked::load(&root) {
+        Ok(app) => Ok(app),
+        Err(err) => {
+            let msg = err.to_string();
+            if msg.contains("run `spore fetch`") {
+                let _guard = FETCH_LOCK
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Ok(app) = Checked::load(&root) {
+                    return Ok(app);
+                }
+                sporec_driver::platform::packages(&root, Packages::Fetch { locked: true })?;
+                Checked::load(&root).map_err(|e| e.to_string())
+            } else {
+                Err(msg)
+            }
+        }
+    }
+}
+
 fn program() -> Result<Program<HostState>, String> {
     let root = app_root();
     let provider = Origin {
@@ -707,8 +732,8 @@ fn program() -> Result<Program<HostState>, String> {
     bind_op!(host, "read_dist_text", [Abi::Str, Abi::Str] -> Abi::Strings, _s(DataValue::Str(d), DataValue::Str(f)) => DataValue::Strings(op_read_dist_text(d, f)));
     bind_op!(host, "stat_dist_file", [Abi::Str, Abi::Str] -> Abi::Strings, _s(DataValue::Str(d), DataValue::Str(f)) => DataValue::Strings(op_stat_dist_file(d, f)));
 
-    Checked::load(&root)
-        .and_then(|app| app.link(&provider, host))
+    load_checked()?
+        .link(&provider, host)
         .map_err(|e| e.to_string())
 }
 
@@ -793,7 +818,7 @@ mod tests {
 
     #[test]
     fn spore_unit_tests_pass() {
-        let checked = Checked::load(&app_root()).unwrap();
+        let checked = load_checked().unwrap();
         let results = checked.tests();
         assert!(!results.is_empty(), "expected pure Spore test_* functions");
         for (name, outcome) in results {

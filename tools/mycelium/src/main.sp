@@ -1,7 +1,9 @@
 ## Mycelium: Spore-written repository development tool.
 
+import cli;
 import mycelium;
 import release;
+import result;
 import skills;
 import text;
 
@@ -14,67 +16,11 @@ type Command {
     }
 }
 
-type FlagAcc[A: Type] {
-    cases {
-        Help;
-        State {
-            pub field pending: Str;
-            pub field opts: A;
-        }
-    }
-}
-
-fn parse_flags[A: Type](
-    args: List[Str],
-    initial: A,
-    value_flags: List[Str],
-    on_flag: (A, Str) -> text.Result[A],
-    on_value: (A, Str, Str) -> text.Result[A],
-    finish: A -> Command
-) -> Command {
-    let step = (acc: FlagAcc[A], tok: Str) => match acc {
-        FlagAcc.Help {} => text.ok[FlagAcc[A]](acc),
-        FlagAcc.State { pending: let pending, opts: let opts } =>
-            if text.not(pending == "") {
-                text.map_ok[A, FlagAcc[A]](
-                    on_value(opts, pending, tok),
-                    next => FlagAcc[A].State { pending: "", opts: next }
-                )
-            } else if text.either(tok == "-h", tok == "--help") {
-                text.ok[FlagAcc[A]](FlagAcc[A].Help {})
-            } else if text.contains_str(value_flags, tok) {
-                text.ok[FlagAcc[A]](FlagAcc[A].State { pending: tok, opts: opts })
-            } else {
-                match text.split_once_code(tok, 61) {
-                    text.SplitResult.Split { before: let k, after: let v } =>
-                        if text.contains_str(value_flags, k) {
-                            text.map_ok[A, FlagAcc[A]](
-                                on_value(opts, k, v),
-                                next => FlagAcc[A].State { pending: "", opts: next }
-                            )
-                        } else {
-                            text.err[FlagAcc[A]](text.cat2("unknown option: ", tok))
-                        },
-                    text.SplitResult.NotFound {} => text.map_ok[A, FlagAcc[A]](
-                        on_flag(opts, tok),
-                        next => FlagAcc[A].State { pending: "", opts: next }
-                    ),
-                }
-            },
-    };
-    match text.try_fold[Str, FlagAcc[A], Pure](
-        step,
-        FlagAcc[A].State { pending: "", opts: initial },
-        args
-    ) {
-        text.Result.Err { reason: let msg } => Command.BadUsage { message: msg },
-        text.Result.Ok { value: FlagAcc.Help {} } => Command.Help {},
-        text.Result.Ok { value: FlagAcc.State { pending: let pending, opts: let opts } } =>
-            if text.not(pending == "") {
-                Command.BadUsage { message: text.cat2(pending, " requires a value") }
-            } else {
-                finish(opts)
-            },
+fn finish_flags[A: Type](outcome: cli.ParseOutcome[A], on_ok: A -> Command) -> Command {
+    match outcome {
+        cli.ParseOutcome.Help {} => Command.Help {},
+        cli.ParseOutcome.Err { message: let msg } => Command.BadUsage { message: msg },
+        cli.ParseOutcome.Ok { value: let opts } => on_ok(opts),
     }
 }
 
@@ -85,29 +31,41 @@ fn parse_cli(args: List[Str]) -> Command {
             if text.either(cmd == "-h", cmd == "--help") {
                 Command.Help {}
             } else if cmd == "check-skills" {
-                parse_flags[skills.Options](
-                    rest,
-                    skills.Options { metadata_only: false, spore_bin: "" },
-                    ["--spore-bin"],
-                    (o, f) => if f == "--metadata-only" {
-                        text.ok[skills.Options](skills.Options { metadata_only: true, spore_bin: o.spore_bin })
-                    } else {
-                        text.err[skills.Options](text.cat2("unknown option for check-skills: ", f))
-                    },
-                    (o, _, v) => text.ok[skills.Options](skills.Options { metadata_only: o.metadata_only, spore_bin: v }),
+                finish_flags[skills.Options](
+                    cli.parse_flags[skills.Options](
+                        rest,
+                        skills.Options { metadata_only: false, spore_bin: "" },
+                        ["--spore-bin"],
+                        (o, f) => if f == "--metadata-only" {
+                            result.ok[skills.Options, Str](
+                                skills.Options { metadata_only: true, spore_bin: o.spore_bin }
+                            )
+                        } else {
+                            result.err[skills.Options, Str](
+                                text.cat2("unknown option for check-skills: ", f)
+                            )
+                        },
+                        (o, _, v) => result.ok[skills.Options, Str](
+                            skills.Options { metadata_only: o.metadata_only, spore_bin: v }
+                        )
+                    ),
                     o => Command.CheckSkills { opts: o }
                 )
             } else if cmd == "check-release" {
-                parse_flags[release.Options](
-                    rest,
-                    release.Options { dist_dir: "", expected_tag: "", expected_commit: "", expected_repo: "" },
-                    ["--dist", "--tag", "--commit", "--repo"],
-                    (_, f) => text.err[release.Options](text.cat2("unknown option for check-release: ", f)),
-                    (o, k, v) => text.ok[release.Options](
-                        if k == "--dist" { release.Options { dist_dir: v, expected_tag: o.expected_tag, expected_commit: o.expected_commit, expected_repo: o.expected_repo } }
-                        else if k == "--tag" { release.Options { dist_dir: o.dist_dir, expected_tag: v, expected_commit: o.expected_commit, expected_repo: o.expected_repo } }
-                        else if k == "--commit" { release.Options { dist_dir: o.dist_dir, expected_tag: o.expected_tag, expected_commit: v, expected_repo: o.expected_repo } }
-                        else { release.Options { dist_dir: o.dist_dir, expected_tag: o.expected_tag, expected_commit: o.expected_commit, expected_repo: v } }
+                finish_flags[release.Options](
+                    cli.parse_flags[release.Options](
+                        rest,
+                        release.Options { dist_dir: "", expected_tag: "", expected_commit: "", expected_repo: "" },
+                        ["--dist", "--tag", "--commit", "--repo"],
+                        (_, f) => result.err[release.Options, Str](
+                            text.cat2("unknown option for check-release: ", f)
+                        ),
+                        (o, k, v) => result.ok[release.Options, Str](
+                            if k == "--dist" { release.Options { dist_dir: v, expected_tag: o.expected_tag, expected_commit: o.expected_commit, expected_repo: o.expected_repo } }
+                            else if k == "--tag" { release.Options { dist_dir: o.dist_dir, expected_tag: v, expected_commit: o.expected_commit, expected_repo: o.expected_repo } }
+                            else if k == "--commit" { release.Options { dist_dir: o.dist_dir, expected_tag: o.expected_tag, expected_commit: v, expected_repo: o.expected_repo } }
+                            else { release.Options { dist_dir: o.dist_dir, expected_tag: o.expected_tag, expected_commit: o.expected_commit, expected_repo: v } }
+                        )
                     ),
                     o =>
                         if o.dist_dir == "" { Command.BadUsage { message: "check-release requires --dist DIR" } }

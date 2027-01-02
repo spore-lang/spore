@@ -3,6 +3,7 @@
 import frontmatter;
 import markdown;
 import mycelium;
+import result;
 import text;
 
 pub type Options {
@@ -167,9 +168,9 @@ fn check_skill_dir(
         mycelium.TextReply.Err { message: let msg } =>
             push_error(errors, text.cat3(skill_md, ": ", msg)),
         mycelium.TextReply.Ok { value: let content } => match frontmatter.parse(content) {
-            text.Result.Err { reason: let reason } =>
+            result.Result.Err { error: let reason } =>
                 push_error(errors, text.cat3(skill_md, ": ", reason)),
-            text.Result.Ok { value: let entries } => {
+            result.Result.Ok { value: let entries } => {
                 let name = frontmatter.lookup(entries, "name");
                 let desc = frontmatter.lookup(entries, "description");
                 if text.not(name == dir_name) {
@@ -238,13 +239,42 @@ fn check_skill_tree(
     }
 }
 
+fn strip_word_prefix(s: Str, word: Str) -> Option[Str] {
+    match text.strip_prefix(s, word) {
+        Option.Some { value: let rest } => match Str.scalars(rest) {
+            List.Item { value: let c, ... } =>
+                if text.is_space(c) { Option[Str].Some { value: text.trim_start(rest) } }
+            else { Option[Str].None {} },
+            List.Empty {} => Option[Str].None {},
+        },
+        Option.None {} => Option[Str].None {},
+    }
+}
+
+fn line_has_test_fn(line: Str) -> Bool {
+    let s = text.trim_start(line);
+    let after_pub = match strip_word_prefix(s, "pub") {
+        Option.Some { value: let rest } => rest,
+        Option.None {} => s,
+    };
+    match strip_word_prefix(after_pub, "fn") {
+        Option.Some { value: let rest } => text.starts_with(rest, "test_"),
+        Option.None {} => false,
+    }
+}
+
+fn code_has_test_fn(code: Str) -> Bool {
+    text.any[Str](text.split_lines_preserve(code), line_has_test_fn)
+}
+
 fn check_spore_block(
     spore_bin: Str,
     rel_md: Str,
-    blk: markdown.SporeBlock,
+    spore_index: Int,
+    blk: markdown.CodeBlock,
     errors: Ref[List[Str]]
 ) ~> Unit {
-    let idx_str = text.int_to_str(blk.index);
+    let idx_str = text.int_to_str(spore_index);
     let stem = text.cat3(text.file_stem(rel_md), "_", idx_str);
     let prefix = text.concat([rel_md, ":", text.int_to_str(blk.line_no), " (block #", idx_str, "): "]);
     match mycelium.run_spore_snippet(spore_bin, "check", stem, blk.code) {
@@ -260,7 +290,7 @@ fn check_spore_block(
                 mycelium.CheckResult.Fail { detail: let detail } =>
                     push_error(errors, text.concat([prefix, "spore format --check failed:\n", detail])),
             };
-            if blk.has_test {
+            if code_has_test_fn(blk.code) {
                 match mycelium.run_spore_snippet(spore_bin, "test", stem, blk.code) {
                     mycelium.CheckResult.Ok {} => (),
                     mycelium.CheckResult.Missing {} =>
@@ -284,13 +314,18 @@ fn check_spore_code_blocks(
     for_each[Str](
         mycelium.list_md_files("skills"),
         rel_md => match get_doc_for_file(doc_cache, rel_md) {
-            Option.Some { value: let doc } => for_each[markdown.SporeBlock](
-                doc.spore_blocks,
-                blk => {
-                    Ref.set(block_count, Ref.get(block_count) + 1);
-                    check_spore_block(spore_bin, rel_md, blk, errors)
-                }
-            ),
+            Option.Some { value: let doc } => {
+                let file_idx = Ref.new(0);
+                for_each[markdown.CodeBlock](
+                    text.filter[markdown.CodeBlock](doc.blocks, blk => blk.lang == "spore"),
+                    blk => {
+                        let next_idx = Ref.get(file_idx) + 1;
+                        Ref.set(file_idx, next_idx);
+                        Ref.set(block_count, Ref.get(block_count) + 1);
+                        check_spore_block(spore_bin, rel_md, next_idx, blk, errors)
+                    }
+                )
+            },
             Option.None {} =>
                 push_error(errors, text.cat2(rel_md, ": missing or unreadable markdown file")),
         }
