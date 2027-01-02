@@ -35,6 +35,29 @@ fn events(program: &str) -> &str {
 }
 
 #[test]
+fn application_observes_the_declared_fold_inside_the_checked_client() {
+    let main = format!(
+        "{RESULTS}\nfn main() -> Option[Int] {{
+            fold[i => Int, (i, x) => Int]([1], 5, (i, x) => x,
+                (i, x, d) => d, i => i, i => i + 1)
+        }}"
+    );
+    let observed = application(RESULTS, &main).unwrap();
+    assert!(observed.branching);
+    assert_eq!(
+        events(&observed.replay),
+        events(&project(RESULTS, Convert).unwrap())
+    );
+
+    // The fold alone is still valid, so checking just the prefix would pass.
+    assert!(application(RESULTS, &main.replace("i + 1", "false")).is_none());
+    // A well-typed change in the second call must not borrow the old proof.
+    let changed = main.replace("use, k, alt", "use, alt, k");
+    assert!(checked_module(&parse(&changed).unwrap()).is_ok());
+    assert!(application(RESULTS, &changed).is_none());
+}
+
+#[test]
 fn the_subject_position_survives_conversion_of_equal_calls() {
     let reopened = project(RESULTS, Convert).unwrap();
     let log = events(&reopened);
