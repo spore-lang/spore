@@ -281,12 +281,24 @@ SPORE_API SporeStatus spore_value_as_bytes(
     const SporeValue *value,
     const uint8_t **out_bytes,
     size_t *out_len);
+/**
+ * Converts a checked value of handle kind into an owned `SporeHandle *`.
+ * Caller owns `*out_handle` and must free it with `spore_handle_free`.
+ */
 SPORE_API SporeStatus spore_value_as_handle(const SporeValue *value, SporeHandle **out_handle);
 SPORE_API SporeStatus spore_value_option_is_some(const SporeValue *value, bool *out_is_some);
+/**
+ * Writes a borrowed pointer to the inner value of `Option.Some` into `*out_some_value`.
+ * The borrowed pointer stays valid while `value` is alive; do not free it directly.
+ */
 SPORE_API SporeStatus spore_value_option_some(
     const SporeValue *value,
     const SporeValue **out_some_value);
 SPORE_API SporeStatus spore_value_handle_result_is_ok(const SporeValue *value, bool *out_is_ok);
+/**
+ * Writes a borrowed pointer to the inner value of `HandleResult.Ok` into `*out_ok_value`.
+ * The borrowed pointer stays valid while `value` is alive; do not free it directly.
+ */
 SPORE_API SporeStatus spore_value_handle_result_ok(
     const SporeValue *value,
     const SporeValue **out_ok_value);
@@ -381,6 +393,11 @@ SPORE_API SporeStatus spore_bindings_add_export(
     const SporeAbiType *result,
     SporeError **out_err);
 
+/**
+ * Registers a host operation callback on `bindings`.
+ * Assumes ownership of `op_ctx` and invokes `drop_op_ctx(op_ctx)` immediately on
+ * any argument/link error or later when the owning bindings/program drops.
+ */
 SPORE_API SporeStatus spore_bindings_add_operation(
     SporeBindings *bindings,
     const char *name,
@@ -422,8 +439,11 @@ SPORE_API SporeStatus spore_checked_link(
     SporeError **out_err);
 
 /**
- * Instantiates a runnable single-threaded `SporeInstance` backed by `ops`.
- * Safe even if `spore_program_free` is called before `spore_instance_free`.
+ * Instantiates a runnable single-threaded, non-reentrant `SporeInstance` backed by `ops`.
+ * `SporeProgram` and all derived `SporeInstance`s share `!Send + !Sync` `Rc` state
+ * and must share one thread or external synchronization domain; free `SporeProgram`
+ * in any order relative to `SporeInstance` on that thread. When `ops` is non-NULL,
+ * `drop_env(ops->env)` runs on error paths as well as on instance destruction.
  */
 SPORE_API SporeStatus spore_program_instantiate(
     const SporeProgram *program,
@@ -465,7 +485,14 @@ SPORE_API SporeStatus spore_instance_resume(
 SPORE_API void spore_progress_free(SporeProgress *progress);
 
 SPORE_API SporeInstanceState spore_instance_state(const SporeInstance *instance);
+/**
+ * Returns the raw `ops->env` pointer supplied to `spore_program_instantiate`.
+ */
 SPORE_API void *spore_instance_env(const SporeInstance *instance);
+/**
+ * Returns an owned `SporeWake *` clone (`spore_wake_free`) if `instance` is waiting,
+ * or NULL otherwise.
+ */
 SPORE_API SporeWake *spore_instance_pending_wake(const SporeInstance *instance);
 
 SPORE_API SporeStatus spore_instance_close(SporeInstance *instance, SporeError **out_err);

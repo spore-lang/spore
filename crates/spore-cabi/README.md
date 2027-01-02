@@ -59,7 +59,9 @@ cc -std=c11 -Icrates/spore-cabi/include host.c -Ltarget/release -Wl,-rpath,"$(pw
 
 ## Ownership and thread safety
 
-- A `SporeInstance` is single-threaded and must not be used concurrently from multiple OS threads without external synchronization.
+- `SporeBindings`, `SporeProgram`, and every `SporeInstance` instantiated from the same `SporeProgram` share non-atomic `Rc` state (`!Send + !Sync`) and must stay on a single OS thread or under one external synchronization domain covering the `SporeProgram` and all derived instances.
+- `spore_instance_start`, `spore_instance_call_sync`, `spore_instance_resume`, and `spore_instance_close` are non-reentrant: re-entering the same `SporeInstance` from inside a host operation callback returns `SPORE_ERR_INVALID_ARG`.
+- `spore_bindings_add_operation` / `_out` immediately assume ownership of `op_ctx` / `drop_op_ctx`, and `spore_program_instantiate` assumes ownership of `ops->env` / `ops->drop_env` whenever `ops` is non-NULL, invoking the destructor even on argument, link, or runtime errors.
 - `SporeWake` is `Send + Sync` (safe to clone, inspect with `spore_wake_id`, store, and wake from worker threads before handing back to the thread driving `spore_instance_resume`).
-- `SporeInstance` internally retains an `Rc` reference to its `SporeProgram`, so callers may free `SporeProgram` either before or after freeing `SporeInstance`.
+- `SporeInstance` internally retains an `Rc` reference to its `SporeProgram`, so callers may free `SporeProgram` either before or after freeing `SporeInstance` on the owning thread.
 - `spore_checked_link` unconditionally takes ownership of `*checked_slot` and `*bindings_slot` and sets both pointers to `NULL`.

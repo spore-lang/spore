@@ -149,6 +149,13 @@ pub(crate) unsafe fn require_mut<'a, T>(ptr: *mut T, name: &str) -> FfiResult<&'
     unsafe { ptr.as_mut() }.ok_or_else(|| invalid_arg(format!("null {name}")))
 }
 
+pub(crate) fn require_out_ptr<T>(ptr: *mut T, name: &str) -> FfiResult<*mut T> {
+    if ptr.is_null() {
+        return Err(invalid_arg(format!("null {name}")));
+    }
+    Ok(ptr)
+}
+
 pub(crate) unsafe fn require_cstr<'a>(ptr: *const c_char, name: &str) -> FfiResult<&'a str> {
     if ptr.is_null() {
         return Err(invalid_arg(format!("null {name}")));
@@ -194,14 +201,12 @@ pub(crate) unsafe fn write_cstr_bytes_view(
     out_ptr: *mut *const c_char,
     out_len: *mut usize,
 ) -> FfiResult<()> {
-    if out_ptr.is_null() {
-        return Err(invalid_arg("null out string pointer"));
-    }
+    let out_ptr = require_out_ptr(out_ptr, "out string pointer")?;
     // SAFETY: caller guarantees `out_ptr` (and optional `out_len`) are writable.
     unsafe {
-        *out_ptr = bytes_with_nul.as_ptr().cast();
+        ptr::write(out_ptr, bytes_with_nul.as_ptr().cast());
         if !out_len.is_null() {
-            *out_len = bytes_with_nul.len().saturating_sub(1);
+            ptr::write(out_len, bytes_with_nul.len().saturating_sub(1));
         }
     }
     Ok(())

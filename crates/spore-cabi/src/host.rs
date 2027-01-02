@@ -1,6 +1,7 @@
 use crate::{
     FfiResult, SPORE_CABI_VERSION, SporeAbiType, SporeError, SporeStatus, SporeValue, drop_raw,
-    ffi_status, invalid_arg, require_cstr, require_mut, require_ref, utf8_from_ptr_len,
+    ffi_status, invalid_arg, require_cstr, require_mut, require_out_ptr, require_ref,
+    utf8_from_ptr_len,
 };
 use sporec_driver::{
     CheckFailure,
@@ -9,6 +10,7 @@ use sporec_driver::{
     },
 };
 use std::{
+    cell::RefCell,
     ffi::{CStr, CString, c_char, c_void},
     mem::ManuallyDrop,
     path::{Path, PathBuf},
@@ -159,7 +161,8 @@ pub struct SporeBindings(Bindings<CHost>);
 pub struct SporeProgram(Rc<Program<CHost>>);
 
 pub struct SporeInstance {
-    instance: ManuallyDrop<Instance<'static, CHost>>,
+    instance: ManuallyDrop<RefCell<Instance<'static, CHost>>>,
+    env: *mut c_void,
     // Dropped automatically after `instance` in `Drop`.
     _program: Rc<Program<CHost>>,
 }
@@ -273,19 +276,21 @@ unsafe fn poll_error_message(ptr: *const c_char, len: usize) -> String {
     cstr.to_string_lossy().into_owned()
 }
 
-fn fill_progress(out: &mut SporeProgress, progress: Progress) {
-    match progress {
-        Progress::Returned(value) => {
-            out.kind = SporeProgressKind::Returned;
-            out.value = Box::into_raw(Box::new(SporeValue::new(value)));
-            out.wake = ptr::null_mut();
-        }
-        Progress::Waiting(wake) => {
-            out.kind = SporeProgressKind::Waiting;
-            out.value = ptr::null_mut();
-            out.wake = Box::into_raw(Box::new(SporeWake(wake)));
-        }
-    }
+unsafe fn write_progress(out: *mut SporeProgress, progress: Progress) {
+    let value = match progress {
+        Progress::Returned(value) => SporeProgress {
+            kind: SporeProgressKind::Returned,
+            value: Box::into_raw(Box::new(SporeValue::new(value))),
+            wake: ptr::null_mut(),
+        },
+        Progress::Waiting(wake) => SporeProgress {
+            kind: SporeProgressKind::Waiting,
+            value: ptr::null_mut(),
+            wake: Box::into_raw(Box::new(SporeWake(wake))),
+        },
+    };
+    // SAFETY: `out` was validated as non-NULL writable out-storage via `require_out_ptr`.
+    unsafe { ptr::write(out, value) };
 }
 
 /// # Safety
@@ -300,11 +305,11 @@ pub unsafe extern "C" fn spore_checked_load(
     unsafe {
         ffi_status(out_err, || {
             let root = require_cstr(project_root, "project_root")?;
-            let out = require_mut(out_checked, "out_checked")?;
-            *out = ptr::null_mut();
+            let out = require_out_ptr(out_checked, "out_checked")?;
+            ptr::write(out, ptr::null_mut());
             let checked = Checked::load(Path::new(root)).map_err(map_check_failure)?;
             let wrapped = SporeChecked::from_checked(checked)?;
-            *out = Box::into_raw(Box::new(wrapped));
+            ptr::write(out, Box::into_raw(Box::new(wrapped)));
             Ok(())
         })
     }
@@ -345,14 +350,17 @@ pub unsafe extern "C" fn spore_checked_origin(
     unsafe {
         ffi_status(out_err, || {
             let checked = require_ref(checked, "checked")?;
-            let out = require_mut(out_origin, "out_origin")?;
-            *out = SporeOrigin {
-                root: checked.origin_root.as_ptr(),
-                package: checked.origin_package.as_ptr(),
-                version: checked.origin_version.as_ptr(),
-                module: checked.origin_module.as_ptr(),
-                target: checked.origin_target.as_ptr(),
-            };
+            let out = require_out_ptr(out_origin, "out_origin")?;
+            ptr::write(
+                out,
+                SporeOrigin {
+                    root: checked.origin_root.as_ptr(),
+                    package: checked.origin_package.as_ptr(),
+                    version: checked.origin_version.as_ptr(),
+                    module: checked.origin_module.as_ptr(),
+                    target: checked.origin_target.as_ptr(),
+                },
+            );
             Ok(())
         })
     }
@@ -463,19 +471,16 @@ unsafe fn register_operation(
     // SAFETY: caller guarantees pointer contracts.
     unsafe {
         ffi_status(out_err, || {
-            let bindings = require_mut(bindings, "bindings")?;
-            let name = require_cstr(name, "operation name")?;
-            let sig = build_signature(inputs, input_count, result)?;
-            let Some(callback) = spec.callback else {
-                if let Some(drop_fn) = spec.drop_op_ctx {
-                    drop_fn(spec.op_ctx);
-                }
-                return Err(invalid_arg(format!("null callback for operation '{name}'")));
-            };
             let ctx = Rc::new(OpContext {
                 ptr: spec.op_ctx,
                 drop_fn: spec.drop_op_ctx,
             });
+            let bindings = require_mut(bindings, "bindings")?;
+            let name = require_cstr(name, "operation name")?;
+            let sig = build_signature(inputs, input_count, result)?;
+            let Some(callback) = spec.callback else {
+                return Err(invalid_arg(format!("null callback for operation '{name}'")));
+            };
             let op_name = name.to_owned();
             bindings
                 .0
@@ -623,8 +628,8 @@ pub unsafe extern "C" fn spore_checked_link(
             let checked_box = (!checked_raw.is_null()).then(|| Box::from_raw(checked_raw));
             let bindings_box = (!bindings_raw.is_null()).then(|| Box::from_raw(bindings_raw));
 
-            let out = require_mut(out_program, "out_program")?;
-            *out = ptr::null_mut();
+            let out = require_out_ptr(out_program, "out_program")?;
+            ptr::write(out, ptr::null_mut());
             let checked = checked_box.ok_or_else(|| invalid_arg("null checked"))?;
             let bindings = bindings_box.ok_or_else(|| invalid_arg("null bindings"))?;
             let origin = parse_origin(origin)?;
@@ -650,7 +655,7 @@ pub unsafe extern "C" fn spore_checked_link(
                 .inner
                 .link(&expected, bindings.0)
                 .map_err(|e| (SporeStatus::ErrLink, e.to_string()))?;
-            *out = Box::into_raw(Box::new(SporeProgram(Rc::new(linked))));
+            ptr::write(out, Box::into_raw(Box::new(SporeProgram(Rc::new(linked)))));
             Ok(())
         })
     }
@@ -668,31 +673,35 @@ pub unsafe extern "C" fn spore_program_instantiate(
     // SAFETY: caller guarantees pointer contracts.
     unsafe {
         ffi_status(out_err, || {
+            let ops_ref = require_ref(ops, "ops")?;
+            let host = CHost {
+                env: ops_ref.env,
+                drop_env: ops_ref.drop_env,
+            };
+            let out = require_out_ptr(out_instance, "out_instance")?;
+            ptr::write(out, ptr::null_mut());
             let program = require_ref(program, "program")?;
-            let ops = require_ref(ops, "ops")?;
-            let out = require_mut(out_instance, "out_instance")?;
-            *out = ptr::null_mut();
-            if ops.abi_version != SPORE_CABI_VERSION {
+            if ops_ref.abi_version != SPORE_CABI_VERSION {
                 return Err(invalid_arg(format!(
                     "unsupported SporeOps abi_version {:#x}, expected {SPORE_CABI_VERSION:#x}",
-                    ops.abi_version
+                    ops_ref.abi_version
                 )));
             }
             let rc = Rc::clone(&program.0);
-            let host = CHost {
-                env: ops.env,
-                drop_env: ops.drop_env,
-            };
             // SAFETY: `rc` points to a heap-pinned `Program<CHost>` kept alive in
             // `SporeInstance._program`, and `SporeInstance::drop` drops `instance` first.
             let prog_ref: &'static Program<CHost> = &*Rc::as_ptr(&rc);
             let instance = prog_ref
                 .instantiate(host)
                 .map_err(|msg| (SporeStatus::ErrRuntime, msg))?;
-            *out = Box::into_raw(Box::new(SporeInstance {
-                instance: ManuallyDrop::new(instance),
-                _program: rc,
-            }));
+            ptr::write(
+                out,
+                Box::into_raw(Box::new(SporeInstance {
+                    instance: ManuallyDrop::new(RefCell::new(instance)),
+                    env: ops_ref.env,
+                    _program: rc,
+                })),
+            );
             Ok(())
         })
     }
@@ -721,15 +730,18 @@ pub unsafe extern "C" fn spore_instance_start(
     // SAFETY: caller guarantees pointer contracts.
     unsafe {
         ffi_status(out_err, || {
-            let inst = require_mut(instance, "instance")?;
-            let name = require_cstr(export_name, "export_name")?;
-            let out = require_mut(out_progress, "out_progress")?;
-            let inputs = collect_value_args(args, argc)?;
-            let progress = inst
+            let inst = require_ref(instance, "instance")?;
+            let mut inner = inst
                 .instance
+                .try_borrow_mut()
+                .map_err(|_| invalid_arg("re-entrant call into SporeInstance"))?;
+            let name = require_cstr(export_name, "export_name")?;
+            let out = require_out_ptr(out_progress, "out_progress")?;
+            let inputs = collect_value_args(args, argc)?;
+            let progress = inner
                 .start(name, inputs)
                 .map_err(|msg| (SporeStatus::ErrRuntime, msg))?;
-            fill_progress(out, progress);
+            write_progress(out, progress);
             Ok(())
         })
     }
@@ -750,18 +762,21 @@ pub unsafe extern "C" fn spore_instance_call_sync(
     // SAFETY: caller guarantees pointer contracts.
     unsafe {
         ffi_status(out_err, || {
-            let out = require_mut(out_value, "out_value")?;
-            *out = ptr::null_mut();
-            let inst = require_mut(instance, "instance")?;
+            let out = require_out_ptr(out_value, "out_value")?;
+            ptr::write(out, ptr::null_mut());
+            let inst = require_ref(instance, "instance")?;
+            let mut inner = inst
+                .instance
+                .try_borrow_mut()
+                .map_err(|_| invalid_arg("re-entrant call into SporeInstance"))?;
             let name = require_cstr(export_name, "export_name")?;
             let inputs = collect_value_args(args, argc)?;
-            match inst
-                .instance
+            match inner
                 .start(name, inputs)
                 .map_err(|msg| (SporeStatus::ErrRuntime, msg))?
             {
                 Progress::Returned(value) => {
-                    *out = Box::into_raw(Box::new(SporeValue::new(value)));
+                    ptr::write(out, Box::into_raw(Box::new(SporeValue::new(value))));
                     Ok(())
                 }
                 Progress::Waiting(_) => Err((
@@ -786,15 +801,18 @@ pub unsafe extern "C" fn spore_instance_resume(
     // SAFETY: caller guarantees pointer contracts.
     unsafe {
         ffi_status(out_err, || {
-            let inst = require_mut(instance, "instance")?;
+            let inst = require_ref(instance, "instance")?;
+            let mut inner = inst
+                .instance
+                .try_borrow_mut()
+                .map_err(|_| invalid_arg("re-entrant call into SporeInstance"))?;
             let wake = require_ref(wake, "wake")?;
             let reply = require_ref(reply, "reply")?;
-            let out = require_mut(out_progress, "out_progress")?;
-            let progress = inst
-                .instance
+            let out = require_out_ptr(out_progress, "out_progress")?;
+            let progress = inner
                 .resume(&wake.0, reply.inner.clone())
                 .map_err(|msg| (SporeStatus::ErrRuntime, msg))?;
-            fill_progress(out, progress);
+            write_progress(out, progress);
             Ok(())
         })
     }
@@ -825,14 +843,17 @@ pub unsafe extern "C" fn spore_instance_state(
     instance: *const SporeInstance,
 ) -> SporeInstanceState {
     // SAFETY: caller ensures pointer validity when non-NULL.
-    match unsafe { instance.as_ref() } {
-        Some(inst) => match inst.instance.status() {
-            InstanceState::Idle => SporeInstanceState::Idle,
-            InstanceState::Waiting => SporeInstanceState::Waiting,
-            InstanceState::Closed => SporeInstanceState::Closed,
-            InstanceState::Failed => SporeInstanceState::Failed,
-        },
-        None => SporeInstanceState::Invalid,
+    let Some(inst) = (unsafe { instance.as_ref() }) else {
+        return SporeInstanceState::Invalid;
+    };
+    let Ok(inner) = inst.instance.try_borrow() else {
+        return SporeInstanceState::Invalid;
+    };
+    match inner.status() {
+        InstanceState::Idle => SporeInstanceState::Idle,
+        InstanceState::Waiting => SporeInstanceState::Waiting,
+        InstanceState::Closed => SporeInstanceState::Closed,
+        InstanceState::Failed => SporeInstanceState::Failed,
     }
 }
 
@@ -842,7 +863,7 @@ pub unsafe extern "C" fn spore_instance_state(
 pub unsafe extern "C" fn spore_instance_env(instance: *const SporeInstance) -> *mut c_void {
     // SAFETY: caller ensures pointer validity when non-NULL.
     match unsafe { instance.as_ref() } {
-        Some(inst) => inst.instance.state().env,
+        Some(inst) => inst.env,
         None => ptr::null_mut(),
     }
 }
@@ -858,7 +879,10 @@ pub unsafe extern "C" fn spore_instance_pending_wake(
     let Some(inst) = (unsafe { instance.as_ref() }) else {
         return ptr::null_mut();
     };
-    match inst.instance.pending_wake() {
+    let Ok(inner) = inst.instance.try_borrow() else {
+        return ptr::null_mut();
+    };
+    match inner.pending_wake() {
         Some(wake) => Box::into_raw(Box::new(SporeWake(wake.clone()))),
         None => ptr::null_mut(),
     }
@@ -874,10 +898,12 @@ pub unsafe extern "C" fn spore_instance_close(
     // SAFETY: caller guarantees pointer contracts.
     unsafe {
         ffi_status(out_err, || {
-            let inst = require_mut(instance, "instance")?;
-            inst.instance
-                .close()
-                .map_err(|msg| (SporeStatus::ErrRuntime, msg))
+            let inst = require_ref(instance, "instance")?;
+            let mut inner = inst
+                .instance
+                .try_borrow_mut()
+                .map_err(|_| invalid_arg("re-entrant call into SporeInstance"))?;
+            inner.close().map_err(|msg| (SporeStatus::ErrRuntime, msg))
         })
     }
 }

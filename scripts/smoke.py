@@ -538,6 +538,7 @@ def verify_cabi_sdk(root: Path, bin_dir: Path, target: str | None) -> None:
             run_cmd(
                 [
                     "musl-gcc",
+                    "-static",
                     "-std=c11",
                     "-Wall",
                     "-Wextra",

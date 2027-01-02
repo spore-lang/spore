@@ -1,7 +1,7 @@
 //! Deterministic C ABI header, pkg-config, and manifest generation.
 use super::{Abi, Checked, Origin, Signature};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
     io::Write as _,
@@ -31,6 +31,115 @@ pub struct CAbiArtifacts {
     pub files: Vec<PathBuf>,
 }
 
+fn is_c_or_cpp_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "alignas"
+            | "alignof"
+            | "and"
+            | "and_eq"
+            | "asm"
+            | "auto"
+            | "bitand"
+            | "bitor"
+            | "bool"
+            | "break"
+            | "case"
+            | "catch"
+            | "char"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "class"
+            | "compl"
+            | "concept"
+            | "const"
+            | "consteval"
+            | "constexpr"
+            | "constinit"
+            | "const_cast"
+            | "continue"
+            | "co_await"
+            | "co_return"
+            | "co_yield"
+            | "decltype"
+            | "default"
+            | "delete"
+            | "do"
+            | "double"
+            | "dynamic_cast"
+            | "else"
+            | "enum"
+            | "explicit"
+            | "export"
+            | "extern"
+            | "false"
+            | "float"
+            | "for"
+            | "friend"
+            | "goto"
+            | "if"
+            | "inline"
+            | "int"
+            | "long"
+            | "mutable"
+            | "namespace"
+            | "new"
+            | "noexcept"
+            | "not"
+            | "not_eq"
+            | "nullptr"
+            | "operator"
+            | "or"
+            | "or_eq"
+            | "private"
+            | "protected"
+            | "public"
+            | "register"
+            | "reinterpret_cast"
+            | "requires"
+            | "restrict"
+            | "return"
+            | "short"
+            | "signed"
+            | "sizeof"
+            | "static"
+            | "static_assert"
+            | "static_cast"
+            | "struct"
+            | "switch"
+            | "template"
+            | "this"
+            | "thread_local"
+            | "throw"
+            | "true"
+            | "try"
+            | "typedef"
+            | "typeid"
+            | "typename"
+            | "union"
+            | "unsigned"
+            | "using"
+            | "virtual"
+            | "void"
+            | "volatile"
+            | "wchar_t"
+            | "while"
+            | "xor"
+            | "xor_eq"
+            | "_Alignas"
+            | "_Alignof"
+            | "_Atomic"
+            | "_Bool"
+            | "_Complex"
+            | "_Generic"
+            | "_Imaginary"
+            | "_Noreturn"
+            | "_Static_assert"
+            | "_Thread_local"
+    )
+}
+
 pub fn is_c_ident(s: &str) -> bool {
     let mut chars = s.chars();
     let Some(first) = chars.next() else {
@@ -38,6 +147,7 @@ pub fn is_c_ident(s: &str) -> bool {
     };
     (first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !is_c_or_cpp_keyword(s)
 }
 
 pub fn default_prefix_for(package: &str) -> Result<String, String> {
@@ -52,14 +162,14 @@ pub fn default_prefix_for(package: &str) -> Result<String, String> {
 
 pub fn validate_header_name(name: &str) -> Result<(), String> {
     if name.is_empty()
-        || name.starts_with('.')
+        || name.starts_with(['.', '-'])
         || name.contains(['/', '\\'])
         || !name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
     {
         return Err(format!(
-            "invalid C ABI header filename '{name}': expected a single relative filename using [A-Za-z0-9._-]"
+            "invalid C ABI header filename '{name}': expected a single relative filename starting with [A-Za-z0-9_] and using [A-Za-z0-9._-]"
         ));
     }
     if matches!(name, "spore.h" | "spore-cabi.pc" | "cabi-manifest.json") {
@@ -252,6 +362,16 @@ pub fn emit_c_header(
             return Err(format!(
                 "platform symbol '{name}' is not a valid C identifier"
             ));
+        }
+    }
+    let mut struct_fields = BTreeSet::new();
+    for name in operations.keys() {
+        for field in [name.clone(), format!("{name}_ctx"), format!("{name}_drop")] {
+            if !struct_fields.insert(field.clone()) {
+                return Err(format!(
+                    "platform operation '{name}' collides with generated host struct member '{field}'"
+                ));
+            }
         }
     }
 
@@ -850,7 +970,17 @@ mod tests {
         for valid in ["memory", "_priv", "game_engine_2"] {
             assert!(is_c_ident(valid), "{valid}");
         }
-        for invalid in ["", "0abc", "my-pkg", "a.b", "with space"] {
+        for invalid in [
+            "",
+            "0abc",
+            "my-pkg",
+            "a.b",
+            "with space",
+            "return",
+            "class",
+            "nullptr",
+            "_Bool",
+        ] {
             assert!(!is_c_ident(invalid), "{invalid}");
         }
 
@@ -863,6 +993,7 @@ mod tests {
         for bad in [
             "",
             ".hidden.h",
+            "-leading-dash.h",
             "dir/host.h",
             "dir\\host.h",
             "bad$name.h",
@@ -894,6 +1025,20 @@ mod tests {
         let mut bad_ops = BTreeMap::new();
         bad_ops.insert("not-c-ident".into(), Signature::runtime([], Abi::Unit));
         assert!(emit_c_header(&origin, &bad_ops, &BTreeMap::new(), "svc").is_err());
+
+        let mut kw_ops = BTreeMap::new();
+        kw_ops.insert("class".into(), Signature::runtime([], Abi::Unit));
+        assert!(emit_c_header(&origin, &kw_ops, &BTreeMap::new(), "svc").is_err());
+
+        let mut colliding_ops = BTreeMap::new();
+        colliding_ops.insert("send".into(), Signature::runtime([], Abi::Unit));
+        colliding_ops.insert("send_ctx".into(), Signature::runtime([], Abi::Unit));
+        assert!(emit_c_header(&origin, &colliding_ops, &BTreeMap::new(), "svc").is_err());
+
+        let mut colliding_drop = BTreeMap::new();
+        colliding_drop.insert("send".into(), Signature::runtime([], Abi::Unit));
+        colliding_drop.insert("send_drop".into(), Signature::runtime([], Abi::Unit));
+        assert!(emit_c_header(&origin, &colliding_drop, &BTreeMap::new(), "svc").is_err());
 
         let empty_header =
             emit_c_header(&origin, &BTreeMap::new(), &BTreeMap::new(), "svc").unwrap();

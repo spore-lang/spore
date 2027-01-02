@@ -1511,3 +1511,336 @@ prefix = "num_pf"
         assert_eq!(String::from_utf8(py_out.stdout).unwrap(), "320\n");
     }
 }
+
+unsafe extern "C" fn drop_local_counter(ptr: *mut c_void) {
+    if !ptr.is_null() {
+        // SAFETY: test passes a valid pointer to `AtomicUsize` living through the call.
+        let counter = unsafe { &*(ptr as *const AtomicUsize) };
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[repr(C)]
+struct ReentrantState {
+    instance: *mut SporeInstance,
+    reentrant_status: SporeStatus,
+    env_ok: bool,
+    state_inside: SporeInstanceState,
+}
+
+unsafe extern "C" fn reentrant_open_op(
+    env: *mut c_void,
+    _op_ctx: *mut c_void,
+    _args: *const *const SporeValue,
+    _argc: usize,
+    _wake: *const SporeWake,
+) -> SporePollResult {
+    // SAFETY: `env` points to `ReentrantState` on the test stack for the call duration.
+    let st = unsafe { &mut *(env as *mut ReentrantState) };
+    let mut inner_progress = SporeProgress {
+        kind: SporeProgressKind::Returned,
+        value: ptr::null_mut(),
+        wake: ptr::null_mut(),
+    };
+    let mut inner_err = ptr::null_mut();
+    st.env_ok = unsafe { spore_instance_env(st.instance) == env };
+    st.state_inside = unsafe { spore_instance_state(st.instance) };
+    st.reentrant_status = unsafe {
+        spore_instance_start(
+            st.instance,
+            c"run".as_ptr(),
+            ptr::null(),
+            0,
+            &raw mut inner_progress,
+            &raw mut inner_err,
+        )
+    };
+    unsafe { spore_error_free(inner_err) };
+    SporePollResult {
+        kind: SporePollKind::Error as i32,
+        value: ptr::null_mut(),
+        error_message: c"stop after reentrant probe".as_ptr(),
+        error_len: 0,
+    }
+}
+
+unsafe extern "C" fn noop_op_out(
+    _env: *mut c_void,
+    _op_ctx: *mut c_void,
+    _args: *const *const SporeValue,
+    _argc: usize,
+    _wake: *const SporeWake,
+    out_result: *mut SporePollResult,
+) {
+    unsafe {
+        *out_result = SporePollResult {
+            kind: SporePollKind::Ready as i32,
+            value: spore_value_unit(),
+            error_message: ptr::null(),
+            error_len: 0,
+        };
+    }
+}
+
+#[test]
+fn error_paths_drop_op_ctx_and_env_exactly_once_and_block_reentrancy() {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let services_root = repo.join("examples/services");
+    let services_prov = services_root.join("memory").canonicalize().unwrap();
+    let services_c = CString::new(services_root.to_str().unwrap()).unwrap();
+    let services_prov_c = CString::new(services_prov.to_str().unwrap()).unwrap();
+
+    unsafe {
+        let mut err = ptr::null_mut();
+        let unit_ty = spore_abi_primitive(SporeAbiKind::Unit as i32);
+        let int_ty = spore_abi_primitive(SporeAbiKind::Int as i32);
+        let bytes_ty = spore_abi_primitive(SporeAbiKind::Bytes as i32);
+        let handle_ty = spore_abi_primitive(SporeAbiKind::Handle as i32);
+        let hr_bytes = spore_abi_handle_result(bytes_ty);
+        let hr_unit = spore_abi_handle_result(unit_ty);
+
+        // 1. op_ctx dropped once on null bindings, null name, bad signature, and _out error paths.
+        let c1 = AtomicUsize::new(0);
+        assert_eq!(
+            spore_bindings_add_operation(
+                ptr::null_mut(),
+                c"post".as_ptr(),
+                ptr::null(),
+                0,
+                unit_ty,
+                Some(noop_op),
+                (&raw const c1) as *mut c_void,
+                Some(drop_local_counter),
+                &raw mut err,
+            ),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_error_free(err);
+        assert_eq!(c1.load(Ordering::SeqCst), 1);
+
+        let b_temp = spore_bindings_new();
+        let c2 = AtomicUsize::new(0);
+        assert_eq!(
+            spore_bindings_add_operation(
+                b_temp,
+                ptr::null(),
+                ptr::null(),
+                0,
+                unit_ty,
+                Some(noop_op),
+                (&raw const c2) as *mut c_void,
+                Some(drop_local_counter),
+                &raw mut err,
+            ),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_error_free(err);
+        assert_eq!(c2.load(Ordering::SeqCst), 1);
+
+        let c3 = AtomicUsize::new(0);
+        assert_eq!(
+            spore_bindings_add_operation(
+                b_temp,
+                c"post".as_ptr(),
+                ptr::null(),
+                1,
+                unit_ty,
+                Some(noop_op),
+                (&raw const c3) as *mut c_void,
+                Some(drop_local_counter),
+                &raw mut err,
+            ),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_error_free(err);
+        assert_eq!(c3.load(Ordering::SeqCst), 1);
+
+        let c4 = AtomicUsize::new(0);
+        assert_eq!(
+            spore_bindings_add_operation_out(
+                b_temp,
+                ptr::null(),
+                ptr::null(),
+                0,
+                unit_ty,
+                Some(noop_op_out),
+                (&raw const c4) as *mut c_void,
+                Some(drop_local_counter),
+                &raw mut err,
+            ),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_error_free(err);
+        assert_eq!(c4.load(Ordering::SeqCst), 1);
+        spore_bindings_free(b_temp);
+
+        // 2. drop_env runs unconditionally on instantiate errors (null program, null out_instance, bad abi).
+        let e1 = AtomicUsize::new(0);
+        let mut out_inst = ptr::null_mut();
+        let e1_ops = SporeOps {
+            abi_version: SPORE_CABI_VERSION,
+            env: (&raw const e1) as *mut c_void,
+            drop_env: Some(drop_local_counter),
+        };
+        assert_eq!(
+            spore_program_instantiate(
+                ptr::null(),
+                &raw const e1_ops,
+                &raw mut out_inst,
+                &raw mut err
+            ),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_error_free(err);
+        assert_eq!(e1.load(Ordering::SeqCst), 1);
+
+        // Build valid program for bad abi_version / null out_instance / re-entrancy checks.
+        let mut s_checked = ptr::null_mut();
+        assert_eq!(
+            spore_checked_load(services_c.as_ptr(), &raw mut s_checked, &raw mut err),
+            SporeStatus::Ok
+        );
+        let mut b = spore_bindings_new();
+        assert_eq!(
+            spore_bindings_add_export(b, c"run".as_ptr(), ptr::null(), 0, int_ty, &raw mut err),
+            SporeStatus::Ok
+        );
+        for (op, ins, res, cb) in [
+            (
+                "open",
+                vec![bytes_ty as *const SporeAbiType],
+                handle_ty,
+                reentrant_open_op as SporeOperationFn,
+            ),
+            (
+                "read",
+                vec![handle_ty as *const SporeAbiType],
+                hr_bytes,
+                noop_op as SporeOperationFn,
+            ),
+            (
+                "close",
+                vec![handle_ty as *const SporeAbiType],
+                hr_unit,
+                noop_op as SporeOperationFn,
+            ),
+            ("tick", vec![], int_ty, noop_op as SporeOperationFn),
+        ] {
+            let op_c = CString::new(op).unwrap();
+            let ins_ptr = if ins.is_empty() {
+                ptr::null()
+            } else {
+                ins.as_ptr()
+            };
+            assert_eq!(
+                spore_bindings_add_operation(
+                    b,
+                    op_c.as_ptr(),
+                    ins_ptr,
+                    ins.len(),
+                    res,
+                    Some(cb),
+                    ptr::null_mut(),
+                    None,
+                    &raw mut err,
+                ),
+                SporeStatus::Ok
+            );
+        }
+        let s_origin = SporeOrigin {
+            root: services_prov_c.as_ptr(),
+            package: c"memory".as_ptr(),
+            version: c"0.0.1-alpha.1".as_ptr(),
+            module: c"native".as_ptr(),
+            target: c"memory-v1".as_ptr(),
+        };
+        let mut s_prog = ptr::null_mut();
+        assert_eq!(
+            spore_checked_link(
+                &raw mut s_checked,
+                &raw const s_origin,
+                &raw mut b,
+                &raw mut s_prog,
+                &raw mut err
+            ),
+            SporeStatus::Ok
+        );
+
+        let e2 = AtomicUsize::new(0);
+        let e2_ops = SporeOps {
+            abi_version: SPORE_CABI_VERSION,
+            env: (&raw const e2) as *mut c_void,
+            drop_env: Some(drop_local_counter),
+        };
+        assert_eq!(
+            spore_program_instantiate(s_prog, &raw const e2_ops, ptr::null_mut(), &raw mut err),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_error_free(err);
+        assert_eq!(e2.load(Ordering::SeqCst), 1);
+
+        let e3 = AtomicUsize::new(0);
+        let bad_abi_ops = SporeOps {
+            abi_version: 0xFFFF_0000,
+            env: (&raw const e3) as *mut c_void,
+            drop_env: Some(drop_local_counter),
+        };
+        assert_eq!(
+            spore_program_instantiate(
+                s_prog,
+                &raw const bad_abi_ops,
+                &raw mut out_inst,
+                &raw mut err
+            ),
+            SporeStatus::ErrInvalidArg
+        );
+        spore_error_free(err);
+        assert_eq!(e3.load(Ordering::SeqCst), 1);
+
+        // 3. Re-entrancy into the active SporeInstance from a host callback returns ErrInvalidArg.
+        let mut reentrant = ReentrantState {
+            instance: ptr::null_mut(),
+            reentrant_status: SporeStatus::Ok,
+            env_ok: false,
+            state_inside: SporeInstanceState::Idle,
+        };
+        let ops = SporeOps {
+            abi_version: SPORE_CABI_VERSION,
+            env: (&raw mut reentrant) as *mut c_void,
+            drop_env: None,
+        };
+        let mut inst = ptr::null_mut();
+        assert_eq!(
+            spore_program_instantiate(s_prog, &raw const ops, &raw mut inst, &raw mut err),
+            SporeStatus::Ok
+        );
+        reentrant.instance = inst;
+        let mut progress = SporeProgress {
+            kind: SporeProgressKind::Returned,
+            value: ptr::null_mut(),
+            wake: ptr::null_mut(),
+        };
+        let st = spore_instance_start(
+            inst,
+            c"run".as_ptr(),
+            ptr::null(),
+            0,
+            &raw mut progress,
+            &raw mut err,
+        );
+        assert_eq!(st, SporeStatus::ErrRuntime);
+        spore_error_free(err);
+        assert_eq!(reentrant.reentrant_status, SporeStatus::ErrInvalidArg);
+        assert!(reentrant.env_ok);
+        assert_eq!(reentrant.state_inside, SporeInstanceState::Invalid);
+
+        spore_instance_free(inst);
+        spore_program_free(s_prog);
+        spore_abi_free(hr_unit);
+        spore_abi_free(hr_bytes);
+        spore_abi_free(handle_ty);
+        spore_abi_free(bytes_ty);
+        spore_abi_free(int_ty);
+        spore_abi_free(unit_ty);
+    }
+}

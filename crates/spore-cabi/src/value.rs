@@ -1,6 +1,6 @@
 use crate::{
     SporeError, SporeStatus, bytes_from_ptr_len, drop_raw, ffi_ptr, ffi_status, invalid_arg,
-    require_cstr, require_mut, require_ref, utf8_from_ptr_len, write_cstr_bytes_view,
+    require_cstr, require_out_ptr, require_ref, utf8_from_ptr_len, write_cstr_bytes_view,
 };
 use sporec_driver::platform::{Abi, BigInt, DataValue, Handle};
 use std::{ffi::c_char, ptr, slice, sync::OnceLock};
@@ -452,11 +452,11 @@ pub unsafe extern "C" fn spore_value_as_bool(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_value, "out_value")?;
+            let out = require_out_ptr(out_value, "out_value")?;
             let DataValue::Bool(b) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Bool"));
             };
-            *out = *b;
+            ptr::write(out, *b);
             Ok(())
         })
     }
@@ -473,11 +473,14 @@ pub unsafe extern "C" fn spore_value_as_i64(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_value, "out_value")?;
+            let out = require_out_ptr(out_value, "out_value")?;
             let DataValue::Int(n) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Int"));
             };
-            *out = i64::try_from(n).map_err(|_| invalid_arg("Int overflows i64"))?;
+            ptr::write(
+                out,
+                i64::try_from(n).map_err(|_| invalid_arg("Int overflows i64"))?,
+            );
             Ok(())
         })
     }
@@ -494,11 +497,14 @@ pub unsafe extern "C" fn spore_value_as_u64(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_value, "out_value")?;
+            let out = require_out_ptr(out_value, "out_value")?;
             let DataValue::Int(n) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Int"));
             };
-            *out = u64::try_from(n).map_err(|_| invalid_arg("Int outside u64 range"))?;
+            ptr::write(
+                out,
+                u64::try_from(n).map_err(|_| invalid_arg("Int outside u64 range"))?,
+            );
             Ok(())
         })
     }
@@ -515,11 +521,11 @@ pub unsafe extern "C" fn spore_value_as_f64(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_value, "out_value")?;
+            let out = require_out_ptr(out_value, "out_value")?;
             let DataValue::Float(bits) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Float"));
             };
-            *out = f64::from_bits(*bits);
+            ptr::write(out, f64::from_bits(*bits));
             Ok(())
         })
     }
@@ -536,11 +542,11 @@ pub unsafe extern "C" fn spore_value_as_f64_bits(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_bits, "out_bits")?;
+            let out = require_out_ptr(out_bits, "out_bits")?;
             let DataValue::Float(bits) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Float"));
             };
-            *out = *bits;
+            ptr::write(out, *bits);
             Ok(())
         })
     }
@@ -597,11 +603,11 @@ pub unsafe extern "C" fn spore_value_strings_len(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_len, "out_len")?;
+            let out = require_out_ptr(out_len, "out_len")?;
             let DataValue::Strings(items) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Strings"));
             };
-            *out = items.len();
+            ptr::write(out, items.len());
             Ok(())
         })
     }
@@ -644,13 +650,13 @@ pub unsafe extern "C" fn spore_value_as_bytes(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out_ptr = require_mut(out_bytes, "out_bytes")?;
-            let out_n = require_mut(out_len, "out_len")?;
+            let out_ptr = require_out_ptr(out_bytes, "out_bytes")?;
+            let out_n = require_out_ptr(out_len, "out_len")?;
             let DataValue::Bytes(bytes) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Bytes"));
             };
-            *out_ptr = bytes.as_ptr();
-            *out_n = bytes.len();
+            ptr::write(out_ptr, bytes.as_ptr());
+            ptr::write(out_n, bytes.len());
             Ok(())
         })
     }
@@ -668,11 +674,11 @@ pub unsafe extern "C" fn spore_value_as_handle(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_handle, "out_handle")?;
+            let out = require_out_ptr(out_handle, "out_handle")?;
             let DataValue::Handle(handle) = &value.inner else {
                 return Err(invalid_arg("SporeValue is not Handle"));
             };
-            *out = Box::into_raw(Box::new(SporeHandle(handle.clone())));
+            ptr::write(out, Box::into_raw(Box::new(SporeHandle(handle.clone()))));
             Ok(())
         })
     }
@@ -689,12 +695,15 @@ pub unsafe extern "C" fn spore_value_option_is_some(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_is_some, "out_is_some")?;
-            *out = match &value.inner {
-                DataValue::Some(_) => true,
-                DataValue::None(_) => false,
-                _ => return Err(invalid_arg("SporeValue is not Option")),
-            };
+            let out = require_out_ptr(out_is_some, "out_is_some")?;
+            ptr::write(
+                out,
+                match &value.inner {
+                    DataValue::Some(_) => true,
+                    DataValue::None(_) => false,
+                    _ => return Err(invalid_arg("SporeValue is not Option")),
+                },
+            );
             Ok(())
         })
     }
@@ -713,13 +722,13 @@ pub unsafe extern "C" fn spore_value_option_some(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_some_value, "out_some_value")?;
+            let out = require_out_ptr(out_some_value, "out_some_value")?;
             match &value.inner {
                 DataValue::Some(inner) => {
                     let cached = value
                         .inner_cache
                         .get_or_init(|| Box::new(SporeValue::new((**inner).clone())));
-                    *out = cached.as_ref();
+                    ptr::write(out, cached.as_ref());
                     Ok(())
                 }
                 DataValue::None(_) => Err(invalid_arg("Option is None")),
@@ -740,12 +749,15 @@ pub unsafe extern "C" fn spore_value_handle_result_is_ok(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_is_ok, "out_is_ok")?;
-            *out = match &value.inner {
-                DataValue::HandleOk(_) => true,
-                DataValue::StaleHandle(_) => false,
-                _ => return Err(invalid_arg("SporeValue is not HandleResult")),
-            };
+            let out = require_out_ptr(out_is_ok, "out_is_ok")?;
+            ptr::write(
+                out,
+                match &value.inner {
+                    DataValue::HandleOk(_) => true,
+                    DataValue::StaleHandle(_) => false,
+                    _ => return Err(invalid_arg("SporeValue is not HandleResult")),
+                },
+            );
             Ok(())
         })
     }
@@ -764,13 +776,13 @@ pub unsafe extern "C" fn spore_value_handle_result_ok(
     unsafe {
         ffi_status(ptr::null_mut(), || {
             let value = require_ref(value, "value")?;
-            let out = require_mut(out_ok_value, "out_ok_value")?;
+            let out = require_out_ptr(out_ok_value, "out_ok_value")?;
             match &value.inner {
                 DataValue::HandleOk(inner) => {
                     let cached = value
                         .inner_cache
                         .get_or_init(|| Box::new(SporeValue::new((**inner).clone())));
-                    *out = cached.as_ref();
+                    ptr::write(out, cached.as_ref());
                     Ok(())
                 }
                 DataValue::StaleHandle(_) => Err((
