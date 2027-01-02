@@ -20,7 +20,7 @@ pub enum Abi {
     Int,
     Str,
     Strings,
-    /// A contiguous, length-delimited encoding of the standard List[Byte].
+    /// A contiguous, length-delimited encoding of the standard `List[Byte]`.
     Bytes,
     Handle,
     HandleResult(Box<Abi>),
@@ -136,7 +136,7 @@ fn check_with(
     let entry = assembly.entry.clone();
     let adapter = assembly.adapter.clone();
     let world = World::assemble(modules, names, Some(assembly))?;
-    let mut checker = elaborate_with(world, session)?;
+    let mut checker = elaborate_with(world, session, false)?;
     checker.module = host.clone();
     let mut operations = BTreeMap::new();
     for q in checker.world.children_of(&host) {
