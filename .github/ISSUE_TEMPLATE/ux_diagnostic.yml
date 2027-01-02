@@ -1,0 +1,30 @@
+name: Diagnostic or UX paper cut
+description: Report confusing error messages, hole report friction, or onboarding paper cuts.
+title: "✨ feat(ux): "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Spore version
+      description: Output of `spore --version` or Playground URL.
+      placeholder: "0.0.1-alpha.6"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: What were you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: friction
+    attributes:
+      label: Current diagnostic or friction
+      description: Paste the diagnostic output or describe where the workflow felt unclear.
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Optional minimal snippet
+      render: text

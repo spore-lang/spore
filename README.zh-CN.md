@@ -1,6 +1,6 @@
 # Spore（孢子）
 
-[English](README.md) · **简体中文** · [官网](https://spore-lang.dev/zh/) · [文档](https://docs.spore-lang.dev/zh/getting-started/) · [示例](examples/README.md) · [语言规范](https://github.com/spore-lang/spore-spec)
+[English](README.md) · **简体中文** · [官网](https://spore-lang.dev/zh/) · [在线试写](https://spore-lang.dev/zh/playground/) · [文档](https://docs.spore-lang.dev/zh/getting-started/) · [语言对比](https://spore-lang.dev/zh/compare/) · [示例](examples/README.md) · [语言规范](https://github.com/spore-lang/spore-spec) · [社区讨论](https://github.com/spore-lang/spore/discussions)
 
 **Spore 是一门依赖类型编程语言。程序、规格和证明都用 Spore 写。**
 
@@ -20,7 +20,7 @@ fn main() -> Int { grow(41) }
 
 ## 快速开始
 
-Spore 目前是**研究预览版**，提供 Apple Silicon Mac 和 Linux（x86_64、ARM64）的预编译包。[官方安装脚本](https://spore-lang.dev/install.sh)将命令行工具和语言服务器安装到 `~/.local/bin`。无需安装 Rust 或 Agda。
+Spore 目前是**研究预览版**，提供 Apple Silicon Mac 和 Linux（x86_64、ARM64）的预编译包。[官方安装脚本](https://spore-lang.dev/install.sh)将命令行工具和语言服务器安装到 `~/.local/bin`。无需安装 Rust 或 Agda。想先在浏览器里试写（包括 Windows 或 Intel Mac 用户）？直接打开[在线 Playground](https://spore-lang.dev/zh/playground/)。
 
 ```sh
 curl -fsSL https://spore-lang.dev/install.sh | sh
@@ -115,7 +115,7 @@ spore run examples/write-cli/app --host examples/write-cli/host.toml
 
 ## 与其他语言对比
 
-下面从具体任务出发，介绍可以对照的机制，不做性能排名。
+下面从具体任务出发，介绍可以对照的机制，不做性能排名。网站上还有[带可运行示例的完整语言对比](https://spore-lang.dev/zh/compare/)（含 Koka 和 MoonBit）。
 
 | 语言 | 熟悉的做法 | 在 Spore 里可以试什么 |
 | --- | --- | --- |
@@ -152,6 +152,6 @@ cargo run --locked -p spore -- check examples/grow.sp
 
 ## 社区与许可证
 
-[报告问题](https://github.com/spore-lang/spore/issues)时请附上命令、版本、预期结果和最小复现。安全问题请[私下报告](SECURITY.md)。
+欢迎到 [GitHub Discussions](https://github.com/spore-lang/spore/discussions) 提问、讨论类型系统与证明设计或分享作品。[报告问题](https://github.com/spore-lang/spore/issues)时请附上命令、版本、预期结果和最小复现。安全问题请[私下报告](SECURITY.md)。
 
 [贡献指南](docs/README.md) · [设计演进](EVOLUTION.md) · [发布流程](docs/release.md) · [MIT 许可证](LICENSE)

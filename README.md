@@ -1,6 +1,6 @@
 # Spore (孢子)
 
-**English** · [简体中文](README.zh-CN.md) · [Website](https://spore-lang.dev/) · [Documentation](https://docs.spore-lang.dev/getting-started/) · [Examples](examples/README.md) · [Specification](https://github.com/spore-lang/spore-spec)
+**English** · [简体中文](README.zh-CN.md) · [Website](https://spore-lang.dev/) · [Playground](https://spore-lang.dev/playground/) · [Documentation](https://docs.spore-lang.dev/getting-started/) · [Compare](https://spore-lang.dev/compare/) · [Examples](examples/README.md) · [Specification](https://github.com/spore-lang/spore-spec) · [Discussions](https://github.com/spore-lang/spore/discussions)
 
 **Spore is a dependently typed programming language. You write programs, specifications and proofs in the same language.**
 
@@ -20,7 +20,7 @@ Running this program gives one answer: `42`. Checking `grows_by_one` proves that
 
 ## Quick start
 
-Spore is a **research preview** for Apple Silicon Macs and Linux on x86_64 or ARM64. The [official installer](https://spore-lang.dev/install.sh) installs the CLI and language server in `~/.local/bin`. You don't need Rust or Agda.
+Spore is a **research preview** for Apple Silicon Macs and Linux on x86_64 or ARM64. The [official installer](https://spore-lang.dev/install.sh) installs the CLI and language server in `~/.local/bin`. You don't need Rust or Agda. Want to try Spore in your browser first (including from Windows or Intel Macs)? Open the [online Playground](https://spore-lang.dev/playground/).
 
 ```sh
 curl -fsSL https://spore-lang.dev/install.sh | sh
@@ -115,7 +115,7 @@ The app calls `cli.write`. The first audit shows that the platform’s `native.w
 
 ## How Spore compares
 
-These are starting points for choosing a language, not performance rankings.
+These are starting points for choosing a language, not performance rankings. See [side-by-side comparisons with runnable examples](https://spore-lang.dev/compare/) (including Koka and MoonBit) on the website.
 
 | Language | A familiar way to express a requirement | What to try in Spore |
 | --- | --- | --- |
@@ -152,6 +152,6 @@ There is **no end-to-end proof of the Rust compiler or runtime**. See [verificat
 
 ## Community and license
 
-[Report a bug](https://github.com/spore-lang/spore/issues) with the command, version, expected result and a minimal example. Report security issues [privately](SECURITY.md).
+Join [GitHub Discussions](https://github.com/spore-lang/spore/discussions) for questions, type-system and proof discussions, or to share projects. [Report a bug](https://github.com/spore-lang/spore/issues) with the command, version, expected result and a minimal example. Report security issues [privately](SECURITY.md).
 
 [Contributor guide](docs/README.md) · [Design history](EVOLUTION.md) · [Releases](docs/release.md) · [MIT license](LICENSE)

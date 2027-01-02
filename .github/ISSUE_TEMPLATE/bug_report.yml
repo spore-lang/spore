@@ -1,0 +1,58 @@
+name: Bug or soundness report
+description: Report a soundness issue, type-checker rejection, codegen mismatch, or CLI failure.
+title: "🐛 bug: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Spore version
+      description: Output of `spore --version` or commit SHA if built from source.
+      placeholder: "0.0.1-alpha.6"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - macOS (Apple Silicon)
+        - Linux (x86_64)
+        - Linux (ARM64)
+        - Source build (other)
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Soundness or proof checker
+        - Type checker or elaboration
+        - Native or WebAssembly codegen / runtime
+        - CLI, scripts, or package manager
+        - Language server, formatter, or docs
+    validations:
+      required: true
+  - type: textarea
+    id: reproducer
+    attributes:
+      label: Minimal reproducer
+      description: Smallest self-contained `.sp` program (and `spore.toml` if applicable) that reproduces the issue.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command run
+      placeholder: "spore check repro.sp"
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected vs. actual behavior
+      description: What did you expect, and what did Spore print or exit with?
+    validations:
+      required: true
