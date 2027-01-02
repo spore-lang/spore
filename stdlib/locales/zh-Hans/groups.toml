@@ -28,9 +28,15 @@ title = "IEEE 754 浮点数"
 
 [[entry]]
 kind = "group"
-name = "buffers"
-based_on = "v1:sha256:f991fe03b6d152f2a6a6092e1f6391e0287cd0ea196398a97b0a8a2e91a78ef7"
-title = "可变字节缓冲区"
+name = "byte_arrays"
+based_on = "v1:sha256:02c172672cec7503273c270e222d0a896e01f1f90bd46c39b0bfda9938915a1b"
+title = "纯字节数组"
+
+[[entry]]
+kind = "group"
+name = "bytes_codecs"
+based_on = "v1:sha256:99819e4bdfbfeb0e24727b0cdab4380f36f937126ba5d9f9852c72d862a26377"
+title = "字节编解码"
 
 [[entry]]
 kind = "group"

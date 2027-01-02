@@ -50,8 +50,8 @@ impl Block {
         let mut prefix = None;
         let tail = loop {
             match &*xs.0 {
-                Node::Bytes(data, start) => {
-                    let slice = &data[*start..];
+                Node::Bytes(data) => {
+                    let slice = data.as_slice();
                     budget.bytes = budget.bytes.checked_sub(slice.len())?;
                     let mut copy = Vec::new();
                     copy.try_reserve_exact(slice.len()).ok()?;

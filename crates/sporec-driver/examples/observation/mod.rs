@@ -34,6 +34,7 @@ pub(super) fn observe(request: &Value, evaluate: Evaluate) -> Value {
             "os" => StandardModule::Os,
             "task" => StandardModule::Task,
             "numeric" => StandardModule::Numeric,
+            "bytes" => StandardModule::Bytes,
             _ => return json!({"parse":true,"error":"unknown standard module"}),
         };
         return match check_standard(origin, &module) {

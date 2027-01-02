@@ -235,6 +235,7 @@ pub enum Form {
     Scalar(char),
     MachineInt(super::numeric::MachineInt),
     Float(super::numeric::FloatBits),
+    ByteArray(spore_numeric::bytes::ByteArray),
     Text(String),
     Bool(bool),
     Unit,
@@ -841,19 +842,30 @@ impl T {
     }
     /// Search in the same order as `map` without rebuilding the visited terms.
     pub fn any(&self, pred: &impl Fn(&Form) -> bool) -> bool {
-        self.search(Self::STACK_CHECK_INTERVAL, &mut |node| pred(node))
+        self.search(Self::STACK_CHECK_INTERVAL, &mut |node| pred(node), &|_| {
+            false
+        })
     }
     pub(super) fn for_each(&self, mut f: impl FnMut(&Form)) {
-        self.search(Self::STACK_CHECK_INTERVAL, &mut |node| {
-            f(node);
-            false
-        });
+        self.search(
+            Self::STACK_CHECK_INTERVAL,
+            &mut |node| {
+                f(node);
+                false
+            },
+            &|_| false,
+        );
     }
-    fn search(&self, left: u8, pred: &mut impl FnMut(&Form) -> bool) -> bool {
+    fn search(
+        &self,
+        left: u8,
+        pred: &mut impl FnMut(&Form) -> bool,
+        skip: &impl Fn(&Form) -> bool,
+    ) -> bool {
         if left == 0 {
-            return super::descend(|| self.search(Self::STACK_CHECK_INTERVAL, pred));
+            return super::descend(|| self.search(Self::STACK_CHECK_INTERVAL, pred, skip));
         }
-        pred(self) || self.any_child(|t| t.search(left - 1, pred))
+        !skip(self) && (pred(self) || self.any_child(|t| t.search(left - 1, pred, skip)))
     }
     /// Visit only the immediate children, in the same order as `map`.
     pub(super) fn for_each_child(&self, mut f: impl FnMut(&T)) {
@@ -888,7 +900,7 @@ impl T {
             Predicate(tests) => tests.iter().any(|(_, x)| visit(x)),
             Cube(_, ty, faces) => visit(ty) || faces.iter().any(|(_, x)| visit(x)),
             Universe(_) | Local(_) | Integer(_) | Rational(_) | Scalar(_) | MachineInt(_)
-            | Float(_) | Text(_) | Bool(_) | Unit | Natural(_) | Meta(_) => false,
+            | Float(_) | ByteArray(_) | Text(_) | Bool(_) | Unit | Natural(_) | Meta(_) => false,
         }
     }
     // A shared term can be in scope on one path and shadowed on
@@ -943,7 +955,16 @@ impl T {
         })
     }
     pub fn contains(&self, key: &str) -> bool {
-        self.any(&|v| v.local_names().iter().any(|n| n == key))
+        self.contains_except_fields(key, &|_| false)
+    }
+    /// Ignore only direct projections of known fields. A bare receiver,
+    /// a method call or a capture of the whole value must still count.
+    pub fn contains_except_fields(&self, key: &str, ignore: &impl Fn(&str) -> bool) -> bool {
+        self.search(
+            Self::STACK_CHECK_INTERVAL,
+            &mut |v| v.local_names().iter().any(|n| n == key),
+            &|v| matches!(v, Select(t, field) if matches!(&**t, Local(n) if n == key) && ignore(&field.name)),
+        )
     }
 }
 // A condition's value is outside the scope of its own pattern.
@@ -1311,6 +1332,7 @@ impl fmt::Display for T {
             MachineInt(m) => m.fmt(f),
             Float(x) => x.fmt(f),
             Natural(n) => write!(f, "Nat({n})"),
+            ByteArray(bs) => write!(f, "ByteArray({})", bs.len()),
             Text(s) => write!(f, "{s:?}"),
             Bool(b) => write!(f, "{b}"),
             Unit => f.write_str("()"),

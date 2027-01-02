@@ -40,6 +40,8 @@ pub struct Data {
     pub keys: Vec<Vec<u32>>,
     pub view: super::display::View,
     pub functions: Vec<Function>,
+    #[serde(default)]
+    pub byte_arrays: Vec<Vec<u8>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -209,6 +211,42 @@ impl Frame<'_> {
             .as_ref()
             .expect("initialized native local")
     }
+    fn input(&mut self, slot: u32, take: bool) -> Value {
+        if take {
+            self.slots[slot as usize]
+                .take()
+                .expect("initialized native local")
+        } else {
+            self.get(slot).clone()
+        }
+    }
+    fn call(&mut self, dest: u32, callee: u32, implicit: bool, take: bool) -> Result<bool> {
+        let f = self.input(callee, take);
+        let args = self.take();
+        let result = if implicit {
+            self.vm.instantiate(f, args)?
+        } else {
+            self.vm.call(f, args)?
+        };
+        self.put(dest, result)
+    }
+    fn record(&mut self, dest: u32, keys: u32, slots: u32, take: bool) -> Result<bool> {
+        let data = self.data;
+        let (&[tag, label], names) = data.keys[keys as usize]
+            .split_first_chunk()
+            .expect("native record tag and label");
+        let (values, levels) = data.keys[slots as usize].split_at(names.len());
+        let label = Label::new(
+            self.text(label),
+            levels.iter().map(|&i| self.input(i, take)).collect(),
+        );
+        let fields = names
+            .iter()
+            .zip(values)
+            .map(|(&k, &i)| (self.text(k), self.input(i, take)))
+            .collect();
+        self.put(dest, Value::record(self.text(tag), label, fields))
+    }
     fn put(&mut self, i: u32, value: Value) -> Result<bool> {
         self.slots[i as usize] = Some(value);
         Ok(true)
@@ -325,14 +363,21 @@ services! {
         let subst = s.pairs(keys);
         s.put(d, s.get(i).at_levels(&subst))
     }
-    Arg(s,d,i,_z) { s.put(d, s.args[i as usize].clone()) }
+    Arg(s,d,i,_z) {
+        let val = std::mem::replace(&mut s.args[i as usize], Value::unit());
+        s.put(d, val)
+    }
     Capture(s,d,i,_z) { s.put(d, s.env[i as usize].clone()) }
-    Copy(s,d,i,_z) { s.put(d, s.get(i).clone()) }
-    Push(s,i,_y,_z) {
+    Copy(s,d,i,take) {
+        let val = s.input(i, take != 0);
+        s.put(d, val)
+    }
+    Push(s,i,take,_z) {
         if s.inputs.capacity() == 0 {
             s.inputs = s.vm.scratch.arguments.pop().unwrap_or_default();
         }
-        s.inputs.push(s.get(i).clone());
+        let val = s.input(i, take != 0);
+        s.inputs.push(val);
         Ok(true)
     }
     Closure(s,d,id,_z) {
@@ -368,12 +413,7 @@ services! {
         }
         s.put(d,result)
     }
-    Call(s,d,i,implicit) {
-        let f = s.get(i).clone();
-        let args = s.take();
-        let value = if implicit != 0 { s.vm.instantiate(f,args)? } else { s.vm.call(f,args)? };
-        s.put(d,value)
-    }
+    Call(s,d,i,implicit) { s.call(d,i,implicit != 0,false) }
     Tail(s,i,_y,_z) {
         s.result = Some(Ok(Next::Tail(s.get(i).clone(),s.take())));
         Ok(true)
@@ -382,15 +422,7 @@ services! {
         s.result = Some(Ok(Next::Done(s.get(i).clone())));
         Ok(true)
     }
-    Record(s,d,keys,slots) {
-        let (&[tag, label], names) = s.data.keys[keys as usize]
-            .split_first_chunk().expect("native record tag and label");
-        let (values, levels) = s.data.keys[slots as usize].split_at(names.len());
-        let label = Label::new(s.text(label), levels.iter().map(|&i| s.get(i).clone()).collect());
-        let fields = names.iter().zip(values)
-            .map(|(&k, &i)| (s.text(k), s.get(i).clone())).collect();
-        s.put(d, Value::record(s.text(tag), label, fields))
-    }
+    Record(s,d,keys,slots) { s.record(d,keys,slots,false) }
     Field(s,d,i,key) {
         match s.get(i).field(s.text(key)) {
             Some(v) => s.put(d,v),
@@ -440,6 +472,27 @@ services! {
         let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
         Ok(s.get(i).machine_int()? == width.from_bits(raw))
     }
+    ByteArray(s,d,i,_z) {
+        let bytes = s.data.byte_arrays[i as usize].clone();
+        s.put(d, Value::byte_array_val(bytes.into()))
+    }
+    TakeCall(s,d,i,implicit) { s.call(d,i,implicit != 0,true) }
+    TakeRecord(s,d,keys,slots) { s.record(d,keys,slots,true) }
+    LastField(s,d,i,key) {
+        let Some(v) = s.get(i).field(s.text(key)) else {
+            return Ok(false);
+        };
+        s.slots[i as usize] = None;
+        s.put(d,v)
+    }
+    TakeField(s,d,i,key) {
+        let name = s.text(key);
+        let record = s.slots[i as usize].as_mut().expect("initialized native local");
+        match record.take_field(name) {
+            Some(v) => s.put(d,v),
+            None => Ok(false),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -460,6 +513,7 @@ mod tests {
                 offset: 0,
                 slots: 1,
             }],
+            byte_arrays: vec![],
         });
         let program = Program {
             data: &DATA,
@@ -514,6 +568,7 @@ mod tests {
                 offset: 0,
                 slots: 2,
             }],
+            byte_arrays: vec![],
         });
         fn invoke(_: usize, frame: &mut Frame<'_>) {
             assert!(frame.slots.iter().all(Option::is_none));
@@ -556,6 +611,7 @@ mod tests {
                 offset: 0,
                 slots: 1,
             }],
+            byte_arrays: vec![],
         });
 
         fn invoke(_: usize, f: &mut Frame<'_>) {

@@ -151,25 +151,33 @@ fn typed_buffers_agree_on_wire_order_and_do_not_partially_write() {
         let reversed = raw.swap_bytes() >> (64 - width);
         expect(
             &format!(
-                r#"import numeric;
+                r#"import bytes;
+                import numeric;
                 static N = numeric.{ty};
-                static B = ByteBuffer;
                 static raw = {raw}u{width};
                 fn number(n: N) -> Int {{ numeric.U{width}.to_int({bits}) }}
-                fn main() ~> (: Int, : Int, : Int) {{
-                    if Option.Some {{ value: let b }} = B.new(1 + 2 * {size}) {{
+                fn main() -> (: Int, : Int, : Int) {{
+                    if Option.Some {{ value: let b0 }} = ByteArray.new(1 + 2 * {size}) {{
                         let x = {value};
                         let offset = 1 + {size};
-                        if B.write_u8(b, 0, 42u8), B.write_{kind}_le(b, 1, x),
-                           B.write_{kind}_be(b, offset, x),
-                           Bool.False {{}} = B.write_{kind}_le(b, offset + 1, x),
-                           Option.None {{}} = B.read_{kind}_be(b, -1) {{
-                            match (B.read_u8(b, 0), B.read_{kind}_be(b, 1), B.read_{kind}_le(b, offset)) {{
-                                (Option.Some {{ value: let a }}, Option.Some {{ value: let l }},
-                                 Option.Some {{ value: let r }}) => (numeric.U8.to_int(a), number(l), number(r)),
-                                _ => (-1, -1, -1),
-                            }}
-                        }} else {{ (-2, -2, -2) }}
+                        match ByteArray.set(b0, 0, 42u8) {{
+                            Option.Some {{ value: let b1 }} => match bytes.write_{kind}_le(b1, 1, x) {{
+                                Option.Some {{ value: let b2 }} => match bytes.write_{kind}_be(b2, offset, x) {{
+                                    Option.Some {{ value: let b3 }} =>
+                                        if Option.None {{}} = bytes.write_{kind}_le(b3, offset + 1, x),
+                                           Option.None {{}} = bytes.read_{kind}_be(b3, -1) {{
+                                            match (ByteArray.get(b3, 0), bytes.read_{kind}_be(b3, 1), bytes.read_{kind}_le(b3, offset)) {{
+                                                (Option.Some {{ value: let a }}, Option.Some {{ value: let l }},
+                                                 Option.Some {{ value: let r }}) => (numeric.U8.to_int(a), number(l), number(r)),
+                                                _ => (-1, -1, -1),
+                                            }}
+                                        }} else {{ (-2, -2, -2) }},
+                                    Option.None {{}} => (-2, -2, -2),
+                                }},
+                                Option.None {{}} => (-2, -2, -2),
+                            }},
+                            Option.None {{}} => (-2, -2, -2),
+                        }}
                     }} else {{ (-3, -3, -3) }}
                 }}"#
             ),
@@ -333,4 +341,56 @@ fn integer_patterns_require_the_scrutinees_width_and_sign() {
         let err = check(&[parse(&source).unwrap()]).expect_err("mismatched integer pattern");
         assert_eq!(err.code, "pattern_type", "{source}");
     }
+}
+
+#[test]
+fn byte_array_and_bytes_codecs_agree_at_compile_time_and_in_interpreter() {
+    expect(
+        r#"import bytes;
+        import numeric;
+        fn static_roundtrip() -> Bool {
+            match ByteArray.new(14) {
+                Option.None {} => false,
+                Option.Some { value: let a0 } => match bytes.write_u16_le(a0, 0, 0xabcd_u16) {
+                    Option.None {} => false,
+                    Option.Some { value: let a1 } => match bytes.write_u32_be(a1, 2, 0x01020304_u32) {
+                        Option.None {} => false,
+                        Option.Some { value: let a2 } => match bytes.write_u64_le(a2, 6, 0x0102030405060708_u64) {
+                            Option.None {} => false,
+                            Option.Some { value: let a3 } =>
+                                match (bytes.read_u16_le(a3, 0), bytes.read_u32_be(a3, 2),
+                                       bytes.read_u64_le(a3, 6)) {
+                                    (Option.Some { value: 0xabcd_u16 },
+                                     Option.Some { value: 0x01020304_u32 },
+                                     Option.Some { value: 0x0102030405060708_u64 }) => true,
+                                    _ => false,
+                                }
+                        }
+                    }
+                }
+            }
+        }
+        fn float_roundtrip() -> Bool {
+            match ByteArray.new(12) {
+                Option.None {} => false,
+                Option.Some { value: let a0 } => match bytes.write_f32_le(a0, 0, -0.25f32) {
+                    Option.None {} => false,
+                    Option.Some { value: let a1 } => match bytes.write_f64_be(a1, 4, 1.5f64) {
+                        Option.None {} => false,
+                        Option.Some { value: let a2 } =>
+                            match (bytes.read_f32_le(a2, 0), bytes.read_f64_be(a2, 4)) {
+                                (Option.Some { value: let f }, Option.Some { value: let d }) =>
+                                    if numeric.F32.same(f, -0.25f32), numeric.F64.same(d, 1.5f64) {
+                                        true
+                                    } else { false },
+                                _ => false,
+                            }
+                    }
+                }
+            }
+        }
+        fn main() -> Bool { if static_roundtrip(), float_roundtrip() { true } else { false } }
+        static verified: static_roundtrip() ~= true = refl(true);"#,
+        "true",
+    );
 }

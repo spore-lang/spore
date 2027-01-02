@@ -12,7 +12,7 @@ use Control::{Apply, Eval, Return};
 use spore_rt::{
     Result,
     aot::Script,
-    buffer::{ByteBuffer, ByteList},
+    buffer::{ByteArray, ByteList},
     task::{After, Executor, TaskValue},
 };
 use sporec_exec::{
@@ -81,7 +81,7 @@ enum Frame {
     Match(Alternatives, Context),
     Callee(Vec<T>, Context, Convention),
     ApplyTo(Value),
-    Inputs(Action, Vec<Value>, VecDeque<T>, Context, bool),
+    Inputs(Action, Vec<Value>, Option<(VecDeque<T>, Context)>, bool),
     Fold {
         step: Value,
         prefix: Vec<Value>,
@@ -187,6 +187,7 @@ impl<'a> Machine<'a> {
     fn eval(&mut self, t: T, env: Context) -> Result<Control> {
         Ok(match &*t {
             Natural(n) => Return(Data::Natural(n.clone()).into()),
+            sporec_typeck::core::Form::ByteArray(bs) => Return(Data::ByteArray(bs.clone()).into()),
             Local(n) => Return(
                 env.locals
                     .get(n)
@@ -378,11 +379,14 @@ impl<'a> Machine<'a> {
                 args.into(),
                 env,
             )?,
-            Frame::Inputs(action, mut values, pending, env, keep) => {
+            Frame::Inputs(action, mut values, pending, keep) => {
                 if keep {
                     values.push(value);
                 }
-                self.inputs(action, values, pending, env)?
+                match pending {
+                    Some((rest, env)) => self.inputs(action, values, rest, env)?,
+                    None => Self::finish_inputs(action, values),
+                }
             }
             Frame::Fold { step, mut prefix } => {
                 prefix.push(value);
@@ -420,19 +424,26 @@ impl<'a> Machine<'a> {
                     }
                 }
             }
+            // Only unevaluated arguments need the caller's locals. Holding a
+            // second context for the last one would pin every array in scope.
+            let pending = (!rest.is_empty()).then(|| (rest, env.clone()));
             self.stack
-                .push(Frame::Inputs(action, values, rest, env.clone(), keep));
+                .push(Frame::Inputs(action, values, pending, keep));
             return Ok(Eval(arg, env));
         }
+        Ok(Self::finish_inputs(action, values))
+    }
+
+    fn finish_inputs(action: Action, values: Vec<Value>) -> Control {
         match action {
-            Action::Invoke { target, mode, .. } => Ok(Apply(target, values, mode)),
+            Action::Invoke { target, mode, .. } => Apply(target, values, mode),
             Action::Construct(ty, names) => {
                 let fields = names
                     .into_iter()
                     .zip(values)
                     .filter_map(|(name, v)| name.map(|n| (n, v)))
                     .collect();
-                Ok(Return(Value::record(ty, fields)))
+                Return(Value::record(ty, fields))
             }
         }
     }

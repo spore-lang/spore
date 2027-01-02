@@ -1,0 +1,131 @@
+format = 1
+language = "zh-Hans"
+module = "bytes"
+
+[[entry]]
+kind = "module"
+name = "bytes"
+based_on = "v1:sha256:64e0ea05bc24b7d57d3707f16681b38fd2e2f199f41400a69eca047676fb288a"
+text = '''
+在 `ByteArray` 上按小端序或大端序编解码 `numeric` 中的定宽类型。
+使用 `import bytes;` 即可读写定宽整数与 IEEE 754 浮点数。偏移从当前数组或切片的开头算起，无需对齐。'''
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_u16_le"
+based_on = "v1:sha256:fcfe3772f3ed19d996f1427579331c9e1a3ada30552ebffd7fc2cc3c7d726388"
+text = "从 `offset` 处读取小端序 16 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_u16_le"
+based_on = "v1:sha256:1920814fe509aa870dd873d0ab0e0ef943950b5194bf0e3d0212a087566d8fe0"
+text = "以小端序在 `offset` 处写入 16 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_u16_be"
+based_on = "v1:sha256:c56c033df66420464f235f8233c06b1fa86abe788c6c43613b28882230106145"
+text = "从 `offset` 处读取大端序 16 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_u16_be"
+based_on = "v1:sha256:df0a6e1ecc0b91cad0ddda312bfe8b33e8d50fde368a07f74013664fcbfdb385"
+text = "以大端序在 `offset` 处写入 16 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_u32_le"
+based_on = "v1:sha256:c27b51c9fdfa579fd8f7df76be72559c3e33f6154b7617606dd1d501b914b200"
+text = "从 `offset` 处读取小端序 32 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_u32_le"
+based_on = "v1:sha256:44138f750151295604cff430b71db7ccaa4b2f48f30328e1342e415d4284770e"
+text = "以小端序在 `offset` 处写入 32 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_u32_be"
+based_on = "v1:sha256:f27ae93ce8df25c72e154862f450ef13b1565d2e6fe881acdf90553546bce49d"
+text = "从 `offset` 处读取大端序 32 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_u32_be"
+based_on = "v1:sha256:a4d34df57dec1d5662fab14a5dbb48b39cff8fe54317c192b0124d9b73bab6b7"
+text = "以大端序在 `offset` 处写入 32 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_u64_le"
+based_on = "v1:sha256:fc5688cd4f8b33c8e25d12750b2d837b59353e99fcd4a202f084af6158f7cdb2"
+text = "从 `offset` 处读取小端序 64 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_u64_le"
+based_on = "v1:sha256:eed26eb469e30ae66e5a62fcad4b83f3965edec78f9ad56d9cfa22838e53a2e8"
+text = "以小端序在 `offset` 处写入 64 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_u64_be"
+based_on = "v1:sha256:c755c484f3647c576210b45a8097a9fa36a94cbc62a2dcaf285d182331f42e7f"
+text = "从 `offset` 处读取大端序 64 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_u64_be"
+based_on = "v1:sha256:d8ae32a6e1b81c6a260d4fa912290e5374137b5368e51a551705298c6301bfec"
+text = "以大端序在 `offset` 处写入 64 位无符号整数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_f32_le"
+based_on = "v1:sha256:e97b5dd7d0f5fb121c7a43a0de51d3e614755f8aa43617912a9fcb4d6cf364dc"
+text = "从 `offset` 处读取小端序 IEEE 754 binary32 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_f32_le"
+based_on = "v1:sha256:023a283bf748240d88a36c7be1049bfd271dbc5eeb76646663952a2241310d84"
+text = "以小端序在 `offset` 处写入 IEEE 754 binary32 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_f32_be"
+based_on = "v1:sha256:f50a8e30e98a13d690b4ffc06aaffae797474d1c1b10df34918a15aa98aae2bf"
+text = "从 `offset` 处读取大端序 IEEE 754 binary32 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_f32_be"
+based_on = "v1:sha256:8497313c9c09bce0fe487b554ddc6c71f9494df0d2f6a059239d13818d1d3e22"
+text = "以大端序在 `offset` 处写入 IEEE 754 binary32 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_f64_le"
+based_on = "v1:sha256:a42dd609abee1fc9c212a1c0794482811e87de291598e68aaeeefb7ee401b9f5"
+text = "从 `offset` 处读取小端序 IEEE 754 binary64 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_f64_le"
+based_on = "v1:sha256:54c855f141795746c858236d7f1755e54545f3714e19090f14da35f082b187d1"
+text = "以小端序在 `offset` 处写入 IEEE 754 binary64 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.read_f64_be"
+based_on = "v1:sha256:ad906d7ca9cc93a9eb87800fc9202f5cad3b16f13192cf2580e9fdc82c95c9de"
+text = "从 `offset` 处读取大端序 IEEE 754 binary64 浮点数；越界时返回 `None`。"
+
+[[entry]]
+kind = "fn"
+name = "bytes.write_f64_be"
+based_on = "v1:sha256:9079a89e796922d2b34b4979d4866c6393f5b77ed99af7a4f7ac5d9627421fda"
+text = "以大端序在 `offset` 处写入 IEEE 754 binary64 浮点数；越界时返回 `None`。"

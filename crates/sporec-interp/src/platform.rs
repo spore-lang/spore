@@ -11,7 +11,7 @@ impl From<DataValue> for Value {
             DataValue::Bool(b) => Data::Atom(Bool(b).into()).into(),
             DataValue::Int(n) => Data::Atom(Integer(n).into()).into(),
             DataValue::Str(s) => string(s),
-            DataValue::Bytes(bytes) => Data::Bytes(bytes.into(), 0).into(),
+            DataValue::Bytes(bytes) => Data::Bytes(bytes.into()).into(),
             DataValue::Handle(h) => Data::Handle(h).into(),
             DataValue::HandleOk(v) => Value::record(
                 T::named("builtin.HandleResult.Ok"),
@@ -27,24 +27,24 @@ impl From<DataValue> for Value {
     }
 }
 
-fn from_vm(value: &Value, ty: &Abi) -> Result<DataValue> {
+fn from_vm(value: Value, ty: &Abi) -> Result<DataValue> {
     match ty {
-        Abi::Unit if matches!(&**value, Data::Atom(t) if matches!(&**t, Unit)) => {
+        Abi::Unit if matches!(&*value, Data::Atom(t) if matches!(&**t, Unit)) => {
             Ok(DataValue::Unit)
         }
         Abi::Bool
-            if let Data::Atom(t) = &**value
+            if let Data::Atom(t) = &*value
                 && let Bool(b) = &**t =>
         {
             Ok(DataValue::Bool(*b))
         }
-        Abi::Int => Ok(DataValue::Int(native::integer(value)?)),
-        Abi::Str => Ok(DataValue::Str(native::text(value)?.to_owned())),
-        Abi::Bytes => Ok(DataValue::Bytes(native::raw_bytes(value)?)),
-        Abi::Handle if let Data::Handle(h) = &**value => Ok(DataValue::Handle(h.clone())),
+        Abi::Int => Ok(DataValue::Int(native::integer(&value)?)),
+        Abi::Str => Ok(DataValue::Str(native::text(&value)?.to_owned())),
+        Abi::Bytes => Ok(DataValue::Bytes(value.into_raw_bytes()?)),
+        Abi::Handle if let Data::Handle(h) = &*value => Ok(DataValue::Handle(h.clone())),
         Abi::HandleResult(ok) if value.tag() == Some("builtin.HandleResult.Ok") => {
             Ok(DataValue::HandleOk(Box::new(from_vm(
-                &value.field("value").ok_or("missing handle result")?,
+                value.field("value").ok_or("missing handle result")?,
                 ok,
             )?)))
         }
@@ -230,7 +230,7 @@ impl<S> Instance<'_, S> {
         loop {
             match self.vm.drive(control)? {
                 Boundary::Returned(value) => {
-                    let result = from_vm(&value, &output)?;
+                    let result = from_vm(value, &output)?;
                     // Pure connection creates no Ref and the ABI cannot
                     // carry one out. Cells live for exactly one export,
                     // including all its suspensions and cleanup steps.
@@ -248,7 +248,7 @@ impl<S> Instance<'_, S> {
                         return Err(format!("wrong arity for '{name}'"));
                     }
                     let inputs = args
-                        .iter()
+                        .into_iter()
                         .zip(&signature.inputs)
                         .map(|(arg, ty)| from_vm(arg, ty))
                         .collect::<Result<_>>()?;

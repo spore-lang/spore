@@ -3,6 +3,7 @@
 The compiler bundles the following modules.
 
 - **`builtin`** — preloaded automatically in every module (no `import` needed).
+- **`bytes`** — opt-in via `import bytes;`.
 - **`numeric`** — opt-in via `import numeric;`.
 - **`os`** — opt-in via `import os;`.
 - **`task`** — opt-in via `import task;`.
@@ -31,6 +32,9 @@ Ordinary definitions unfold within their module. Across modules, `pub` controls 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.induct`).
 - `Byte` is an alias for `numeric.U8`. Host channels carry `List[Byte]` without text conversion.
+- `ByteArray` is an immutable byte sequence. Its pure operations reduce at compile time. `ByteArray.slice(b, offset, length)` returns `Option[ByteArray]`. All offsets start at zero in the current slice, even for nested slices. Use `ByteArray.compact` when a small slice will outlive a large input.
+- `ByteArray.set` changes one byte. `ByteArray.write(dst, offset, src)` takes two arrays and replaces exactly `ByteArray.length(src)` bytes. Both return `Option[ByteArray]`. The original bytes remain observable through any aliases. The runtime can reuse storage on the last use.
+- Build with `new`, `from_list`, `push` or `append`. Inspect with `length`, `get` or `same`. Convert with `ByteArray.to_list` when an API such as the platform byte channel requires `List[Byte]`.
 - `Scalar` is a Unicode scalar value. `Scalar.to_int(c)` returns the code point. `Scalar.try_from_int(n)` returns `Option[Scalar]` and rejects surrogate code points.
 - `Str.scalars(text)` returns `List[Scalar]`. `Str.from_scalars(xs)` reverses the conversion. `Str.same` compares scalar sequences without normalization.
 - `Option[A]` has variants `Option[A].Some { value: x }` and `Option[A].None {}`.
@@ -53,17 +57,14 @@ Use `match` directly for custom inductive types. The standard library supplies `
 - `is_contr(A)`, `is_prop(A)` and `is_set(A)` use paths. `Id.is_prop(A)` and `Id.is_set(A)` use identity proofs; neither kind of uniqueness is implicit.
 - `Id.funext` (also `funext`) and `Path.funext` turn pointwise identities and paths into equality of pure functions. `Id.pointwise(p)(x)` and `Path.pointwise(p)(x)` go the other way at input `x`.
 
-### Mutable State and Host Handles
+### Mutable State and Host Handles (`~>` Primitives)
 
-- `Ref[A]` — runtime mutable cells (`~>` only):
+Runtime effectful primitives converge to two orthogonal types, both excluded from Kan carriers:
+
+- `Ref[A]` — in-language runtime mutable cell (`~>` only):
   - `Ref.new[A](initial: A) ~> Ref[A]`
   - `Ref.get[A](cell: Ref[A]) ~> A`
   - `Ref.set[A](cell: Ref[A], value: A) ~> Unit`
-- `ByteBuffer` holds a fixed number of mutable bytes. Operations use `~>`.
-  - `ByteBuffer.new(n)` returns `Option[ByteBuffer]`. A fresh buffer contains only zeroes.
-  - `ByteBuffer.write(b, offset, bytes)` copies a `List[Byte]`. `ByteBuffer.write_u32_le(b, offset, 256u32)` writes four bytes in little-endian order. A failed write returns `false` and leaves all bytes unchanged.
-  - `ByteBuffer.read_u32_le(b, offset)` returns `Option[numeric.U32]`. Multi-byte operations have both `_le` and `_be` forms.
-  - `ByteBuffer.snapshot(b, offset, n)` returns `Option[List[Byte]]`. Aliases share writes. Earlier snapshots retain their contents. Empty ranges are valid at the end of the buffer.
 - `HostHandle` — opaque host-issued resource token checked for owner, generation, and liveness.
 - `HandleResult[A]` — `HandleResult[A].Ok { value: v }` or `HandleResult[A].StaleHandle {}`.
 
@@ -86,6 +87,14 @@ fn id_round_trip(n: Int) -> (n + 0 ~= n + 0) {
   - `bits` and `from_bits` use `numeric.U32` or `numeric.U64` and preserve signed zeros and NaN payloads. Arithmetic produces a canonical quiet NaN for a NaN result.
   - `numeric.F32.from_f64` rounds to nearest with ties to even. Use `from_f64_down` and `from_f64_up` for outward bounds. Widen with `numeric.F64.from_f32`.
   - `same`, `lt` and `le` return false for a NaN operand. Both zeros compare equal. Use a runtime guard for comparison evidence. The identity type `~=` is separate from IEEE comparison.
+
+## `bytes` (`import bytes;`)
+
+Pure `pub open fn` little-endian (`_le`) and big-endian (`_be`) wire codecs over `ByteArray` and `numeric` fixed-width values (`->`, compile-time reducible):
+
+- Integer codecs: `read_u16_le`, `write_u16_le`, `read_u16_be`, `write_u16_be`, `read_u32_le`, `write_u32_le`, `read_u32_be`, `write_u32_be`, `read_u64_le`, `write_u64_le`, `read_u64_be`, `write_u64_be`.
+- IEEE 754 float codecs: `read_f32_le`, `write_f32_le`, `read_f32_be`, `write_f32_be`, `read_f64_le`, `write_f64_le`, `read_f64_be`, `write_f64_be`.
+- Read and write directly on the array or slice, including at unaligned offsets. Reads return `Option[T]` and writes return `Option[ByteArray]`. Both return `None` if the entire word does not fit. Float codecs preserve the exact bits, including NaN payloads and signed zero.
 
 ## `os` (`import os;`)
 

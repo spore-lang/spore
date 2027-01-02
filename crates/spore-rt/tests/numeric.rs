@@ -16,65 +16,54 @@ fn some(value: V) -> V {
 }
 
 #[test]
-fn native_buffer_views_keep_wire_bits_and_snapshot_isolation() {
-    let buf = some(call("builtin.ByteBuffer.new", vec![V::int(8)]));
-    let buffer = |op: &str, args: &[V]| {
-        let mut values = vec![buf.clone(), V::int(0)];
-        values.extend_from_slice(args);
-        call(&format!("builtin.ByteBuffer.{op}"), values)
-    };
-    let snap = || some(buffer("snapshot", &[V::int(8)]));
-    assert!(buffer("write_u8", &[V::byte(255)]).is_bool(true));
-    let initial = snap();
-    assert_eq!(some(buffer("read_u8", &[])).machine_int().unwrap(), U8(255));
-    for (kind, bits) in [
-        ("u16", U16(0xabcd)),
-        ("u32", U32(0x0102_0304)),
-        ("u64", U64(0x0102_0304_0506_0708)),
-        ("f32", U32(0x7f80_0042)),
-        ("f64", U64(0x8000_0000_0000_0000)),
+fn native_byte_array_ops_preserve_bits_and_value_isolation() {
+    let mut arr = some(call("builtin.ByteArray.new", vec![V::int(8)]));
+    arr = some(call(
+        "builtin.ByteArray.set",
+        vec![arr, V::int(0), V::byte(255)],
+    ));
+    let initial = some(call(
+        "builtin.ByteArray.slice",
+        vec![arr.clone(), V::int(0), V::int(8)],
+    ));
+    assert_eq!(
+        some(call("builtin.ByteArray.get", vec![arr.clone(), V::int(0)]))
+            .machine_int()
+            .unwrap(),
+        U8(255)
+    );
+    for (width_ty, bits) in [
+        ("numeric.U16", U16(0xabcd)),
+        ("numeric.U32", U32(0x0102_0304)),
+        ("numeric.U64", U64(0x0102_0304_0506_0708)),
     ] {
         let raw = V::machine_int_val(bits);
-        let float = kind.starts_with('f');
-        let ty = format!("numeric.{}", kind.to_uppercase());
-        let value = if float {
-            call(&format!("{ty}.from_bits"), vec![raw.clone()])
-        } else {
-            raw.clone()
-        };
         for order in ["le", "be"] {
-            let bytes = call(
-                &format!("{}.to_{order}_bytes", bits.ty_name()),
-                vec![raw.clone()],
-            );
-            assert!(
-                buffer(
-                    &format!("write_{kind}_{order}"),
-                    std::slice::from_ref(&value)
-                )
-                .is_bool(true)
-            );
-            assert!(
-                snap()
-                    .raw_bytes()
-                    .unwrap()
-                    .starts_with(&bytes.raw_bytes().unwrap())
-            );
-            let read = some(buffer(&format!("read_{kind}_{order}"), &[]));
-            let word = if float {
-                call(&format!("{ty}.bits"), vec![read])
-            } else {
-                read
-            };
-            assert_eq!(word.machine_int().unwrap(), bits);
-            let unpacked = some(call(
-                &format!("{}.from_{order}_bytes", bits.ty_name()),
-                vec![bytes],
+            let bytes = call(&format!("{width_ty}.to_{order}_bytes"), vec![raw.clone()]);
+            let expected = bytes.raw_bytes().unwrap();
+            let written = some(call(
+                "builtin.ByteArray.write",
+                vec![
+                    arr.clone(),
+                    V::int(0),
+                    call("builtin.ByteArray.from_list", vec![bytes]),
+                ],
             ));
+            let slice = some(call(
+                "builtin.ByteArray.slice",
+                vec![written.clone(), V::int(0), V::int(expected.len() as i64)],
+            ));
+            assert_eq!(slice.byte_array().unwrap().as_slice(), expected);
+            let slice = call("builtin.ByteArray.to_list", vec![slice]);
+            let unpacked = some(call(&format!("{width_ty}.from_{order}_bytes"), vec![slice]));
             assert_eq!(unpacked.machine_int().unwrap(), bits);
+            arr = written;
         }
     }
-    assert_eq!(initial.raw_bytes().unwrap(), [255, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        initial.byte_array().unwrap().as_slice(),
+        [255, 0, 0, 0, 0, 0, 0, 0]
+    );
 }
 
 #[test]
@@ -104,38 +93,29 @@ fn float_calls_reject_mismatched_values_and_widths() {
 }
 
 #[test]
-fn a_mistyped_host_write_never_mutates_the_buffer() {
-    let buf = some(call("builtin.ByteBuffer.new", vec![V::int(8)]));
-    let zero = V::int(0);
-    let one = V::byte(1);
-    let single = call("numeric.F32.from_int", vec![V::int(1)]);
-    let double = call("numeric.F64.from_f32", vec![single.clone()]);
-    for (ty, wrong) in [
-        ("u16", one.clone()),
-        ("u32", one.clone()),
-        ("u64", one),
-        ("f32", double),
-        ("f64", single),
-    ] {
-        for order in ["le", "be"] {
-            let op = format!("builtin.ByteBuffer.write_{ty}_{order}");
-            let rejected = invoke(&op, vec![buf.clone(), zero.clone(), wrong.clone()]);
-            assert!(rejected.is_err(), "{op}");
-        }
-    }
-    let wrong = V::machine_int_val(U16(0x101));
+fn mistyped_byte_array_inputs_reject_without_mutating() {
+    let arr = some(call("builtin.ByteArray.new", vec![V::int(8)]));
+    let wrong_u16 = V::machine_int_val(U16(0x101));
     assert!(
         invoke(
-            "builtin.ByteBuffer.write_u8",
-            vec![buf.clone(), zero.clone(), wrong]
+            "builtin.ByteArray.set",
+            vec![arr.clone(), V::int(0), wrong_u16.clone()],
         )
         .is_err()
     );
+    assert!(
+        invoke(
+            "builtin.ByteArray.write",
+            vec![arr.clone(), V::int(0), V::bytes(vec![1])]
+        )
+        .is_err()
+    );
+    assert!(invoke("builtin.ByteArray.push", vec![arr.clone(), wrong_u16]).is_err());
     let bytes = some(call(
-        "builtin.ByteBuffer.snapshot",
-        vec![buf, zero, V::int(8)],
+        "builtin.ByteArray.slice",
+        vec![arr, V::int(0), V::int(8)],
     ));
-    assert_eq!(bytes.raw_bytes().unwrap(), [0; 8]);
+    assert_eq!(bytes.byte_array().unwrap().as_slice(), [0; 8]);
 }
 
 #[test]
@@ -199,4 +179,66 @@ fn native_scalars_reject_surrogates_and_keep_supplementary_code_points() {
     let past = some(next);
     let invalid = call("builtin.Scalar.try_from_u32", vec![past]);
     assert_eq!(invalid.tag(), Some("builtin.Option.None"));
+}
+
+#[test]
+fn every_wire_codec_observes_only_the_visible_range_and_preserves_bits() {
+    use spore_rt::float::FloatBits::{F32, F64};
+
+    let base = V::byte_array_val(vec![0xa5; 20].into());
+    for (ty, value, bytes) in [
+        ("u16", V::machine_int_val(U16(0xabcd)), vec![0xab, 0xcd]),
+        (
+            "u32",
+            V::machine_int_val(U32(0x89abcdef)),
+            vec![0x89, 0xab, 0xcd, 0xef],
+        ),
+        (
+            "u64",
+            V::machine_int_val(U64(0x0102030405060708)),
+            vec![1, 2, 3, 4, 5, 6, 7, 8],
+        ),
+        ("f32", V::float_val(F32(0x7f800001)), vec![0x7f, 0x80, 0, 1]),
+        (
+            "f64",
+            V::float_val(F64(1 << 63)),
+            vec![0x80, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ] {
+        let size = bytes.len() + 2;
+        let view = some(call(
+            "builtin.ByteArray.slice",
+            vec![base.clone(), V::int(2), V::int(size as i64)],
+        ));
+        for order in ["le", "be"] {
+            let write = format!("bytes.write_{ty}_{order}");
+            let read = format!("bytes.read_{ty}_{order}");
+            let mut expected = bytes.clone();
+            if order == "le" {
+                expected.reverse();
+            }
+            expected.insert(0, 0xa5);
+            expected.push(0xa5);
+            let result = some(call(&write, vec![view.clone(), V::int(1), value.clone()]));
+            assert_eq!(result.byte_array().unwrap().as_slice(), expected);
+            let word = some(call(&read, vec![result, V::int(1)]));
+            assert_eq!(word.render().unwrap(), value.render().unwrap());
+            // The parent has room, the view does not.
+            for off in [-1, 3, i64::MAX] {
+                assert_eq!(
+                    call(&read, vec![view.clone(), V::int(off)]).tag(),
+                    Some("builtin.Option.None")
+                );
+                assert_eq!(
+                    call(&write, vec![view.clone(), V::int(off), value.clone()]).tag(),
+                    Some("builtin.Option.None")
+                );
+            }
+            assert!(invoke(&write, vec![view.clone(), V::int(0), V::byte(0)]).is_err());
+            assert_eq!(view.byte_array().unwrap().as_slice(), vec![0xa5; size]);
+        }
+    }
+    assert_eq!(base.byte_array().unwrap().as_slice(), [0xa5; 20]);
+    assert!(primitive("vendor.bytes.read_f32_be").is_none());
+    assert!(primitive("bytes.write_u32_le_extra").is_none());
 }

@@ -1,4 +1,4 @@
-use super::buffer::ByteList;
+use super::buffer::{ByteArray, ByteList};
 use super::machine_int::MachineInt;
 use super::{Node, Result, Runtime, Value};
 use std::{cell::OnceCell, rc::Rc};
@@ -39,13 +39,11 @@ impl Value {
         let Some(tail) = tail else {
             return Ok(Self::index(items));
         };
-        // A second storage owner can be a writable buffer. Don't extend its
-        // copy-on-write lifetime, or pin a large allocation for a short suffix.
+        // A long-lived index can pin a large allocation through a short view.
+        // All other immutable views can share storage until an actual write.
         items.push(match &*tail.0 {
-            Node::Bytes(bytes, start)
-                if Rc::strong_count(bytes) > 1 || *start > bytes.len() / 2 =>
-            {
-                Self::bytes(bytes[*start..].to_vec())
+            Node::Bytes(bytes) if bytes.is_short_window() => {
+                Self::byte_list(bytes.clone().compact()?)
             }
             _ => tail,
         });
@@ -57,6 +55,7 @@ impl Value {
                 let value = usize::try_from(args[0].integer()?).ok().and_then(|i| {
                     items.get(i).cloned().or_else(|| {
                         tail.compact()?
+                            .as_slice()
                             .get(i - items.len())
                             .copied()
                             .map(Self::byte)
@@ -84,7 +83,7 @@ impl Value {
             self = self.required("rest")?;
         }
         match &*self.0 {
-            Node::Bytes(bytes, start) if *start < bytes.len() => return Ok((acc, Some(self))),
+            Node::Bytes(bytes) if !bytes.is_empty() => return Ok((acc, Some(self))),
             Node::Scalars(text, start) => {
                 for c in text.as_str()?[*start..].chars() {
                     acc = step(acc, Self::scalar(c))?;
@@ -142,7 +141,7 @@ impl Value {
         }
     }
     pub fn bytes(bytes: Vec<u8>) -> Self {
-        Self(Rc::new(Node::Bytes(bytes.into(), 0)))
+        Self::byte_list(bytes.into())
     }
     pub fn byte(n: u8) -> Self {
         thread_local! {
@@ -161,7 +160,7 @@ impl Value {
         let mut count = 0;
         loop {
             match &*xs.0 {
-                Node::Bytes(bytes, start) => return Ok(count + (bytes.len() - start)),
+                Node::Bytes(bytes) => return Ok(count + bytes.len()),
                 Node::Scalars(text, start) => {
                     return Ok(count + text.as_str()?[*start..].chars().count());
                 }
@@ -193,15 +192,14 @@ impl Value {
     }
 
     pub fn raw_bytes(&self) -> Result<Vec<u8>> {
-        self.collect_bytes(usize::MAX)?
-            .ok_or_else(|| "cannot allocate byte list".into())
+        self.collect_bytes()
     }
 }
 
 impl ByteList for Value {
-    fn compact(&self) -> Option<&[u8]> {
+    fn compact(&self) -> Option<&ByteArray> {
         match &*self.0 {
-            Node::Bytes(bytes, start) => Some(&bytes[*start..]),
+            Node::Bytes(bytes) => Some(bytes),
             _ => None,
         }
     }
@@ -234,7 +232,7 @@ impl Runtime {
         let mut apply = |acc, item| self.call(step.clone(), vec![acc, item]);
         let (mut acc, tail) = list.fold_prefix(acc, &mut apply)?;
         if let Some(bytes) = tail.as_ref().and_then(Value::compact) {
-            for &byte in bytes {
+            for &byte in bytes.as_slice() {
                 acc = apply(acc, Value::byte(byte))?;
             }
         }
@@ -289,7 +287,10 @@ fn array_index_keeps_compact_storage_but_not_the_list_spine() -> Result<()> {
         "builtin.List.Item",
         "",
         vec![
-            ("rest", Value(Rc::new(Node::Bytes(bytes, 1)))),
+            (
+                "rest",
+                Value::byte_list(ByteArray::from(bytes).tail().unwrap()),
+            ),
             ("value", Value::byte(9)),
         ],
     );
@@ -309,18 +310,24 @@ fn array_index_keeps_compact_storage_but_not_the_list_spine() -> Result<()> {
 }
 
 #[test]
-fn retaining_an_index_does_not_force_a_later_buffer_write_to_detach() -> Result<()> {
-    let buffer = crate::buffer::ByteBuffer::new(&8.into()).unwrap();
-    let bytes = buffer.snapshot(&0.into(), &8.into()).unwrap();
-    let storage = Rc::as_ptr(&bytes);
-    let get = Value(Rc::new(Node::Bytes(bytes, 0))).array_index()?;
-    assert!(buffer.write_bytes(&0.into(), &1u32.to_le_bytes()));
-    assert_eq!(
-        Rc::as_ptr(&buffer.snapshot(&0.into(), &8.into()).unwrap()),
-        storage
-    );
+fn a_byte_index_shares_the_full_array_until_a_write_changes_its_contents() -> Result<()> {
+    let array = ByteArray::new(&8.into())?.unwrap();
+    let storage = array.as_slice().as_ptr();
+    let list = Value::byte_list(array.clone());
+    let source = Rc::downgrade(&list.0);
+    let get = list.array_index()?;
+    drop(list);
+    assert!(source.upgrade().is_some());
+    let unchanged = array.set(&0.into(), 0)?.unwrap();
+    assert_eq!(unchanged.as_slice().as_ptr(), storage);
+    let updated = unchanged
+        .write_bytes(&0.into(), &1u32.to_le_bytes())?
+        .unwrap();
+    assert_ne!(updated.as_slice().as_ptr(), storage);
+    assert_eq!(updated.as_slice()[0], 1);
     let old = Runtime::default().call(get, vec![Value::int(0), Value::byte(7)])?;
     assert_eq!(old.machine_int()?, MachineInt::U8(0));
+    assert!(source.upgrade().is_none());
     Ok(())
 }
 
@@ -328,7 +335,7 @@ fn retaining_an_index_does_not_force_a_later_buffer_write_to_detach() -> Result<
 fn short_byte_indices_release_the_backing_store_and_nested_lists_stay_elements() -> Result<()> {
     let bytes = Rc::new(vec![1, 2, 3, 4]);
     let backing = Rc::downgrade(&bytes);
-    let tail = Value(Rc::new(Node::Bytes(bytes, 3)));
+    let tail = Value::byte_list(ByteArray::from(bytes).slice(&3.into(), &1.into()).unwrap());
     let get = tail.array_index()?;
     let nested = Value::list("", "", [tail].into_iter()).array_index()?;
     let mut vm = Runtime::default();
@@ -411,5 +418,35 @@ fn length_counts_linked_prefixes_and_compact_suffixes_without_expanding_them() -
         Value::list("", "", [Value::int(42)].into_iter()).list_length()?,
         1
     );
+    Ok(())
+}
+
+#[test]
+fn projecting_a_dead_field_can_transfer_a_unique_array_but_never_mutates_an_alias() -> Result<()> {
+    let bytes = ByteArray::from(vec![1, 2, 3, 4]);
+    let address = bytes.as_slice().as_ptr();
+    let mut state = Value::record(
+        "State",
+        "State",
+        vec![
+            ("data", Value::byte_array_val(bytes)),
+            ("count", Value::int(42)),
+        ],
+    );
+    let alias = state.clone();
+    let shared = state.take_field("data").unwrap().into_byte_array()?;
+    let updated = shared.set(&0.into(), 9)?.unwrap();
+    assert_ne!(updated.as_slice().as_ptr(), address);
+    assert_eq!(
+        alias.required("data")?.byte_array()?.as_slice(),
+        [1, 2, 3, 4]
+    );
+    drop(alias);
+    assert!(state.take_field("missing").is_none());
+    let unique = state.take_field("data").unwrap().into_byte_array()?;
+    let updated = unique.write_bytes(&0.into(), &5u32.to_le_bytes())?.unwrap();
+    assert_eq!(updated.as_slice().as_ptr(), address);
+    assert_eq!(updated.as_slice(), [5, 0, 0, 0]);
+    assert_eq!(state.required("count")?.integer()?, &42.into());
     Ok(())
 }

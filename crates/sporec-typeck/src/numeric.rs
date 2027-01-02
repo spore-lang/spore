@@ -1,5 +1,6 @@
 //! Literal parsing and definitional reduction for numeric Core terms.
 use num_bigint::{BigInt, BigUint};
+use spore_numeric::bytes::ByteArray as Bytes;
 use spore_numeric::float::{RoundMode, round_ratio_to_float};
 pub use spore_numeric::{
     float::FloatBits,
@@ -350,12 +351,16 @@ pub fn scalar_primitive(
 }
 
 fn byte_list(bytes: Vec<u8>) -> super::T {
+    byte_prefix(&bytes, None)
+}
+
+fn byte_prefix(bytes: &[u8], suffix: Option<super::T>) -> super::T {
     use super::core::Form::{MachineInt as M, Nominal, Record};
     let elem = super::T::named("numeric.U8");
     let empty = super::T::from(Nominal("builtin.List.Empty".into(), vec![elem.clone()]));
     let item = super::T::from(Nominal("builtin.List.Item".into(), vec![elem]));
-    let mut list = super::T::from(Record(empty, vec![]));
-    for byte in bytes.into_iter().rev() {
+    let mut list = suffix.unwrap_or_else(|| Record(empty, vec![]).into());
+    for &byte in bytes.iter().rev() {
         list = Record(
             item.clone(),
             vec![
@@ -378,6 +383,9 @@ fn closed_bytes(mut cur: super::T, eval: &mut dyn FnMut(&super::T) -> super::T) 
                 let M(MachineInt::U8(b)) = &*head else {
                     return None;
                 };
+                if bytes.len() == MAX_STATIC_BYTE_ARRAY {
+                    return None;
+                }
                 bytes.push(*b);
                 cur = eval(&fs.iter().find(|(k, _)| k == "rest")?.1);
             }
@@ -385,6 +393,121 @@ fn closed_bytes(mut cur: super::T, eval: &mut dyn FnMut(&super::T) -> super::T) 
             _ => return None,
         }
     }
+}
+
+const MAX_STATIC_BYTE_ARRAY: usize = 1_048_576;
+
+fn opt_record(elem_ty: super::T, val: Option<super::T>) -> super::T {
+    use super::core::Form::{Nominal, Record};
+    let variant = if val.is_some() { "Some" } else { "None" };
+    let ty = super::T::from(Nominal(format!("builtin.Option.{variant}"), vec![elem_ty]));
+    let fields = val.map_or_else(Vec::new, |v| vec![("value".into(), v)]);
+    Record(ty, fields).into()
+}
+
+/// Evaluates pure closed `builtin.ByteArray.*` operations in static/definitional reduction.
+pub fn byte_array_primitive(
+    op_name: &str,
+    args: &[super::T],
+    eval: &mut dyn FnMut(&super::T) -> super::T,
+) -> Option<super::T> {
+    use super::core::Form::{Bool, ByteArray, Integer, MachineInt as M};
+
+    let option = |value: Option<Bytes>| {
+        opt_record(
+            super::T::builtin("ByteArray"),
+            value.map(|b| ByteArray(b).into()),
+        )
+    };
+    let method = op_name.strip_prefix("builtin.ByteArray.")?;
+    Some(match (method, args) {
+        ("new", [n]) => {
+            let Integer(len) = &*eval(n) else { return None };
+            // Exceeding the materialization budget is not a failed allocation.
+            if let Ok(n) = u64::try_from(len)
+                && n > MAX_STATIC_BYTE_ARRAY as u64
+                && n <= i64::MAX as u64
+            {
+                return None;
+            }
+            option(Bytes::new(len).ok()?)
+        }
+        ("from_list", [xs]) => ByteArray(closed_bytes(eval(xs), eval)?.into()).into(),
+        ("length", [b]) => {
+            let ByteArray(bs) = &*eval(b) else {
+                return None;
+            };
+            Integer(bs.len().into()).into()
+        }
+        ("get", [b, off]) => {
+            let (ByteArray(bs), Integer(o)) = (&*eval(b), &*eval(off)) else {
+                return None;
+            };
+            opt_record(
+                super::T::named("numeric.U8"),
+                bs.get(o).map(|v| M(MachineInt::U8(v)).into()),
+            )
+        }
+        ("set", [b, off, val]) => {
+            let (ByteArray(bs), Integer(o), M(MachineInt::U8(v))) =
+                (&*eval(b), &*eval(off), &*eval(val))
+            else {
+                return None;
+            };
+            option(bs.clone().set(o, *v).ok()?)
+        }
+        ("write", [b, off, src]) => {
+            let (ByteArray(bs), Integer(o), ByteArray(source)) =
+                (&*eval(b), &*eval(off), &*eval(src))
+            else {
+                return None;
+            };
+            option(bs.clone().write(o, source.clone()).ok()?)
+        }
+        ("slice", [b, off, len]) => {
+            let (ByteArray(bs), Integer(o), Integer(n)) = (&*eval(b), &*eval(off), &*eval(len))
+            else {
+                return None;
+            };
+            option(bs.slice(o, n))
+        }
+        ("to_list", [b]) => {
+            let ByteArray(bs) = &*eval(b) else {
+                return None;
+            };
+            // Expose one constructor per reduction, even for a megabyte of zeros.
+            // Subsequent demands share the existing backing store and spend their own fuel.
+            let rest = bs.tail().filter(|tail| !tail.is_empty()).map(|tail| {
+                super::T::global("builtin.ByteArray.to_list").call(vec![ByteArray(tail).into()])
+            });
+            byte_prefix(&bs.as_slice()[..bs.len().min(1)], rest)
+        }
+        ("push", [b, val]) => {
+            let (ByteArray(bs), M(MachineInt::U8(v))) = (&*eval(b), &*eval(val)) else {
+                return None;
+            };
+            if bs.len() >= MAX_STATIC_BYTE_ARRAY {
+                return None;
+            }
+            ByteArray(bs.clone().push(*v).ok()?).into()
+        }
+        ("append", [l, r]) => {
+            let (ByteArray(a), ByteArray(b)) = (&*eval(l), &*eval(r)) else {
+                return None;
+            };
+            if a.len().checked_add(b.len())? > MAX_STATIC_BYTE_ARRAY {
+                return None;
+            }
+            ByteArray(a.clone().append(b.clone()).ok()?).into()
+        }
+        ("same", [l, r]) => {
+            let (ByteArray(a), ByteArray(b)) = (&*eval(l), &*eval(r)) else {
+                return None;
+            };
+            Bool(a == b).into()
+        }
+        _ => return None,
+    })
 }
 
 /// Evaluates pure closed `numeric.*` operations in static/definitional reduction.
@@ -529,6 +652,118 @@ mod tests {
                 "numeric.I8.divide",
                 &[x, M(MachineInt::I8(0)).into()],
                 &mut T::clone
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn byte_array_primitives_reduce_closed_inputs_and_stay_neutral_on_open_ones() {
+        use crate::core::Form::{Bool, ByteArray as BA, Integer};
+        let eval = |op: &str, args: &[T]| byte_array_primitive(op, args, &mut T::clone);
+        let unwrap_some = |opt: T| -> T {
+            let Record(tag, fields) = &*opt else {
+                panic!("expected option, got {opt}");
+            };
+            assert!(tag.is("builtin.Option.Some"), "expected Some, got {opt}");
+            fields.iter().find(|(k, _)| k == "value").unwrap().1.clone()
+        };
+
+        let none = eval("builtin.ByteArray.new", &[Integer((-1).into()).into()]).unwrap();
+        assert!(matches!(&*none, Record(tag, _) if tag.is("builtin.Option.None")));
+        let huge = Integer(BigInt::from(usize::MAX) + 1).into();
+        let none_huge = eval("builtin.ByteArray.new", &[huge]).unwrap();
+        assert!(matches!(&*none_huge, Record(tag, _) if tag.is("builtin.Option.None")));
+        assert!(
+            eval(
+                "builtin.ByteArray.new",
+                &[Integer((MAX_STATIC_BYTE_ARRAY + 1).into()).into()]
+            )
+            .is_none()
+        );
+
+        let arr = unwrap_some(eval("builtin.ByteArray.new", &[Integer(4.into()).into()]).unwrap());
+        let set = unwrap_some(
+            eval(
+                "builtin.ByteArray.set",
+                &[
+                    arr.clone(),
+                    Integer(1.into()).into(),
+                    M(MachineInt::U8(0x42)).into(),
+                ],
+            )
+            .unwrap(),
+        );
+        let wrote = unwrap_some(
+            eval(
+                "builtin.ByteArray.write",
+                &[
+                    set,
+                    Integer(2.into()).into(),
+                    BA(vec![0xab, 0xcd].into()).into(),
+                ],
+            )
+            .unwrap(),
+        );
+        let pushed = eval(
+            "builtin.ByteArray.push",
+            &[wrote.clone(), M(MachineInt::U8(0xff)).into()],
+        )
+        .unwrap();
+        let appended = eval("builtin.ByteArray.append", &[pushed, arr.clone()]).unwrap();
+        assert_eq!(
+            eval("builtin.ByteArray.length", std::slice::from_ref(&appended)),
+            Some(Integer(9.into()).into())
+        );
+        let sliced = unwrap_some(
+            eval(
+                "builtin.ByteArray.slice",
+                &[wrote, Integer(1.into()).into(), Integer(3.into()).into()],
+            )
+            .unwrap(),
+        );
+        let expected = vec![0x42, 0xab, 0xcd];
+        assert_eq!(sliced, BA(expected.clone().into()).into());
+        let rebuilt = eval("builtin.ByteArray.from_list", &[byte_list(expected)]).unwrap();
+        let head = eval("builtin.ByteArray.to_list", &[sliced]).unwrap();
+        let Record(tag, fields) = &*head else {
+            panic!()
+        };
+        assert!(tag.is("builtin.List.Item"));
+        assert_eq!(fields[0].1, M(MachineInt::U8(0x42)).into());
+        assert!(!matches!(&*fields[1].1, Record(..)));
+        assert_eq!(
+            eval(
+                "builtin.ByteArray.same",
+                &[rebuilt, T::from(BA(vec![0x42, 0xab, 0xcd].into()))]
+            ),
+            Some(Bool(true).into())
+        );
+        let oob = eval(
+            "builtin.ByteArray.get",
+            &[arr.clone(), Integer((-1).into()).into()],
+        )
+        .unwrap();
+        assert!(matches!(&*oob, Record(tag, _) if tag.is("builtin.Option.None")));
+        let unknown: T = Record(
+            T::builtin("List.Item"),
+            vec![
+                ("value".into(), T::named("unknown")),
+                ("rest".into(), byte_list(vec![1])),
+            ],
+        )
+        .into();
+        assert!(
+            eval(
+                "builtin.ByteArray.from_list",
+                std::slice::from_ref(&unknown)
+            )
+            .is_none()
+        );
+        assert!(
+            eval(
+                "builtin.ByteArray.write",
+                &[arr, Integer(0.into()).into(), unknown]
             )
             .is_none()
         );

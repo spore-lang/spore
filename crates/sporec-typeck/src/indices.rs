@@ -469,6 +469,7 @@ impl Checker {
             | (MachineInt(_), MachineInt(_))
             | (Float(_), Float(_))
             | (Natural(_), Natural(_))
+            | (ByteArray(_), ByteArray(_))
             | (Text(_), Text(_)) => a != b,
             (Nominal(x, xs), Nominal(y, ys)) => {
                 x != y || xs.iter().zip(ys).any(|(p, q)| self.disjoint(env, p, q))

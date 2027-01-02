@@ -708,6 +708,9 @@ impl Image {
             _ if n.starts_with("builtin.Scalar.") => {
                 return numeric::scalar_primitive(n, args, &mut |t| go(t));
             }
+            _ if n.starts_with("builtin.ByteArray.") => {
+                return numeric::byte_array_primitive(n, args, &mut |t| go(t));
+            }
             _ if n.starts_with("numeric.") => {
                 return numeric::machine_primitive(n, args, &mut |t| go(t));
             }

@@ -78,6 +78,7 @@ mod tests {
             keys: vec![],
             view: Default::default(),
             functions: vec![],
+            byte_arrays: vec![],
         }
     }
 

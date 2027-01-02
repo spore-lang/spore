@@ -168,57 +168,72 @@ fn indirect_projection_flows_through_a_container() {
 }
 
 #[test]
-fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
+fn byte_array_updates_preserve_previous_values_and_mixed_compact_tails() {
     let output = compare(
         tempfile::tempdir().unwrap().path(),
         r#"
+        import bytes;
         import numeric;
         static huge = 18446744073709551616;
 
-        fn capacity(n: Int) ~> Int {
-            match ByteBuffer.new(n) {
+        fn capacity(n: Int) -> Int {
+            match ByteArray.new(n) {
                 Option.None {} => -1,
-                Option.Some { value: let b } => ByteBuffer.length(b),
+                Option.Some { value: let b } => ByteArray.length(b),
             }
         }
 
-        fn decode(result: Option[List[Byte]]) -> Int {
+        fn decode(result: Option[ByteArray]) -> Int {
             match result {
                 Option.None {} => -1,
                 Option.Some { value: let bytes } =>
-                    List.fold_left[Byte, Int]((n, b) => 256 * n + numeric.U8.to_int(b), 0, bytes),
+                    List.fold_left[Byte, Int]((n, b) => 256 * n + numeric.U8.to_int(b), 0, ByteArray.to_list(bytes)),
             }
         }
 
-        fn main() ~> (: Int, : Int, : Int, : Int, : Bool, : Int, : Int, : Int, : Int, : Int) {
-            match ByteBuffer.new(4) {
+        fn main() -> (: Int, : Int, : Int, : Int, : Bool, : Int, : Int, : Int, : Int, : Int) {
+            match ByteArray.new(4) {
                 Option.None {} => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
-                Option.Some { value: let b } => {
-                    let original = ByteBuffer.snapshot(b, 0, 4);
-                    let word = ByteBuffer.write_u32_le(b, 0, 67305985u32);
-                    let snapshot = ByteBuffer.snapshot(b, 0, 4);
-                    let get = match snapshot {
-                        Option.Some { value: let bytes } => Array.from_list[Byte](bytes).get_or,
-                        _ => Array.from_list[Byte]([]).get_or,
-                    };
-                    let shifted = match snapshot {
-                        Option.Some { value: List.Item { rest: let tail, ... } } =>
-                            ByteBuffer.write(b, 0, tail),
-                        _ => false,
-                    };
-                    let first = decode(ByteBuffer.snapshot(b, 0, 1));
-                    let replaced = match snapshot {
-                        Option.Some { value: List.Item { rest: let tail, ... } } =>
-                            ByteBuffer.write(b, 0, List[Byte].Item { value: 9u8, rest: tail }),
-                        _ => false,
-                    };
-                    let ok = if word, shifted, first == 2, replaced,
-                        numeric.U8.to_int(get(0, 0u8)) == 1,
-                        numeric.U8.to_int(get(huge, 7u8)) == 7 { true } else { false };
-                    (capacity(-1), capacity(huge), capacity(0), decode(original), ok,
-                     decode(snapshot), decode(ByteBuffer.snapshot(b, 0, 4)),
-                     decode(ByteBuffer.snapshot(b, 1, 2)), decode(ByteBuffer.snapshot(b, 4, 0)),
-                     decode(ByteBuffer.snapshot(b, 1, huge)))
+                Option.Some { value: let b0 } => {
+                    let original = ByteArray.slice(b0, 0, 4);
+                    match bytes.write_u32_le(b0, 0, 67305985u32) {
+                        Option.None {} => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
+                        Option.Some { value: let b1 } => {
+                            let snapshot = ByteArray.slice(b1, 0, 4);
+                            let get = match snapshot {
+                                Option.Some { value: let bytes } => Array.from_list[Byte](ByteArray.to_list(bytes)).get_or,
+                                _ => Array.from_list[Byte]([]).get_or,
+                            };
+                            let shifted = match ByteArray.slice(b1, 1, 3) {
+                                Option.Some { value: let tail } =>
+                                    ByteArray.write(b1, 0, tail),
+                                _ => Option[ByteArray].None {},
+                            };
+                            match shifted {
+                                Option.None {} => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
+                                Option.Some { value: let b2 } => {
+                                    let first = decode(ByteArray.slice(b2, 0, 1));
+                                    let replaced = match ByteArray.to_list(b1) {
+                                        List.Item { rest: let tail, ... } =>
+                                            ByteArray.write(b2, 0, ByteArray.from_list(List[Byte].Item { value: 9u8, rest: tail })),
+                                        _ => Option[ByteArray].None {},
+                                    };
+                                    match replaced {
+                                        Option.None {} => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
+                                        Option.Some { value: let b3 } => {
+                                            let ok = if first == 2,
+                                                numeric.U8.to_int(get(0, 0u8)) == 1,
+                                                numeric.U8.to_int(get(huge, 7u8)) == 7 { true } else { false };
+                                            (capacity(-1), capacity(huge), capacity(0), decode(original), ok,
+                                             decode(snapshot), decode(ByteArray.slice(b3, 0, 4)),
+                                             decode(ByteArray.slice(b3, 1, 2)), decode(ByteArray.slice(b3, 4, 0)),
+                                             decode(ByteArray.slice(b3, 1, huge)))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -231,15 +246,60 @@ fn byte_buffer_snapshots_survive_aliasing_and_mixed_compact_tails() {
 }
 
 #[test]
-fn byte_buffer_snapshots_render_with_the_callers_byte_alias() {
+fn byte_array_cow_chain_preserves_aliases_and_roundtrips_codecs() {
+    let output = compare(
+        tempfile::tempdir().unwrap().path(),
+        r#"
+        import bytes;
+        import numeric;
+
+        fn step(arr: ByteArray, left: Nat, i: Int) -> ByteArray {
+            match left {
+                Nat.Zero {} => arr,
+                Nat.Succ { previous: let prev } =>
+                    match ByteArray.set(arr, i % 16, numeric.U8.from_int_wrap(i)) {
+                        Option.Some { value: let next } => step(next, prev, i + 1),
+                        Option.None {} => arr,
+                    },
+            }
+        }
+
+        fn main() -> (: Bool, : Int, : Int) {
+            match (ByteArray.new(16), Int.to_nat(64)) {
+                (Option.Some { value: let initial }, Option.Some { value: let n }) => {
+                    let updated = step(initial, n, 0);
+                    let pushed = ByteArray.push(updated, 0xffu8);
+                    match bytes.write_f64_be(pushed, 0, 3.5f64) {
+                        Option.None {} => (false, -1, -1),
+                        Option.Some { value: let encoded } => match bytes.read_f64_be(encoded, 0) {
+                            Option.Some { value: let d } => (
+                                numeric.F64.same(d, 3.5f64),
+                                ByteArray.length(initial),
+                                ByteArray.length(encoded),
+                            ),
+                            Option.None {} => (false, -1, -1),
+                        }
+                    }
+                },
+                _ => (false, -1, -1),
+            }
+        }
+        "#,
+    );
+    assert_eq!(output, "(true, 16, 17)\n");
+}
+
+#[test]
+fn byte_array_slices_render_with_the_callers_byte_alias() {
     let output = compare(
         tempfile::tempdir().unwrap().path(),
         r#"
         import os;
-        fn main() ~> Option[List[os.Byte]] {
-            match ByteBuffer.new(1) {
+        fn main() -> Option[List[os.Byte]] {
+            let data = ByteArray.from_list([1u8, 0u8, 2u8]);
+            match ByteArray.slice(data, 1, 1) {
                 Option.None {} => Option[List[os.Byte]].None {},
-                Option.Some { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+                Option.Some { value: let b } => Option[List[os.Byte]].Some { value: ByteArray.to_list(b) },
             }
         }
         "#,
@@ -253,10 +313,10 @@ fn runtime_and_source_byte_lists_share_the_callers_alias_in_one_result() {
         tempfile::tempdir().unwrap().path(),
         r#"
         import os;
-        fn main() ~> (: Option[List[os.Byte]], : Option[List[os.Byte]]) {
-            let actual = match ByteBuffer.new(1) {
+        fn main() -> (: Option[List[os.Byte]], : Option[List[os.Byte]]) {
+            let actual = match ByteArray.new(1) {
                 Option.None {} => Option[List[Byte]].None {},
-                Option.Some { value: let b } => ByteBuffer.snapshot(b, 0, 1),
+                Option.Some { value: let b } => Option[List[Byte]].Some { value: ByteArray.to_list(b) },
             };
             let rebuilt = match actual {
                 Option.Some { value: List.Item { value: let byte, ... } } =>
@@ -272,22 +332,80 @@ fn runtime_and_source_byte_lists_share_the_callers_alias_in_one_result() {
 }
 
 #[test]
-fn byte_buffer_range_and_word_failures_are_atomic() {
+fn byte_array_field_updates_preserve_later_siblings_guards_and_captures() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        import bytes;
+        type State { field data: ByteArray; field sum: Int; }
+        fn original(s: State) -> Bool {
+            ByteArray.same(s.data, ByteArray.from_list([1u8, 2u8]))
+        }
+        fn update(s: State) -> Int {
+            let current = s.data;
+            match bytes.write_u16_le(current, 0, 0x0403u16) {
+                Option.Some { value: let next } => if Option.Some { value: 0x0304u16 } = bytes.read_u16_be(next, 0) {
+                    s.sum + 1
+                } else { -1 },
+                _ => -2,
+            }
+        }
+        fn guard(s: State) -> Bool {
+            if Option.Some { value: let next } = ByteArray.set(s.data, 1, 5u8),
+            Option.Some { value: 2u8 } = ByteArray.get(s.data, 1) {
+                ByteArray.same(next, ByteArray.from_list([1u8, 5u8]))
+            } else { false }
+        }
+        fn capture(s: State) -> Bool {
+            let old = () => original(s);
+            let next = ByteArray.push(s.data, 3u8);
+            if ByteArray.length(next) == 3 { old() } else { false }
+        }
+        fn share(s: State) -> Bool {
+            let n = update(s);
+            if n == 42 { original(s) } else { false }
+        }
+        fn fresh() -> State { State { data: ByteArray.from_list([1u8, 2u8]), sum: 41 } }
+        fn main() -> (: Int, : Bool, : Bool, : Bool) {
+            (update(fresh()), guard(fresh()), capture(fresh()), share(fresh()))
+        }
+    "#,
+    );
+    assert_eq!(output, "(42, true, true, true)\n");
+}
+
+#[test]
+fn byte_array_range_and_word_failures_return_none_without_mutating() {
     let output = compare(
         tempfile::tempdir().unwrap().path(),
         r#"
-        fn main() ~> (: Bool, : Bool, : Bool, : Bool, : Bool, : Option[List[Byte]]) {
-            match ByteBuffer.new(4) {
+        import bytes;
+        fn is_some(x: Option[ByteArray]) -> Bool {
+            match x {
+                Option.Some { ... } => true,
+                Option.None {} => false,
+            }
+        }
+        fn main() -> (: Bool, : Bool, : Bool, : Bool, : Bool, : Option[List[Byte]]) {
+            match ByteArray.new(4) {
                 Option.None {} =>
                     (false, false, false, false, false, Option[List[Byte]].None {}),
-                Option.Some { value: let b } => (
-                    ByteBuffer.write_u32_le(b, 0, 4294967295u32),
-                    ByteBuffer.write(b, 3, [0u8, 1u8]),
-                    ByteBuffer.write(b, 4, []),
-                    ByteBuffer.write(b, 5, []),
-                    ByteBuffer.write_u32_le(b, 1, 0u32),
-                    ByteBuffer.snapshot(b, 3, 1)
-                ),
+                Option.Some { value: let b0 } => match bytes.write_u32_le(b0, 0, 4294967295u32) {
+                    Option.None {} =>
+                        (false, false, false, false, false, Option[List[Byte]].None {}),
+                    Option.Some { value: let b1 } => (
+                        true,
+                        is_some(ByteArray.write(b1, 3, ByteArray.from_list([0u8, 1u8]))),
+                        is_some(ByteArray.write(b1, 4, ByteArray.from_list([]))),
+                        is_some(ByteArray.write(b1, 5, ByteArray.from_list([]))),
+                        is_some(bytes.write_u32_le(b1, 1, 0u32)),
+                        match ByteArray.slice(b1, 3, 1) {
+                            Option.None {} => Option[List[Byte]].None {},
+                            Option.Some { value: let b } => Option[List[Byte]].Some { value: ByteArray.to_list(b) },
+                        }
+                    ),
+                },
             }
         }
         "#,
@@ -462,6 +580,7 @@ fn forwarded_levels_keep_shifts_joins_and_constant_bounds() {
 }
 
 const NUMERIC_PROGRAM: &str = r#"
+        import bytes;
         import numeric;
         static I = numeric.I8;
         static U = numeric.U32;
@@ -470,21 +589,24 @@ const NUMERIC_PROGRAM: &str = r#"
         fn decode(x: I) -> U {
             match I.to_unsigned_bits(x) { 128u8 => U.max, _ => 0u32 }
         }
-        fn reads(b: ByteBuffer) ~> Bool {
-            if ByteBuffer.write_u64_be(b, 0, 0x3ff0000000000000u64),
-               Option.Some { value: 0x3ff0u16 } = ByteBuffer.read_u16_be(b, 0),
-               Option.Some { value: let word } = ByteBuffer.read_u32_be(b, 0),
-               Option.Some { ... } = ByteBuffer.read_u64_be(b, 0),
-               Option.None {} = ByteBuffer.read_f32_le(b, 5),
-               Option.Some { value: let d } = ByteBuffer.read_f64_be(b, 0) {
-                match U.from_le_bytes(U.to_le_bytes(word)) {
-                    Option.Some { value: 0x3ff00000u32 } => D.same(d, 1.0f64),
-                    _ => false,
-                }
-            } else { false }
+        fn reads(b0: ByteArray) -> Bool {
+            match bytes.write_u64_be(b0, 0, 0x3ff0000000000000u64) {
+                Option.None {} => false,
+                Option.Some { value: let b } =>
+                    if Option.Some { value: 0x3ff0u16 } = bytes.read_u16_be(b, 0),
+                       Option.Some { value: let word } = bytes.read_u32_be(b, 0),
+                       Option.Some { ... } = bytes.read_u64_be(b, 0),
+                       Option.None {} = bytes.read_f32_le(b, 5),
+                       Option.Some { value: let d } = bytes.read_f64_be(b, 0) {
+                        match U.from_le_bytes(U.to_le_bytes(word)) {
+                            Option.Some { value: 0x3ff00000u32 } => D.same(d, 1.0f64),
+                            _ => false,
+                        }
+                    } else { false },
+            }
         }
-        fn main() ~> (: U, : I, : Rat, : F, : D, : Bool) {
-            let ok = match ByteBuffer.new(8) {
+        fn main() -> (: U, : I, : Rat, : F, : D, : Bool) {
+            let ok = match ByteArray.new(8) {
                 Option.Some { value: let b } => reads(b),
                 Option.None {} => false,
             };
@@ -781,11 +903,11 @@ fn list_length_preserves_strict_inputs_and_counts_compact_tails() {
         fn main() ~> (: Int, : Int, : Int, : Int) {
             let log = Ref.new(0);
             let size = List.length[Byte];
-            let input = match ByteBuffer.new(7) {
+            let input = match ByteArray.new(7) {
                 Option.None {} => List[Byte].Empty {},
-                Option.Some { value: let buffer } => match ByteBuffer.snapshot(buffer, 2, 5) {
+                Option.Some { value: let buffer } => match ByteArray.slice(buffer, 2, 5) {
                     Option.None {} => List[Byte].Empty {},
-                    Option.Some { value: let xs } => xs,
+                    Option.Some { value: let xs } => ByteArray.to_list(xs),
                 }
             };
             let n = size(List[Byte].Item { value: mark(log), rest: input });

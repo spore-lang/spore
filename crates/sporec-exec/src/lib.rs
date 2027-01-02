@@ -115,7 +115,8 @@ pub fn executable_layout_for(
 pub fn accelerated(name: &str) -> bool {
     matches!(
         name,
-        "builtin.Nat.induct"
+        "builtin.ByteArray.compact"
+            | "builtin.Nat.induct"
             | "builtin.List.induct"
             | "builtin.WellFoundedTree.induct"
             | "builtin.Int.add"
@@ -135,7 +136,7 @@ pub fn accelerated(name: &str) -> bool {
             | "builtin.Nat.ge"
             | "builtin.Nat.gt"
             | "builtin.Nat.same"
-    )
+    ) || spore_rt::buffer::wire::resolve(name).is_some()
 }
 
 pub fn constructor(image: &Image, tag: &T, hint: Option<&T>) -> (String, Subst) {

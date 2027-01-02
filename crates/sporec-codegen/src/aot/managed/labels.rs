@@ -17,8 +17,12 @@ impl Lower<'_> {
     // Include their tags so inferred display types can supply aliases, too.
     pub(super) fn primitive_records(&mut self, name: &str) {
         let opt_inner = match name {
-            "builtin.ByteBuffer.new" => T::builtin("ByteBuffer"),
-            "builtin.ByteBuffer.snapshot" => {
+            "builtin.ByteArray.new"
+            | "builtin.ByteArray.set"
+            | "builtin.ByteArray.write"
+            | "builtin.ByteArray.slice" => T::builtin("ByteArray"),
+            "builtin.ByteArray.get" => T::global("builtin.Byte"),
+            "builtin.ByteArray.to_list" => {
                 let byte = T::global("builtin.Byte");
                 for tag in ["builtin.List.Empty", "builtin.List.Item"] {
                     self.records.insert(
@@ -26,23 +30,7 @@ impl Lower<'_> {
                         Origin::Runtime,
                     );
                 }
-                Nominal("builtin.List".into(), vec![byte]).into()
-            }
-            "builtin.ByteBuffer.read_u8" => T::global("builtin.Byte"),
-            "builtin.ByteBuffer.read_u16_le" | "builtin.ByteBuffer.read_u16_be" => {
-                T::named("numeric.U16")
-            }
-            "builtin.ByteBuffer.read_u32_le" | "builtin.ByteBuffer.read_u32_be" => {
-                T::named("numeric.U32")
-            }
-            "builtin.ByteBuffer.read_u64_le" | "builtin.ByteBuffer.read_u64_be" => {
-                T::named("numeric.U64")
-            }
-            "builtin.ByteBuffer.read_f32_le" | "builtin.ByteBuffer.read_f32_be" => {
-                T::named("numeric.F32")
-            }
-            "builtin.ByteBuffer.read_f64_le" | "builtin.ByteBuffer.read_f64_be" => {
-                T::named("numeric.F64")
+                return;
             }
             "builtin.Scalar.try_from_int" | "builtin.Scalar.try_from_u32" => T::builtin("Scalar"),
             "numeric.F32.to_rat" | "numeric.F64.to_rat" => T::builtin("Rat"),
@@ -58,7 +46,13 @@ impl Lower<'_> {
                 return;
             }
             _ => {
-                if let Some((ty_name, method)) = name.rsplit_once('.')
+                if let Some((codec, _)) = spore_rt::buffer::wire::resolve(name) {
+                    if codec.write {
+                        T::builtin("ByteArray")
+                    } else {
+                        T::named(codec.type_name())
+                    }
+                } else if let Some((ty_name, method)) = name.rsplit_once('.')
                     && sporec_typeck::numeric::Width::from_type_name(ty_name).is_some()
                 {
                     if matches!(method, "to_le_bytes" | "to_be_bytes") {

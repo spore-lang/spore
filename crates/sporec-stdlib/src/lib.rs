@@ -7,8 +7,8 @@ pub struct StdlibModule {
     pub source: &'static str,
 }
 
-/// Core language-coupled standard library modules (`builtin`, `os`, `task`, `numeric`).
-pub const MODULES: [StdlibModule; 4] = [
+/// Core language-coupled standard library modules (`builtin`, `os`, `task`, `numeric`, `bytes`).
+pub const MODULES: [StdlibModule; 5] = [
     StdlibModule {
         logical_name: "builtin",
         file_name: "builtin.sp",
@@ -28,6 +28,11 @@ pub const MODULES: [StdlibModule; 4] = [
         logical_name: "numeric",
         file_name: "numeric.sp",
         source: include_str!("../../../stdlib/numeric.sp"),
+    },
+    StdlibModule {
+        logical_name: "bytes",
+        file_name: "bytes.sp",
+        source: include_str!("../../../stdlib/bytes.sp"),
     },
 ];
 
@@ -91,6 +96,7 @@ mod tests {
         assert_eq!(Some(&MODULES[1]), get("os"));
         assert_eq!(Some(&MODULES[2]), get("task"));
         assert_eq!(Some(&MODULES[3]), get("numeric"));
+        assert_eq!(Some(&MODULES[4]), get("bytes"));
         assert_eq!(None, get("unknown"));
     }
 

@@ -15,6 +15,7 @@ fn native_constants_follow_the_program_when_reusing_a_runtime() {
                 offset: 0,
                 slots: 3,
             }],
+            byte_arrays: vec![],
         }
     }
     static ADD: LazyLock<Data> = LazyLock::new(|| data("18446744073709551616", "builtin.Int.add"));
@@ -127,25 +128,25 @@ fn deep_shared_graphs_and_tail_calls_do_not_recurse_on_the_thread_stack() {
 }
 
 #[test]
-fn byte_buffer_calls_accept_compact_host_bytes_and_preserve_earlier_snapshots()
--> spore_rt::Result<()> {
+fn byte_array_calls_accept_compact_host_bytes_and_preserve_cow_isolation() -> spore_rt::Result<()> {
     let mut runtime = Runtime::default();
     let mut call = |name: &str, args| {
-        let op = spore_rt::aot::primitive(&format!("builtin.ByteBuffer.{name}")).unwrap();
+        let op = spore_rt::aot::primitive(&format!("builtin.ByteArray.{name}")).unwrap();
         runtime.call(Value::primitive(op), args)
     };
     let failed = call("new", vec![Value::int(-1)])?;
     assert_eq!(failed.tag(), Some("builtin.Option.None"));
     let b = call("new", vec![Value::int(4)])?.required("value")?;
-    assert_eq!(b.render()?, "<byte buffer>");
+    assert_eq!(b.render()?, "<byte array>");
     assert_eq!(call("length", vec![b.clone()])?.integer()?, &4.into());
     let compact = Value::bytes(vec![0, 128, 255]);
-    let negative = call("write", vec![b.clone(), Value::int(-1), compact.clone()])?;
-    assert_eq!(negative.render()?, "false");
-    let written = call("write", vec![b.clone(), Value::int(1), compact.clone()])?;
-    assert_eq!(written.render()?, "true");
+    let source = call("from_list", vec![compact.clone()])?;
+    let negative = call("write", vec![b.clone(), Value::int(-1), source.clone()])?;
+    assert_eq!(negative.tag(), Some("builtin.Option.None"));
+    let b = call("write", vec![b, Value::int(1), source])?.required("value")?;
     let all = vec![b.clone(), Value::int(0), Value::int(4)];
-    let first = call("snapshot", all.clone())?.required("value")?;
+    let first = call("slice", all.clone())?.required("value")?;
+    let first = call("to_list", vec![first])?;
     assert!(first.render()?.starts_with("List[Byte].Item"));
     assert!(first.render()?.contains("List[Byte].Empty"));
     let prefix = Value::record(
@@ -153,28 +154,63 @@ fn byte_buffer_calls_accept_compact_host_bytes_and_preserve_earlier_snapshots()
         "List[Byte].Item",
         vec![("value", compact.required("value")?), ("rest", compact)],
     );
+    let prefix = call("from_list", vec![prefix])?;
     let rejected = call("write", vec![b.clone(), Value::int(1), prefix])?;
-    assert_eq!(rejected.render()?, "false");
+    assert_eq!(rejected.tag(), Some("builtin.Option.None"));
     assert_eq!(
-        call("snapshot", all.clone())?
+        call("slice", all.clone())?
             .required("value")?
-            .raw_bytes()?,
+            .byte_array()?
+            .as_slice(),
         [0, 0, 128, 255]
     );
-    let changed = call(
-        "write_u32_le",
-        vec![
-            b,
-            Value::int(0),
-            Value::machine_int_val(spore_rt::machine_int::MachineInt::U32(0x04030201)),
-        ],
-    )?;
-    assert_eq!(changed.render()?, "true");
+    let b = call("set", vec![b, Value::int(0), Value::byte(1)])?.required("value")?;
     assert_eq!(
-        call("snapshot", all)?.required("value")?.raw_bytes()?,
-        [1, 2, 3, 4]
+        call("slice", vec![b.clone(), Value::int(0), Value::int(4)])?
+            .required("value")?
+            .byte_array()?
+            .as_slice(),
+        [1, 0, 128, 255]
     );
     assert_eq!(first.raw_bytes()?, [0, 0, 128, 255]);
+    assert_eq!(
+        call("get", vec![b.clone(), Value::int(2)])?
+            .required("value")?
+            .machine_int()?,
+        spore_rt::machine_int::MachineInt::U8(128)
+    );
+    let pushed = call("push", vec![b.clone(), Value::byte(9)])?;
+    let combined = call("append", vec![b.clone(), pushed])?;
+    assert_eq!(
+        call("length", vec![combined.clone()])?.integer()?,
+        &9.into()
+    );
+    assert_eq!(
+        call("to_list", vec![combined.clone()])?.raw_bytes()?,
+        [1, 0, 128, 255, 1, 0, 128, 255, 9]
+    );
+    let list = call("to_list", vec![b])?;
+    let from_list = call("from_list", vec![list])?;
+    assert!(
+        call(
+            "same",
+            vec![
+                from_list,
+                Value::byte_array_val(spore_rt::buffer::ByteArray::from(vec![1, 0, 128, 255]))
+            ]
+        )?
+        .is_bool(true)
+    );
+    assert!(
+        call(
+            "same",
+            vec![
+                combined,
+                Value::byte_array_val(spore_rt::buffer::ByteArray::from(vec![1]))
+            ]
+        )?
+        .is_bool(false)
+    );
     assert!(call("length", vec![Value::int(4)]).is_err());
     Ok(())
 }

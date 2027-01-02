@@ -222,34 +222,36 @@ fn inferred_recursion_requires_runtime_unless_every_cycle_descends() {
 }
 
 #[test]
-fn byte_buffers_are_opaque_and_may_only_be_accessed_at_runtime() {
+fn byte_arrays_are_pure_and_kan_eligible() {
     check(
         r#"
-        fn identity(b: ByteBuffer) -> (b ~= b) { refl(b) }
-        fn delayed(b: ByteBuffer) -> (() ~> Bool) { () => ByteBuffer.write(b, 0, [255u8]) }
+        import bytes;
+        import numeric;
+        fn identity(b: ByteArray) -> (b ~= b) { refl(b) }
+        fn carrier(b: ByteArray) -> (b ~~ b) { Path.refl(b) }
+        fn nested(xs: List[ByteArray]) -> (xs ~~ xs) { Path.refl(xs) }
+        fn updated(b: ByteArray) -> Option[ByteArray] { ByteArray.set(b, 0, 255u8) }
+        static reduced: Bool = match ByteArray.new(4) {
+            Option.Some { value: let b } => match bytes.write_u32_le(b, 0, 0x04030201u32) {
+                Option.Some { value: let next } => match bytes.read_u32_le(next, 0) {
+                    Option.Some { value: 0x04030201u32 } => true,
+                    _ => false,
+                },
+                _ => false,
+            },
+            _ => false,
+        };
+        static reduced_ok: reduced ~= true = refl(true);
         "#,
     );
     for (source, code) in [
-        ("static bad = ByteBuffer.new(4);", "purity_mismatch"),
-        ("static bad = ByteBuffer {};", "invalid_constructor"),
+        ("static bad = ByteArray {};", "invalid_constructor"),
         (
-            "fn bad(b: ByteBuffer) -> Int { ByteBuffer.length(b) }",
-            "purity_mismatch",
-        ),
-        (
-            "fn bad(b: ByteBuffer) -> Type { ByteBuffer.length(b) ~= 0 }",
-            "effectful_index",
-        ),
-        (
-            "fn bad(b: ByteBuffer) ~> Bool { ByteBuffer.write(b, 0, [256u8]) }",
+            "fn bad(b: ByteArray) -> Option[ByteArray] { ByteArray.write(b, 0, ByteArray.from_list([256u8])) }",
             "unsupported_literal",
         ),
         (
-            "fn bad(b: ByteBuffer) -> (b ~~ b) { Path.refl(b) }",
-            "non_kan_carrier",
-        ),
-        (
-            "fn bad(xs: List[ByteBuffer]) -> (xs ~~ xs) { Path.refl(xs) }",
+            "fn bad(r: Ref[ByteArray]) -> (r ~~ r) { Path.refl(r) }",
             "non_kan_carrier",
         ),
     ] {

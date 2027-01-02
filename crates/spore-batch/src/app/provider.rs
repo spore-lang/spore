@@ -3,6 +3,7 @@ use spore_batch::{Host, cli};
 use spore_rt::{
     Result, Runtime, Value,
     aot::{Entry, Program},
+    buffer::ByteList,
     task::TaskValue,
 };
 use sporec_driver::platform::{
@@ -21,12 +22,12 @@ enum Provider {
     Basic(Bindings<Host>, Box<Host>),
 }
 
-fn to_host(value: &Value, ty: &Abi) -> Result<Data> {
+fn to_host(value: Value, ty: &Abi) -> Result<Data> {
     Ok(match ty {
         Abi::Str => Data::Str(value.as_str()?.to_owned()),
         Abi::Int => Data::Int(value.integer()?.clone()),
         Abi::Bool => Data::Bool(value.as_bool()?),
-        Abi::Bytes => Data::Bytes(value.raw_bytes()?),
+        Abi::Bytes => Data::Bytes(value.into_raw_bytes()?),
         Abi::Strings => Data::Strings(
             value
                 .items()?
@@ -79,7 +80,7 @@ pub(super) fn request(vm: &mut Runtime, name: &str, args: Vec<Value>) -> Result<
         return Err(format!("wrong arguments for '{name}'"));
     }
     let inputs = args
-        .iter()
+        .into_iter()
         .zip(&signature.inputs)
         .map(|(v, ty)| to_host(v, ty))
         .collect::<Result<_>>()?;

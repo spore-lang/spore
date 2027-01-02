@@ -5,6 +5,7 @@
 use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
 
+pub mod bytes;
 pub mod float;
 pub mod machine_int;
 pub mod rational;

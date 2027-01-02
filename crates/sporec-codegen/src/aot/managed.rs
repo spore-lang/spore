@@ -2,8 +2,10 @@
 //! runtime's value ABI. No compiler IR is needed by a linked application.
 mod emit;
 mod labels;
+mod ownership;
 mod web;
 use super::Result;
+use ownership::lower_ownership;
 use serde::Serialize;
 use spore_rt::aot::{self, Api, Data, Entry};
 use sporec_exec::{Convention, Host, constructor};
@@ -48,7 +50,7 @@ struct Function {
     body: Vec<Inst>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 enum Inst {
     Call(Api, [u32; 3], Option<u32>),
     Jump(u32),
@@ -87,8 +89,8 @@ fn accelerated(name: &str) -> bool {
 // computed field can keep arbitrarily large call results alive until exit.
 fn literal(image: &Image, t: &T) -> bool {
     match &**t {
-        Unit | Bool(_) | Integer(_) | Natural(_) | Text(_) | Rational(_) | Scalar(_)
-        | MachineInt(_) | Float(_) => true,
+        Unit | Bool(_) | Integer(_) | Natural(_) | ByteArray(_) | Text(_) | Rational(_)
+        | Scalar(_) | MachineInt(_) | Float(_) => true,
         Argument {
             value,
             execute: false,
@@ -189,6 +191,7 @@ impl<'a> Lower<'a> {
                     strings: vec![],
                     keys: vec![],
                     functions: vec![],
+                    byte_arrays: vec![],
                     view: Default::default(),
                 },
                 functions: vec![],
@@ -259,6 +262,7 @@ impl<'a> Lower<'a> {
             }
             self.term(&def.body, &mut scope, &mut out, None)
                 .map_err(|e| format!("in '{}': {e}", sporec_typeck::core::show(&name)))?;
+            lower_ownership(&mut out, &self.program.data.keys);
             self.program.functions[self.globals[&name].id as usize] = out;
         }
         Ok(())
@@ -271,6 +275,21 @@ impl<'a> Lower<'a> {
         let i = self.program.data.strings.len() as u32;
         self.program.data.strings.push(text.into());
         self.strings.insert(text.into(), i);
+        i
+    }
+
+    fn byte_array(&mut self, bytes: &[u8]) -> u32 {
+        if let Some(pos) = self
+            .program
+            .data
+            .byte_arrays
+            .iter()
+            .position(|existing| existing.as_slice() == bytes)
+        {
+            return pos as u32;
+        }
+        let i = self.program.data.byte_arrays.len() as u32;
+        self.program.data.byte_arrays.push(bytes.to_vec());
         i
     }
 
@@ -339,6 +358,7 @@ impl<'a> Lower<'a> {
             }
         }
         self.term(body, &mut scope, &mut out, None)?;
+        lower_ownership(&mut out, &self.program.data.keys);
         self.program.functions[id as usize] = out;
         caller.inputs(&captures);
         caller.call(Api::Closure, result, id, 0);
@@ -446,6 +466,7 @@ impl<'a> Lower<'a> {
                 0,
                 0,
             ),
+            ByteArray(bs) => out.call(Api::ByteArray, d, self.byte_array(bs.as_slice()), 0),
             Text(s) => out.call(Api::Text, d, self.string(s), 0),
             Universe(..) | Nominal(..) | Pi(..) | Sigma(..) | Forall(..) | Cube(..)
             | Predicate(_) => {
@@ -742,6 +763,9 @@ fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
         .program;
     assert!(!program.functions[0].body.iter().any(|ins| matches!(
         ins,
-        Inst::Call(Api::Primitive | Api::Push | Api::Call | Api::Tail, ..)
+        Inst::Call(
+            Api::Primitive | Api::Push | Api::Call | Api::TakeCall | Api::Tail,
+            ..
+        )
     )));
 }

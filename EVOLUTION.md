@@ -289,7 +289,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 包名、来源和发布密钥仍由 [Registry](https://github.com/spore-lang/spore-registry) 评审。启用签名发布后，维护者在源码仓库运行 [`spore publish`](examples/platform/README.md#trusted-publication)。命令推送签名标签，再单独签名提交请求，等索引验收。提交失败和结果未知分开报告，只有索引收录才算发布。
 
-增加定长的 `ByteBuffer`。写入前检查完整范围，支持按小端序写入无符号 32 位整数。[回填计数示例](examples/byte_buffer.sp) 用同一个缓冲区的两个别名读写，并保留原有内容的不可变快照。
+增加定长的 `ByteBuffer`。写入前检查完整范围，支持按小端序写入无符号 32 位整数。`examples/byte_buffer.sp` 回填计数示例用同一个缓冲区的两个别名读写，并保留原有内容的不可变快照。
 
 元组先从左到右完整构造一次，再匹配。所有分量都用外层环境；要依赖前一项的绑定、证据或成功结果，就用嵌套 `if` 或 `match` 守卫。具名条件的证据引用保存的结果，包括 `await` 的返回值。
 
@@ -362,3 +362,17 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 普通的记录构造、函数类型和纯度检查可以验证提供者。将最终的标准输出写入保留在宿主，两个执行后端就能共享同一份 Spore 实现。平台清单仍然无法自行授予权限。
 
 将理论值（`Int`、`Nat`、`Rat`、`Scalar`）与硬件定宽表示（`numeric.*`）分层可避免隐式截断与隐式拓宽。饱和、回绕与受检三套后缀显式表达溢出意图，而把定宽与浮点原语收敛在 `numeric` 模块中，可以在不膨胀预加载名字空间的前提下保证解释器、原生后端及字节缓冲区行为一致。
+
+## 2027-01-02
+
+### 触发
+
+二进制解析需要在一段数据内反复读写定宽值。以字节列表表示切片会让调用方反复转换。更新记录中的数组后再读取另一字段，也可能导致每次写入都复制整段数据。
+
+### 变化
+
+按[不可变字节数组规范](https://github.com/spore-lang/spore-spec/pull/121)，`ByteArray.slice` 返回 `Option[ByteArray]`，偏移相对当前切片。`ByteArray.write` 接收数组。`bytes` 的定宽读写支持未对齐的切片。`ByteArray.compact` 可让短切片脱离大数组。平台的字节通道仍接收 `List[Byte]`，应用在边界调用 `ByteArray.to_list`。
+
+### 理由
+
+原数组和别名始终能读到旧值。运行时可以共享切片，在最后一次使用时复用存储，仍有别名时只复制可见范围内需要保留的字节。纯函数可以构造和验证数据，输出权限继续由平台和启动器管理。
