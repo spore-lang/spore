@@ -164,6 +164,143 @@ fn unmanaged_install_reports_source_and_refuses_in_place_mutation() {
         .output()
         .unwrap();
     assert!(!py_update.status.success());
+
+    // Human-readable output for `self info` and `self update --check` on cargo install.
+    let human_info = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .env("PATH", "")
+        .args(["self", "info"])
+        .output()
+        .unwrap();
+    assert!(human_info.status.success(), "{human_info:?}");
+    let info_stdout = String::from_utf8(human_info.stdout).unwrap();
+    assert!(info_stdout.contains("source: cargo"), "{info_stdout}");
+    assert!(info_stdout.contains("upgrade:"), "{info_stdout}");
+
+    let human_check = Command::new(env!("CARGO_BIN_EXE_spore"))
+        .env("SPORE_SELF_UPDATE_BASE_URL", &base_url)
+        .args(["self", "update", "--check"])
+        .output()
+        .unwrap();
+    assert!(human_check.status.success(), "{human_check:?}");
+    let check_stdout = String::from_utf8(human_check.stdout).unwrap();
+    assert!(
+        check_stdout.contains("Spore update available:"),
+        "{check_stdout}"
+    );
+    assert!(check_stdout.contains("upgrade (cargo):"), "{check_stdout}");
+}
+
+#[test]
+fn self_commands_avoid_silent_downgrade_honor_config_cache_and_reject_symlinks() {
+    let Some(target) = host_target() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let config_dir = home.join(".config/spore");
+    fs::create_dir_all(&config_dir).unwrap();
+    let configured_cache = tmp.path().join("custom-cache");
+    fs::write(
+        config_dir.join("config.toml"),
+        format!(
+            "[cache]\ndir = {:?}\n",
+            configured_cache.display().to_string()
+        ),
+    )
+    .unwrap();
+
+    let bin_dir = tmp.path().join("bin");
+    write_standalone_install(&bin_dir, env!("CARGO_PKG_VERSION"), target);
+
+    // Info honors `[cache].dir` from ~/.config/spore/config.toml when SPORE_CACHE_DIR is unset.
+    let info_out = Command::new(bin_dir.join("spore"))
+        .env("HOME", &home)
+        .env_remove("SPORE_CACHE_DIR")
+        .args(["self", "info", "--json"])
+        .output()
+        .unwrap();
+    assert!(info_out.status.success(), "{info_out:?}");
+    let info: serde_json::Value = serde_json::from_slice(&info_out.stdout).unwrap();
+    assert_eq!(info["cacheDir"], configured_cache.display().to_string());
+
+    // Older remote version must not downgrade an implicit `spore self update`.
+    let older_dist = tmp.path().join("older-dist");
+    build_release_fixture(&older_dist, "0.0.0-alpha.1", target);
+    let older_url = format!("file://{}", older_dist.display());
+
+    let no_downgrade = Command::new(bin_dir.join("spore"))
+        .env("HOME", &home)
+        .env("SPORE_SELF_UPDATE_BASE_URL", &older_url)
+        .args(["self", "update"])
+        .output()
+        .unwrap();
+    assert!(no_downgrade.status.success(), "{no_downgrade:?}");
+    let no_downgrade_out = String::from_utf8(no_downgrade.stdout).unwrap();
+    assert!(
+        no_downgrade_out.contains("is already up to date"),
+        "{no_downgrade_out}"
+    );
+    assert_eq!(
+        Command::new(bin_dir.join("sp")).output().unwrap().stdout,
+        b"old-sp\n"
+    );
+
+    // Explicit version still allows pinning / downgrading, with human output.
+    let explicit_downgrade = Command::new(bin_dir.join("spore"))
+        .env("HOME", &home)
+        .env("SPORE_SELF_UPDATE_BASE_URL", &older_url)
+        .args(["self", "update", "0.0.0-alpha.1"])
+        .output()
+        .unwrap();
+    assert!(
+        explicit_downgrade.status.success(),
+        "{explicit_downgrade:?}"
+    );
+    let explicit_out = String::from_utf8(explicit_downgrade.stdout).unwrap();
+    assert!(explicit_out.contains("Updated Spore"), "{explicit_out}");
+
+    // Symlinked cache subdir must be rejected rather than followed on purge.
+    #[cfg(unix)]
+    {
+        let bin_sym = tmp.path().join("bin-sym");
+        write_standalone_install(&bin_sym, env!("CARGO_PKG_VERSION"), target);
+        let victim = tmp.path().join("victim");
+        fs::create_dir_all(&victim).unwrap();
+        fs::write(victim.join("keep"), "important\n").unwrap();
+        fs::create_dir_all(&configured_cache).unwrap();
+        std::os::unix::fs::symlink(&victim, configured_cache.join("spore-check-v1")).unwrap();
+
+        let bad_uninstall = Command::new(bin_sym.join("spore"))
+            .env("HOME", &home)
+            .env_remove("SPORE_CACHE_DIR")
+            .args(["self", "uninstall", "--purge-cache"])
+            .output()
+            .unwrap();
+        assert!(!bad_uninstall.status.success());
+        assert!(victim.join("keep").is_file());
+    }
+
+    // Valid cache uninstall prints human-readable removal summary.
+    let bin_dir2 = tmp.path().join("bin2");
+    write_standalone_install(&bin_dir2, env!("CARGO_PKG_VERSION"), target);
+    let clean_cache = tmp.path().join("clean-cache");
+    fs::create_dir_all(clean_cache.join("spore-native-v1")).unwrap();
+    let human_uninstall = Command::new(bin_dir2.join("spore"))
+        .env("HOME", &home)
+        .env("SPORE_CACHE_DIR", &clean_cache)
+        .args(["self", "uninstall", "--purge-cache"])
+        .output()
+        .unwrap();
+    assert!(human_uninstall.status.success(), "{human_uninstall:?}");
+    let uninstall_stdout = String::from_utf8(human_uninstall.stdout).unwrap();
+    assert!(
+        uninstall_stdout.contains("Uninstalled Spore"),
+        "{uninstall_stdout}"
+    );
+    assert!(
+        uninstall_stdout.contains("Removed cache:"),
+        "{uninstall_stdout}"
+    );
 }
 
 #[test]

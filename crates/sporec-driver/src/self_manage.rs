@@ -271,8 +271,11 @@ fn infer_unmanaged_source(exe: &Path, install_dir: &Path) -> InstallSource {
         .and_then(|p| p.parent())
         .and_then(|p| p.file_name())
         .and_then(|n| n.to_str());
-    if matches!(dir_name, Some("debug" | "release"))
-        && (parent_name == Some("target") || grand_name == Some("target"))
+    if (matches!(dir_name, Some("debug" | "release"))
+        && (parent_name == Some("target")
+            || grand_name == Some("target")
+            || install_dir.join(".cargo-lock").is_file()))
+        || raw.contains("/.cargo/bin/")
     {
         return InstallSource::Cargo;
     }
@@ -287,15 +290,31 @@ fn resolved_home() -> Option<PathBuf> {
 }
 
 fn resolved_cache_dir() -> Option<PathBuf> {
-    env::var_os("SPORE_CACHE_DIR")
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|h| h.join(".cache/spore"))
-        })
-        .filter(|p| p.is_absolute())
+    #[derive(Default, Deserialize)]
+    struct UserCacheConfig {
+        #[serde(default)]
+        cache: CacheSection,
+    }
+
+    #[derive(Default, Deserialize)]
+    struct CacheSection {
+        dir: Option<PathBuf>,
+    }
+
+    let home = env::home_dir().filter(|p| p.is_absolute());
+    if let Some(dir) = env::var_os("SPORE_CACHE_DIR").map(PathBuf::from) {
+        return dir.is_absolute().then_some(dir);
+    }
+    if let Some(home) = &home {
+        let cfg = home.join(".config/spore/config.toml");
+        if let Ok(text) = fs::read_to_string(&cfg)
+            && let Ok(parsed) = toml::from_str::<UserCacheConfig>(&text)
+            && let Some(dir) = parsed.cache.dir
+        {
+            return dir.is_absolute().then_some(dir);
+        }
+    }
+    home.map(|h| h.join(".cache/spore"))
 }
 
 fn present_binaries(install_dir: &Path) -> Vec<String> {
@@ -372,7 +391,7 @@ fn curl_download(url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err(format!("refusing non-HTTPS release URL: {url}"));
     }
-    let output = Command::new("curl")
+    let mut child = Command::new("curl")
         .args([
             "-q",
             "--fail",
@@ -391,29 +410,59 @@ fn curl_download(url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
             &max_bytes.to_string(),
             url,
         ])
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .map_err(|e| format!("cannot run curl: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("download failed for {url}: {}", stderr.trim()));
-    }
-    if output.stdout.len() as u64 > max_bytes {
+    let stdout = child.stdout.take().ok_or("missing curl stdout pipe")?;
+    let stderr = child.stderr.take().ok_or("missing curl stderr pipe")?;
+    let err_handle = std::thread::spawn(move || {
+        let mut err_buf = Vec::new();
+        let mut limited = stderr.take(64 * 1024);
+        let _ = limited.read_to_end(&mut err_buf);
+        let _ = io::copy(&mut limited.into_inner(), &mut io::sink());
+        err_buf
+    });
+    let mut buf = Vec::new();
+    stdout
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("cannot read download stream from {url}: {e}"))?;
+    if buf.len() as u64 > max_bytes {
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = err_handle.join();
         return Err(format!(
             "downloaded file from {url} exceeds maximum allowed size ({max_bytes} bytes)"
         ));
     }
-    Ok(output.stdout)
+    let status = child
+        .wait()
+        .map_err(|e| format!("cannot wait on curl: {e}"))?;
+    let stderr_bytes = err_handle.join().unwrap_or_default();
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
+        return Err(format!("download failed for {url}: {}", stderr.trim()));
+    }
+    Ok(buf)
 }
 
 fn parse_version_header(headers: &str) -> Option<String> {
+    let mut current = None;
     for line in headers.lines() {
-        if let Some((name, value)) = line.split_once(':')
+        if line
+            .trim_start()
+            .get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("HTTP/"))
+        {
+            current = None;
+        } else if let Some((name, value)) = line.split_once(':')
             && name.trim().eq_ignore_ascii_case("x-spore-version")
         {
-            return Some(value.trim().to_owned());
+            current = Some(value.trim().to_owned());
         }
     }
-    None
+    current
 }
 
 fn discover_latest_version(base_override: Option<&str>) -> Result<String, String> {
@@ -570,6 +619,40 @@ fn write_mode(file: &fs::File, mode: u32) -> Result<(), String> {
     Ok(())
 }
 
+fn backup_existing(install_dir: &Path, dest: &Path) -> Result<Option<tempfile::TempPath>, String> {
+    let meta = match fs::symlink_metadata(dest) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot inspect {}: {e}", dest.display())),
+        Ok(meta) => meta,
+    };
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    let mut src = fs::File::open(dest)
+        .map_err(|e| format!("cannot read {} for backup: {e}", dest.display()))?;
+    let mut bak = tempfile::NamedTempFile::new_in(install_dir)
+        .map_err(|e| format!("cannot allocate backup in {}: {e}", install_dir.display()))?;
+    io::copy(&mut src, &mut bak)
+        .and_then(|_| bak.as_file().flush())
+        .map_err(|e| format!("cannot copy {} to backup: {e}", dest.display()))?;
+    fs::set_permissions(bak.path(), meta.permissions())
+        .map_err(|e| format!("cannot set backup permissions for {}: {e}", dest.display()))?;
+    Ok(Some(bak.into_temp_path()))
+}
+
+fn rollback_install(replaced: Vec<(PathBuf, Option<tempfile::TempPath>)>) {
+    for (dest, backup) in replaced.into_iter().rev() {
+        match backup {
+            Some(bak) => {
+                let _ = bak.persist(&dest);
+            }
+            None => {
+                let _ = fs::remove_file(&dest);
+            }
+        }
+    }
+}
+
 fn stage_and_install(
     install_dir: &Path,
     binaries: &BTreeMap<String, Vec<u8>>,
@@ -577,7 +660,7 @@ fn stage_and_install(
 ) -> Result<(), String> {
     // Stage every binary and the receipt in the target directory first so
     // permission or disk errors leave the existing installation untouched.
-    let mut staged_bins = Vec::with_capacity(MANAGED_BINARIES.len());
+    let mut staged = Vec::with_capacity(MANAGED_BINARIES.len() + 1);
     for name in MANAGED_BINARIES {
         let bytes = binaries
             .get(name)
@@ -588,7 +671,8 @@ fn stage_and_install(
             .and_then(|()| tmp.flush())
             .map_err(|e| format!("cannot stage {name}: {e}"))?;
         write_mode(tmp.as_file(), 0o755)?;
-        staged_bins.push((name, tmp));
+        let dest = install_dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+        staged.push((dest, tmp));
     }
 
     let receipt_bytes = serde_json::to_string_pretty(receipt)
@@ -601,17 +685,32 @@ fn stage_and_install(
         .and_then(|()| staged_receipt.flush())
         .map_err(|e| format!("cannot stage receipt: {e}"))?;
     write_mode(staged_receipt.as_file(), 0o644)?;
+    staged.push((install_dir.join(RECEIPT_FILE), staged_receipt));
 
-    for (name, tmp) in staged_bins {
-        let dest = install_dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
-        tmp.persist(&dest)
-            .map_err(|e| format!("cannot replace {}: {}", dest.display(), e.error))?;
+    let mut replaced = Vec::with_capacity(staged.len());
+    for (dest, tmp) in staged {
+        let backup = match backup_existing(install_dir, &dest) {
+            Ok(b) => b,
+            Err(err) => {
+                rollback_install(replaced);
+                return Err(err);
+            }
+        };
+        if let Err(err) = tmp.persist(&dest) {
+            rollback_install(replaced);
+            return Err(format!("cannot replace {}: {}", dest.display(), err.error));
+        }
+        replaced.push((dest, backup));
     }
-    let receipt_dest = install_dir.join(RECEIPT_FILE);
-    staged_receipt
-        .persist(&receipt_dest)
-        .map_err(|e| format!("cannot write {}: {}", receipt_dest.display(), e.error))?;
     Ok(())
+}
+
+fn should_update(current: &semver::Version, target: &semver::Version, explicit: bool) -> bool {
+    if explicit {
+        target != current
+    } else {
+        target > current
+    }
 }
 
 pub fn update(
@@ -642,7 +741,12 @@ pub fn update(
         None => discover_latest_version(base_override.as_deref())?,
     };
     let current_norm = normalize_version(current_version)?;
-    let update_available = target_version != current_norm;
+    let current_semver = semver::Version::parse(&current_norm)
+        .map_err(|e| format!("invalid current version {current_norm}: {e}"))?;
+    let target_semver = semver::Version::parse(&target_version)
+        .map_err(|e| format!("invalid target version {target_version}: {e}"))?;
+    let update_available =
+        should_update(&current_semver, &target_semver, requested_version.is_some());
 
     if check_only {
         return Ok(UpdateReport {
@@ -821,12 +925,66 @@ pub fn uninstall(current_version: &str, purge_cache: bool) -> Result<UninstallRe
 
     let mut purged_caches = Vec::new();
     if purge_cache && let Some(cache_root) = resolved_cache_dir() {
-        for sub in CACHE_SUBDIRS {
-            let dir = cache_root.join(sub);
-            if dir.exists() {
-                fs::remove_dir_all(&dir)
-                    .map_err(|e| format!("cannot remove cache {}: {e}", dir.display()))?;
-                purged_caches.push(dir.display().to_string());
+        let home_dir = env::home_dir();
+        if Some(&cache_root) == home_dir.as_ref() || cache_root.parent().is_none() {
+            return Err(format!(
+                "refusing to purge unsafe cache root: {}",
+                cache_root.display()
+            ));
+        }
+        match fs::symlink_metadata(&cache_root) {
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+            Err(err) => {
+                return Err(format!(
+                    "cannot inspect cache root {}: {err}",
+                    cache_root.display()
+                ));
+            }
+            Ok(root_meta) => {
+                if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+                    return Err(format!(
+                        "refusing to purge non-directory or symlink cache root: {}",
+                        cache_root.display()
+                    ));
+                }
+                for sub in CACHE_SUBDIRS {
+                    let dir = cache_root.join(sub);
+                    let meta = match fs::symlink_metadata(&dir) {
+                        Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                        Err(err) => {
+                            return Err(format!("cannot inspect cache {}: {err}", dir.display()));
+                        }
+                        Ok(meta) => meta,
+                    };
+                    if meta.file_type().is_symlink() || !meta.is_dir() {
+                        return Err(format!(
+                            "refusing to purge non-directory or symlink cache path: {}",
+                            dir.display()
+                        ));
+                    }
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        if (meta.mode() & 0o022) != 0 {
+                            return Err(format!(
+                                "refusing to purge group- or world-writable cache {}",
+                                dir.display()
+                            ));
+                        }
+                        if let Some(home_meta) =
+                            home_dir.as_ref().and_then(|h| fs::symlink_metadata(h).ok())
+                            && meta.uid() != home_meta.uid()
+                        {
+                            return Err(format!(
+                                "refusing to purge cache not owned by current home owner: {}",
+                                dir.display()
+                            ));
+                        }
+                    }
+                    fs::remove_dir_all(&dir)
+                        .map_err(|e| format!("cannot remove cache {}: {e}", dir.display()))?;
+                    purged_caches.push(dir.display().to_string());
+                }
             }
         }
     }
@@ -846,13 +1004,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_version_header_handles_case_and_crlf() {
+    fn parse_version_header_handles_case_crlf_and_redirects() {
         let headers = "HTTP/2 200\r\nCache-Control: public\r\nX-Spore-Version: 0.0.1-alpha.6\r\n";
         assert_eq!(
             parse_version_header(headers).as_deref(),
             Some("0.0.1-alpha.6")
         );
+        let redirect_chain = "HTTP/1.1 302 Found\r\nX-Spore-Version: 0.0.1-alpha.5\r\n\r\nHTTP/2 200\r\nX-Spore-Version: 0.0.1-alpha.7\r\n";
+        assert_eq!(
+            parse_version_header(redirect_chain).as_deref(),
+            Some("0.0.1-alpha.7")
+        );
+        let redirect_then_missing =
+            "HTTP/1.1 302 Found\r\nX-Spore-Version: 0.0.1-alpha.5\r\n\r\nHTTP/2 200\r\n\r\n";
+        assert_eq!(parse_version_header(redirect_then_missing), None);
         assert_eq!(parse_version_header("HTTP/2 200\r\n"), None);
+    }
+
+    #[test]
+    fn should_update_prevents_silent_downgrade_unless_explicit() {
+        let v1 = semver::Version::parse("0.0.1-alpha.6").unwrap();
+        let v2 = semver::Version::parse("0.0.1-alpha.7").unwrap();
+        assert!(should_update(&v1, &v2, false));
+        assert!(!should_update(&v2, &v1, false));
+        assert!(!should_update(&v2, &v2, false));
+        assert!(should_update(&v2, &v1, true));
+        assert!(!should_update(&v2, &v2, true));
+    }
+
+    #[test]
+    fn stage_and_install_rolls_back_replaced_binaries_on_mid_loop_failure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let mut bins = BTreeMap::new();
+        for name in MANAGED_BINARIES {
+            let dest = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+            if name == "spc" {
+                // Force persist() to fail after `spore`, `sp`, and `sporec` have been replaced.
+                fs::create_dir_all(&dest).unwrap();
+            } else {
+                fs::write(&dest, format!("old-{name}")).unwrap();
+            }
+            bins.insert(name.to_owned(), format!("new-{name}").into_bytes());
+        }
+        let receipt = Receipt {
+            schema_version: 1,
+            installer: "standalone".into(),
+            version: "9.9.9".into(),
+            target: "aarch64-apple-darwin".into(),
+            repository: DEFAULT_REPO.into(),
+            binaries: MANAGED_BINARIES.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let err = stage_and_install(dir, &bins, &receipt).unwrap_err();
+        assert!(err.contains("cannot replace"), "{err}");
+        for name in MANAGED_BINARIES {
+            let dest = dir.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+            if name == "spc" {
+                assert!(dest.is_dir());
+            } else {
+                assert_eq!(fs::read_to_string(&dest).unwrap(), format!("old-{name}"));
+            }
+        }
+        assert!(!dir.join(RECEIPT_FILE).exists());
     }
 
     #[test]
@@ -885,5 +1098,29 @@ mod tests {
         assert!(validate_receipt(&r).is_err());
         r.binaries.retain(|b| b != "spore");
         assert!(validate_receipt(&r).is_err());
+    }
+
+    #[test]
+    fn infer_unmanaged_source_recognizes_custom_cargo_target_dirs_and_cargo_bin() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mbx_debug = tmp.path().join("cache/v1/debug");
+        fs::create_dir_all(&mbx_debug).unwrap();
+        fs::write(mbx_debug.join(".cargo-lock"), b"").unwrap();
+        assert_eq!(
+            infer_unmanaged_source(&mbx_debug.join("spore"), &mbx_debug),
+            InstallSource::Cargo
+        );
+
+        let cargo_bin = Path::new("/Users/tester/.cargo/bin");
+        assert_eq!(
+            infer_unmanaged_source(&cargo_bin.join("spore"), cargo_bin),
+            InstallSource::Cargo
+        );
+
+        let plain_bin = Path::new("/usr/local/bin");
+        assert_eq!(
+            infer_unmanaged_source(&plain_bin.join("spore"), plain_bin),
+            InstallSource::Unmanaged
+        );
     }
 }

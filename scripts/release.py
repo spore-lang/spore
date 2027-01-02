@@ -437,7 +437,7 @@ verify_sha256() {{
 }}
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT HUP INT TERM
+trap 'rm -rf "$TMP_DIR"; if [ -n "${{INSTALL_DIR:-}}" ]; then rm -f "$INSTALL_DIR"/*.tmp.$$ "$INSTALL_DIR"/.*.tmp.$$; fi' EXIT HUP INT TERM
 
 ARCHIVE="$TMP_DIR/$ASSET"
 case "$BASE_URL" in
