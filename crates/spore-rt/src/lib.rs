@@ -12,6 +12,7 @@ mod levels;
 mod list;
 pub mod machine_int;
 pub mod rational;
+mod reuse;
 pub mod task;
 pub use integer::*;
 pub use levels::Label;

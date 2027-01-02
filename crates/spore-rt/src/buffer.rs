@@ -2,6 +2,7 @@
 //! snapshot owns the current bytes, so the next writer must first detach.
 use super::float::FloatBits;
 use super::machine_int::MachineInt;
+use super::reuse::{self, Shared};
 use super::{Node, Result, Value};
 use num_bigint::BigInt;
 use std::{borrow::Cow, cell::RefCell, rc::Rc};
@@ -85,33 +86,33 @@ impl ByteBuffer {
         if source.is_empty() {
             return true;
         }
-        let range = start..start + source.len();
-        if let Some(unique) = Rc::get_mut(&mut storage) {
-            unique[range].copy_from_slice(&source);
-        } else {
-            let old = &storage[range.clone()];
-            if std::ptr::eq(source.as_ref(), old) || source == old {
-                return true;
-            }
-            // A snapshot still owns the old bytes. Reuse an already staged
-            // full replacement, or copy just the unaffected regions around
-            // the new data. A failed reservation leaves all aliases intact.
-            if source.len() == storage.len()
-                && let Cow::Owned(bytes) = source
-            {
-                *storage = Rc::new(bytes);
-                return true;
-            }
-            let mut bytes = Vec::new();
-            if bytes.try_reserve_exact(storage.len()).is_err() {
-                return false;
-            }
-            bytes.extend_from_slice(&storage[..start]);
-            bytes.extend_from_slice(&source);
-            bytes.extend_from_slice(&storage[range.end..]);
-            *storage = Rc::new(bytes);
-        }
-        true
+        let end = start + source.len();
+        reuse::update(
+            &mut storage,
+            source,
+            |bytes, source| bytes[start..end].copy_from_slice(&source),
+            |bytes, source| {
+                let old = &bytes[start..end];
+                if std::ptr::eq(source.as_ref(), old) || source == old {
+                    return Shared::Keep;
+                }
+                // Take an already validated full replacement. For a partial
+                // write, copy just the unchanged regions around the new data.
+                if source.len() == bytes.len()
+                    && let Cow::Owned(bytes) = source
+                {
+                    return Shared::Replace(bytes);
+                }
+                let mut next = Vec::new();
+                if next.try_reserve_exact(bytes.len()).is_err() {
+                    return Shared::Reject;
+                }
+                next.extend_from_slice(&bytes[..start]);
+                next.extend_from_slice(&source);
+                next.extend_from_slice(&bytes[end..]);
+                Shared::Replace(next)
+            },
+        )
     }
 }
 

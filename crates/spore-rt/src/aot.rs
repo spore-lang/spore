@@ -2,6 +2,7 @@
 //! flow; only the runtime knows the representation or lifetime of a Value.
 mod parallel;
 mod primitives;
+mod records;
 use super::{Hint, Label, Next, Node, Result, Runtime, Value};
 pub use primitives::primitive;
 use serde::{Deserialize, Serialize};
@@ -140,6 +141,7 @@ fn compiled(id: u32, env: Vec<Value>) -> Value {
 // cannot permanently inflate a long-lived runtime.
 #[derive(Default)]
 pub(super) struct Scratch {
+    records: records::Records,
     locals: Vec<Vec<Option<Value>>>,
     arguments: Vec<Vec<Value>>,
 }
@@ -165,6 +167,7 @@ impl Drop for Frame<'_> {
     fn drop(&mut self) {
         let scratch = &mut self.vm.scratch;
         recycle(&mut scratch.arguments, std::mem::take(&mut self.args));
+        scratch.records.release(self.slots.drain(..));
         recycle(&mut scratch.locals, std::mem::take(&mut self.slots));
         recycle(&mut scratch.arguments, std::mem::take(&mut self.inputs));
     }
@@ -192,7 +195,11 @@ pub(super) fn call(vm: &mut Runtime, id: u32, env: &[Value], args: Vec<Value>) -
             Next::Tail(target, inputs) if env.is_empty() && is_closed_call(&target, id) => {
                 frame.inputs = std::mem::replace(&mut frame.args, inputs);
                 frame.inputs.clear();
-                frame.slots.fill(None);
+                frame
+                    .vm
+                    .scratch
+                    .records
+                    .release(frame.slots.iter_mut().map(Option::take));
             }
             next => return Ok(next),
         }
@@ -207,6 +214,11 @@ impl Frame<'_> {
     fn get(&self, i: u32) -> &Value {
         self.slots[i as usize]
             .as_ref()
+            .expect("initialized native local")
+    }
+    fn take_local(&mut self, i: u32) -> Value {
+        self.slots[i as usize]
+            .take()
             .expect("initialized native local")
     }
     fn put(&mut self, i: u32, value: Value) -> Result<bool> {
@@ -374,12 +386,13 @@ services! {
         let value = if implicit != 0 { s.vm.instantiate(f,args)? } else { s.vm.call(f,args)? };
         s.put(d,value)
     }
+    // Both exits transfer the local to the result before releasing the frame.
     Tail(s,i,_y,_z) {
-        s.result = Some(Ok(Next::Tail(s.get(i).clone(),s.take())));
+        s.result = Some(Ok(Next::Tail(s.take_local(i),s.take())));
         Ok(true)
     }
     Return(s,i,_y,_z) {
-        s.result = Some(Ok(Next::Done(s.get(i).clone())));
+        s.result = Some(Ok(Next::Done(s.take_local(i))));
         Ok(true)
     }
     Record(s,d,keys,slots) {
@@ -387,9 +400,13 @@ services! {
             .split_first_chunk().expect("native record tag and label");
         let (values, levels) = s.data.keys[slots as usize].split_at(names.len());
         let label = Label::new(s.text(label), levels.iter().map(|&i| s.get(i).clone()).collect());
-        let fields = names.iter().zip(values)
-            .map(|(&k, &i)| (s.text(k), s.get(i).clone())).collect();
-        s.put(d, Value::record(s.text(tag), label, fields))
+        let data = s.data;
+        let slots = &s.slots;
+        let fields = names.iter().zip(values).map(|(&k, &i)| {
+            (data.text(k), slots[i as usize].as_ref().expect("native field").clone())
+        });
+        let value = s.vm.scratch.records.construct(data.text(tag), label, fields);
+        s.put(d, value)
     }
     Field(s,d,i,key) {
         match s.get(i).field(s.text(key)) {
