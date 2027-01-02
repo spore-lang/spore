@@ -91,7 +91,7 @@ std.algebra 表面。目标覆盖 handler discharge、错误集等价与 checked
 
 ### 理由
 
-组合机制首先服务工程实现与规范对齐，避免为了内部共性扩张表面语言。细化类型 L1 的工程化路径和运行时代价收敛仍待解决，with_cost_limit 不因此成为可用表面语法。
+组合机制首先服务工程实现与规范对齐，避免为了内部共性扩张表面语言。精化类型 L1 的工程化路径和运行时代价收敛仍待解决，with_cost_limit 不因此成为可用表面语法。
 
 ## 2026-05-17
 
@@ -133,11 +133,11 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 ### 触发
 
-作用箭头原型只能验证单一名字空间中的一部分程序。依赖结果、抽象回调、处理器和退出清理放在同一个程序里时，仅有签名上的作用集合无法回答请求交给谁、哪些值要保留，以及丢弃续延时谁完成清理。
+作用箭头原型只能验证单一名字空间中的一部分程序。依值结果、抽象回调、处理器和退出清理放在同一个程序里时，仅有签名上的作用集合无法回答请求交给谁、哪些值要保留，以及丢弃续延时谁完成清理。
 
 ### 变化
 
-`check --next` 按显式导入装配模块，检查依赖记录、分支索引、层级、相等证据、递归度量和擦除承诺。`run --next` 解释同一次检查得到的项，在调用处传入回调的作用来源，跟踪处理器和清理栈。Unix 上的目录接口须显式启用。引导编译器仍使用原有命令。可从[组合示例](examples/README.md)复现检查和运行结果。
+`check --next` 按显式导入装配模块，检查依值记录、分支索引、层级、相等证据、递归度量和擦除承诺。`run --next` 解释同一次检查得到的项，在调用处传入回调的作用来源，跟踪处理器和清理栈。Unix 上的目录接口须显式启用。引导编译器仍使用原有命令。可从[组合示例](examples/README.md)复现检查和运行结果。
 
 ### 理由
 
@@ -172,7 +172,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 1. 应用可通过 `spore.toml` 选择本地平台。普通纯函数 `connect(app)` 产生宿主可调用的导出记录。私有宿主操作按来源、目标和签名装配，每个实例保存自己的状态。共用执行器在虚拟机栈里保存任务进度，阻塞与分步入口复用相同的取消、清理和应答顺序。见[命令行与回调宿主示例](examples/platform/README.md)。
 2. 归档旧引导编译器到 tag `archive/bootstrap-v0`，移除 `next` 分支与 `--next` 双轨开关，直接将 `main` 切换至新 Spore 语言编译器与运行时。
 3. 根 [`stdlib/`](stdlib/) 直接在主仓作为一级资产维护（包含 `builtin.sp`、`os.sp`、`task.sp` 及其目录与译文），Rust 符合性观察与 Agda 重放脚本迁入 [`tools/conformance/`](tools/conformance/README.md)；`spore-spec` 仅保留语言规范、形式化证明、最小文法预设 `spec/grammar/prelude.sp` 与实现中立的检查工具。
-4. [执行器](examples/platform/README.md)逐次签发凭证，宿主把资源核验与取得操作权合并。不同服务共用平台请求与依赖应答族。单请求可在清理后交付高层计划。标准库通过标量遍历实现 UTF-8 编码，平台独立传递原始字节。见[六项决策与证明](https://github.com/spore-lang/spore-spec/blob/4b7dbd014a01140f81f21ea2c9374962787d7d6b/proofs/DesignReview.md)。
+4. [执行器](examples/platform/README.md)逐次签发凭证，宿主把资源核验与取得操作权合并。不同服务共用平台请求与依值应答族。单请求可在清理后交付高层计划。标准库通过标量遍历实现 UTF-8 编码，平台独立传递原始字节。见[六项决策与证明](https://github.com/spore-lang/spore-spec/blob/4b7dbd014a01140f81f21ea2c9374962787d7d6b/proofs/DesignReview.md)。
 5. 按[记录规则](https://github.com/spore-lang/spore-spec/pull/62)，`as super = raw;` 只提供向上投影，`refines raw;` 还允许从唯一保留的字段自动构造记录。其余字段必须擦除，证据不能取自默认值。`from` 恢复为普通名字。
 6. [批处理平台](examples/batch/README.md)用同一协议组合进程捕获和计算工作。宿主逐次检查实例授权，独立排空两路输出，在交付前等待所负责的工作停止并完成清理。普通 Spore 包用状态、拉取任务和自然数归纳实现有限消费。
 7. `check` 和 `test` 不链接宿主。`fetch` 按固定提交保存依赖源码，其他命令离线读取并重新检查。`spore build` 与 `spore run` 直接用 Cranelift 编译已检查的程序。CLI 自带预链接的运行时和宿主，构建者选择授权规则，宿主每次启动按实参签发权限。`run --interpret` 保留为显式对照。见[四个应用](examples/applications.md)。
@@ -351,7 +351,7 @@ DISCOVER → ANALYZE → PROPOSE → VERIFY → ACCEPT/REJECT，拒绝必须返�
 
 语言服务器和启用检查缓存的 `spore watch` 在进程内保留上次成功检查的高阶调用分析。检查器从每次展开的首尾定位被省去的局部转发点，恢复匿名函数的原编号。局部约束或中间位置无法确认时，重新展开并比较完整求解输入。输入改变时重新求解。
 
-平台可以写 `pub extern fn` 显式声明运行时操作。启动器通过 `--host` 选择[用 Spore 实现的标准输出提供者](examples/write-cli/README.md)，由已检查的宿主签名生成函数记录类型。`spore audit` 同时列入旧平台的隐式外部声明，分别追踪擦除前的公理依赖和运行时操作。
+平台可以写 `pub extern fn` 显式声明运行时操作。启动器通过 `--host` 选择[用 Spore 实现的标准输出提供者](examples/write-cli/README.md)，由已检查的宿主签名生成函数记录类型。`spore audit` 同时列入旧平台的隐式外部声明，分别追踪擦除前的公设依赖和运行时操作。
 
 按[内置数值与标量类型规范](https://github.com/spore-lang/spore-spec/pull/113)新增预加载的 `Rat`、`Scalar` 与 `Option`，将 `Byte` 统一为 `numeric.U8` 的透明别名，`Str.scalars` 返回 `List[Scalar]`，`ByteBuffer` 全面切换至 `Option` 与全宽端序读写。定宽整数（`U8`..`U64`、`I8`..`I64`）和 IEEE 754 浮点数（`F32`、`F64`）归入非预加载的标准 `numeric` 模块，字面量默认按数学值类型检查并在词法阶段验证基数、后缀与邻接负号。
 

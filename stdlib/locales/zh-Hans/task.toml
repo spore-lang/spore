@@ -15,7 +15,7 @@ kind = "type"
 name = "task.Cleanup"
 based_on = "v1:sha256:614aa19346be529fe6a25532c0d06fada83a2712ab38d27736e37969bfc5627d"
 text = '''
-依赖请求应答协议上的良基不可中断清理序列。
+依值请求应答协议上的良基不可中断清理序列。
 即使正在展开已取消的任务，执行器也必须完整应答 `Cleanup` 的每一步且不得取消它。'''
 
 [[entry]]
@@ -65,7 +65,7 @@ kind = "type"
 name = "task.Task"
 based_on = "v1:sha256:7cf01c75f22d78d4e7fbe6f33a9b2afccce77818e1fa7eb679fb967868c0aba2"
 text = '''
-以请求 `Req` 与依赖应答 `Reply` 描述异步计算的纯良基数据结构。
+以请求 `Req` 与依值应答 `Reply` 描述异步计算的纯良基数据结构。
 构造和组合任务是纯操作（`->`），通过平台驱动执行则要求运行时箭头（`~>`）。'''
 
 [[entry]]
@@ -84,7 +84,7 @@ text = "任务最终产出的结果值。"
 kind = "case"
 name = "task.Task.Suspend"
 based_on = "v1:sha256:15e3cc2cf502d9758b2fdd8268ae6f9957cfb3e94da201d828b759454ce68f99"
-text = "挂起于单次平台请求，收到依赖应答后继续。"
+text = "挂起于单次平台请求，收到依值应答后继续。"
 
 [[entry]]
 kind = "field"
@@ -198,7 +198,7 @@ text = "将纯值包装为立即完成的任务。"
 kind = "fn"
 name = "task.Task.request_then"
 based_on = "v1:sha256:bb9994da3c68f153d64595f5a0540886b30a377eead050517f3aa9e433396e64"
-text = "暂停一次，将依赖应答传给 `next`。它产生的任务可以返回另一宇宙层级的值。"
+text = "暂停一次，将依值应答传给 `next`。它产生的任务可以返回另一宇宙层级的值。"
 
 [[entry]]
 kind = "fn"
@@ -312,7 +312,7 @@ text = "已完成操作对应的凭证。"
 kind = "field"
 name = "task.Completed.reply"
 based_on = "v1:sha256:f58b6418c500aad3cedd7a76ff77e0730542f1a74cfa9b378bb0cf32e1cf8ebe"
-text = "与 `ticket.request` 对应的依赖应答。"
+text = "与 `ticket.request` 对应的依值应答。"
 
 [[entry]]
 kind = "type"
@@ -330,7 +330,7 @@ text = "尚无已提交的请求完成。"
 kind = "case"
 name = "task.Poll.Ready"
 based_on = "v1:sha256:9fbe6147aa1ae28ada92c231151e530384b9d126f1010bd1b3aee0a0cd2b7b27"
-text = "至少有一个请求已完成并返回依赖应答。"
+text = "至少有一个请求已完成并返回依值应答。"
 
 [[entry]]
 kind = "field"

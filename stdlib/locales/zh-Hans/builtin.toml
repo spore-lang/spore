@@ -6,7 +6,7 @@ module = "builtin"
 kind = "module"
 name = "builtin"
 based_on = "v1:sha256:4c1f714ac2b310ca0cc1023e73ce2309910047584ead1dcf85bf45a6562b58b1"
-text = "实验阶段。Spore 预加载这些基础类型、依赖消去器、同一证明和立方路径。`a ~= b` 表示 `Id`，`a ~~ b` 表示 `Path`。"
+text = "实验阶段。Spore 预加载这些基础类型、依值消去器、同一证明和立方路径。`a ~= b` 表示 `Id`，`a ~~ b` 表示 `Path`。"
 
 [[entry]]
 kind = "type"
@@ -30,7 +30,7 @@ text = "构造整数 `-(n + 1)`。输入零得到负一。"
 kind = "fn"
 name = "builtin.Int.induct"
 based_on = "v1:sha256:6671901610f5d234123440587a00f447ebed562001d3dc2612755bd189303163"
-text = "将整数消去到依赖类型族。每个分支接收一个自然数。"
+text = "将整数消去到依值类型族。每个分支接收一个自然数。"
 
 [[entry]]
 kind = "fn"
@@ -414,7 +414,7 @@ text = "零元组的类型，唯一的值写作 `()`。"
 kind = "fn"
 name = "builtin.Unit.induct"
 based_on = "v1:sha256:92c7b3157c13e3786da0545f023a4cab084f2e37da4bc9e95a683ffdad8d585e"
-text = "对单元值作依赖归纳，返回为 `()` 给定的基例。"
+text = "对单元值作依值归纳，返回为 `()` 给定的基例。"
 
 [[entry]]
 kind = "type"
@@ -510,7 +510,7 @@ text = "存在时携带的载荷值。"
 kind = "fn"
 name = "builtin.Option.induct"
 based_on = "v1:sha256:5cc19a79b0d22c555cb721d947aec863b7fc6addf1fcfe87152fe19aed5705a2"
-text = "将可选值消去到依赖动机 `C`。"
+text = "将可选值消去到依值动机 `C`。"
 
 [[entry]]
 kind = "type"
@@ -994,7 +994,7 @@ kind = "fn"
 name = "builtin.Id.induct"
 based_on = "v1:sha256:c8c2cd0aa2724d0fc786696354049f931349af777fc83aaa2464295156fcbf53"
 text = '''
-沿同一证明进行依赖归纳。证明为 `Id.refl(a)` 时按定义归约为 `base`。
+沿同一证明进行依值归纳。证明为 `Id.refl(a)` 时按定义归约为 `base`。
 
 固定起点 `a`，让终点 `x` 和见证一起变化。仅依赖自环的动机不能直接传入。
 只关心终点时可用 `builtin.Id.transport`。'''
@@ -1063,7 +1063,7 @@ text = "构造停在 a 的常值路径。"
 kind = "fn"
 name = "builtin.Path.induct"
 based_on = "v1:sha256:1d9778879565200851dd32ddafcce2611166d9ce4108b0a547ae4f3a4b33af5c"
-text = "沿路径作依赖归纳，返回 `motive(path)`。反身情形的计算见 `Path.induct_refl`。"
+text = "沿路径作依值归纳，返回 `motive(path)`。反身情形的计算见 `Path.induct_refl`。"
 
 [[entry]]
 kind = "fn"
@@ -1116,13 +1116,13 @@ text = "逐点将 f 作用于 p，得到连接 `f(a)` 和 `f(b)` 的路径。"
 kind = "fn"
 name = "builtin.Path.funext"
 based_on = "v1:sha256:b7e7e3b4ce90a0c33bcf501b35f161ade0cdc615b6149d636cec2d590f040cb0"
-text = "把每个输入处的路径组成依赖函数之间的一条路径。"
+text = "把每个输入处的路径组成依值函数之间的一条路径。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.Path.pointwise"
 based_on = "v1:sha256:ef6005c680ee78e3ada2358007875c6cd4bf36a4e74bcca3acfe399bac72e9bb"
-text = "把依赖函数之间的一条路径投射为每个输入处的路径。"
+text = "把依值函数之间的一条路径投射为每个输入处的路径。"
 
 [[entry]]
 kind = "fn"
@@ -1158,13 +1158,13 @@ text = "沿路径运输反身证明，得到同端点的 `Id` 证明。"
 kind = "fn"
 name = "builtin.Id.funext"
 based_on = "v1:sha256:776e007537439cab2f1485dd9b9c69af21b50b4a2d322694476abf88d7cb7dd8"
-text = "从逐点同一证明得到依赖函数之间的同一证明。`Id.to_path` 将各点的证明转为路径，`Path.funext` 把它们组合成函数之间的路径，`Path.to_id` 再将其转为同一证明。"
+text = "从逐点同一证明得到依值函数之间的同一证明。`Id.to_path` 将各点的证明转为路径，`Path.funext` 把它们组合成函数之间的路径，`Path.to_id` 再将其转为同一证明。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.Id.pointwise"
 based_on = "v1:sha256:182dcd3f3af4da6e48462104f0732d615c7f38df0dcb6f9db0b13e8cb30d77bc"
-text = "给定依赖函数之间的同一证明，得到它们在每个输入处的同一证明。"
+text = "给定依值函数之间的同一证明，得到它们在每个输入处的同一证明。"
 
 [[entry]]
 kind = "static"
