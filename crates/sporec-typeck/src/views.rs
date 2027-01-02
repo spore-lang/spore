@@ -465,6 +465,7 @@ fn ast_uses_owner(
             check(body, siblings) || boundary.iter().any(|(_, e)| check(e, siblings))
         }
         Term::Project(e, _) | Term::Task(e) | Term::Await(e) => check(e, siblings),
+        Term::Return(e) => e.as_ref().is_some_and(|v| check(v, siblings)),
         Term::Refine(t, test) => {
             check(t, siblings)
                 || check(&test.subject, siblings)
@@ -490,6 +491,13 @@ fn ast_uses_owner(
                         || item.body.as_ref().is_some_and(|e| check(e, siblings))
                 }
                 Statement::Do(e) => check(e, siblings),
+                Statement::Guard {
+                    test, otherwise, ..
+                } => {
+                    check(&test.subject, siblings)
+                        || check_pattern(&test.pattern, siblings)
+                        || check(otherwise, siblings)
+                }
             }) || tail.as_ref().is_some_and(|e| check(e, siblings))
         }
         Term::If(_, test, yes, no) => {

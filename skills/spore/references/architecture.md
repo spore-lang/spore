@@ -37,6 +37,20 @@ fn apply_twice[A: Type@<0>, p: Purity](f: A -[p]-> A, x: A) -[p]-> A {
 }
 ```
 
+Use `guard ... else { return ...; };` (and early `return` in `if` / `match` / `task { ... }`) to flatten nested pattern matches and keep refinement evidence (`Int.NonZero`, `Option.Some`, `when`) in the straight-line path:
+
+```spore
+fn divide_some(x: Int, o: Option[Int]) -> Int {
+    guard Option[Int].Some { value: let y } = o else {
+        return 0;
+    };
+    guard Int.is_nonzero(y) else {
+        return 0;
+    };
+    x / y
+}
+```
+
 ## 2. Separate Task Description from Task Execution
 
 Keep asynchronous workflows pure (`->`) by returning `task.Task[Req, Reply, A]` and modeling every resource lifetime with `task.Task.with_resource`:

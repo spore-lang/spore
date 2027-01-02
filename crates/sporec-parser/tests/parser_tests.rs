@@ -309,3 +309,54 @@ fn parses_extern_functions_and_keeps_extern_contextual() {
         assert!(sporec_parser::parse(invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn parses_guard_and_return_while_keeping_guard_contextual() {
+    let source = r#"
+        fn guard() -> Int { 1 }
+        fn f(x: Int, o: Option[Int]) -> Int {
+            let a = guard();
+            guard h: Option[Int].Some { value: let n } = o, x > 0 else {
+                let _ = h;
+                return a;
+            };
+            if n < 0 { return; } else { () };
+            n + x
+        }
+    "#;
+    let module = sporec_parser::parse(source).unwrap();
+    assert_eq!(module.items[0].name.node, "guard");
+    let Some(body) = &module.items[1].body else {
+        panic!("expected body");
+    };
+    let Term::Block(stmts, Some(_)) = &body.node else {
+        panic!("expected block");
+    };
+    assert!(matches!(
+        &stmts[1],
+        Statement::Guard { name: Some(n), .. } if n == "h"
+    ));
+    let Statement::Do(branch) = &stmts[2] else {
+        panic!("expected do statement");
+    };
+    let Term::If(_, _, yes, _) = &branch.node else {
+        panic!("expected if");
+    };
+    let Term::Block(ret_stmts, None) = &yes.node else {
+        panic!("expected branch statements");
+    };
+    assert!(matches!(
+        &ret_stmts[0],
+        Statement::Do(e) if matches!(e.node, Term::Return(None))
+    ));
+
+    for invalid in [
+        "static return = 1;",
+        "fn bad() -> return { 0 }",
+        "fn bad() -> Int { 1 + return 0 }",
+        "fn bad() -> Int { return return 0; }",
+        "fn bad(x: Int) -> Int { guard x > 0 { 1 } }",
+    ] {
+        assert!(sporec_parser::parse(invalid).is_err(), "{invalid}");
+    }
+}

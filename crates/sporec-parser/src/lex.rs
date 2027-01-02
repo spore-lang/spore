@@ -5,7 +5,7 @@ use crate::{error::ParseError, span::Span};
 /// Reserved in every position, including ordinary string prefixes.
 pub const HARD_KEYWORDS: &[&str] = &[
     "await", "else", "field", "fn", "if", "import", "let", "match", "method", "module", "property",
-    "static", "type", "when",
+    "return", "static", "type", "when",
 ];
 
 /// Recognized by the parser only in their respective productions.
@@ -16,6 +16,7 @@ pub const CONTEXTUAL_KEYWORDS: &[&str] = &[
     "decreases",
     "erased",
     "extern",
+    "guard",
     "infix",
     "infixl",
     "infixr",

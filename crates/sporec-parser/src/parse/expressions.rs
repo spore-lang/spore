@@ -2,6 +2,16 @@ use super::*;
 
 impl Parser<'_> {
     pub(super) fn full(&mut self) -> Result<Expr> {
+        if self.text() == "return" {
+            let start = self.span().start;
+            self.bump();
+            let value = if matches!(self.text(), ";" | "}" | "," | ")" | "]") {
+                None
+            } else {
+                Some(self.expression(Mode::Full)?)
+            };
+            return Ok(expr(Term::Return(value), self.since(start)));
+        }
         self.expression(Mode::Full)
     }
     pub(super) fn reference(&mut self) -> Result<Expr> {
