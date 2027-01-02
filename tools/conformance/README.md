@@ -110,12 +110,14 @@ Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
 Use a trusted local `spore-spec` checkout with `Cartesian.ExpressionAudit`,
 `Cartesian.RecursiveKernel`, `Cartesian.ProgramKernel`, `Cartesian.ProgramFields`,
-`Cartesian.ProgramMotive` and the corresponding conformance cases. This opt-in task is independent
-of the pinned catalog. It discards inherited Agda interfaces and checks
-`ObservedCalls`, each batch in `ObservedPrograms/`, the complete
-`ObservedPrograms` index and `ObservedEliminations`. The processes share
-only interfaces produced by this run. They use safe mode and the same
-heap limit. Every module must pass.
+`Cartesian.ProgramMotive`, `Cartesian.ProgramTree`,
+`Inference.Program.SourceCertificate` and the corresponding conformance
+cases. This opt-in task is independent of the pinned catalog. It discards
+inherited Agda interfaces and checks `SourceFolds`, `ObservedCalls`, each
+batch in `ObservedPrograms/`, the complete `ObservedPrograms` index,
+`ObservedEliminations` and `ObservedSources`. The processes share only
+interfaces produced by this run. They use safe mode and the same heap
+limit. Every module must pass.
 
 ```bash
 SPORE_SPEC="$(cd ../spore-spec && pwd)" mise run replay:calls
@@ -721,13 +723,10 @@ The fragment has an ordered sequence of field families over the leading
 index and all preceding fields. A result family may use a prefix. Each
 family may recompute its arguments using declared pure operations and
 fields. The common leading index can follow the data or stay at the
-caller's index. Each selected branch may make one recursive call
-followed by a sequence of dependent let bindings and applications.
-Later families can depend on the whole prefix including the returned
-value, even when the result family only uses part of it. Several
-independent recursive calls in one branch, matching on the result,
-arbitrary replacements of the type constructors, explicit termination
-measures and runtime arrows remain outside this proof.
+caller's index. Later families can depend on the whole prefix including
+the returned value, even when the result family uses only part of it.
+[Branching folds](#verify-branching-folds-from-source) extend this case to
+several independent requests and matching on their results.
 
 In `recursive-dependent-guarded-reindex` one recursive arm passes new
 fields and another also rebuilds the third family. Both use a transparent
@@ -746,6 +745,76 @@ endpoints, including when the data arguments occur in a different order.
 A separate source may reuse this endpoint proof via `Family.Via` only
 for the same checked program, direct matrix table and two endpoints.
 A proof for all inputs still cannot license a blocked `refl`.
+
+#### Verify branching folds from source
+
+To compare one accepted branching fold with its actual checker derivation,
+use the matching `spore-spec` checkout and the source path. The file does
+not need a catalog entry. Both readers consume the same byte snapshot.
+
+```bash
+export SPORE_SPEC="$(cd ../spore-spec && pwd)"
+fold="$SPORE_SPEC/spec/conformance/cases/static/accept/recursive-result-binary-tree.sp"
+mise run replay:calls --fold "$fold" --keep
+mise run replay:calls --fold "$fold" --source-only
+mise run replay:calls --source-only
+```
+
+The first command checks `SourceFolds.Input.Proof`, the compiler's
+`ObservedFold` and their agreement in `ObservedSources.Input`. The
+second checks the first proof alone. A compiler rejection or unsupported
+projection fails the paired command. There is no automatic fallback.
+The last command checks the `recursive-siblings-*` and `recursive-result-*`
+sources in both the accept and reject directories without calling Rust.
+
+The [input bridge](replay_sources.py)
+preserves ASCII bytes including CR, LF and tabs. Agda reads the text
+through the end of the file. The proof needs no Rust syntax tree, expected
+return value, sample input or termination table. `SourceCertificate`
+checks all sites using strict descent on the first input alone. The
+allowance of 128 limits conversion search. It puts no bound on the input
+size or recursion depth of `Proof.execute`.
+
+The ordinary `mise run replay:calls` additionally checks the projection
+from the [compiler](../../crates/sporec-typeck/src/replay_calls/program/indexed/block.rs).
+
+- Each request has a position, a data spine, specialized fields and
+  callbacks. The checker supplies local types, branch environments,
+  join comparisons and size matrices. Three calls inside one expression
+  are three occurrences even if two use identical arguments. One strict
+  descent cannot justify another call on the original input.
+- In `recursive-result-binary-tree` the two children come from
+  `next(true)` and `next(false)`. Both can yield a value in `C(n)`.
+  A proof about the left payload cannot be silently reused for the
+  right one. Reopening the same result or checking two identical
+  applications can identify the payloads. The log retains which
+  result was actually matched.
+- The data selector, result constructors and selected result arms
+  are observed with the checker's own reduction. The observer records
+  entries, children, selections and joined values in order. It limits
+  fixture generation to 4,096 visits and 64 parent calls. An exhausted
+  limit fails the observation. Inputs in skipped rows are still checked
+  statically. A failed inference reports its prefix and first fault,
+  leaving the rest universally quantified until the text supplies it.
+- In `ObservedSources`, `same` checks the query, telescope, return mode
+  and full block layout. On acceptance the compiler's matrices justify
+  another execution for all inputs in the model. `Agrees` identifies
+  its index, answer and complete event log with the source proof.
+  On a typing error the reported fault refutes the source judgment.
+  `recursive-siblings-no-descent` typechecks locally but refutes
+  well-foundedness of the recorded call relation.
+
+The direct reader covers one pure fold over `List[Int]` or the illustrated
+binary tree, with explicit families and operations, an optional Boolean
+guard parameter and either a family result or a two-case sum with a
+single payload. It validates the declarations of supported user-defined
+sums. Recursive inputs may use the caller and its data pattern. They
+cannot yet consume an earlier recursive answer. Arbitrary type constructor
+replacement, mutual recursion, general termination measures and runtime
+arrows are outside this reader. An unsupported file or exhausted search
+gives no certificate. The result is about the fragment's semantics.
+Rust elaboration and reduction are observed on selected programs and
+inputs. Code generation and runtime behavior are separate obligations.
 
 #### Unfolding across modules
 

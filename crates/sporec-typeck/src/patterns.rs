@@ -658,7 +658,7 @@ impl Checker {
 
     // A local pattern witness may be consumed in its branch. Exposing
     // it in the inferred type or residual effects would break scope.
-    fn branch_scope(
+    pub(super) fn branch_scope(
         &self,
         outer: &Env,
         inner: &Env,

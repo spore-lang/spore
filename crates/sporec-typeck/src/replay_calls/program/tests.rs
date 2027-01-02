@@ -1,7 +1,9 @@
 use super::*;
 
+mod branches;
+
 fn project(text: &str, expected: Expect) -> Option<String> {
-    projection(text, expected).map(|(_, replay)| replay)
+    projection(text, expected).map(|p| p.replay)
 }
 
 #[test]
@@ -244,7 +246,7 @@ fn a_dependent_prefix_uses_the_exact_fields_and_stops_at_the_bad_operand() {
     let checker = checked_module(&module).unwrap();
     let altered = parse(&src.replace("v + 1", "v")).unwrap();
     assert!(checked_module(&altered).is_ok());
-    let changed = syntax(altered.items.last().unwrap()).unwrap();
+    let changed = syntax(&altered.items).unwrap();
     assert!(changed.indexed.unwrap().header(&checker).is_none());
 }
 
@@ -563,7 +565,7 @@ fn the_second_endpoint_follows_the_actual_recursive_arguments() {
     // certify either endpoint as unequal.
     let changed = src.replace("proof(tail, seed, spare)", "proof(tail, seed, 0)");
     let module = parse(&changed).unwrap();
-    let source = syntax(module.items.last().unwrap()).unwrap();
+    let source = syntax(&module.items).unwrap();
     let (checked, trace) = local::Trace::run(&module, &source);
     assert_eq!(checked.err().unwrap().code, "type_mismatch");
     assert!(trace.validate(Some(1)).is_none());
@@ -628,7 +630,7 @@ fn identical_types_still_require_the_source_binder_order() {
         refl(x)
     }";
     let module = parse(src).unwrap();
-    let source = syntax(&module.items[0]).unwrap();
+    let source = syntax(&module.items).unwrap();
     let (checked, leaves) = local::Trace::run(&module, &source);
     assert!(checked.is_ok());
     let visits = leaves.validate(None).unwrap();
@@ -1370,7 +1372,15 @@ fn an_inserted_call_is_observed_once_at_its_argument() {
     let inserted = plain.replace(call, &format!("next(n, p, next(n, p, {call}))"));
     let trace = project(&inserted, Convert).unwrap();
     assert!(trace.contains("Positions.inside"));
-    let unexpected = inserted.replace("let proof", &format!("let unused = {call}; let proof"));
-    assert!(checked_module(&parse(&unexpected).unwrap()).is_ok());
-    assert!(project(&unexpected, Convert).is_none());
+    // A separate unused binding contributes a second child. With
+    // three list cells there are 1 + 2 + 4 + 8 distinct invocations.
+    let two = inserted.replace("let proof", &format!("let unused = {call}; let proof"));
+    let result = project(&two, Convert).unwrap();
+    assert!(result.contains("Branch.embedded") && result.contains("Branch.ask"));
+    let events = result
+        .lines()
+        .find(|l| l.contains("Final3.events"))
+        .unwrap();
+    assert_eq!(events.matches("Run.enter ").count(), 15);
+    assert_eq!(events.matches("Run.child ").count(), 14);
 }

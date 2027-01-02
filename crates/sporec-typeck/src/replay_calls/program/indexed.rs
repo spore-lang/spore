@@ -1,6 +1,7 @@
 //! A checked family may depend on the selected index and on every
 //! preceding field. Validate the telescope in source, in the live
 //! header, and again in the published definition on acceptance.
+pub(super) mod block;
 mod continuation;
 mod spine;
 mod syntax;
@@ -9,7 +10,7 @@ use crate::{
     Checker, Env, Value,
     core::{Form, Height, Slot, Subst, T, bind},
 };
-pub(super) use continuation::{Continuation, ReturnState};
+pub(super) use continuation::{Continuation, ReturnState, Stack};
 use spine::{Body, Operation, Scope};
 pub(super) use spine::{Families, Operand, Transfer};
 use sporec_parser::Expr;
@@ -27,6 +28,9 @@ pub(super) struct Parameter {
 
 #[derive(Clone)]
 pub(super) struct Indexed {
+    pub(super) sum: Option<block::Sum>,
+    pub(super) branching: bool,
+    output: Expr,
     owner: String,
     families: Vec<(String, Height)>,
     fields: Vec<String>,
@@ -59,11 +63,11 @@ impl Actuals {
 
 // Keep the actual arguments for the next call. Its result may have
 // different field indices under the same leading data index.
-struct Response {
+pub(super) struct Response {
     substitution: Subst,
-    leading: T,
+    pub(super) leading: T,
     indices: Vec<Operand>,
-    value: Operand,
+    pub(super) value: Option<Operand>,
 }
 
 #[derive(Clone, Copy)]
@@ -96,7 +100,7 @@ fn pi(t: &T) -> Option<(&[Slot], &T)> {
 // Compare keys in each binder's own scope, even for equal types.
 fn parameters<'a>(
     f: &'a Slot,
-    families: &[Slot],
+    families: &[&Slot],
     domain: &T,
 ) -> Option<(&'a Slot, &'a [Slot], &'a T)> {
     let (params, result) = pi(&f.ty)?;
@@ -137,6 +141,21 @@ fn output<'a>(
 }
 
 impl Indexed {
+    pub(super) fn payload<'t>(&self, ty: &'t T) -> Option<&'t T> {
+        match &self.sum {
+            None => Some(ty),
+            Some(sum) => sum.payload(ty),
+        }
+    }
+
+    pub(super) fn mode(&self) -> &'static str {
+        if self.sum.is_some() {
+            "Branch.optional"
+        } else {
+            "Branch.direct"
+        }
+    }
+
     pub(super) fn count(&self) -> usize {
         self.fields.len()
     }
@@ -146,7 +165,7 @@ impl Indexed {
     pub(super) fn closure_inputs(&self) -> usize {
         self.ops
             .iter()
-            .fold(self.families.len(), |n, op| n.max(1 + op.arity))
+            .fold(self.families.len(), |n, op| n.max(1 + op.profile.len()))
     }
 
     pub(super) fn domain(&self) -> &Expr {
@@ -223,16 +242,28 @@ impl Indexed {
             } else {
                 &gs[..j]
             };
-            let (_, _, u) = parameters(g, args, domain)?;
+            let (_, _, u) = parameters(g, &args.iter().collect::<Vec<_>>(), domain)?;
             (named(g, name) && matches!(&**u,Form::Universe(l) if l==level)).then_some(())?;
         }
         for (j, (f, op)) in functions.iter().zip(&self.ops).enumerate() {
-            let (i, xs, ty) = parameters(f, gs.get(..op.arity)?, domain)?;
+            let fields = op
+                .profile
+                .iter()
+                .map(|i| gs.get(*i))
+                .collect::<Option<Vec<_>>>()?;
+            let (i, xs, ty) = parameters(f, &fields, domain)?;
             (named(f, &self.functions[j])
                 && output(ty, gs.get(op.family)?, xs, &functions[..j], &op.indices)? == &i.term())
                 .then_some(())?;
         }
-        let goal = output(result, family, fields, functions, &self.ops.last()?.indices)?;
+        let payload = self.payload(result)?;
+        let goal = output(
+            payload,
+            family,
+            fields,
+            functions,
+            &self.ops.last()?.indices,
+        )?;
         for (j, (p, g)) in fields.iter().zip(prior).enumerate() {
             (named(p, &self.fields[j]) && application(&p.ty, g, &fields[..j])? == goal)
                 .then_some(())?;
@@ -269,14 +300,8 @@ impl Indexed {
         let z = source.indexed_return(caller, body, |_, _, index| Some(index))?;
         // Keep the checked terminal call intact behind the tag. Taking
         // the head of this pair selects the branch without forcing it.
-        let selector = if source.leaves.iter().any(|l| l.post.is_some()) {
-            Some(source.indexed_return(caller, body, |i, call, _| {
-                let fields = vec![
-                    ("0".into(), Form::Integer(i.into()).into()),
-                    ("1".into(), call.clone()),
-                ];
-                Some(Form::Record(T::named("#tuple"), fields).into())
-            })?)
+        let selector = if self.branching || source.leaves.iter().any(|l| l.post.is_some()) {
+            Some(source.indexed_return(caller, body, |i, call, _| Some(block::tagged(i, call)))?)
         } else {
             None
         };
@@ -294,15 +319,14 @@ impl Indexed {
         run: &Probe<'_>,
         mut values: Vec<T>,
         goal: &T,
-    ) -> Option<(T, Operand)> {
+    ) -> Option<Response> {
         let c = &run.ends.checker;
         let actual = self.header(c)?;
         values.extend(actual.fields.iter().chain(actual.functions).map(Slot::term));
         let call = T::from(Form::Global(self.owner.clone(), self.levels()))
             .instantiate(actual.families.iter().map(Slot::term).collect())
             .call(values);
-        let response = actual.response(run, goal, &call)?;
-        Some((response.leading, response.value))
+        actual.response(run, goal, &call)
     }
 }
 
@@ -312,6 +336,30 @@ impl<'a> Callee<'a> {
             .iter()
             .chain(self.fields)
             .chain(self.functions)
+    }
+
+    pub(super) fn leading(&self) -> &'a T {
+        self.goal
+    }
+
+    pub(super) fn output(&self) -> Option<&'a T> {
+        self.source.payload(self.result)
+    }
+
+    pub(super) fn constructor(
+        &self,
+        c: &Checker,
+        env: &Env,
+        ty: &T,
+        v: &Value,
+        some: bool,
+    ) -> Option<()> {
+        let (target, payload) = self.source.sum.as_ref()?.fields(&v.term)?;
+        (some == payload.is_some()
+            && compare(c, env, target, self.output()?)?
+            && compare(c, env, self.result, ty)?
+            && c.compatible(env, &v.ty, ty))
+        .then_some(())
     }
 
     pub(super) fn data_count(&self) -> usize {
@@ -361,7 +409,8 @@ impl<'a> Callee<'a> {
         };
         let j = self.functions.iter().position(|p| p.term() == *f)?;
         let (i, xs) = args.split_first()?;
-        (compare(c, env, i, goal)? && xs.len() == self.source.ops.get(j)?.arity).then_some(())?;
+        (compare(c, env, i, goal)? && xs.len() == self.source.ops.get(j)?.profile.len())
+            .then_some(())?;
         Some(Operand::Use(
             j,
             xs.iter()
@@ -412,25 +461,49 @@ impl<'a> Callee<'a> {
         let (hidden, args) = self.invocation(call)?;
         let substitution = self.substitution(hidden, args)?;
         let declared = self.result.sub(&substitution);
-        let ty = c.observe_head(run.env, &declared, &RefCell::default())?;
+        let ty = c.observe_head(
+            run.env,
+            self.source.payload(&declared)?,
+            &RefCell::default(),
+        )?;
         let (family, index, indices) = self.projected(c, run.env, &ty, &[])?;
         (family == self.fields.len() && run.compare(goal, &index)?).then_some(())?;
         let target = self.apply_at(goal, self.families.get(family)?, &indices)?;
-        run.compare(&declared, &target)?.then_some(())?;
-
         let head = c.observe_head(run.env, call, &RefCell::default())?;
-        let Form::Call(_, actual) = &*head else {
-            return None;
+        let (ty, payload) = if let Some(sum) = &self.source.sum {
+            let (observed, payload) = sum.fields(&head)?;
+            run.compare(observed, &target)?.then_some(())?;
+            (sum.carrier(c, &declared, target.clone()), payload)
+        } else {
+            (target.clone(), Some(&head))
         };
-        let value = self.read(c, run.env, goal, &head)?;
-        let Operand::Use(i, ts) = &value else {
-            return None;
+        run.compare(&declared, &ty)?.then_some(())?;
+        let mut leading = index;
+        let value = if let Some(x) = payload {
+            let reduced = c.observe_head(run.env, x, &RefCell::default())?;
+            // A supplied callback may itself return a captured field.
+            if let Form::Call(_, actual) = &*reduced {
+                leading = actual.first()?.clone();
+            }
+            Some(self.read(c, run.env, goal, x)?)
+        } else {
+            None
         };
-        let term = self.apply_at(goal, self.functions.get(*i)?, ts)?;
+        let reconstructed = match &value {
+            Some(Operand::Use(i, ts)) => Some(self.apply_at(goal, self.functions.get(*i)?, ts)?),
+            Some(Operand::Arg(i)) => Some(self.fields.get(*i)?.term()),
+            Some(Operand::Saved(_)) => return None,
+            None => None,
+        };
+        let term = if let Some(sum) = &self.source.sum {
+            sum.wrap(c, &declared, target, reconstructed)
+        } else {
+            reconstructed?
+        };
         run.compare(call, &term)?.then_some(())?;
         Some(Response {
             substitution,
-            leading: actual.first()?.clone(),
+            leading,
             indices,
             value,
         })
@@ -439,7 +512,7 @@ impl<'a> Callee<'a> {
     pub(super) fn child(&self, run: &Probe<'_>, goal: &T, call: &T) -> Option<(Subst, String)> {
         let response = self.response(run, goal, call)?;
         let indices = seq(response.indices.iter().map(Operand::code))?;
-        let value = response.value.code()?;
+        let value = response.value?.code()?;
         Some((response.substitution, format!("({indices} , {value})")))
     }
 
@@ -552,7 +625,7 @@ impl<'a> Callee<'a> {
         Some((family, index.clone(), fields))
     }
 
-    fn classified(
+    pub(super) fn classified(
         &self,
         c: &Checker,
         env: &Env,
@@ -639,7 +712,7 @@ impl<'a> Callee<'a> {
         let actual = scope(self.fields, self.functions).lambda(
             &names,
             &v.term,
-            op.arity,
+            op.profile.len(),
             site.families.constant().then_some(self.goal),
         )?;
         (&actual == site.functions.get(k)?).then_some(())?;
@@ -680,14 +753,17 @@ impl<'a> Callee<'a> {
             } else {
                 (value == Operand::Arg(i)).then_some(())?;
             }
-            let parameter = self.family(c, env, v, expected, i)?;
+            // The expected family is fixed by this slot. A rejected
+            // operand may synthesize a different family entirely.
+            let (parameter, wanted) = self.classified(c, env, v, expected, &[])?;
+            (wanted == i).then_some(())?;
             return Some((parameter.equal, Some(parameter)));
         }
         let k = i - self.fields.len();
         let op = self.source.ops.get(k)?;
         let actual = scope(self.fields, self.functions).body(
             &v.term,
-            op.arity,
+            op.profile.len(),
             site?.families.constant().then_some(self.goal),
         )?;
         if matches!(actual, Body::Lambda(_)) {
@@ -698,6 +774,19 @@ impl<'a> Callee<'a> {
         }
         (&actual == site?.functions.get(k)?).then_some(())?;
         Some((compare(c, env, &v.ty, expected)?, None))
+    }
+
+    pub(super) fn forward(
+        &self,
+        c: &Checker,
+        env: &Env,
+        v: &Value,
+        expected: &T,
+    ) -> Option<Parameter> {
+        compare(c, env, expected, self.result)?.then_some(())?;
+        let inner = Value::new(v.term.clone(), self.source.payload(&v.ty)?.clone());
+        let p = self.family(c, env, &inner, self.output()?, self.fields.len())?;
+        (p.equal == compare(c, env, &v.ty, expected)?).then_some(p)
     }
 
     pub(super) fn result(
@@ -729,7 +818,8 @@ impl<'a> Callee<'a> {
             .eq(args.explicit.iter().map(|t| c.resolve_levels(t)))
             .then_some(())?;
         let (data, index) = self.index(&resolved, site)?;
-        let Form::Call(_, xs) = &*Self::expose(&v.ty)? else {
+        let payload = self.source.payload(&v.ty)?;
+        let Form::Call(_, xs) = &*Self::expose(payload)? else {
             return None;
         };
         (xs.first()? == &index).then_some(())?;
@@ -746,7 +836,27 @@ impl<'a> Callee<'a> {
         if let Some(target) = expected {
             compare(c, env, self.result, target)?.then_some(())?;
         }
-        let parameter = self.family(c, env, v, expected.unwrap_or(&declared), self.fields.len())?;
+        // A child used in a return block contributes to the very
+        // same leading fibre. Check this even when no field mentions it.
+        if self.source.branching {
+            compare(c, env, &index, self.goal)?.then_some(())?;
+        }
+        let parameter = if self.source.sum.is_some() {
+            if let Some(target) = expected {
+                self.forward(c, env, v, target)?
+            } else {
+                let inner = Value::new(v.term.clone(), payload.clone());
+                self.family(
+                    c,
+                    env,
+                    &inner,
+                    self.source.payload(&declared)?,
+                    self.fields.len(),
+                )?
+            }
+        } else {
+            self.family(c, env, v, expected.unwrap_or(&declared), self.fields.len())?
+        };
         Some((data, parameter))
     }
 }

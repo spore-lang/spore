@@ -16,18 +16,34 @@ use std::cell::RefCell;
 // Erase only the terminal application, preserving every scrutinee, ordered
 // pattern and guard. The image projection below independently checks
 // the head, level and implicit carrier for each accepted leaf.
+#[derive(Clone)]
 pub(super) struct OperandSite {
     pub(super) argument: Span,
     pub(super) body: Option<Span>,
 }
 
 impl OperandSite {
+    pub(super) fn read(xs: &[Expr], first: usize) -> Vec<Self> {
+        xs.iter()
+            .enumerate()
+            .map(|(j, v)| Self {
+                argument: v.span,
+                body: match &v.node {
+                    Term::Lambda { body, .. } if j >= first => Some(body.span),
+                    _ => None,
+                },
+            })
+            .collect()
+    }
+
     pub(super) fn failed(&self, span: Span) -> bool {
         self.argument == span || self.body == Some(span)
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Leaf {
+    pub(super) block: Option<super::indexed::block::Block>,
     pub(super) arguments: Option<Vec<Expr>>,
     pub(super) hidden: Vec<Span>,
     pub(super) operands: Vec<OperandSite>,
@@ -58,6 +74,7 @@ pub(super) fn bindings(p: &Pattern) -> Vec<String> {
 pub(super) enum Returns {
     Site(usize),
     Again(usize),
+    Block(usize),
     Binding(Box<Self>),
     Rows(Vec<Self>),
 }
@@ -66,6 +83,10 @@ impl Returns {
     fn encode(&self, calls: &[Option<String>]) -> Option<String> {
         Some(match self {
             Self::Site(_) => "Positions.site".into(),
+            Self::Block(i) => match calls.get(*i) {
+                Some(call) => call.clone()?,
+                None => format!("(Positions.terminal (laterLeaf {i}))"),
+            },
             Self::Again(i) => match calls.get(*i) {
                 Some(args) => args.clone()?,
                 None => "Positions.deferred".into(),
@@ -82,12 +103,36 @@ impl Returns {
     }
 }
 
-fn contains_child(e: &Expr, name: &str) -> bool {
+pub(super) fn contains_child(e: &Expr, name: &str) -> bool {
     let Term::Apply(f, xs) = &e.node else {
         return false;
     };
     matches!(&f.node,Term::Specialize(target,_) if bare(target)==Some(name))
         || xs.iter().any(|x| contains_child(x, name))
+}
+
+fn block(
+    caller: &Caller<'_>,
+    post: &[Statement],
+    last: &Expr,
+    path: &[usize],
+    groups: &[Vec<String>],
+    leaves: &mut Vec<Leaf>,
+) -> Option<(Expr, Returns)> {
+    let b = super::indexed::block::Block::read(caller, post, last)?;
+    let i = leaves.len();
+    leaves.push(Leaf {
+        span: b.span()?.merge(last.span),
+        block: Some(b),
+        arguments: None,
+        hidden: vec![],
+        operands: vec![],
+        transfer: None,
+        post: None,
+        path: path.to_vec(),
+        groups: groups.to_vec(),
+    });
+    Some((caller.goal.clone(), Returns::Block(i)))
 }
 
 fn continued(
@@ -98,6 +143,9 @@ fn continued(
     groups: &mut Vec<Vec<String>>,
     leaves: &mut Vec<Leaf>,
 ) -> Option<(Expr, Returns)> {
+    if caller.indexed?.branching {
+        return block(caller, post, last, path, groups, leaves);
+    }
     let (child, after) = Continuation::read(caller.indexed?, caller.goal, post, last)?;
     let (value, shape) = witnesses(caller, child, path, groups, leaves)?;
     let Returns::Again(i) = shape else {
@@ -166,6 +214,15 @@ fn witnesses(
                 returns,
             ))
         }
+        Term::Match(subject, _)
+            if caller.indexed.is_some_and(|i| i.branching)
+                && contains_child(subject, caller.name) =>
+        {
+            block(caller, &[], e, path, groups, leaves)
+        }
+        Term::Record(..) | Term::Apply(..) if caller.indexed.is_some_and(|i| i.branching) => {
+            block(caller, &[], e, path, groups, leaves)
+        }
         Term::If(None, ..) => witnesses(caller, &project::conditional(e)?, path, groups, leaves),
         Term::Match(x, bs) => {
             let mut arms = bs.clone();
@@ -212,22 +269,14 @@ fn witnesses(
                 }
                 _ => vec![],
             };
-            let operands = if let Some(indexed) = caller.indexed {
-                let first = arguments.as_ref().map_or(xs.len(), Vec::len) + indexed.count();
-                xs.iter()
-                    .enumerate()
-                    .map(|(j, v)| OperandSite {
-                        argument: v.span,
-                        body: match &v.node {
-                            Term::Lambda { body, .. } if j >= first => Some(body.span),
-                            _ => None,
-                        },
-                    })
-                    .collect()
-            } else {
-                vec![]
-            };
+            let operands = caller.indexed.map_or_else(Vec::new, |indexed| {
+                OperandSite::read(
+                    xs,
+                    arguments.as_ref().map_or(xs.len(), Vec::len) + indexed.count(),
+                )
+            });
             leaves.push(Leaf {
+                block: None,
                 transfer,
                 post: None,
                 hidden,
@@ -274,7 +323,7 @@ impl Returns {
                 }
                 Some(Form::Match(x.clone(), arms).into())
             }
-            (Self::Site(i), _) => terminal(body, *i, false),
+            (Self::Site(i) | Self::Block(i), _) => terminal(body, *i, false),
             (Self::Again(i), _) => terminal(body, *i, true),
             _ => None,
         }
@@ -299,6 +348,10 @@ impl Source {
     ) -> Option<T> {
         self.returns.project(body, &|t, i, recursive| {
             let site = self.leaves.get(i)?;
+            if let Some(block) = &site.block {
+                block.checked(c, t)?;
+                return output(i, t, c.leading().clone());
+            }
             (recursive == site.transfer.is_some()).then_some(())?;
             let call = match &site.post {
                 Some(post) => post.checked(c, t)?,
@@ -309,8 +362,13 @@ impl Source {
         })
     }
 
+    pub(super) fn branching(&self) -> bool {
+        self.indexed.as_ref().is_some_and(|s| s.branching)
+    }
+
     pub(super) fn changing(&self) -> bool {
-        self.indexed.as_ref().is_some_and(|i| !i.standard())
+        self.branching()
+            || self.indexed.as_ref().is_some_and(|i| !i.standard())
             || self.leaves.iter().any(|site| {
                 site.post.is_some() || site.transfer.as_ref().is_some_and(|t| !t.identity())
             })
@@ -333,17 +391,8 @@ impl Source {
         let mut children = Vec::new();
         let slots = &run.ends.slots;
         for _ in 0..4096 {
-            let step =
-                run.ends
-                    .checker
-                    .observe_head(run.env, &selector.sub(&sub), &RefCell::default())?;
-            let [(_, tag), (_, call)] = project::tuple(&step, 2)? else {
-                return None;
-            };
-            let Form::Integer(j) = &**tag else {
-                return None;
-            };
-            let site = self.leaves.get(usize::try_from(j).ok()?)?;
+            let (i, call) = super::indexed::block::select(run, &selector.sub(&sub))?;
+            let site = self.leaves.get(i)?;
             let args = seq(slots
                 .iter()
                 .map(|s| run.value(sub.get(&s.key)?, &RefCell::default())))?;
@@ -354,7 +403,7 @@ impl Source {
                     seq(children.into_iter().map(Some))?,
                 ));
             }
-            let (next, observation) = callee.child(run, goal, call)?;
+            let (next, observation) = callee.child(run, goal, &call)?;
             children.push(observation);
             sub = next;
         }
@@ -377,7 +426,8 @@ impl Source {
             .map(|s| input.get(&s.key).cloned())
             .collect::<Option<Vec<_>>>()?;
         let (actual, returned) = if let Some(i) = &self.indexed {
-            let (actual, term) = i.delivered(run, args, goal)?;
+            let response = i.delivered(run, args, goal)?;
+            let (actual, term) = (response.leading, response.value?);
             if !self.changing() {
                 i.unchanged(&term)?;
             }
@@ -404,6 +454,18 @@ impl Source {
     ) -> Option<String> {
         let mut calls = vec![];
         for (site, visit) in self.leaves.iter().zip(prefix) {
+            if let Some(block) = &site.block {
+                let locals = visit.telescope(&site.groups)?;
+                let scope = project::Scope::lexical(schema, &locals)?;
+                let code = block.code(
+                    &scope,
+                    names,
+                    visit.arguments.as_deref()?,
+                    (visit.pair == (false, false)).then_some(calls.len()),
+                )?;
+                calls.push(Some(format!("(Positions.returning {code})")));
+                continue;
+            }
             calls.push(match (&site.arguments, &visit.arguments) {
                 (None, None) => None,
                 (Some(xs), Some(ts)) if xs.len() == ts.len() => {
@@ -429,7 +491,8 @@ impl Source {
     }
 }
 
-pub(super) fn syntax(caller: &Item) -> Option<Source> {
+pub(super) fn syntax(items: &[Item]) -> Option<Source> {
+    let (caller, declarations) = items.split_last()?;
     let (left, right, indexed, params) =
         if let Term::Operator(op, ends) = &caller.annotation.as_ref()?.node {
             let [left, right] = ends.as_slice() else {
@@ -438,7 +501,7 @@ pub(super) fn syntax(caller: &Item) -> Option<Source> {
             (project::helper(caller) && caller.generics.is_empty() && op == "~=").then_some(())?;
             (left.clone(), right.clone(), None, caller.params.as_slice())
         } else {
-            let (indexed, goal) = Indexed::read(caller)?;
+            let (indexed, goal) = Indexed::read(caller, declarations)?;
             let data = indexed.inputs(&caller.params)?;
             (goal.clone(), goal, Some(indexed), data)
         };

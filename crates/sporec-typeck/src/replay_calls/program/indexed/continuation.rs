@@ -177,13 +177,13 @@ impl Continuation {
 #[derive(Default)]
 pub(in super::super) struct ReturnState {
     bound: Vec<(T, T, Operand)>,
-    stack: Vec<T>,
+    stack: Stack,
 }
 
 impl ReturnState {
     pub(in super::super) fn start(&mut self, c: &Checker, v: &Value, keep_prefix: bool) {
         if !keep_prefix {
-            self.stack.clear();
+            self.stack = Stack::default();
         }
         self.bound = vec![(
             c.resolve_levels(&v.term),
@@ -215,8 +215,8 @@ impl ReturnState {
         let lets = slots.split_off(slots.len().checked_sub(n - offset)?);
         let mut bound = Vec::with_capacity(n);
         if offset == 1 && !early {
-            let (child, _, operand) = self.bound.first()?;
-            bound.push((child.clone(), operand));
+            let (child, ty, operand) = self.bound.first()?;
+            bound.push((child.clone(), ty, operand));
         }
         for (((key, ty), name), (rhs, declared, operand)) in lets
             .iter()
@@ -231,9 +231,41 @@ impl ReturnState {
                     .iter()
                     .any(|(x, t)| *x == var && c.resolve_levels(t) == *rhs))
             .then_some(())?;
-            bound.push((var, operand));
+            bound.push((var, declared, operand));
         }
 
+        let goal = (n == post.lines.len()).then_some(callee.result);
+        let (p, alias) = self.stack.check(
+            callee,
+            (c, env),
+            (node, parent),
+            goal,
+            &bound,
+            (expected, v),
+        )?;
+        if let Some(operand) = alias {
+            self.bound
+                .push((c.resolve_levels(&v.term), c.resolve_levels(&v.ty), operand));
+        }
+        Some(p)
+    }
+}
+
+// Single continuations and branching blocks share the exact same
+// postorder checker for dependent application spines.
+#[derive(Default)]
+pub(in super::super) struct Stack(Vec<T>);
+
+impl Stack {
+    pub(in super::super) fn check(
+        &mut self,
+        callee: Callee<'_>,
+        (c, env): (&Checker, &Env),
+        (node, parent): (&Operand, Option<(usize, usize)>),
+        final_target: Option<&T>,
+        bound: &[(T, &T, &Operand)],
+        (expected, v): (Option<&T>, &Value),
+    ) -> Option<(Parameter, Option<Operand>)> {
         // Synthesize independently, then instantiate the *parent's*
         // domain with the actual earlier siblings on the stack.
         let declared = match node {
@@ -243,19 +275,33 @@ impl ReturnState {
             }
             Operand::Saved(i) => {
                 (c.resolve_levels(&v.term) == bound.get(*i)?.0).then_some(())?;
-                self.bound.get(*i)?.1.clone()
+                bound.get(*i)?.1.clone()
             }
             Operand::Use(i, ts) => {
                 let (xs, out) = pi(&callee.functions.get(*i)?.ty)?;
                 let Form::Call(f, args) = &*v.term else {
                     return None;
                 };
-                let siblings = self
-                    .stack
-                    .split_off(self.stack.len().checked_sub(ts.len())?);
+                let siblings = self.0.split_off(self.0.len().checked_sub(ts.len())?);
                 (*f == callee.functions.get(*i)?.term()
                     && args.first()? == callee.goal
-                    && args.get(1..)? == siblings
+                    && args
+                        .get(1..)?
+                        .iter()
+                        .zip(&siblings)
+                        .all(|(actual, inferred)| {
+                            // After a failed size check, analyze() rechecks
+                            // the SCC with a runtime requirement. The parent
+                            // can now mark an already inferred argument for
+                            // execution. Check the marker and use the full
+                            // argument below when instantiating the result.
+                            actual == inferred
+                                || matches!(&**actual,
+                            Form::Argument {value,execute:true,erased:false}
+                            if value==inferred && c.necessary.get(&callee.source.owner)
+                                .is_some_and(|flow| flow.is_runtime()))
+                        })
+                    && args.len() == siblings.len() + 1
                     && args.len() == xs.len())
                 .then_some(())?;
                 out.sub(&bind(xs, args))
@@ -266,13 +312,13 @@ impl ReturnState {
             Some((i, k)) => {
                 let (ps, _) = pi(&callee.functions.get(i)?.ty)?;
                 let mut prefix = vec![callee.goal.clone()];
-                prefix.extend_from_slice(self.stack.get(self.stack.len().checked_sub(k)?..)?);
+                prefix.extend_from_slice(self.0.get(self.0.len().checked_sub(k)?..)?);
                 let (earlier, next) = ps.split_at_checked(k + 1)?;
                 Some(next.first()?.ty.sub(&bind(earlier, &prefix)))
             }
             None => {
-                self.stack.is_empty().then_some(())?;
-                (n == post.lines.len()).then(|| callee.result.clone())
+                self.0.is_empty().then_some(())?;
+                final_target.cloned()
             }
         };
         match (&target, expected) {
@@ -280,16 +326,20 @@ impl ReturnState {
             (None, None) => {}
             _ => return None,
         }
-        let (p, _) = callee.classified(c, env, v, expected.unwrap_or(&declared), &bound)?;
-        if parent.is_some() {
-            self.stack.push(v.term.clone());
+        let values = bound
+            .iter()
+            .map(|(t, _, value)| (t.clone(), *value))
+            .collect::<Vec<_>>();
+        let (p, _) = callee.classified(c, env, v, expected.unwrap_or(&declared), &values)?;
+        let alias = if parent.is_some() {
+            self.0.push(v.term.clone());
+            None
         } else if target.is_none() {
-            // infer_subject resolves levels before storing a let.
-            // Compare the same resolved child even below several calls.
             let term = c.resolve_levels(&v.term);
-            let operand = callee.read_at(c, env, callee.goal, &term, &bound)?;
-            self.bound.push((term, c.resolve_levels(&v.ty), operand));
-        }
-        Some(p)
+            Some(callee.read_at(c, env, callee.goal, &term, &values)?)
+        } else {
+            None
+        };
+        Some((p, alias))
     }
 }

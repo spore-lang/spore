@@ -15,7 +15,7 @@ use std::fmt::Write;
 
 use super::types::{Types, binary, list};
 
-fn member(expr: &Expr) -> Option<(&Expr, &str)> {
+pub(super) fn member(expr: &Expr) -> Option<(&Expr, &str)> {
     let Term::Member(base, name, levels) = &expr.node else {
         return None;
     };

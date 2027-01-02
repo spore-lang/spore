@@ -52,12 +52,30 @@ impl Captures {
 // Match Routine::walk: a lambda contributes its body, not the types
 // of its parameters. Keep every term-level site, including strict
 // calls under nested abstractions.
-fn body_calls(t: &T, visit: &mut impl FnMut(&core::Form)) {
+fn body_calls(image: &core::Image, t: &T, visit: &mut impl FnMut(&core::Form)) -> Option<()> {
     descend(|| match &**t {
-        Lambda(_, body) => body_calls(body, visit),
+        Lambda(_, body) => body_calls(image, body, visit),
+        // Routine::walk visits the fields and the generated case
+        // indices. The tag itself is a type, not an evaluation site.
+        Record(tag, fields) => {
+            for (_, x) in fields {
+                body_calls(image, x, visit)?;
+            }
+            // A generated term may have no surviving node identity.
+            // Never align such a local call by ordinal alone.
+            image
+                .case_arguments(tag)
+                .iter()
+                .all(|(_, x)| {
+                    !x.any(&|node| matches!(node, Call(f, _) if matches!(&**f, Local(_))))
+                })
+                .then_some(())
+        }
         _ => {
             visit(t);
-            t.for_each_child(|x| body_calls(x, visit));
+            let mut valid = Some(());
+            t.for_each_child(|x| valid = valid.and_then(|()| body_calls(image, x, visit)));
+            valid
         }
     })
 }
@@ -102,7 +120,7 @@ fn capture_slots(graph: &Graph, checker: &Checker, names: &[String]) -> Option<C
             code = next;
         }
         let mut calls = vec![];
-        body_calls(code, &mut |node| {
+        body_calls(&checker.report.image, code, &mut |node| {
             if let Call(f, _) = node
                 && let Local(k) = &**f
             {
@@ -122,7 +140,7 @@ fn capture_slots(graph: &Graph, checker: &Checker, names: &[String]) -> Option<C
                     None => None,
                 });
             }
-        });
+        })?;
         result.slots.push(calls.into_iter().collect::<Option<_>>()?);
     }
     Some(result)

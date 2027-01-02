@@ -60,7 +60,7 @@ pub(in super::super) struct Transfer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Operation {
-    pub(super) arity: usize,
+    pub(super) profile: Vec<usize>,
     pub(super) family: usize,
     pub(super) indices: Vec<Operand>,
 }
@@ -77,9 +77,15 @@ impl Operand {
 
 impl Operation {
     pub(super) fn code(&self) -> Option<String> {
+        let arity = self.profile.len();
+        let head = if self.profile.iter().copied().eq(0..arity) {
+            "O.op".to_owned()
+        } else {
+            let order = seq(self.profile.iter().map(|i| Some(i.to_string())))?;
+            format!("O.declared-op (O.listed {order})")
+        };
         Some(format!(
-            "(O.op {} {} {})",
-            self.arity,
+            "({head} {arity} {} {})",
             self.family,
             seq(self.indices.iter().map(Operand::code))?
         ))
@@ -101,24 +107,14 @@ impl Transfer {
                 .all(|(j, f)| *f == Body::Reference(j))
     }
 
-    pub(in super::super) fn code(
-        &self,
-        data: Option<&str>,
-        post: Option<&super::Continuation>,
-    ) -> Option<String> {
+    fn substitution(&self) -> Option<(String, String, String)> {
         let fields = seq(self.fields.iter().map(Operand::code))?;
         let functions = seq(self.functions.iter().map(|body| match body {
             Body::Reference(j) => Some(format!("(O.ref {j})")),
             Body::Lambda(t) => Some(format!("(O.lambda {})", t.code()?)),
         }))?;
-        let form = if post.is_some_and(|k| k.inserted.is_some()) {
-            "Positions.inside"
-        } else {
-            "Positions.followed"
-        };
-        let head = match &self.families {
-            Families::Retain if post.is_some() => format!("{form} {} O.retain", data?),
-            Families::Retain => format!("Positions.passing {}", data?),
+        let families = match &self.families {
+            Families::Retain => String::new(),
             Families::Reindex(p, rows) => {
                 let leading = match p {
                     Pull::Inherit => "O.inherit",
@@ -131,14 +127,46 @@ impl Transfer {
                         seq(xs.iter().map(Operand::code))?
                     )),
                 }))?;
-                match data {
-                    Some(d) if post.is_some() => {
-                        format!("{form} {d} (O.redirect {leading} {ts})")
-                    }
-                    Some(d) => format!("Positions.reindex {d} {leading} {ts}"),
-                    None => format!("Positions.preparing {leading} {ts}"),
-                }
+                format!("{leading} {ts}")
             }
+        };
+        Some((families, fields, functions))
+    }
+
+    pub(super) fn change(&self) -> Option<String> {
+        let (families, fields, functions) = self.substitution()?;
+        let m = if families.is_empty() {
+            "O.retain".into()
+        } else {
+            format!("(O.redirect {families})")
+        };
+        Some(format!("(O.supply {m} {fields} {functions})"))
+    }
+
+    pub(in super::super) fn code(
+        &self,
+        data: Option<&str>,
+        post: Option<&super::Continuation>,
+    ) -> Option<String> {
+        let (families, fields, functions) = self.substitution()?;
+        let head = if let (Some(k), Some(d)) = (post, data) {
+            let form = if k.inserted.is_some() {
+                "Positions.inside"
+            } else {
+                "Positions.followed"
+            };
+            let m = if families.is_empty() {
+                "O.retain".into()
+            } else {
+                format!("(O.redirect {families})")
+            };
+            format!("{form} {d} {m}")
+        } else if families.is_empty() {
+            format!("Positions.passing {}", data?)
+        } else if let Some(d) = data {
+            format!("Positions.reindex {d} {families}")
+        } else {
+            format!("Positions.preparing {families}")
         };
         let suffix = match post {
             Some(k) if data.is_some() => k.code()?,
@@ -397,7 +425,7 @@ impl Scope<'_> {
             functions: fs
                 .iter()
                 .zip(ops)
-                .map(|(b, g)| self.body(b, g.arity, saved))
+                .map(|(b, g)| self.body(b, g.profile.len(), saved))
                 .collect::<Option<_>>()?,
         })
     }

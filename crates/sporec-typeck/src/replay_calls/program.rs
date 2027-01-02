@@ -305,19 +305,25 @@ fn cycles(
 // A failed check normally returns no image. Retain the very same
 // state at the failing termination pass, and require the same diagnostic
 // from the public check. Never run or register a rejected definition.
-fn stalled(text: &str) -> Option<(usize, String)> {
-    let module = parse(text).ok()?;
-    let error = checked_module(&module).err()?;
+fn termination_failure(module: &Module, error: &crate::Problem) -> Option<Checker> {
     let mut checker = Checker {
-        world: crate::World::package(std::slice::from_ref(&module), &["input".into()]).ok()?,
+        world: crate::World::package(std::slice::from_ref(module), &["input".into()]).ok()?,
         ..Default::default()
     };
     let rejected = checker.finish(None).err()?;
     (error.code == "purity_mismatch"
         && rejected.code == error.code
+        && rejected.file == error.file
         && rejected.span == error.span
         && rejected.message == error.message)
         .then_some(())?;
+    Some(checker)
+}
+
+fn stalled(text: &str) -> Option<(usize, String)> {
+    let module = parse(text).ok()?;
+    let error = checked_module(&module).err()?;
+    let checker = termination_failure(&module, &error)?;
     let Group {
         mut out,
         names,
@@ -424,6 +430,7 @@ enum Expect {
     // The data index converts, but a dependent operand, its
     // replacement operation or the specialized result does not.
     BadSubstitution,
+    Escaping,
     // The original tree is pointwise valid. Exposing the failing
     // branch yields a different result on a checked input.
     Shadowed,
@@ -434,6 +441,8 @@ enum Expect {
     // The same endpoints were proved by a separate recursive caller.
     BlockedVia(&'static str),
     Stalled,
+    // Expected data-row path and occurrence inside the return block.
+    NonDecreasing(&'static [usize], &'static [usize]),
 }
 
 enum Obligation<'a> {
@@ -445,9 +454,20 @@ enum Obligation<'a> {
     BlockedVia(usize, &'static str),
 }
 
-fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
+struct Projection {
+    size: usize,
+    replay: String,
+    branching: bool,
+}
+
+fn projection(text: &str, expected: Expect) -> Option<Projection> {
     if expected == Expect::Stalled {
-        return stalled(text);
+        let (size, replay) = stalled(text)?;
+        return Some(Projection {
+            size,
+            replay,
+            branching: false,
+        });
     }
     let accept = matches!(
         expected,
@@ -455,7 +475,7 @@ fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
     );
     let module = parse(text).ok()?;
     let (caller, declarations) = module.items.split_last()?;
-    let raw = syntax(caller)?;
+    let raw = syntax(&module.items)?;
     let name = &raw.owner;
     let (checked, leaves) = local::Trace::run(&module, &raw);
     let diagnostic = checked.as_ref().err().map(|e| e.span);
@@ -467,7 +487,22 @@ fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
             },
             None,
         ),
-        Err(e) if !accept && e.code == "type_mismatch" && e.file.is_none_or(|f| f == 0) => {
+        Err(e) if matches!(expected, NonDecreasing(..)) && e.span == caller.name.span => {
+            raw.branching().then_some(())?;
+            let c = termination_failure(&module, &e)?;
+            (raw.indexed.as_ref()?.accepted(c, &raw)?, None)
+        }
+        Err(e)
+            if !accept
+                && !matches!(expected, NonDecreasing(..))
+                && e.file.is_none_or(|f| f == 0)
+                && e.code
+                    == if expected == Expect::Escaping {
+                        "escaping_index"
+                    } else {
+                        "type_mismatch"
+                    } =>
+        {
             let i = raw.leaves.iter().position(|l| {
                 (l.span.start <= e.span.start && e.span.end <= l.span.end)
                     || l.post
@@ -480,13 +515,19 @@ fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
     };
     let prefix = leaves.validate(failure)?;
     let c = &obs.checker;
+    let mut declarations = std::borrow::Cow::Borrowed(declarations);
+    if let Some(sum) = raw.indexed.as_ref().and_then(|x| x.sum.as_ref())
+        && let Some(i) = sum.verified(c)?
+    {
+        declarations.to_mut().remove(i);
+    }
     let Group {
         mut out,
         names,
         schema,
         graph,
     } = program(
-        declarations,
+        &declarations,
         c,
         obs.terms
             .iter()
@@ -517,6 +558,7 @@ fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
     }
     // Every projected Id or motive shares one source judgment, including
     // the integer goals with an additional open kernel realization below.
+    let layout_start = out.len();
     writeln!(
         out,
         "  layout : Positions.Shape (Query.witness problem)
@@ -544,32 +586,62 @@ fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
         "(Query.ρ problem)",
         &obs.terms,
     )?;
-    let suffix = if expected == Expect::BadSubstitution {
-        let site = raw.leaves.get(failure?)?;
-        let data = site.arguments.as_ref()?.len();
-        let operands = site.operands.get(data..)?;
-        let span = diagnostic?;
-        let ordinal = if let Some(j) = site.hidden.iter().position(|s| *s == span) {
-            local::Failure::Family(j)
-        } else if let Some(s) = site
-            .post
-            .as_ref()
-            .and_then(|k| k.sites.iter().find(|s| s.span == span))
-        {
-            local::Failure::Post(s.step, &s.path)
-        } else if span == site.span {
-            local::Failure::Operand(operands.len())
+    let suffix =
+        if matches!(expected, Expect::BadSubstitution | Expect::Escaping) && raw.branching() {
+            Some(local::Failure::Block(
+                diagnostic?,
+                expected == Expect::Escaping,
+            ))
+        } else if expected == Expect::BadSubstitution {
+            let site = raw.leaves.get(failure?)?;
+            let data = site.arguments.as_ref()?.len();
+            let operands = site.operands.get(data..)?;
+            let span = diagnostic?;
+            let ordinal = if let Some(j) = site.hidden.iter().position(|s| *s == span) {
+                local::Failure::Family(j)
+            } else if let Some(s) = site
+                .post
+                .as_ref()
+                .and_then(|k| k.sites.iter().find(|s| s.span == span))
+            {
+                local::Failure::Post(s.step, &s.path)
+            } else if span == site.span {
+                local::Failure::Operand(operands.len())
+            } else {
+                local::Failure::Operand(operands.iter().position(|p| p.failed(span))?)
+            };
+            (raw.changing() && site.transfer.is_some()).then_some(())?;
+            Some(ordinal)
         } else {
-            local::Failure::Operand(operands.iter().position(|p| p.failed(span))?)
+            None
         };
-        (raw.changing() && site.transfer.is_some()).then_some(())?;
-        Some(ordinal)
-    } else {
-        None
-    };
     local::emit(&mut out, &schema, &raw, &prefix, failure, suffix)?;
+    if let NonDecreasing(leaf, call) = expected {
+        // Only the independent data query is evaluated. No reduction
+        // of the rejected recursive function is permitted.
+        out.push_str("  declaration = Checking.checked 4096 tt localProof\n");
+        raw.iteration(&run, &mut out, Some((leaf, call)))?;
+        return Some(Projection {
+            size: names.len(),
+            replay: out,
+            branching: raw.branching(),
+        });
+    }
     if suffix.is_some() {
-        return Some((names.len(), out));
+        if raw.branching() {
+            // A rejected block must remain impossible for every possible
+            // completion of unvisited data and subsequent source leaves.
+            let proof = out.split_off(layout_start);
+            writeln!(out,"  module EveryCompletion (unseen : ℕ → ℕ → Term) (laterLeaf : ℕ → Positions.Action) where").ok()?;
+            for line in proof.lines() {
+                writeln!(out, "  {line}").ok()?;
+            }
+        }
+        return Some(Projection {
+            size: names.len(),
+            replay: out,
+            branching: raw.branching(),
+        });
     }
     // Keep the report tied to the original query, including on the
     // recursive Id path where the inductive pass projects the left side.
@@ -660,7 +732,11 @@ fn projection(text: &str, expected: Expect) -> Option<(usize, String)> {
         Expect::Separated(change) => run.hidden_arguments(&mut out, Some(change))?,
         _ => (),
     }
-    Some((names.len(), out))
+    Some(Projection {
+        size: names.len(),
+        replay: out,
+        branching: raw.branching(),
+    })
 }
 
 fn both_ways(c: &Checker, env: &Env, a: &T, b: &T) -> Option<Comparison> {
@@ -731,6 +807,15 @@ impl Probe<'_> {
                 };
                 let ct = self.schema.record(tag)?;
                 (fields.len() == ct.fields.len()).then_some(())?;
+                if ct.is_fork() {
+                    let [(label, branch)] = fields.as_slice() else {
+                        return None;
+                    };
+                    (ct.fields.first()? == label).then_some(())?;
+                    let take = |b| self.value(&branch.call(vec![Form::Bool(b).into()]), log);
+                    let (l, r) = (take(true)?, take(false)?);
+                    return Some(format!("(Binary.node group {l} {r})"));
+                }
                 let parts = fields
                     .iter()
                     .zip(ct.fields)
@@ -853,6 +938,22 @@ impl Probe<'_> {
                 rejected.get_or_insert(i);
             }
             if matches!(obligation, Obligation::Accepted) && inspect_result {
+                if source.branching() {
+                    let (value, choice, events) = source.branch_sample(self, &sub, &terms[0])?;
+                    writeln!(
+                        returned,
+                        "  module Final{i} = Results.Sample arguments{i}
+  returnedIndex{i} : Final{i}.output-index ≡ {value}
+  returnedIndex{i} = refl
+  events{i} : Final{i}.events ≡ {events}
+  events{i} = refl
+  answer{i} : Final{i}.actual ≡ {choice}
+  answer{i} = refl"
+                    )
+                    .ok()?;
+                    writeln!(out,"  delivered{i} : {scope}.output-index evidence{i} ≡ {value}\n  delivered{i} = refl").ok()?;
+                    continue;
+                }
                 let (value, expression) = source.sample(self, &sub, &terms[0])?;
                 if let Some(t) = expression {
                     writeln!(
@@ -908,7 +1009,7 @@ impl Probe<'_> {
             .ok()?;
         } else if source.recursive_id() && matches!(obligation, Obligation::Accepted) {
             out.push_str("  declaration = Open.declaration resultTyping\n");
-            source.iteration(self, out)?;
+            source.iteration(self, out, None)?;
             out.push_str("  module Endpoint = Execution.Equation refl (Query.right-end problem) tt
   module Established = Endpoint.Proven (Open.other-end resultTyping)
   full : Review.Universal group edges problem
@@ -985,8 +1086,15 @@ certificate = Example.full\n");
             } else {
                 if source.recursive() {
                     out.push_str("  declaration = Checking.checked 4096 tt localProof\n");
-                    source.iteration(self, out)?;
+                    source.iteration(self, out, None)?;
+                    if source.branching() {
+                        out.push_str(&returned);
+                        return Some(());
+                    }
                 } else {
+                    if source.branching() {
+                        return None;
+                    }
                     out.push_str("  certified = Checking.immediate 4096 tt localProof tt\n");
                 }
                 out.push_str(
@@ -1229,6 +1337,31 @@ const CASES: &[(&str, Expect)] = &[
     ("reject/recursive-return-inner-domain", BadSubstitution),
     ("reject/recursive-return-final", BadSubstitution),
     ("reject/recursive-return-unused", BadSubstitution),
+    ("accept/recursive-siblings-inline", Convert),
+    ("reject/recursive-siblings-second-argument", BadSubstitution),
+    (
+        "reject/recursive-siblings-no-descent",
+        NonDecreasing(&[1], &[0]),
+    ),
+    ("accept/recursive-siblings-dependent", Convert),
+    ("reject/recursive-siblings-first-callback", BadSubstitution),
+    ("accept/recursive-siblings-same-application", Convert),
+    ("accept/recursive-result-reopen", Convert),
+    ("accept/recursive-result-outer-name", Convert),
+    ("reject/recursive-result-reopened-escape", Escaping),
+    ("reject/recursive-result-unselected-call", BadSubstitution),
+    ("accept/recursive-result-same-application", Convert),
+    ("reject/recursive-result-changed-callback", BadSubstitution),
+    ("accept/recursive-result-binary-tree", Convert),
+    ("reject/recursive-result-other-child", BadSubstitution),
+    ("accept/recursive-result-mixed-indices", Convert),
+    ("reject/recursive-result-other-index", BadSubstitution),
+    ("reject/recursive-result-wrong-fallback", BadSubstitution),
+    ("accept/recursive-result-conditional-call", Convert),
+    ("accept/recursive-result-retry", Convert),
+    ("accept/recursive-result-dependent-join", Convert),
+    ("reject/recursive-result-join-mismatch", BadSubstitution),
+    ("reject/recursive-result-escaping-index", Escaping),
     ("reject/recursive-dependent-stale-family", BadSubstitution),
     ("accept/recursive-dependent-mixed-families", Convert),
     ("reject/recursive-dependent-stale-domain", BadSubstitution),
@@ -1320,27 +1453,45 @@ const CASES: &[(&str, Expect)] = &[
 // interfaces through the complete index.
 const PROGRAMS_PER_BATCH: usize = 40;
 
-pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
-    use std::{collections::BTreeSet, fs, io::Write as _};
-    dependent::emit(root, dir);
+fn write_module(dir: &std::path::Path, name: &str, body: &str) {
+    use std::{fs, io::Write as _};
     const OPTIONS: &str = "{-# OPTIONS --safe --without-K --two-level #-}";
-    let write_module = |name: &str, body: &str| {
-        let path = dir.join(name.replace('.', "/")).with_extension("agda");
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let mut file = fs::File::create_new(path).unwrap();
-        write!(file, "{OPTIONS}\nmodule {name} where\n{body}").unwrap();
-    };
-    let mut sizes = BTreeSet::new();
-    let mut imports = Vec::with_capacity(CASES.len());
-    for &(case, expected) in CASES {
-        let src = fs::read_to_string(root.join(case).with_extension("sp"))
-            .unwrap_or_else(|e| panic!("reading {case}: {e}"));
-        let (size, replay) = projection(&src, expected)
-            .unwrap_or_else(|| panic!("unsupported or divergent program in {case}"));
-        sizes.insert(size);
-        let module = format!("ObservedProgram.{}", case.replace('/', "."));
+    let path = dir.join(name.replace('.', "/")).with_extension("agda");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut file = fs::File::create_new(path).unwrap();
+    write!(file, "{OPTIONS}\nmodule {name} where\n{body}").unwrap();
+}
+
+fn write_scope(dir: &std::path::Path, n: usize) {
+    write_module(
+        dir,
+        &format!("ObservedScope.Size{n}"),
+        &format!(
+            "import Inference.Program.Replay as Program
+import Inference.Program.Returns as Returns
+
+open Program {n} public
+module Positions = Returns (Fin {n})\n"
+        ),
+    );
+}
+
+impl Projection {
+    fn write(self, dir: &std::path::Path, module: &str) {
+        let Self {
+            size,
+            replay,
+            branching,
+        } = self;
+        let branches = if branching {
+            "import Cartesian.ProgramInputs as Inlets\nimport Cartesian.ProgramTree as Tree\nimport Inference.Program.Binary as Binary\nimport Inference.Program.Branch as Branch\nimport Inference.Program.BranchRun as Run\n"
+        } else {
+            ""
+        };
+        let visibility = if branching { "" } else { "private " };
         write_module(
-            &module,
+            dir,
+            module,
             &format!(
                 "import ObservedScope.Size{size} as Scope
 import Cartesian.ProgramData
@@ -1354,13 +1505,45 @@ import Inference.Program.Transparency as Transparency
 import Inference.Program.Operands as O
 import Inference.Program.OperandFlow as OperandFlow
 import Syntax as K
-
-private module Example where
+{branches}
+{visibility}module Example where
   open Scope
 
 {replay}\n"
             ),
         );
+    }
+}
+
+// Freeze the input once in the driver. A user filename never becomes
+// a module name, and there is no catalog entry to prescribe an answer.
+#[test]
+#[ignore = "requires a source snapshot via mise run replay:calls --fold"]
+fn emit_fold() {
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("SPORE_REPLAY_DIR").expect("missing scratch directory"),
+    );
+    let text = std::fs::read_to_string(dir.join("input.sp")).expect("missing fold");
+    let fold = projection(&text, Convert)
+        .filter(|p| p.branching)
+        .expect("expected a supported, accepted branching fold");
+    write_scope(&dir, fold.size);
+    fold.write(&dir, "ObservedFold");
+}
+
+pub(super) fn emit(root: &std::path::Path, dir: &std::path::Path) {
+    use std::{collections::BTreeSet, fs};
+    dependent::emit(root, dir);
+    let mut sizes = BTreeSet::new();
+    let mut imports = Vec::with_capacity(CASES.len());
+    for &(case, expected) in CASES {
+        let src = fs::read_to_string(root.join(case).with_extension("sp"))
+            .unwrap_or_else(|e| panic!("reading {case}: {e}"));
+        let program = projection(&src, expected)
+            .unwrap_or_else(|| panic!("unsupported or divergent program in {case}"));
+        sizes.insert(program.size);
+        let module = format!("ObservedProgram.{}", case.replace('/', "."));
+        program.write(dir, &module);
         imports.push(format!("import {module}\n"));
     }
 
@@ -1368,20 +1551,11 @@ private module Example where
     // concrete slots alone. Each source retains its own definitions,
     // matrices and evidence when the complete index loads the interfaces.
     for n in sizes {
-        write_module(
-            &format!("ObservedScope.Size{n}"),
-            &format!(
-                "import Inference.Program.Replay as Program
-import Inference.Program.Returns as Returns
-
-open Program {n} public
-module Positions = Returns (Fin {n})\n"
-            ),
-        );
+        write_scope(dir, n);
     }
     for (i, group) in imports.chunks(PROGRAMS_PER_BATCH).enumerate() {
-        write_module(&format!("ObservedPrograms.Batch{i}"), &group.concat());
+        write_module(dir, &format!("ObservedPrograms.Batch{i}"), &group.concat());
     }
-    write_module("ObservedPrograms", &imports.concat());
+    write_module(dir, "ObservedPrograms", &imports.concat());
     eprintln!("Exported {} checked program groups", CASES.len());
 }

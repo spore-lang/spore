@@ -20,7 +20,7 @@ fn operand<'a>(expr: &'a Expr, family: &Param, prefix: &[Param]) -> Option<&'a E
     .then_some(x)
 }
 
-fn arrow<'a>(p: &'a Param, families: &[Param]) -> Option<(&'a Param, &'a [Param], &'a Expr)> {
+fn arrow(p: &Param) -> Option<(&Param, &[Param], &Expr)> {
     let Term::Arrow {
         implicit: false,
         purity: ArrowPurity::Pure,
@@ -31,12 +31,23 @@ fn arrow<'a>(p: &'a Param, families: &[Param]) -> Option<(&'a Param, &'a [Param]
         return None;
     };
     let (i, fields) = params.split_first()?;
-    (fields.len() == families.len()).then_some(())?;
-    for (j, (x, f)) in fields.iter().zip(families).enumerate() {
-        let prefix = fields.get(..j)?.get(..arity(f)?)?;
-        (bare(operand(plain(x)?, f, prefix)?)? == i.name.node).then_some(())?;
-    }
     Some((i, fields, result))
+}
+
+// A callback can consume the same family more than once. Each
+// argument still has to use the actual preceding field prefix.
+fn profile_of(i: &Param, fields: &[Param], gs: &[Param]) -> Option<Vec<usize>> {
+    fields
+        .iter()
+        .enumerate()
+        .map(|(j, x)| {
+            let ty = plain(x)?;
+            let (at, _, _) = family(ty, gs)?;
+            let f = gs.get(at)?;
+            let prefix = fields[..j].get(..arity(f)?)?;
+            (bare(operand(ty, f, prefix)?)? == i.name.node).then_some(at)
+        })
+        .collect()
 }
 
 fn arity(p: &Param) -> Option<usize> {
@@ -60,11 +71,16 @@ fn family<'a>(expr: &'a Expr, families: &[Param]) -> Option<(usize, &'a Expr, &'
 }
 
 impl Indexed {
-    pub(in super::super) fn read(item: &Item) -> Option<(Self, Expr)> {
+    pub(in super::super) fn read(item: &Item, declarations: &[Item]) -> Option<(Self, Expr)> {
         let gs = &item.generics;
         // The return type selects C. Later families can quantify over
         // its values, without adding arguments to the recursive call.
-        let (count, goal, args) = family(item.annotation.as_ref()?, gs)?;
+        let output = item.annotation.as_ref()?;
+        let (sum, carrier) = match super::block::Sum::read(declarations, output) {
+            Some((sum, t)) => (Some(sum), t),
+            None => (None, output),
+        };
+        let (count, goal, args) = family(carrier, gs)?;
         let families = gs.get(..count)?;
         let result_arity = arity(gs.get(count)?)?;
         (result_arity <= count).then_some(())?;
@@ -86,7 +102,11 @@ impl Indexed {
         let mut domains = vec![];
         for (j, f) in gs.iter().enumerate() {
             let n = if j == count { result_arity } else { j };
-            let (i, _, u) = arrow(f, gs.get(..n)?)?;
+            let (i, fields, u) = arrow(f)?;
+            profile_of(i, fields, gs.get(..n)?)?
+                .into_iter()
+                .eq(0..n)
+                .then_some(())?;
             let Term::Name(name, ls) = &u.node else {
                 return None;
             };
@@ -109,19 +129,14 @@ impl Indexed {
                     .params
                     .iter()
                     .rev()
-                    .take_while(|p| {
-                        arity(p)
-                            .and_then(|a| arrow(p, gs.get(..a)?))
-                            .and_then(|(_, _, out)| family(out, gs))
-                            .is_some()
-                    })
+                    .take_while(|p| arrow(p).and_then(|(_, _, out)| family(out, gs)).is_some())
                     .count()
         };
         let (fields, functions) = item.params.get(start..)?.split_at_checked(families.len())?;
         let mut ops = Vec::new();
         for (j, p) in functions.iter().enumerate() {
-            let a = arity(p)?;
-            let (i, xs, output) = arrow(p, gs.get(..a)?)?;
+            let (i, xs, output) = arrow(p)?;
+            let profile = profile_of(i, xs, gs)?;
             domains.push(plain(i)?.clone());
             let (f, index, actuals) = family(output, gs)?;
             (user_name(&i.name.node) && bare(index)? == i.name.node).then_some(())?;
@@ -131,7 +146,7 @@ impl Indexed {
             };
             let indices = scope.indices(actuals, |x| bare(x) == Some(i.name.node.as_str()))?;
             ops.push(Operation {
-                arity: a,
+                profile,
                 family: f,
                 indices,
             });
@@ -141,7 +156,7 @@ impl Indexed {
             fields: names(fields),
             functions: names(functions),
         };
-        (last.arity == count
+        (last.profile.iter().copied().eq(0..count)
             && last.family == count
             && last.indices == scope.indices(args, |x| x == goal)?)
         .then_some(())?;
@@ -151,6 +166,10 @@ impl Indexed {
         }
         Some((
             Self {
+                branching: sum.is_some()
+                    || super::block::siblings(item.body.as_ref()?, &item.name.node),
+                sum,
+                output: output.clone(),
                 owner: format!("#root.{}", item.name.node),
                 families: declared,
                 fields: fields.iter().map(|p| p.name.node.clone()).collect(),

@@ -3,16 +3,92 @@
 //! never produces a callback check or a result that was not visited.
 use super::super::{
     Leaf,
-    indexed::{Actuals, Indexed, ReturnState},
+    indexed::{Actuals, Callee, Indexed, Parameter, ReturnState, Transfer},
+    returns::OperandSite,
 };
 use super::{Trace, Visit, context, slots};
+use crate::{Checker, Env, Value, core::T};
 use sporec_parser::{Module, Span};
 use std::cell::RefCell;
 
+#[derive(Clone, Copy)]
+pub(super) enum Input {
+    Implicit(usize),
+    Body(usize),
+    Argument(usize),
+}
+
+pub(super) fn inputs(hidden: &[Span], operands: &[OperandSite]) -> Vec<(Span, Input)> {
+    let mut sites = vec![];
+    for (j, span) in hidden.iter().enumerate() {
+        sites.push((*span, Input::Implicit(j)));
+    }
+    for (j, operand) in operands.iter().enumerate() {
+        if let Some(body) = operand.body {
+            sites.push((body, Input::Body(j)));
+        }
+        sites.push((operand.argument, Input::Argument(j)));
+    }
+    sites
+}
+
+pub(super) fn data_scope<'e>(env: &'e Env, callee: Callee<'_>) -> Option<Vec<(&'e str, &'e T)>> {
+    let mut scope = slots(env)?;
+    for x in callee.abstracted() {
+        let at = scope
+            .iter()
+            .position(|&(key, ty)| key == x.key && ty == &x.ty)?;
+        scope.remove(at);
+    }
+    Some(scope)
+}
+
+type Observation = (Option<Vec<T>>, bool, Option<Parameter>);
+
+impl Input {
+    pub(super) fn read(
+        self,
+        callee: Callee<'_>,
+        (c, env): (&Checker, &Env),
+        transfer: Option<&Transfer>,
+        terms: &mut Actuals,
+        scope: &mut Vec<(&str, &T)>,
+        (expected, value): (&T, &Value),
+    ) -> Option<Observation> {
+        if matches!(self, Self::Implicit(0))
+            || (transfer.is_none() && matches!(self, Self::Argument(0)))
+        {
+            *terms = Actuals::default();
+        }
+        match self {
+            Self::Implicit(j) => {
+                (j == terms.hidden.len()).then_some(())?;
+                let equal = callee.implicit(c, env, transfer?, terms, expected, value)?;
+                Some((None, equal, None))
+            }
+            Self::Body(j) => {
+                (j == terms.explicit.len()).then_some(())?;
+                let equal = callee.inside(c, env, transfer?, terms, scope, (expected, value))?;
+                Some((None, equal, None))
+            }
+            Self::Argument(j) => {
+                (j == terms.explicit.len()).then_some(())?;
+                let (equal, step) = callee.observe(c, env, transfer, terms, expected, value)?;
+                terms.explicit.push(value.term.clone());
+                let data_len = if transfer.is_some() {
+                    callee.data_count()
+                } else {
+                    1
+                };
+                let data = (j < data_len).then(|| vec![c.resolve_levels(&value.term)]);
+                Some((data, equal, step))
+            }
+        }
+    }
+}
+
 enum Phase {
-    Implicit,
-    Body,
-    Argument,
+    Input(Input),
     Result,
     Post,
 }
@@ -35,17 +111,9 @@ pub(super) fn observe(
                 steps.push((j, Phase::Post, k));
             }
         }
-        for (j, span) in leaf.hidden.iter().enumerate() {
-            sites.push(*span);
-            steps.push((j, Phase::Implicit, k));
-        }
-        for (j, operand) in leaf.operands.iter().enumerate() {
-            if let Some(body) = operand.body {
-                sites.push(body);
-                steps.push((j, Phase::Body, k));
-            }
-            sites.push(operand.argument);
-            steps.push((j, Phase::Argument, k));
+        for (span, input) in inputs(&leaf.hidden, &leaf.operands) {
+            sites.push(span);
+            steps.push((0, Phase::Input(input), k));
         }
         sites.push(leaf.span);
         steps.push((leaf.operands.len(), Phase::Result, k));
@@ -70,32 +138,19 @@ pub(super) fn observe(
             let transfer = transfers.get(*k)?.as_ref();
             let post = continuations.get(*k)?.as_ref();
             let callee = source.header(c)?;
-            let mut scope = slots(env)?;
-            for x in callee.abstracted() {
-                let at = scope
-                    .iter()
-                    .position(|&(key, ty)| key == x.key && ty == &x.ty)?;
-                scope.remove(at);
-            }
+            let mut scope = data_scope(env, callee)?;
             let mut terms = prior.borrow_mut();
-            if *j == 0 && (matches!(phase, Phase::Implicit) || transfer.is_none()) {
-                *terms = Actuals::default();
-            }
-            if !matches!(phase, Phase::Implicit | Phase::Post) {
-                (*j == terms.explicit.len()).then_some(())?;
-            }
             let (arguments, equal, step) = match phase {
-                Phase::Implicit => {
-                    (*j == terms.hidden.len()).then_some(())?;
-                    let equal = callee.implicit(c, env, transfer?, &mut terms, expected?, value)?;
-                    (None, equal, None)
-                }
-                Phase::Body => {
-                    let equal =
-                        callee.inside(c, env, transfer?, &terms, &mut scope, (expected?, value))?;
-                    (None, equal, None)
-                }
+                Phase::Input(input) => input.read(
+                    callee,
+                    (c, env),
+                    transfer,
+                    &mut terms,
+                    &mut scope,
+                    (expected?, value),
+                )?,
                 Phase::Result => {
+                    (*j == terms.explicit.len()).then_some(())?;
                     let at = post.and_then(|p| p.inserted);
                     ((post.is_some() && at.is_none()) == expected.is_none()).then_some(())?;
                     let (data, mut result) = callee.result(
@@ -132,18 +187,6 @@ pub(super) fn observe(
                         (expected, value),
                     )?;
                     (None, p.equal, Some(p))
-                }
-                Phase::Argument => {
-                    let (equal, step) =
-                        callee.observe(c, env, transfer, &terms, expected?, value)?;
-                    terms.explicit.push(value.term.clone());
-                    let data_len = if transfer.is_some() {
-                        callee.data_count()
-                    } else {
-                        1
-                    };
-                    let data = (*j < data_len).then(|| vec![c.resolve_levels(&value.term)]);
-                    (data, equal, step)
                 }
             };
             let mut visit = context(c, scope, arguments, (equal, equal))?;

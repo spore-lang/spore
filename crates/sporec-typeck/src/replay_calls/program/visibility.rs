@@ -243,8 +243,7 @@ rawReplies = Example.Saved.saved-replies
         }
         out.push_str(
             "  module UnderChange = OnCaller.Converted transferred
-  import Cartesian.ProgramFields as Fields
-  module Reused = Fields.Whole group edges problem Open.typed transferred using (Δ; target; proof; module Natural)
+  module Reused = BranchKernel.Equation group edges problem certified (Query.right-end problem) transferred using (Δ; target; proof; module Natural)
   replayedId : K.Tm Reused.Δ Reused.target
   replayedId = Reused.proof
   different : ¬ (Prior.originalValue ≡ fullValue)

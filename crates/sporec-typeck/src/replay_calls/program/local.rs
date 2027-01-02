@@ -1,5 +1,6 @@
 //! Observe a conversion at its own source site before `expect` can
 //! change the synthesized type. Only the test world installs a reader.
+mod blocks;
 mod operands;
 use super::{Leaf, Source, compare, global, seq, types::Types};
 use crate::{
@@ -185,6 +186,9 @@ impl Trace {
 
     pub(super) fn run(module: &Module, source: &Source) -> (crate::Result<Checker>, Self) {
         if let Some(i) = &source.indexed {
+            if i.branching {
+                return blocks::observe(module, &source.leaves, i.clone());
+            }
             return operands::observe(module, &source.leaves, i.clone());
         }
         let owner = source.owner.clone();
@@ -231,6 +235,7 @@ impl Trace {
 
 #[derive(Clone, Copy)]
 pub(super) enum Failure<'a> {
+    Block(sporec_parser::Span, bool),
     Family(usize),
     Operand(usize),
     Post(usize, &'a [usize]),
@@ -239,9 +244,13 @@ pub(super) enum Failure<'a> {
 // Include the rejected expression's synthesized type, but never
 // pretend to have observed a later argument or an enclosing call.
 fn field_checks(v: &Visit) -> Option<String> {
+    recorded(v, !v.pair.0)
+}
+
+fn recorded(v: &Visit, failed_value: bool) -> Option<String> {
     seq(v.parameters.iter().enumerate().map(|(i, p)| {
         let fields = seq(p.fields.iter().map(super::indexed::Operand::code))?;
-        (p.equal == (v.pair.0 || i + 1 < v.parameters.len()))
+        (p.equal == (!failed_value || i + 1 < v.parameters.len()))
             .then(|| format!("({} , {fields})", p.family))
     }))
 }
@@ -296,7 +305,34 @@ pub(super) fn emit(
     if let Some(i) = failed {
         let at = sites.get(i)?.path()?;
         if let Some(failure) = rejected_operand {
+            if let Failure::Block(span, escaping) = failure {
+                let site = sites.get(i)?;
+                let indexed = source.indexed.as_ref()?;
+                let (position, field) = blocks::position(site, indexed, span, escaping)?;
+                let mode = indexed.mode();
+                let log = seq(prefix
+                    .iter()
+                    .enumerate()
+                    .map(|(j, v)| recorded(v, field && i == j)))?;
+                if field && prefix.last()?.parameters.last()?.same_family_and_fields {
+                    return None;
+                }
+                return writeln!(
+                    out,
+                    "  indices = Open.verify tt
+  resultMode = {mode}
+  module Blocks = Positions.Blocks signature resultMode layout
+  failedOperand : Blocks.failure ≡ hit ({at} , {position})
+  failedOperand = refl
+  throughError : Blocks.report ≡ {log}
+  throughError = refl
+  noTransfer : ¬ Blocks.Typed
+  noTransfer = Blocks.refute _ failedOperand"
+                )
+                .ok();
+            }
             let j = match failure {
+                Failure::Block(..) => return None,
                 Failure::Family(i) => format!("(O.family-at {i})"),
                 Failure::Operand(i) => format!("(O.operand-at {i})"),
                 Failure::Post(i, path) => format!(
@@ -360,7 +396,19 @@ pub(super) fn emit(
         )
         .ok()
     }?;
-    if source.changing() {
+    if source.branching() {
+        failed.is_none().then_some(())?;
+        let log = seq(prefix.iter().map(field_checks))?;
+        let mode = source.indexed.as_ref()?.mode();
+        writeln!(
+            out,
+            "  resultMode = {mode}
+  module Blocks = Positions.Blocks signature resultMode layout
+  fieldChecks : Blocks.report ≡ {log}
+  fieldChecks = refl"
+        )
+        .ok()?;
+    } else if source.changing() {
         if let Some(i) = failed {
             // A nested child can fail on the leading index itself.
             // Only that exact occurrence is covered by the data
