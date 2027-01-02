@@ -2,7 +2,7 @@
 
 [English](README.md) · **简体中文** · [官网](https://spore-lang.dev/zh/) · [文档](https://docs.spore-lang.dev/zh/getting-started/) · [示例](examples/README.md) · [语言规范](https://github.com/spore-lang/spore-spec)
 
-**Spore 是一门依赖类型编程语言。程序、规格和证明都用 Spore 写。**
+**Spore 是一门依值类型语言。程序、规格和证明都用 Spore 写。**
 
 ## 为什么用 Spore？
 
