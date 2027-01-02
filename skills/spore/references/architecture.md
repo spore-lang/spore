@@ -13,7 +13,7 @@ Spore rewards pushing logic down into the purest layer that can express it and c
 
 ## 1. Keep Core Logic Pure (`->`) and Total
 
-Write domain models with nominal `type` + `cases`, encode invariants in `when` refinements or `erased field` laws, and avoid `Ref` or host operations in core modules:
+Write domain models with nominal `type` + `cases` (or `cyclic type` + `rec { ... }` when building explicit cyclic graphs with deterministic SCC RC reclamation), encode invariants in `when` refinements or `erased field` laws, and avoid `Ref` or host operations in core modules:
 
 ```spore
 type NonEmpty[A: Type@<0>] {

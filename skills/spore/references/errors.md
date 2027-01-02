@@ -92,8 +92,24 @@ Use `spore check --json <file>` to obtain exact diagnostic codes and byte spans.
 
 ### `non_kan_carrier`
 
-- **Cause:** The checker cannot establish Kan structure for a path or dimension carrier or for a path eliminator's target. Check stored fields and nested arrows for `Ref`, `HostHandle`, `~>` or unresolved purity. An opaque type or a recursive family with changing indices can also prevent a structural check.
+- **Cause:** The checker cannot establish Kan structure for a path or dimension carrier or for a path eliminator's target. Check stored fields and nested arrows for `Ref`, `HostHandle`, `~>`, `cyclic type`, or unresolved purity. An opaque type or a recursive family with changing indices can also prevent a structural check.
 - **Fix:** Use ordinary identity (`~=`, `refl`, `Id.induct`) for these types. If you need a path, take it between pure results instead.
+
+### `non_acyclic_ref`
+
+- **Cause:** `Ref.new` or `Ref[A]` was given a type `A` containing a non-inductive `cyclic type`, another `Ref`, a `Path`, or a function/closure whose captures cannot be proven acyclic.
+- **Fix:** Keep `Ref[A]` for acyclic data only; construct explicit cyclic object graphs with `cyclic type` and `rec { ... }`.
+
+### `non_cyclic_rec` / `rec_early_read` / `rec_alias_cycle` / `rec_escape` / `rec_annotation` / `cyclic_subtype`
+
+- **Causes:**
+  - `rec_early_read`: A `rec { ... }` initializer observed (projected a field, matched, or called) an unsealed recursive binding before the block finished.
+  - `rec_alias_cycle`: Recursive bindings in `rec` alias one another with no constructed value (`let a: Node = b; let b: Node = a;`).
+  - `rec_escape`: A nested `rec` tried to publish an unsealed binding owned by an enclosing `rec`.
+  - `rec_annotation`: Could not infer a finite type for a recursive binding in `rec` (for example `let x = x;`).
+  - `non_cyclic_rec`: A cycle in `rec` involves a plain non-`cyclic` `type` or consists solely of closures without at least one `cyclic type`.
+  - `cyclic_subtype`: A `cyclic type` inherited from a non-cyclic parent via `<:`.
+- **Fixes:** Add explicit `cyclic type` on non-inductive graph nodes, annotate recursive binders with finite types, store unfinished bindings only inside constructors/tuples/lists/closures until `rec { ... }` finishes, and add explicit fuel (`Nat`) or `decreases` when traversing cyclic graphs in `->`.
 
 ### `not_cube` / `dimension_arity` / `duplicate_dimension`
 

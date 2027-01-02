@@ -93,6 +93,7 @@ pub struct Item {
     pub name: Located<String>,
     pub public: Option<String>,
     pub open: bool,
+    pub cyclic: bool,
     pub source: Source,
     pub erased: bool,
     pub levels: Vec<String>,
@@ -200,6 +201,7 @@ pub enum Term {
     Match(Expr, Vec<Branch>),
     PurityJoin(Vec<Expr>),
     Task(Expr),
+    Rec(Expr),
     Await(Expr),
 }
 

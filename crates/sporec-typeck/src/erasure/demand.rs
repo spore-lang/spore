@@ -575,6 +575,25 @@ impl Graph<'_> {
                         self.require(at, actual, Need::Execute);
                     }
                 }
+                Rec(bindings, b) => {
+                    for (k, _) in bindings {
+                        if k != "_" {
+                            self.local(k);
+                        }
+                    }
+                    let body = self.term(b);
+                    self.forward(at, body);
+                    for (k, v) in bindings {
+                        let actual = self.term(v);
+                        if k != "_" {
+                            let binder = self.local(k);
+                            self.connect(at, binder, actual);
+                        }
+                        if strict(v) {
+                            self.require(at, actual, Need::Execute);
+                        }
+                    }
+                }
                 Lambda(ps, b) => {
                     let body = self.term(b);
                     let formals = ps

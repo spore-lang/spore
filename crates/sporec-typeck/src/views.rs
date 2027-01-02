@@ -127,6 +127,12 @@ impl Checker {
             }
         }
         for base in &bases {
+            if self.is_cyclic_type(q) && base.head().is_none_or(|root| !self.is_cyclic_type(root)) {
+                return Err(d.error(
+                    "cyclic_subtype",
+                    format!("cyclic type {q} cannot subtype non-cyclic {base}"),
+                ));
+            }
             if let Some(root) = base.head()
                 && self.world.branches.contains_key(root)
                 && !(d.item.kind == Kind::Case && root == d.scope)
@@ -464,7 +470,7 @@ fn ast_uses_owner(
         Term::Dimension { body, boundary, .. } => {
             check(body, siblings) || boundary.iter().any(|(_, e)| check(e, siblings))
         }
-        Term::Project(e, _) | Term::Task(e) | Term::Await(e) => check(e, siblings),
+        Term::Project(e, _) | Term::Task(e) | Term::Rec(e) | Term::Await(e) => check(e, siblings),
         Term::Refine(t, test) => {
             check(t, siblings)
                 || check(&test.subject, siblings)

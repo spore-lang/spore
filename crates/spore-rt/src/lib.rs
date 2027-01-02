@@ -12,11 +12,12 @@ mod levels;
 mod list;
 pub mod machine_int;
 pub mod rational;
+mod scc;
 pub mod task;
 pub use integer::*;
 pub use levels::Label;
 use num_bigint::BigInt;
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 pub type Result<T> = std::result::Result<T, String>;
 pub type Code = fn(&mut Runtime, &[Value], Vec<Value>) -> Result<Next>;
@@ -68,6 +69,11 @@ enum Node {
     Compiled(u32, Vec<Value>),
     Closure(Code, Vec<Value>),
     Primitive(Code),
+    RecSlot(u64, usize),
+    Scc {
+        group: Rc<scc::SccGroup>,
+        index: usize,
+    },
 }
 
 impl Node {
@@ -87,6 +93,11 @@ impl Node {
                 let value = std::mem::replace(cell.get_mut(), Value::unit());
                 if unique(&value) {
                     pending.push(value);
+                }
+            }
+            Self::Scc { group, .. } => {
+                if let Some(grp) = Rc::get_mut(group) {
+                    grp.drain_external(pending);
                 }
             }
             _ => {}
@@ -225,6 +236,10 @@ impl Value {
             }),
             Node::Bytes(bytes, i) => Some(list_tag(*i == bytes.len())),
             Node::Scalars(source, i) => Some(list_tag(*i == source.as_str().ok()?.len())),
+            Node::Scc { group, index } => match &group.members[*index] {
+                scc::SccMember::Record { tag, .. } => Some(*tag),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -252,6 +267,13 @@ impl Value {
                 .iter()
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| v.clone()),
+            Node::Scc { group, index } => match &group.members[*index] {
+                scc::SccMember::Record { fields, .. } => fields
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, edge)| edge.to_value(group)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -266,16 +288,23 @@ impl Value {
 
     fn render_with(&self, root: Hint, labels: &display::View) -> Result<String> {
         enum Part<'a> {
-            Item(&'a Value, Hint),
+            Item(Value, Hint),
             Text(&'a str),
+            Leave((usize, usize)),
         }
         use Part::*;
         let mut text = String::new();
-        let mut work = vec![Item(self, root)];
+        let mut work = vec![Item(self.clone(), root)];
+        let mut active: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
         while let Some(part) = work.pop() {
             let (value, hint) = match part {
                 Text(s) => {
                     text.push_str(s);
+                    continue;
+                }
+                Leave(key) => {
+                    active.remove(&key);
                     continue;
                 }
                 Item(v, ty) => (v, ty),
@@ -312,9 +341,68 @@ impl Value {
                 Node::Buffer(_) => text.push_str("<byte buffer>"),
                 Node::Unit => text.push_str("()"),
                 Node::Bool(b) => text.push_str(if *b { "true" } else { "false" }),
+                Node::RecSlot(..) => text.push_str("<rec-slot>"),
                 Node::Compiled(..) | Node::Closure(..) | Node::Primitive(_) => {
                     text.push_str("<function>")
                 }
+                Node::Scc { group, index } => match &group.members[*index] {
+                    scc::SccMember::Compiled(..) | scc::SccMember::Closure(..) => {
+                        text.push_str("<function>");
+                    }
+                    scc::SccMember::Record { tag, label, fields } => {
+                        let key = (Rc::as_ptr(group) as usize, *index);
+                        if active.contains(&key) {
+                            text.push_str("<cycle>");
+                            continue;
+                        }
+                        if seen.contains(&key) {
+                            text.push_str("<shared>");
+                            continue;
+                        }
+                        active.insert(key);
+                        seen.insert(key);
+                        work.push(Leave(key));
+                        let view = labels.rule(&hint, tag, label);
+                        let visible = fields.partition_point(|(k, _)| !k.starts_with("#index:"));
+                        let fields = &fields[..visible];
+                        let tuple = *tag == "#tuple";
+                        if tuple {
+                            text.push('(');
+                            work.push(Text(if fields.len() == 1 { ",)" } else { ")" }));
+                        } else {
+                            if let Some(rule) = view {
+                                text.push_str(&display::fill(&rule.name, &hint, label));
+                            } else {
+                                text.push_str(&label.render());
+                            }
+                            text.push_str(" {");
+                            work.push(Text(if fields.is_empty() { "}" } else { " }" }));
+                            if !fields.is_empty() {
+                                text.push(' ');
+                            }
+                        }
+                        for (i, (k, edge)) in fields.iter().enumerate().rev() {
+                            let child = if tuple {
+                                hint.args.get(i).cloned()
+                            } else {
+                                view.and_then(|rule| {
+                                    rule.fields
+                                        .iter()
+                                        .find(|(fk, _)| fk == k)
+                                        .map(|(_, ty)| ty.instantiate(&hint, label))
+                                })
+                            };
+                            work.push(Item(edge.to_value(group), child.unwrap_or_default()));
+                            if !tuple {
+                                work.push(Text(": "));
+                                work.push(Text(k));
+                            }
+                            if i != 0 {
+                                work.push(Text(", "));
+                            }
+                        }
+                    }
+                },
                 Node::Record { tag, label, fields } => {
                     let view = labels.rule(&hint, tag, label);
                     // The compiler appends hidden case indices after source fields.
@@ -347,7 +435,7 @@ impl Value {
                                     .map(|(_, ty)| ty.instantiate(&hint, label))
                             })
                         };
-                        work.push(Item(field, child.unwrap_or_default()));
+                        work.push(Item(field.clone(), child.unwrap_or_default()));
                         if !tuple {
                             work.push(Text(": "));
                             work.push(Text(key));
@@ -372,9 +460,36 @@ pub struct Runtime {
     constants: aot::Constants,
     scratch: aot::Scratch,
     next_ticket: BigInt,
+    rec_stack: Vec<scc::RecBuild>,
+    next_rec_id: u64,
 }
 
 impl Runtime {
+    pub fn rec_begin(&mut self, count: usize) {
+        self.next_rec_id += 1;
+        let id = self.next_rec_id;
+        self.rec_stack.push(scc::RecBuild {
+            id,
+            slots: vec![None; count],
+        });
+    }
+    pub fn rec_slot(&self, index: usize) -> Result<Value> {
+        let top = self.rec_stack.last().ok_or("no active rec block")?;
+        if index >= top.slots.len() {
+            return Err("invalid rec slot index".into());
+        }
+        Ok(Value(Rc::new(Node::RecSlot(top.id, index))))
+    }
+    pub fn rec_bind(&mut self, index: usize, value: Value) -> Result<()> {
+        let top = self.rec_stack.last_mut().ok_or("no active rec block")?;
+        let slot = top.slots.get_mut(index).ok_or("invalid rec slot index")?;
+        *slot = Some(value);
+        Ok(())
+    }
+    pub fn rec_seal(&mut self) -> Result<Vec<Value>> {
+        let top = self.rec_stack.pop().ok_or("no active rec block")?;
+        scc::seal(top.id, &top.slots)
+    }
     pub fn connect<T: 'static>(&mut self, state: T) {
         self.host = Some(Box::new(state));
     }
@@ -399,6 +514,17 @@ impl Runtime {
                 Node::Compiled(id, env) => aot::call(self, *id, env, args),
                 Node::Closure(code, env) => code(self, env, args),
                 Node::Primitive(code) => code(self, &[], args),
+                Node::Scc { group, index } => match &group.members[*index] {
+                    scc::SccMember::Compiled(id, env) => {
+                        let env: Vec<Value> = env.iter().map(|e| e.to_value(group)).collect();
+                        aot::call(self, *id, &env, args)
+                    }
+                    scc::SccMember::Closure(code, env) => {
+                        let env: Vec<Value> = env.iter().map(|e| e.to_value(group)).collect();
+                        code(self, &env, args)
+                    }
+                    _ => Err("not a function".into()),
+                },
                 _ => Err("not a function".into()),
             })?;
             match next {

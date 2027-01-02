@@ -150,6 +150,11 @@ fn form_children(form: &core::Form) -> Vec<&T> {
         Rebuild { body, value, .. } | Let(_, body, value) | At(body, _, value) => {
             vec![body, value]
         }
+        Rec(bs, body) => bs
+            .iter()
+            .map(|(_, v)| v)
+            .chain(std::iter::once(body))
+            .collect(),
         AtLevels(base, sub) => std::iter::once(base).chain(sub.values()).collect(),
         Cube(_, body, faces) => std::iter::once(body)
             .chain(faces.iter().map(|(_, t)| t))
@@ -674,6 +679,9 @@ impl Checker {
                 }
             }
             Nominal(q, args) => {
+                if self.is_cyclic_type(q) {
+                    return Err(invalid());
+                }
                 match (mode, q.as_str()) {
                     (
                         CarrierKind::Kan,

@@ -30,6 +30,7 @@ mod patterns;
 pub mod platform;
 mod positivity;
 mod projections;
+mod rec;
 #[cfg(test)]
 mod replay_calls;
 mod solve;
@@ -334,6 +335,7 @@ struct Checker {
     kan: kan::Obligations,
     input_kinds: Subst,
     level_solutions: Subst,
+    rec_bindings: BTreeMap<String, rec::RecBinding>,
     fresh: usize,
     // Conversion locals never become source keys or escape a comparison.
     comparison_locals: std::cell::Cell<usize>,
@@ -365,6 +367,20 @@ impl Checker {
             "type_mismatch",
             format!("expected {expected}, found {actual}"),
         )
+    }
+
+    fn is_cyclic_type<'a>(&'a self, mut q: &'a str) -> bool {
+        while let Some(d) = self.world.defs.get(q) {
+            if d.item.cyclic {
+                return true;
+            }
+            if d.item.kind == Kind::Case {
+                q = &d.scope;
+            } else {
+                return false;
+            }
+        }
+        false
     }
 }
 pub fn check(modules: &[ast::Module]) -> Result<Report> {

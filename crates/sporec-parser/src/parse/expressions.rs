@@ -296,6 +296,16 @@ impl Parser<'_> {
             {
                 Term::Task(body)
             }
+            "rec"
+                if full
+                    && self.ahead(1) == "{"
+                    && let Some(body) = self.attempt(|p| {
+                        p.bump();
+                        p.block()
+                    }) =>
+            {
+                Term::Rec(body)
+            }
             "@{}" | "_" => Term::Hole(self.bump() == "@{}"),
             "[" => {
                 self.bump();

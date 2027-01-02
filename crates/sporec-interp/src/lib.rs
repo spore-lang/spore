@@ -5,6 +5,7 @@ mod file_read;
 mod native;
 mod output;
 pub mod platform;
+mod scc;
 mod task;
 mod values;
 
@@ -74,6 +75,15 @@ enum Action {
 enum Frame {
     Task(Box<Executor<Value>>, After<Value>),
     Let(String, T, Context),
+    Rec {
+        id: u64,
+        names: Vec<String>,
+        current: usize,
+        remaining: VecDeque<T>,
+        slots: Vec<Option<Value>>,
+        body: T,
+        env: Context,
+    },
     Guard(Box<Guard>),
     AtLevels(Subst),
     ArrayIndex(String),
@@ -108,6 +118,7 @@ struct Machine<'a> {
     instances: BTreeMap<&'a str, (Vec<T>, T)>,
     stack: Vec<Frame>,
     next_ticket: num_bigint::BigInt,
+    next_rec_id: u64,
 }
 
 /// A static binding computes its initializer. Functions may receive a
@@ -164,6 +175,7 @@ impl<'a> Machine<'a> {
             instances: BTreeMap::new(),
             stack: vec![],
             next_ticket: 0.into(),
+            next_rec_id: 0,
         }
     }
 
@@ -230,6 +242,46 @@ impl<'a> Machine<'a> {
                     self.stack
                         .push(Frame::Let(k.clone(), b.clone(), env.clone()));
                     Eval(x.clone(), env)
+                }
+            }
+            Rec(bindings, body) => {
+                let kept: Vec<(String, T)> = bindings
+                    .iter()
+                    .filter(|(k, x)| {
+                        self.layout.variables.contains(k)
+                            || matches!(&**x, Argument { execute: true, .. })
+                    })
+                    .cloned()
+                    .collect();
+                if kept.is_empty() {
+                    Eval(body.clone(), env)
+                } else {
+                    self.next_rec_id += 1;
+                    let id = self.next_rec_id;
+                    let mut names = Vec::with_capacity(kept.len());
+                    let mut remaining = VecDeque::with_capacity(kept.len());
+                    let mut inner = env.clone();
+                    for (i, (k, x)) in kept.into_iter().enumerate() {
+                        if k != "_" {
+                            inner
+                                .locals_mut()
+                                .insert(k.clone(), Data::RecSlot(id, i).into());
+                        }
+                        names.push(k);
+                        remaining.push_back(x);
+                    }
+                    let slots = vec![None; names.len()];
+                    let first = remaining.pop_front().unwrap();
+                    self.stack.push(Frame::Rec {
+                        id,
+                        names,
+                        current: 0,
+                        remaining,
+                        slots,
+                        body: body.clone(),
+                        env: inner.clone(),
+                    });
+                    Eval(first, inner)
                 }
             }
             Select(x, key) => {
@@ -337,6 +389,38 @@ impl<'a> Machine<'a> {
             Frame::Let(n, b, mut env) => {
                 env.locals_mut().insert(n, value);
                 Eval(b, env)
+            }
+            Frame::Rec {
+                id,
+                names,
+                current,
+                mut remaining,
+                mut slots,
+                body,
+                mut env,
+            } => {
+                slots[current] = Some(value);
+                if let Some(next_init) = remaining.pop_front() {
+                    self.stack.push(Frame::Rec {
+                        id,
+                        names,
+                        current: current + 1,
+                        remaining,
+                        slots,
+                        body,
+                        env: env.clone(),
+                    });
+                    Eval(next_init, env)
+                } else {
+                    let sealed = scc::seal(id, &slots)?;
+                    let locals = env.locals_mut();
+                    for (name, val) in names.into_iter().zip(sealed) {
+                        if name != "_" {
+                            locals.insert(name, val);
+                        }
+                    }
+                    Eval(body, env)
+                }
             }
             Frame::ApplyTo(f) => Apply(f, vec![value], Convention::default()),
             Frame::Select(n) => {

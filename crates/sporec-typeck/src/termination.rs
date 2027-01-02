@@ -186,6 +186,9 @@ fn origin(
 // subtree, e.g. a tree child or the next cleanup after an answer. Do not
 // infer a decrease for a function supplied as an unrelated parameter.
 fn recursive_child(c: &Checker, scope: &str, tag: &str, name: &str) -> bool {
+    if c.is_cyclic_type(tag) {
+        return false;
+    }
     let Some(decl) = c.world.defs.get(tag) else {
         return false;
     };
@@ -216,10 +219,12 @@ fn pattern_origins(c: &Checker, scope: &str, p: &Pat, v: Option<Origin>, locals:
             locals.origins.insert(k.clone(), v);
         }
         Pat::Record(tag, fields) => {
+            let cyclic = c.is_cyclic_type(tag);
             for (name, p) in fields {
                 let sub = match &v {
                     _ if core::is_index(name) => None,
                     Some(Origin::Fields(fields)) => fields.0.get(name).cloned(),
+                    _ if cyclic => None,
                     Some(Origin::Value(i, _)) if recursive_child(c, scope, tag, name) => {
                         Some(Origin::Children(*i))
                     }

@@ -33,7 +33,7 @@ impl Label {
             levels,
         }
     }
-    fn at_levels(&self, subst: &[(&str, Value)]) -> Self {
+    pub(super) fn at_levels(&self, subst: &[(&str, Value)]) -> Self {
         Self {
             text: self.text.clone(),
             levels: self.levels.iter().map(|v| v.at_levels(subst)).collect(),
@@ -136,6 +136,10 @@ impl Value {
                 tag,
                 label: label.at_levels(subst),
                 fields: fields.iter().map(|(k, v)| (*k, apply(v))).collect(),
+            },
+            Node::Scc { group, index } => Node::Scc {
+                group: super::scc::at_levels_group(group, subst, &mut BTreeMap::new()),
+                index: *index,
             },
             _ => return self.clone(),
         };

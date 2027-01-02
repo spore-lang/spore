@@ -636,6 +636,24 @@ impl Routine<'_> {
                     g.locals = outer;
                     result
                 }
+                Rec(bindings, body) => {
+                    let outer = g.locals.clone();
+                    let mut scope = env.clone();
+                    let mut points = Vec::with_capacity(bindings.len());
+                    for (k, _) in bindings {
+                        points.push(g.introduce(k));
+                        if k != "_" {
+                            scope.origins.insert(k.clone(), None);
+                        }
+                    }
+                    for ((_, x), p) in bindings.iter().zip(points) {
+                        let val = self.walk(g, x, &scope);
+                        g.link(val, p);
+                    }
+                    let result = self.walk(g, body, &scope);
+                    g.locals = outer;
+                    result
+                }
                 Call(f, args) | Instantiate(f, args) => {
                     let mut target = self.walk(g, f, env);
                     let callee = origin(self.checker, self.scope(), f, env, Access::Whole);

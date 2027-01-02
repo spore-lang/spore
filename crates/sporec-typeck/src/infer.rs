@@ -255,6 +255,7 @@ impl Checker {
                 Ok(Value::new(Match(s.term, arms), ty).with(s.flow).with(flow))
             }
             Term::Task(body) => self.task(env, body, want),
+            Term::Rec(body) => self.rec_block(env, body, want),
             Term::Await(_) => Err(error(
                 x.span,
                 "await_outside_task",

@@ -10,6 +10,7 @@ impl Item {
             },
             public: None,
             open: false,
+            cyclic: false,
             source: Source::Ordinary,
             erased: false,
             levels: vec![],
@@ -296,6 +297,10 @@ impl Parser<'_> {
             if d.source != Source::Ordinary {
                 self.bump();
             }
+        }
+        if d.source == Source::Ordinary && self.text() == "cyclic" && self.ahead(1) == "type" {
+            self.bump();
+            d.cyclic = true;
         }
         match self.text() {
             "module" if scope == Scope::Module => {

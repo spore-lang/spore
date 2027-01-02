@@ -20,6 +20,7 @@ impl Checker {
         }
         self.check_variance()?;
         self.check_positivity()?;
+        self.check_rec_init()?;
         for d in std::mem::take(&mut self.world.assertions) {
             self.in_scope(&d.scope, |c| c.assertion(&d))
                 .map_err(|e| e.at(d.file))?;
