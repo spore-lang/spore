@@ -535,8 +535,10 @@ impl<'a> Lower<'a> {
             }
             Call(f, args)
                 if let [arg] = args.as_slice()
-                    && let Some((op, tag)) = self.direct_primitive(f).and_then(aot::unary_int) =>
+                    && let Some(name) = self.direct_primitive(f)
+                    && let Some((op, tag)) = aot::unary_int(name) =>
             {
+                self.primitive_records(name);
                 let x = self.value(arg, scope, out)?;
                 out.call(op, d, x, tag);
             }

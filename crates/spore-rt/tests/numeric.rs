@@ -172,6 +172,12 @@ fn native_scalars_reject_surrogates_and_keep_supplementary_code_points() {
     assert_eq!(scalar(0xd800).tag(), Some("builtin.Option.None"));
     let s = some(scalar(0x10ffff));
     let word = call("builtin.Scalar.to_u32", vec![s.clone()]);
+    assert_eq!(
+        call("builtin.Scalar.to_int", vec![s.clone()])
+            .integer()
+            .unwrap(),
+        &0x10ffff.into()
+    );
     let copy = some(call("builtin.Scalar.try_from_u32", vec![word.clone()]));
     assert!(call("builtin.Scalar.same", vec![copy, s]).is_bool(true));
     let n = call("numeric.U32.to_int", vec![word.clone()]);

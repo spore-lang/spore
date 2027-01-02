@@ -176,6 +176,10 @@ mod tests {
         );
         let max = Value::machine_int_val(MachineInt::U64(u64::MAX)).machine_to_int()?;
         assert_eq!(max.integer()?, &BigInt::from(u64::MAX));
+        assert_eq!(max.index_value()?, usize::try_from(u64::MAX).ok());
+        assert_eq!(max.negate()?.index_value()?, None);
+        assert!(max.is_nonzero()?.is_bool(true));
+        assert!(Value::int(0).is_nonzero()?.is_bool(false));
         assert_eq!(
             max.try_machine(Width::U64)?
                 .required("value")?
