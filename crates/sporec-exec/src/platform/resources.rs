@@ -61,6 +61,7 @@ pub struct Resources<T> {
     owner: Arc<()>,
     slots: Vec<Slot<T>>,
     vacant: Vec<usize>,
+    active: usize,
 }
 
 impl<T> Default for Resources<T> {
@@ -69,11 +70,20 @@ impl<T> Default for Resources<T> {
             owner: Arc::new(()),
             slots: vec![],
             vacant: vec![],
+            active: 0,
         }
     }
 }
 
 impl<T> Resources<T> {
+    pub fn len(&self) -> usize {
+        self.active
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.active == 0
+    }
+
     pub fn insert(&mut self, value: T) -> Handle {
         let slot = self.vacant.pop().unwrap_or_else(|| {
             self.slots.push(Slot {
@@ -84,6 +94,7 @@ impl<T> Resources<T> {
         });
         let entry = &mut self.slots[slot];
         entry.state = State::Live(Arc::new(value));
+        self.active += 1;
         Handle {
             owner: self.owner.clone(),
             slot,
@@ -123,9 +134,24 @@ impl<T> Resources<T> {
     /// initiating closer can release the resource. Its destructor runs
     /// before this slot becomes available to the next generation.
     pub fn finish_close(&mut self, closing: &Closing) -> Result<Poll<()>, StaleHandle> {
-        let slot = self.lookup(&closing.0)?;
-        let State::Closing(value) = &mut slot.state else {
-            return Err(StaleHandle);
+        self.retire_slot(&closing.0, true)
+    }
+
+    /// Close a live handle immediately when no active leases exist. Unlike
+    /// `begin_close`, returning `Poll::Pending` leaves the handle live.
+    pub fn try_close(&mut self, handle: &Handle) -> Result<Poll<()>, StaleHandle> {
+        self.retire_slot(handle, false)
+    }
+
+    fn retire_slot(
+        &mut self,
+        handle: &Handle,
+        expect_closing: bool,
+    ) -> Result<Poll<()>, StaleHandle> {
+        let slot = self.lookup(handle)?;
+        let value = match (&mut slot.state, expect_closing) {
+            (State::Closing(value), true) | (State::Live(value), false) => value,
+            _ => return Err(StaleHandle),
         };
         // Leases are the only other references. Once the last one has
         // gone, the closed slot cannot admit a new operation.
@@ -136,8 +162,9 @@ impl<T> Resources<T> {
         // Retire an exhausted slot permanently instead of wrapping.
         if let Some(next) = slot.generation.checked_add(1) {
             slot.generation = next;
-            self.vacant.push(closing.0.slot);
+            self.vacant.push(handle.slot);
         }
+        self.active -= 1;
         Ok(Poll::Ready(()))
     }
 }
@@ -216,5 +243,35 @@ mod tests {
         assert_eq!(table.finish_close(&close), Err(StaleHandle));
         assert_ne!(table.insert(()).slot, h.slot);
         assert!(table.acquire(&h).is_err());
+    }
+
+    #[test]
+    fn len_and_try_close_track_live_slots_without_stranding_leases() {
+        let mut table = Resources::default();
+        assert!(table.is_empty());
+        assert_eq!(table.len(), 0);
+
+        let a = table.insert(1);
+        let b = table.insert(2);
+        assert!(!table.is_empty());
+        assert_eq!(table.len(), 2);
+
+        let lease = table.acquire(&a).unwrap();
+        assert_eq!(table.try_close(&a), Ok(Poll::Pending));
+        assert_eq!(table.len(), 2);
+        assert!(table.acquire(&a).is_ok());
+
+        drop(lease);
+        assert_eq!(table.try_close(&a), Ok(Poll::Ready(())));
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.acquire(&a).err(), Some(StaleHandle));
+        assert_eq!(table.try_close(&a), Err(StaleHandle));
+
+        let c = table.insert(3);
+        assert_eq!(c.slot, a.slot);
+        assert_ne!(c, a);
+        assert_eq!(table.len(), 2);
+        assert_eq!(*table.acquire(&b).unwrap(), 2);
+        assert_eq!(*table.acquire(&c).unwrap(), 3);
     }
 }

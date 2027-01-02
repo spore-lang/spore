@@ -399,6 +399,184 @@ def cmd_path(args: argparse.Namespace) -> None:
     print(f"smoke path ok ({args.profile}: {bin_dir})")
 
 
+def verify_cabi_sdk(root: Path, bin_dir: Path, target: str | None) -> None:
+    sdk_dir = root / "sdk"
+    header = sdk_dir / "include" / "spore.h"
+    if not header.is_file():
+        raise ValueError(f"Archive missing {header}")
+
+    with tempfile.TemporaryDirectory(prefix="spore-smoke-cabi-") as tmp:
+        tmp_path = Path(tmp)
+        pf_dir = tmp_path / "pf"
+        (pf_dir / "src").mkdir(parents=True)
+        (pf_dir / "spore.toml").write_text(
+            '[package]\nname = "smoke-pf"\nversion = "0.1.0"\ntype = "platform"\n\n'
+            '[platform]\ncontract-module = "bridge"\nadapter-function = "connect"\n'
+            'host-module = "native"\nexposes = ["api"]\ntarget = "smoke-v1"\n\n'
+            '[platform.c-abi]\nprefix = "smoke"\n',
+            encoding="utf-8",
+        )
+        (pf_dir / "src" / "native.sp").write_text(
+            "pub extern fn ping(n: Int) ~> Int;\n", encoding="utf-8"
+        )
+        (pf_dir / "src" / "api.sp").write_text(
+            "import native;\npub open static App = () ~> Int;\n"
+            "pub fn bump(n: Int) ~> Int { native.ping(n) }\n",
+            encoding="utf-8",
+        )
+        (pf_dir / "src" / "bridge.sp").write_text(
+            "import api;\ntype Exports { pub field run: () ~> Int; }\n"
+            "fn connect(app: api.App) -> Exports { Exports { run: app } }\n",
+            encoding="utf-8",
+        )
+
+        app_dir = tmp_path / "app"
+        (app_dir / "src").mkdir(parents=True)
+        (app_dir / "spore.toml").write_text(
+            '[package]\nname = "smoke-app"\nversion = "0.1.0"\ntype = "application"\n\n'
+            '[project]\nplatform = "smoke-pf"\ndefault-entry = "app"\n\n'
+            '[entries.app]\npath = "main.sp"\nbinding = "main"\n\n'
+            '[dependencies]\nsmoke-pf = { path = "../pf" }\n',
+            encoding="utf-8",
+        )
+        (app_dir / "src" / "main.sp").write_text(
+            "import api;\nfn main() ~> Int { api.bump(41) }\n", encoding="utf-8"
+        )
+
+        home_dir = tmp_path / "home"
+        home_dir.mkdir()
+        env = {
+            **os.environ,
+            "HOME": str(home_dir),
+            "SPORE_HOME": str(tmp_path / "spore-home"),
+            "SPORE_CACHE_DIR": str(tmp_path / "cache"),
+        }
+        run_cmd([str(bin_dir / "spore"), "build", str(app_dir)], env=env, timeout=BUILD_TIMEOUT)
+
+        cabi_dir = app_dir / "target" / "cabi"
+        for filename in ("spore.h", "smoke_host.h", "spore-cabi.pc", "cabi-manifest.json"):
+            if not (cabi_dir / filename).is_file():
+                raise ValueError(f"C ABI smoke build missing {cabi_dir / filename}")
+        manifest = json.loads((cabi_dir / "cabi-manifest.json").read_text(encoding="utf-8"))
+        expected_lib_dir = str((sdk_dir / "lib").resolve())
+        if manifest.get("library_dir") != expected_lib_dir:
+            raise RuntimeError(
+                f"Expected cabi-manifest library_dir {expected_lib_dir!r}, "
+                f"got {manifest.get('library_dir')!r}"
+            )
+
+        host_c = tmp_path / "host.c"
+        host_c.write_text(
+            '#include "smoke_host.h"\n'
+            "#include <stdio.h>\n"
+            "static SporePollResult op_ping(\n"
+            "    void *env, void *op_ctx, const SporeValue *const *args, size_t argc, const SporeWake *wake) {\n"
+            "  (void)env; (void)op_ctx; (void)wake;\n"
+            "  int64_t x = 0;\n"
+            "  if (argc != 1 || spore_value_as_i64(args[0], &x) != SPORE_OK) {\n"
+            '    return (SporePollResult){SPORE_POLL_ERROR, NULL, "bad arg", 0};\n'
+            "  }\n"
+            "  return (SporePollResult){SPORE_POLL_READY, spore_value_i64(x + 1), NULL, 0};\n"
+            "}\n"
+            "int main(int argc, char **argv) {\n"
+            "  if (argc < 2) return 1;\n"
+            "  SporeError *err = NULL;\n"
+            "  SporeChecked *checked = NULL;\n"
+            "  if (spore_checked_load(argv[1], &checked, &err) != SPORE_OK) return 2;\n"
+            "  SporeBindings *bindings = spore_bindings_new();\n"
+            "  SmokeHostOps ops = {op_ping, NULL, NULL};\n"
+            "  if (smoke_register_bindings(bindings, &ops, &err) != SPORE_OK) return 3;\n"
+            "  SporeOrigin origin = smoke_expected_origin(NULL);\n"
+            "  SporeProgram *program = NULL;\n"
+            "  if (spore_checked_link(&checked, &origin, &bindings, &program, &err) != SPORE_OK) return 4;\n"
+            "  SporeOps host_ops = {SPORE_CABI_VERSION, NULL, NULL};\n"
+            "  SporeInstance *inst = NULL;\n"
+            "  if (spore_program_instantiate(program, &host_ops, &inst, &err) != SPORE_OK) return 5;\n"
+            "  SporeProgress progress = {SPORE_PROGRESS_RETURNED, NULL, NULL};\n"
+            "  if (smoke_start_run(inst, &progress, &err) != SPORE_OK) return 6;\n"
+            "  int64_t out = 0;\n"
+            "  if (spore_value_as_i64(progress.value, &out) != SPORE_OK) return 7;\n"
+            '  printf("%lld\\n", (long long)out);\n'
+            "  spore_progress_free(&progress);\n"
+            "  spore_instance_close(inst, &err);\n"
+            "  spore_instance_free(inst);\n"
+            "  spore_program_free(program);\n"
+            "  return 0;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        host_bin = tmp_path / "smoke_host"
+        lib_path = sdk_dir / "lib"
+        if sys.platform == "darwin" and shutil.which("cc") and (lib_path / "libspore_cabi.dylib").is_file():
+            run_cmd(
+                [
+                    "cc",
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pedantic",
+                    f"-I{cabi_dir}",
+                    str(host_c),
+                    f"-L{lib_path}",
+                    f"-Wl,-rpath,{lib_path}",
+                    "-lspore_cabi",
+                    "-o",
+                    str(host_bin),
+                ],
+                timeout=BUILD_TIMEOUT,
+            )
+            out = run_cmd([str(host_bin), str(app_dir)]).stdout.decode("utf-8").strip()
+            if out != "42":
+                raise RuntimeError(f"C ABI smoke host printed {out!r}, expected '42'")
+        elif (
+            isinstance(target, str)
+            and target.endswith("-unknown-linux-musl")
+            and shutil.which("musl-gcc")
+            and (lib_path / "libspore_cabi.a").is_file()
+        ):
+            extra_libs: list[str] = []
+            rustc = shutil.which("rustc")
+            if rustc:
+                probe = subprocess.run(
+                    [rustc, "--print", "target-libdir", "--target", target],
+                    capture_output=True,
+                    text=True,
+                    timeout=CLI_TIMEOUT,
+                    check=False,
+                )
+                if probe.returncode == 0:
+                    libunwind = (
+                        Path(probe.stdout.strip()) / "self-contained" / "libunwind.a"
+                    )
+                    if libunwind.is_file():
+                        extra_libs.append(str(libunwind))
+            run_cmd(
+                [
+                    "musl-gcc",
+                    "-static",
+                    "-std=c11",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-pedantic",
+                    f"-I{cabi_dir}",
+                    str(host_c),
+                    str(lib_path / "libspore_cabi.a"),
+                    *extra_libs,
+                    "-lpthread",
+                    "-ldl",
+                    "-lm",
+                    "-o",
+                    str(host_bin),
+                ],
+                timeout=BUILD_TIMEOUT,
+            )
+            out = run_cmd([str(host_bin), str(app_dir)]).stdout.decode("utf-8").strip()
+            if out != "42":
+                raise RuntimeError(f"C ABI smoke host printed {out!r}, expected '42'")
+
+
 def cmd_native(args: argparse.Namespace) -> None:
     with tempfile.TemporaryDirectory(prefix="spore-smoke-native-") as tmp:
         tmp_path = Path(tmp)
@@ -413,6 +591,14 @@ def cmd_native(args: argparse.Namespace) -> None:
             raise ValueError(f"Unsupported build.json schemaVersion: {build_json}")
         if build_json.get("binaries") != list(NATIVE_BINARIES):
             raise ValueError(f"Unexpected binaries list in build.json: {build_json}")
+        sdk = build_json.get("sdk")
+        if not isinstance(sdk, dict):
+            raise ValueError(f"build.json missing sdk metadata: {build_json}")
+        if sdk.get("include") != ["sdk/include/spore.h"] or not sdk.get("libraries"):
+            raise ValueError(f"Unexpected sdk metadata in build.json: {sdk}")
+        for rel in [*sdk["include"], *sdk["libraries"]]:
+            if not (root / rel).is_file():
+                raise ValueError(f"Archive missing SDK file {rel}")
         expected_version = args.expected_version or build_json.get("version")
         if args.expected_version and build_json.get("version") != args.expected_version:
             raise ValueError(
@@ -441,6 +627,7 @@ def cmd_native(args: argparse.Namespace) -> None:
             expected_version=expected_version,
             profile="native",
         )
+        verify_cabi_sdk(root, bin_dir, target)
     print(f"smoke native ok ({args.archive.name})")
 
 

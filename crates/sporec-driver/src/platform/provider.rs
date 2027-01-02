@@ -42,27 +42,48 @@ pub(super) struct Provider {
 
 // Project only the closed, checked ABI. Never paste source type expressions
 // (or unchecked profile strings) into the private provider namespace.
+fn uses_float(abi: &Abi) -> bool {
+    match abi {
+        Abi::Float => true,
+        Abi::Option(inner) | Abi::HandleResult(inner) => uses_float(inner),
+        _ => false,
+    }
+}
+
 fn spelling(abi: &Abi) -> String {
     match abi {
         Abi::Unit => "Unit",
         Abi::Bool => "Bool",
         Abi::Int => "Int",
+        Abi::Float => "numeric.F64",
         Abi::Str => "Str",
         Abi::Strings => "List[Str]",
         Abi::Bytes => "List[Byte]",
         Abi::Handle => "HostHandle",
+        Abi::Option(ty) => return format!("Option[{}]", spelling(ty)),
         Abi::HandleResult(ty) => return format!("HandleResult[{}]", spelling(ty)),
     }
     .into()
 }
 
 fn project(ops: &BTreeMap<String, Signature>) -> (String, String, String) {
-    let mut record = String::from("pub type Provider {\n");
+    let needs_numeric = ops
+        .values()
+        .any(|sig| sig.inputs.iter().any(uses_float) || uses_float(&sig.result));
+    let mut record = if needs_numeric {
+        String::from("import numeric;\npub type Provider {\n")
+    } else {
+        String::from("pub type Provider {\n")
+    };
     let mut alias = String::from("binding");
     while ops.contains_key(&alias) {
         alias.push('_');
     }
-    let mut functions = format!("import {alias};\n");
+    let mut functions = if needs_numeric {
+        format!("import numeric;\nimport {alias};\n")
+    } else {
+        format!("import {alias};\n")
+    };
     for (name, signature) in ops {
         let args: Vec<_> = signature.inputs.iter().map(spelling).collect();
         let result = spelling(&signature.result);
@@ -114,6 +135,9 @@ impl Snapshot {
     /// opt itself in by shipping a host.toml next to its manifest.
     pub fn with_host(mut self, path: &Path) -> Result<Self, CheckFailure> {
         let fail = CheckFailure::Message;
+        if self.is_platform_only() {
+            return Err(fail("--host requires an application project".into()));
+        }
         #[cfg(unix)]
         {
             if self.has_provider() || self.worker.is_some() {

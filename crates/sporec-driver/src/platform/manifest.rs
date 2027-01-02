@@ -26,6 +26,8 @@ struct Manifest {
     exports: Option<Vec<String>>,
     project: Option<Project>,
     platform: Option<Platform>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    build: Option<BuildConfig>,
     #[serde(default)]
     dependencies: BTreeMap<String, Dependency>,
     #[serde(default)]
@@ -76,12 +78,51 @@ enum Dependency {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct PlatformCAbi {
+    prefix: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+enum BuildTarget {
+    Executable,
+    CAbi,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct CAbiBuildConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    out_dir: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prefix: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    header: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sdk_header: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pkg_config: Option<bool>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct BuildConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<BuildTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    c_abi: Option<CAbiBuildConfig>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct Platform {
     contract_module: String,
     adapter_function: String,
     host_module: String,
     target: String,
     exposes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    c_abi: Option<PlatformCAbi>,
 }
 
 struct PackageFiles {
@@ -279,11 +320,56 @@ fn parse(root: &Path, contents: &str, expected: Option<&str>) -> Result<Manifest
         manifest.package.requires_spore.as_ref(),
         &format!("package '{name}'"),
     )?;
-    if (manifest.package.kind == Kind::Application) != expected.is_none()
+    let valid_role = if expected.is_none() {
+        matches!(manifest.package.kind, Kind::Application | Kind::Platform)
+    } else {
+        manifest.package.kind != Kind::Application
+    };
+    if !valid_role
         || (manifest.package.kind == Kind::Platform) != manifest.platform.is_some()
         || (manifest.platform.is_some() && manifest.project.is_some())
+        || (manifest.package.kind != Kind::Application && !manifest.entries.is_empty())
     {
         return Err(format!("invalid package role at '{}'", path.display()));
+    }
+    if let Some(build) = &manifest.build {
+        if manifest.package.kind == Kind::Package {
+            return Err(format!(
+                "library package at '{}' cannot declare [build]",
+                path.display()
+            ));
+        }
+        if manifest.package.kind == Kind::Platform && build.target == Some(BuildTarget::Executable)
+        {
+            return Err(format!(
+                "platform package at '{}' cannot use build target 'executable'",
+                path.display()
+            ));
+        }
+        if build.target == Some(BuildTarget::Executable) && build.c_abi.is_some() {
+            return Err(format!(
+                "build target 'executable' at '{}' cannot configure [build.c-abi]",
+                path.display()
+            ));
+        }
+        if let Some(cabi) = &build.c_abi {
+            if let Some(prefix) = &cabi.prefix
+                && !cabi::is_c_ident(prefix)
+            {
+                return Err(format!(
+                    "invalid C header prefix '{prefix}' at '{}', expected [A-Za-z_][A-Za-z0-9_]*",
+                    path.display()
+                ));
+            }
+            if let Some(header) = &cabi.header {
+                cabi::validate_header_name(header)
+                    .map_err(|e| format!("at '{}': {e}", path.display()))?;
+            }
+            if let Some(out_dir) = &cabi.out_dir {
+                cabi::validate_relative_out_dir(out_dir)
+                    .map_err(|e| format!("at '{}': {e}", path.display()))?;
+            }
+        }
     }
     Ok(manifest)
 }
@@ -295,7 +381,7 @@ fn qualified(package: &str, module: &str) -> String {
 fn imports(
     graph: &Graph,
     package: &PackageFiles,
-    project: &Project,
+    project: Option<&Project>,
 ) -> Result<BTreeMap<String, String>, String> {
     let manifest = &package.manifest;
     let owner = &manifest.package.name;
@@ -319,6 +405,11 @@ fn imports(
     for dep in manifest.dependencies.keys() {
         let dependency = &graph[dep];
         if let Some(platform) = &dependency.manifest.platform {
+            let Some(project) = project else {
+                return Err(format!(
+                    "standalone platform '{owner}' cannot depend on platform '{dep}'"
+                ));
+            };
             if dep != &project.platform {
                 return Err(format!(
                     "second platform via '{owner}' -> '{dep}', selected '{}'",
@@ -337,6 +428,11 @@ fn imports(
                 add(dep, name)?;
             }
         } else {
+            if project.is_none() && dependency.manifest.project.is_some() {
+                return Err(format!(
+                    "standalone platform '{owner}' cannot depend on platform-specific package '{dep}'"
+                ));
+            }
             for name in dependency.modules.keys() {
                 if dependency
                     .manifest
@@ -349,7 +445,8 @@ fn imports(
             }
         }
     }
-    if let Some(requirement) = &manifest.project
+    if let Some(project) = project
+        && let Some(requirement) = &manifest.project
         && (!manifest.dependencies.contains_key(&requirement.platform)
             || requirement.platform != project.platform)
     {
@@ -524,6 +621,14 @@ impl Platform {
                 "invalid contract, host module or target for '{name}'"
             ));
         }
+        if let Some(cabi) = &self.c_abi
+            && !cabi::is_c_ident(&cabi.prefix)
+        {
+            return Err(format!(
+                "invalid [platform.c-abi] prefix '{}' for '{name}', expected [A-Za-z_][A-Za-z0-9_]*",
+                cabi.prefix
+            ));
+        }
         for exposed in &self.exposes {
             if !has_module(exposed) || exposed == &self.host_module {
                 return Err(format!("invalid exposed module '{name}::{exposed}'"));
@@ -531,6 +636,73 @@ impl Platform {
         }
         Ok(())
     }
+}
+
+fn resolve_cabi_build(
+    project_root: &Path,
+    kind: Kind,
+    platform: &Platform,
+    platform_package: &str,
+    build: Option<&BuildConfig>,
+) -> Result<Option<cabi::CAbiBuild>, String> {
+    let active = match kind {
+        Kind::Application => {
+            if build.is_some_and(|b| b.target == Some(BuildTarget::Executable)) {
+                return Ok(None);
+            }
+            platform.c_abi.is_some()
+                || build.is_some_and(|b| b.target == Some(BuildTarget::CAbi) || b.c_abi.is_some())
+        }
+        Kind::Platform => {
+            platform.c_abi.is_some()
+                || build.is_some_and(|b| b.target == Some(BuildTarget::CAbi) || b.c_abi.is_some())
+        }
+        Kind::Package => false,
+    };
+    if !active {
+        return Ok(None);
+    }
+    let c_abi = build.and_then(|b| b.c_abi.as_ref());
+    let prefix = match c_abi.and_then(|c| c.prefix.as_deref()) {
+        Some(prefix) => {
+            if !cabi::is_c_ident(prefix) {
+                return Err(format!(
+                    "invalid C header prefix '{prefix}', expected [A-Za-z_][A-Za-z0-9_]*"
+                ));
+            }
+            prefix.to_owned()
+        }
+        None => match &platform.c_abi {
+            Some(p) => p.prefix.clone(),
+            None => cabi::default_prefix_for(platform_package)?,
+        },
+    };
+    let header = match c_abi.and_then(|c| c.header.as_deref()) {
+        Some(header) => {
+            cabi::validate_header_name(header)?;
+            header.to_owned()
+        }
+        None => {
+            let default_header = format!("{prefix}_host.h");
+            cabi::validate_header_name(&default_header)?;
+            default_header
+        }
+    };
+    let out_dir = match c_abi.and_then(|c| c.out_dir.as_ref()) {
+        Some(dir) => {
+            cabi::validate_relative_out_dir(dir)?;
+            dir.clone()
+        }
+        None => PathBuf::from(cabi::DEFAULT_OUT_DIR),
+    };
+    Ok(Some(cabi::CAbiBuild {
+        project_root: project_root.to_owned(),
+        out_dir,
+        prefix,
+        header,
+        sdk_header: c_abi.and_then(|c| c.sdk_header).unwrap_or(true),
+        pkg_config: c_abi.and_then(|c| c.pkg_config).unwrap_or(true),
+    }))
 }
 
 impl Manifest {
@@ -551,33 +723,7 @@ impl Manifest {
 }
 
 fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Snapshot, String> {
-    let app = &graph[&name];
-    let project = app
-        .manifest
-        .project
-        .as_ref()
-        .ok_or("the final application must select one platform")?;
-    let dep = &project.platform;
-    let platform = graph
-        .get(dep)
-        .filter(|_| app.manifest.dependencies.contains_key(dep))
-        .ok_or_else(|| format!("platform '{dep}' must be a direct dependency of '{name}'"))?;
-    let config = platform
-        .manifest
-        .platform
-        .as_ref()
-        .ok_or_else(|| format!("'{dep}' is not a platform"))?;
-    for pkg in &project.platform_packages {
-        if !graph.get(pkg).is_some_and(|p| {
-            p.manifest.package.kind == Kind::Package && p.manifest.project.is_some()
-        }) {
-            return Err(format!("unknown platform-specific package '{pkg}'"));
-        }
-    }
-    config.validate(dep, |module| platform.modules.contains_key(module))?;
-    let (stem, binding) = app
-        .manifest
-        .entry(|module| app.modules.contains_key(module))?;
+    let root_pkg = &graph[&name];
     // These are the inputs to imports(), entry selection and provider resolution.
     // Exclude checkout paths, but not the selected sources in the lock.
     #[cfg(feature = "native")]
@@ -589,41 +735,125 @@ fn assemble(graph: Graph, name: String, pins: &registry::Releases) -> Result<Sna
     };
     #[cfg(not(feature = "native"))]
     let _ = pins;
+
+    let (project_opt, origin, assembly, cabi_build) = match root_pkg.manifest.package.kind {
+        Kind::Application => {
+            let project = root_pkg
+                .manifest
+                .project
+                .as_ref()
+                .ok_or("the final application must select one platform")?;
+            let dep = &project.platform;
+            let platform = graph
+                .get(dep)
+                .filter(|_| root_pkg.manifest.dependencies.contains_key(dep))
+                .ok_or_else(|| {
+                    format!("platform '{dep}' must be a direct dependency of '{name}'")
+                })?;
+            let config = platform
+                .manifest
+                .platform
+                .as_ref()
+                .ok_or_else(|| format!("'{dep}' is not a platform"))?;
+            for pkg in &project.platform_packages {
+                if !graph.get(pkg).is_some_and(|p| {
+                    p.manifest.package.kind == Kind::Package && p.manifest.project.is_some()
+                }) {
+                    return Err(format!("unknown platform-specific package '{pkg}'"));
+                }
+            }
+            config.validate(dep, |module| platform.modules.contains_key(module))?;
+            let (stem, binding) = root_pkg
+                .manifest
+                .entry(|module| root_pkg.modules.contains_key(module))?;
+            let cabi_build = resolve_cabi_build(
+                &root_pkg.root,
+                Kind::Application,
+                config,
+                dep,
+                root_pkg.manifest.build.as_ref(),
+            )?;
+            let origin = Origin {
+                root: platform.root.clone(),
+                package: dep.clone(),
+                version: platform.manifest.package.version.clone(),
+                module: config.host_module.clone(),
+                target: config.target.clone(),
+            };
+            let assembly = Assembly {
+                entry: Some(format!(
+                    "{}.{binding}",
+                    qualified(&root_pkg.manifest.package.name, stem)
+                )),
+                adapter: format!(
+                    "{}.{}",
+                    qualified(dep, &config.contract_module),
+                    config.adapter_function
+                ),
+                host: qualified(dep, &config.host_module),
+                imports: vec![],
+            };
+            (Some(project), origin, assembly, cabi_build)
+        }
+        Kind::Platform => {
+            let config = root_pkg
+                .manifest
+                .platform
+                .as_ref()
+                .ok_or_else(|| format!("'{name}' is not a platform"))?;
+            config.validate(&name, |module| root_pkg.modules.contains_key(module))?;
+            let cabi_build = resolve_cabi_build(
+                &root_pkg.root,
+                Kind::Platform,
+                config,
+                &name,
+                root_pkg.manifest.build.as_ref(),
+            )?;
+            let origin = Origin {
+                root: root_pkg.root.clone(),
+                package: name.clone(),
+                version: root_pkg.manifest.package.version.clone(),
+                module: config.host_module.clone(),
+                target: config.target.clone(),
+            };
+            let assembly = Assembly {
+                entry: None,
+                adapter: format!(
+                    "{}.{}",
+                    qualified(&name, &config.contract_module),
+                    config.adapter_function
+                ),
+                host: qualified(&name, &config.host_module),
+                imports: vec![],
+            };
+            (None, origin, assembly, cabi_build)
+        }
+        Kind::Package => {
+            return Err(format!("library package '{name}' cannot be built directly"));
+        }
+    };
+
     let mut snapshot = Snapshot {
         name,
         provider: None,
+        cabi_build: cabi_build.map(Box::new),
         #[cfg(unix)]
         worker: None,
         #[cfg(unix)]
-        platform_archive: pins
-            .get(dep)
+        platform_archive: project_opt
+            .and_then(|project| pins.get(&project.platform))
             .and_then(|r| r.archive.as_ref())
             .map(|a| a.sha256.clone()),
         #[cfg(feature = "native")]
         manifest_key,
-        origin: Origin {
-            root: platform.root.clone(),
-            package: dep.clone(),
-            version: platform.manifest.package.version.clone(),
-            module: config.host_module.clone(),
-            target: config.target.clone(),
-        },
+        origin: Box::new(origin),
         names: vec![],
         sources: vec![],
         manifests: vec![],
-        assembly: Box::new(Assembly {
-            entry: format!("{}.{binding}", qualified(&app.manifest.package.name, stem)),
-            adapter: format!(
-                "{}.{}",
-                qualified(dep, &config.contract_module),
-                config.adapter_function
-            ),
-            host: qualified(dep, &config.host_module),
-            imports: vec![],
-        }),
+        assembly: Box::new(assembly),
     };
     for (owner, package) in &graph {
-        let visible = Rc::new(imports(&graph, package, project)?);
+        let visible = Rc::new(imports(&graph, package, project_opt)?);
         for (module, file) in &package.modules {
             snapshot.names.push(qualified(owner, module));
             snapshot.sources.push(file.clone());

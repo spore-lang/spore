@@ -123,6 +123,16 @@ jobs:
       - name: Build native binaries (CLI suite and spore-lsp)
         run: cargo build --release --locked --target "$TARGET" -p spore -p spore-lsp
 
+      - name: Build C ABI host SDK library
+        shell: bash
+        run: |
+          if [[ "$TARGET" == *-unknown-linux-musl ]]; then
+            cargo rustc --release --locked --target "$TARGET" -p spore-cabi --crate-type staticlib
+          else
+            cargo build --release --locked --target "$TARGET" -p spore-cabi
+            install_name_tool -id @rpath/libspore_cabi.dylib "target/$TARGET/release/libspore_cabi.dylib"
+          fi
+
       - name: Pack and smoke-test native archive
         env:
           COMMIT: ${{ needs.prepare.outputs.commit }}
@@ -132,6 +142,7 @@ jobs:
           python3 -I scripts/release.py pack-native \
             --target "$TARGET" \
             --bin-dir "target/$TARGET/release" \
+            --sdk-lib-dir "target/$TARGET/release" \
             --out-dir dist/native \
             --commit "$COMMIT" \
             --rustc-version "$rustc_ver"

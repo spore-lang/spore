@@ -6,7 +6,7 @@ use super::*;
 pub struct Assembly {
     /// Per file, map a source import to its package-qualified module.
     pub imports: Vec<Rc<BTreeMap<String, String>>>,
-    pub entry: String,
+    pub entry: Option<String>,
     pub adapter: String,
     pub host: String,
 }
@@ -18,12 +18,24 @@ pub enum Abi {
     Unit,
     Bool,
     Int,
+    Float,
     Str,
     Strings,
     /// A contiguous, length-delimited encoding of the standard `List[Byte]`.
     Bytes,
     Handle,
+    Option(Box<Abi>),
     HandleResult(Box<Abi>),
+}
+
+impl Abi {
+    pub fn contains_handle(&self) -> bool {
+        match self {
+            Self::Handle => true,
+            Self::Option(inner) | Self::HandleResult(inner) => inner.contains_handle(),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -62,6 +74,9 @@ impl CheckedImage {
     pub fn exports(&self) -> &BTreeMap<String, Signature> {
         &self.exports
     }
+    pub fn has_entry(&self) -> bool {
+        self.image.definitions.contains_key(CONNECTION)
+    }
     pub fn image(&self) -> &Image {
         &self.image
     }
@@ -76,8 +91,8 @@ pub const CONNECTION: &str = "#platform-connect";
 pub(super) fn check_host_module(module: &ast::Module) -> Result<()> {
     for d in &module.items {
         // Imported types do not become native operations. The host file
-        // needs only the standard byte type outside the prelude.
-        if d.kind == Kind::Import && d.name.node == "os" {
+        // needs only explicit standard modules outside the prelude.
+        if d.kind == Kind::Import && matches!(d.name.node.as_str(), "os" | "numeric") {
             continue;
         }
         if d.kind != Kind::Fn
@@ -197,29 +212,31 @@ fn check_with(
         return Err(bad_connect());
     }
     let exports = checker.export_fields(connect, result)?;
-    let (decl, ty) = definition(&entry)?;
-    let app = decl.clone();
-    let value = Value::new(T::global(&entry), ty.clone());
-    let site = Rc::new(ast::Located {
-        span: app.span(),
-        node: Term::Name(app.item.name.node.clone(), vec![]),
-    });
-    // Checking subtyping alone would lose the actual coercion for e.g.
-    // an entry returning a wrapper with an `as super` projection.
-    let argument = checker
-        .expect(&Env::at(&app), value, &input.ty, &site)
-        .map_err(|e| app.error("platform_entry", format!("entry '{entry}': {}", e.message)))?;
-    argument.flow.pure(site.span).map_err(|e| e.at(app.file))?;
-    // Use one ordinary, closed call as the root for runtime demand. Its
-    // argument can be private and all exported callbacks remain reachable.
-    checker.report.image.definitions.insert(
-        CONNECTION.into(),
-        core::Definition {
-            body: T::global(&adapter).call(vec![argument.term]),
-            levels: vec![],
-            ty: result.clone(),
-        },
-    );
+    if let Some(entry) = entry {
+        let (decl, ty) = definition(&entry)?;
+        let app = decl.clone();
+        let value = Value::new(T::global(&entry), ty.clone());
+        let site = Rc::new(ast::Located {
+            span: app.span(),
+            node: Term::Name(app.item.name.node.clone(), vec![]),
+        });
+        // Checking subtyping alone would lose the actual coercion for e.g.
+        // an entry returning a wrapper with an `as super` projection.
+        let argument = checker
+            .expect(&Env::at(&app), value, &input.ty, &site)
+            .map_err(|e| app.error("platform_entry", format!("entry '{entry}': {}", e.message)))?;
+        argument.flow.pure(site.span).map_err(|e| e.at(app.file))?;
+        // Use one ordinary, closed call as the root for runtime demand. Its
+        // argument can be private and all exported callbacks remain reachable.
+        checker.report.image.definitions.insert(
+            CONNECTION.into(),
+            core::Definition {
+                body: T::global(&adapter).call(vec![argument.term]),
+                levels: vec![],
+                ty: result.clone(),
+            },
+        );
+    }
     Ok((
         CheckedImage {
             image: checker.report.image,
@@ -272,19 +289,14 @@ impl Checker {
         Ok(exports)
     }
 
-    fn external_signature(&self, d: &Decl, ty: &T) -> Result<Signature> {
+    fn abi_type(&self, d: &Decl, ty: &T) -> Result<Abi> {
         let unsupported = || d.error("platform_abi", format!("unsupported native signature {ty}"));
-        let shape = self.whnf(ty);
-        let (inputs, purity, result) = shape.function().ok_or_else(unsupported)?;
-        if inputs.iter().any(|p| p.erased || p.upper) || !(purity.is_runtime() || purity.is_pure())
-        {
-            return Err(unsupported());
-        }
-        let abi = |ty: &T| match &*self.whnf(ty) {
+        match &*self.whnf(ty) {
             Nominal(n, args) if args.is_empty() => match n.as_str() {
                 "builtin.Unit" => Ok(Abi::Unit),
                 "builtin.Bool" => Ok(Abi::Bool),
                 "builtin.Int" => Ok(Abi::Int),
+                "numeric.F64" => Ok(Abi::Float),
                 "builtin.Str" => Ok(Abi::Str),
                 "builtin.HostHandle" => Ok(Abi::Handle),
                 _ => Err(unsupported()),
@@ -299,22 +311,35 @@ impl Checker {
                     Err(unsupported())
                 }
             }
+            Nominal(n, args) if n == "builtin.Option" && args.len() == 1 => {
+                Ok(Abi::Option(Box::new(self.abi_type(d, &args[0])?)))
+            }
             _ => Err(unsupported()),
-        };
+        }
+    }
+
+    fn external_signature(&self, d: &Decl, ty: &T) -> Result<Signature> {
+        let unsupported = || d.error("platform_abi", format!("unsupported native signature {ty}"));
+        let shape = self.whnf(ty);
+        let (inputs, purity, result) = shape.function().ok_or_else(unsupported)?;
+        if inputs.iter().any(|p| p.erased || p.upper) || !(purity.is_runtime() || purity.is_pure())
+        {
+            return Err(unsupported());
+        }
         let inputs = inputs
             .iter()
-            .map(|p| abi(&p.ty))
+            .map(|p| self.abi_type(d, &p.ty))
             .collect::<Result<Vec<_>>>()?;
         let result = match &*self.whnf(result) {
             Nominal(n, args) if n == "builtin.HandleResult" && args.len() == 1 => {
-                Abi::HandleResult(Box::new(abi(&args[0])?))
+                Abi::HandleResult(Box::new(self.abi_type(d, &args[0])?))
             }
-            _ => abi(result)?,
+            _ => self.abi_type(d, result)?,
         };
         // A host operation that uses a resource must be able to report a
         // stale token as ordinary data. Exports can handle that case in Spore.
         if d.item.kind == Kind::Fn
-            && inputs.contains(&Abi::Handle)
+            && inputs.iter().any(Abi::contains_handle)
             && !matches!(result, Abi::HandleResult(_))
         {
             return Err(d.error(

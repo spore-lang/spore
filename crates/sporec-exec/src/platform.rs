@@ -14,10 +14,13 @@ pub enum DataValue {
     Unit,
     Bool(bool),
     Int(BigInt),
+    Float(u64),
     Str(String),
     Strings(Vec<String>),
     Bytes(Vec<u8>),
     Handle(Handle),
+    Some(Box<DataValue>),
+    None(Abi),
     HandleOk(Box<DataValue>),
     /// Carries the expected success type, including for suspended replies.
     StaleHandle(Abi),
@@ -29,10 +32,13 @@ impl DataValue {
             Self::Unit => Abi::Unit,
             Self::Bool(_) => Abi::Bool,
             Self::Int(_) => Abi::Int,
+            Self::Float(_) => Abi::Float,
             Self::Str(_) => Abi::Str,
             Self::Strings(_) => Abi::Strings,
             Self::Bytes(_) => Abi::Bytes,
             Self::Handle(_) => Abi::Handle,
+            Self::Some(v) => Abi::Option(Box::new(v.abi())),
+            Self::None(ty) => Abi::Option(Box::new(ty.clone())),
             Self::HandleOk(v) => Abi::HandleResult(Box::new(v.abi())),
             Self::StaleHandle(ty) => Abi::HandleResult(Box::new(ty.clone())),
         }
@@ -44,6 +50,12 @@ impl DataValue {
 /// This wake identifies a VM call, independently of a task.Driver ticket.
 #[derive(Clone, Debug)]
 pub struct Wake(Arc<()>);
+
+impl Wake {
+    pub fn id(&self) -> u64 {
+        Arc::as_ptr(&self.0) as usize as u64
+    }
+}
 
 impl PartialEq for Wake {
     fn eq(&self, other: &Self) -> bool {
@@ -61,10 +73,26 @@ pub enum Progress {
 
 pub type Operation<S> = fn(&mut S, Vec<DataValue>, Wake) -> Result<Poll<DataValue>>;
 
+type OperationClosure<S> = Box<dyn Fn(&mut S, Vec<DataValue>, Wake) -> Result<Poll<DataValue>>>;
+
+enum Handler<S> {
+    FnPtr(Operation<S>),
+    Closure(OperationClosure<S>),
+}
+
+impl<S> Handler<S> {
+    fn call(&self, state: &mut S, inputs: Vec<DataValue>, wake: Wake) -> Result<Poll<DataValue>> {
+        match self {
+            Self::FnPtr(f) => f(state, inputs, wake),
+            Self::Closure(f) => f(state, inputs, wake),
+        }
+    }
+}
+
 /// An operation always has an implementation. Duplicate registrations
 /// fail even when they would have the same signature.
 pub struct Bindings<S> {
-    operations: BTreeMap<String, (Signature, Operation<S>)>,
+    operations: BTreeMap<String, (Signature, Handler<S>)>,
     exports: BTreeMap<String, Signature>,
 }
 
@@ -82,7 +110,27 @@ impl<S> Bindings<S> {
         signature: Signature,
         implementation: Operation<S>,
     ) -> Result<()> {
-        insert_once(&mut self.operations, name, (signature, implementation))
+        insert_once(
+            &mut self.operations,
+            name,
+            (signature, Handler::FnPtr(implementation)),
+        )
+    }
+
+    pub fn operation_closure<F>(
+        &mut self,
+        name: &str,
+        signature: Signature,
+        implementation: F,
+    ) -> Result<()>
+    where
+        F: Fn(&mut S, Vec<DataValue>, Wake) -> Result<Poll<DataValue>> + 'static,
+    {
+        insert_once(
+            &mut self.operations,
+            name,
+            (signature, Handler::Closure(Box::new(implementation))),
+        )
     }
 
     pub fn export(&mut self, name: &str, signature: Signature) -> Result<()> {
@@ -127,7 +175,7 @@ impl<S> Bindings<S> {
             return Err(format!("wrong arguments for '{name}'"));
         }
         let wake = Wake(Arc::new(()));
-        match operation(state, inputs, wake.clone())? {
+        match operation.call(state, inputs, wake.clone())? {
             Poll::Pending => Ok(Progress::Waiting(wake)),
             Poll::Ready(value) if value.abi() == signature.result => Ok(Progress::Returned(value)),
             Poll::Ready(_) => Err(format!("invalid reply for '{name}'")),
@@ -216,4 +264,42 @@ fn pending_calls_keep_distinct_wakes_and_require_the_declared_reply_type() {
         Ok(DataValue::Bool(false))
     });
     assert_eq!(result, Err("invalid reply for 'read'".into()));
+}
+
+#[test]
+fn operation_closures_capture_state_and_validate_signatures() {
+    let mut bindings = Bindings::<i64>::new();
+    let offset = 10_i64;
+    bindings
+        .operation_closure(
+            "add",
+            Signature::runtime([Abi::Int], Abi::Int),
+            move |state, args, _| {
+                let [DataValue::Int(n)] = args.as_slice() else {
+                    return Err("expected Int".into());
+                };
+                let delta = i64::try_from(n).map_err(|_| "overflow".to_owned())?;
+                *state += delta + offset;
+                Ok(Poll::Ready(DataValue::Int((*state).into())))
+            },
+        )
+        .unwrap();
+    assert!(
+        bindings
+            .operation_closure("add", Signature::runtime([], Abi::Unit), |_, _, _| Ok(
+                Poll::Pending
+            ))
+            .is_err()
+    );
+    let mut acc = 2;
+    assert_eq!(
+        bindings.request(&mut acc, "add", vec![DataValue::Int(5.into())]),
+        Ok(Progress::Returned(DataValue::Int(17.into())))
+    );
+    assert_eq!(acc, 17);
+    assert!(
+        bindings
+            .request(&mut acc, "add", vec![DataValue::Bool(true)])
+            .is_err()
+    );
 }

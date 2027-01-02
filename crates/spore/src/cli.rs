@@ -405,7 +405,7 @@ fn build_parser() -> OptionParser<Cmd> {
         let file = input();
         let output = short('o')
             .long("output")
-            .help("Executable path (default: target/<name>)")
+            .help("Executable path or C ABI artifact directory")
             .argument("FILE")
             .optional();
         let permissions = permissions();
@@ -418,7 +418,7 @@ fn build_parser() -> OptionParser<Cmd> {
             file
         })
         .to_options()
-        .descr("Compile a script or project to a standalone native executable")
+        .descr("Compile a script or project to a native executable or configured C ABI artifacts")
         .command("build")
         .short('b')
     };

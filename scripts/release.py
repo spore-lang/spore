@@ -283,11 +283,20 @@ def _add_tar_bytes(
     archive.addfile(info, io.BytesIO(data))
 
 
+def sdk_libraries_for_target(target: str) -> tuple[str, ...]:
+    if target == "aarch64-apple-darwin":
+        return ("libspore_cabi.a", "libspore_cabi.dylib")
+    if target.endswith("-unknown-linux-musl"):
+        return ("libspore_cabi.a",)
+    raise ValueError(f"Unsupported native target {target!r}")
+
+
 def pack_native(
     *,
     repo_root: Path,
     target: str,
     bin_dir: Path,
+    sdk_lib_dir: Path | None = None,
     out_dir: Path,
     commit: str,
     rustc_version: str,
@@ -299,10 +308,21 @@ def pack_native(
     stem = f"spore-{version}-{target}"
     archive_path = out_dir / native_archive_name(version, target)
     out_dir.mkdir(parents=True, exist_ok=True)
+    lib_dir = bin_dir if sdk_lib_dir is None else sdk_lib_dir
 
     missing = [name for name in BINARIES if not (bin_dir / name).is_file()]
     if missing:
         raise ValueError(f"Missing binaries in {bin_dir}: {', '.join(missing)}")
+
+    spore_header = repo_root / "crates" / "spore-cabi" / "include" / "spore.h"
+    if not spore_header.is_file():
+        raise ValueError(f"Missing C ABI SDK header: {spore_header}")
+    sdk_libs = sdk_libraries_for_target(target)
+    missing_libs = [name for name in sdk_libs if not (lib_dir / name).is_file()]
+    if missing_libs:
+        raise ValueError(
+            f"Missing C ABI SDK libraries in {lib_dir}: {', '.join(missing_libs)}"
+        )
 
     build_meta = (
         json.dumps(
@@ -314,6 +334,10 @@ def pack_native(
                 "commit": commit,
                 "rustc": rustc_version,
                 "binaries": list(BINARIES),
+                "sdk": {
+                    "include": ["sdk/include/spore.h"],
+                    "libraries": [f"sdk/lib/{name}" for name in sdk_libs],
+                },
             },
             indent=2,
             sort_keys=True,
@@ -333,6 +357,20 @@ def pack_native(
                     f"{stem}/bin/{name}",
                     (bin_dir / name).read_bytes(),
                     0o755,
+                )
+            _add_tar_bytes(
+                archive,
+                f"{stem}/sdk/include/spore.h",
+                spore_header.read_bytes(),
+                0o644,
+            )
+            for name in sdk_libs:
+                mode = 0o755 if name.endswith((".dylib", ".so")) else 0o644
+                _add_tar_bytes(
+                    archive,
+                    f"{stem}/sdk/lib/{name}",
+                    (lib_dir / name).read_bytes(),
+                    mode,
                 )
             for doc in ("LICENSE", "README.md"):
                 _add_tar_bytes(
@@ -354,6 +392,7 @@ def cmd_pack_native(args: argparse.Namespace) -> None:
         repo_root=args.repo_root,
         target=args.target,
         bin_dir=args.bin_dir,
+        sdk_lib_dir=args.sdk_lib_dir,
         out_dir=args.out_dir,
         commit=args.commit,
         rustc_version=args.rustc_version,
@@ -405,6 +444,7 @@ VERSION='{version}'
 TAG='{tag}'
 REPO='{repo}'
 INSTALL_DIR="${{SPORE_INSTALL_DIR:-$HOME/.local/bin}}"
+SDK_DIR="${{SPORE_SDK_DIR:-$(dirname "$INSTALL_DIR")/sdk}}"
 BASE_URL="${{SPORE_BASE_URL:-https://github.com/$REPO/releases/download/$TAG}}"
 
 OS="$(uname -s)"
@@ -465,6 +505,26 @@ for bin in {bins_list}; do
   chmod 0755 "$INSTALL_DIR/$bin.tmp.$$"
   mv -f "$INSTALL_DIR/$bin.tmp.$$" "$INSTALL_DIR/$bin"
 done
+
+SRC_SDK="$UNPACK_DIR/spore-$VERSION-$TARGET/sdk"
+if [ -d "$SRC_SDK" ]; then
+  mkdir -p "$SDK_DIR/include" "$SDK_DIR/lib"
+  if [ -f "$SRC_SDK/include/spore.h" ]; then
+    cp "$SRC_SDK/include/spore.h" "$SDK_DIR/include/spore.h.tmp.$$"
+    chmod 0644 "$SDK_DIR/include/spore.h.tmp.$$"
+    mv -f "$SDK_DIR/include/spore.h.tmp.$$" "$SDK_DIR/include/spore.h"
+  fi
+  for lib in "$SRC_SDK/lib"/*; do
+    [ -f "$lib" ] || continue
+    base="$(basename "$lib")"
+    cp "$lib" "$SDK_DIR/lib/$base.tmp.$$"
+    case "$base" in
+      *.dylib|*.so) chmod 0755 "$SDK_DIR/lib/$base.tmp.$$" ;;
+      *) chmod 0644 "$SDK_DIR/lib/$base.tmp.$$" ;;
+    esac
+    mv -f "$SDK_DIR/lib/$base.tmp.$$" "$SDK_DIR/lib/$base"
+  done
+fi
 
 printf 'Installed Spore %s (%s) to %s\\n' "$VERSION" "$TARGET" "$INSTALL_DIR"
 case ":${{PATH:-}}:" in
@@ -1091,6 +1151,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pack = sub.add_parser("pack-native")
     p_pack.add_argument("--target", required=True, choices=NATIVE_TARGETS)
     p_pack.add_argument("--bin-dir", type=Path, required=True)
+    p_pack.add_argument("--sdk-lib-dir", type=Path)
     p_pack.add_argument("--out-dir", type=Path, required=True)
     p_pack.add_argument("--commit", required=True)
     p_pack.add_argument("--rustc-version", required=True)
