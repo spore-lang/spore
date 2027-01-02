@@ -547,15 +547,15 @@ pub primitive type@<u> Ref[A: Type@<u>] {
     pub primitive fn@<v> set[T: Type@<v>](cell: Ref[T], value: T) ~> Unit;
 }
 
-## A pure, value-semantic contiguous byte sequence supporting in-place updates when uniquely owned.
+## An immutable sequence of bytes. Slices use the same operations and start at offset zero.
 pub primitive type ByteArray {
-    ## Allocates a fresh zero-filled byte array. Returns `None` for a negative length or failed reservation.
+    ## Creates `length` zero bytes. Returns `None` for a negative or unrepresentable length.
     pub primitive fn new(length: Int) -> Option[ByteArray];
 
     ## Converts a list of bytes into a contiguous byte array preserving element order.
     pub primitive fn from_list(bytes: List[Byte]) -> ByteArray;
 
-    ## Returns the number of bytes in `bytes`.
+    ## Returns the number of visible bytes.
     pub primitive fn length(bytes: ByteArray) -> Int;
 
     ## Returns the byte at `offset`, or `None` when out of bounds.
@@ -564,13 +564,18 @@ pub primitive type ByteArray {
     ## Returns an updated array with `value` stored at `offset`, or `None` when out of bounds.
     pub primitive fn set(bytes: ByteArray, offset: Int, value: Byte) -> Option[ByteArray];
 
-    ## Returns an updated array with `source` written starting at `offset`, or `None` on failure.
-    pub primitive fn write(bytes: ByteArray, offset: Int, source: List[Byte]) -> Option[ByteArray];
+    ## Replaces the range at `offset` with `source`. Returns `None` unless the entire range fits.
+    ## Both inputs retain their original contents, even when the ranges overlap.
+    pub primitive fn write(bytes: ByteArray, offset: Int, source: ByteArray) -> Option[ByteArray];
 
-    ## Extracts `length` bytes starting at `offset` as `List[Byte]`, or `None` when out of bounds.
-    pub primitive fn slice(bytes: ByteArray, offset: Int, length: Int) -> Option[List[Byte]];
+    ## Shares `length` bytes from `offset` as a new array, or returns `None` if the range does not fit.
+    ## An empty slice at the end is valid. Use `compact` to release a large backing allocation.
+    pub primitive fn slice(bytes: ByteArray, offset: Int, length: Int) -> Option[ByteArray];
 
-    ## Returns all bytes in order as `List[Byte]`.
+    ## Preserves the visible bytes without retaining the rest of the backing array.
+    pub open fn compact(bytes: ByteArray) -> ByteArray { bytes }
+
+    ## Returns just the visible bytes in order for list processing and platform I/O.
     pub primitive fn to_list(bytes: ByteArray) -> List[Byte];
 
     ## Returns a new array with `value` appended at the end.

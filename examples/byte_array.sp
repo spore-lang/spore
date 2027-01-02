@@ -1,41 +1,14 @@
 import bytes;
 import numeric;
 
-# Read a four-byte little-endian count. A failed slice returns -1.
-fn count(slice: Option[List[Byte]]) -> Int {
-    match slice {
-        Option.None {} => -1,
-        Option.Some { value: let xs } => {
-            List.induct[Byte](
-                _ => Int,
-                0,
-                (b, _, rest) => numeric.U8.to_int(b) + 256 * rest,
-                xs,
-            )
-        }
-    }
-}
-
+# A one-byte tag precedes the four-byte count. The saved slice still holds 255 after the update.
 fn main() -> (: Int, : Int) {
-    let failed = (-1, -1);
-    match ByteArray.new(4) {
-        Option.None {} => failed,
-        Option.Some { value: let initial } => {
-            let size = ByteArray.length(initial);
-            match ByteArray.write(initial, 0, [255u8, 0u8, 0u8, 0u8]) {
-                Option.None {} => failed,
-                Option.Some { value: let draft } => {
-                    let before = ByteArray.slice(draft, 0, size);
-                    # Updating a live value preserves earlier slices while unshared steps reuse storage.
-                    match bytes.write_u32_le(draft, 0, 256u32) {
-                        Option.None {} => failed,
-                        Option.Some { value: let current } => {
-                            let after = ByteArray.slice(current, 0, size);
-                            (count(before), count(after))
-                        }
-                    }
-                }
-            }
-        }
-    }
+    let packet = ByteArray.from_list([7u8, 255u8, 0u8, 0u8, 0u8]);
+    if Option.Some { value: let saved } = ByteArray.slice(packet, 1, 4),
+    Option.Some { value: let updated } = bytes.write_u32_le(packet, 1, 256u32) {
+        if Option.Some { value: let before } = bytes.read_u32_le(saved, 0),
+        Option.Some { value: let after } = bytes.read_u32_le(updated, 1) {
+            (numeric.U32.to_int(before), numeric.U32.to_int(after))
+        } else { (-1, -1) }
+    } else { (-1, -1) }
 }

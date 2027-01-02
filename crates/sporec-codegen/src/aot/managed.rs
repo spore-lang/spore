@@ -2,8 +2,10 @@
 //! runtime's value ABI. No compiler IR is needed by a linked application.
 mod emit;
 mod labels;
+mod ownership;
 mod web;
 use super::Result;
+use ownership::lower_ownership;
 use serde::Serialize;
 use spore_rt::aot::{self, Api, Data, Entry};
 use sporec_exec::{Convention, Host, constructor};
@@ -464,7 +466,7 @@ impl<'a> Lower<'a> {
                 0,
                 0,
             ),
-            ByteArray(bs) => out.call(Api::ByteArray, d, self.byte_array(bs), 0),
+            ByteArray(bs) => out.call(Api::ByteArray, d, self.byte_array(bs.as_slice()), 0),
             Text(s) => out.call(Api::Text, d, self.string(s), 0),
             Universe(..) | Nominal(..) | Pi(..) | Sigma(..) | Forall(..) | Cube(..)
             | Predicate(_) => {
@@ -728,299 +730,6 @@ fn strict(t: &T) -> bool {
     matches!(&**t, Argument { execute: true, .. })
 }
 
-fn inst_def(inst: &Inst) -> Option<u32> {
-    match *inst {
-        Inst::Call(op, [d, _, _], _) => match op {
-            Api::IntAdd
-            | Api::IntSubtract
-            | Api::IntMultiply
-            | Api::IntDivide
-            | Api::IntRemainder
-            | Api::IntSame
-            | Api::IntLe
-            | Api::IntGe
-            | Api::IntLt
-            | Api::IntGt
-            | Api::Unit
-            | Api::Bool
-            | Api::Int
-            | Api::Nat
-            | Api::Text
-            | Api::Type
-            | Api::Level
-            | Api::Parameter
-            | Api::Specialize
-            | Api::Arg
-            | Api::Capture
-            | Api::Copy
-            | Api::Closure
-            | Api::Recur
-            | Api::Primitive
-            | Api::Import
-            | Api::Global
-            | Api::Call
-            | Api::Record
-            | Api::Field
-            | Api::MapBytes
-            | Api::Rational
-            | Api::Scalar
-            | Api::MachineInt
-            | Api::Float
-            | Api::ByteArray => Some(d),
-            Api::Push
-            | Api::Tail
-            | Api::Return
-            | Api::Tag
-            | Api::IsBool
-            | Api::IsInt
-            | Api::IsMachineInt
-            | Api::Fail
-            | Api::Drop => None,
-        },
-        Inst::Jump(_) | Inst::Label(_) => None,
-    }
-}
-
-fn inst_reads(inst: &Inst, keys: &[Vec<u32>], out: &mut Vec<u32>) {
-    out.clear();
-    let Inst::Call(op, [a, b, c], _) = *inst else {
-        return;
-    };
-    match op {
-        Api::IntAdd
-        | Api::IntSubtract
-        | Api::IntMultiply
-        | Api::IntDivide
-        | Api::IntRemainder
-        | Api::IntSame
-        | Api::IntLe
-        | Api::IntGe
-        | Api::IntLt
-        | Api::IntGt => {
-            out.push(b);
-            out.push(c);
-        }
-        Api::Specialize | Api::Copy | Api::Call | Api::Field | Api::MapBytes => out.push(b),
-        Api::Push
-        | Api::Tail
-        | Api::Return
-        | Api::Tag
-        | Api::IsBool
-        | Api::IsInt
-        | Api::IsMachineInt => out.push(a),
-        Api::Record => out.extend_from_slice(&keys[c as usize]),
-        Api::Unit
-        | Api::Bool
-        | Api::Int
-        | Api::Nat
-        | Api::Text
-        | Api::Type
-        | Api::Level
-        | Api::Parameter
-        | Api::Arg
-        | Api::Capture
-        | Api::Closure
-        | Api::Recur
-        | Api::Primitive
-        | Api::Import
-        | Api::Global
-        | Api::Fail
-        | Api::Rational
-        | Api::Scalar
-        | Api::MachineInt
-        | Api::Float
-        | Api::ByteArray
-        | Api::Drop => {}
-    }
-}
-
-fn is_terminator(inst: &Inst) -> bool {
-    matches!(
-        inst,
-        Inst::Jump(_) | Inst::Call(Api::Return | Api::Tail | Api::Fail, ..)
-    )
-}
-
-/// Inserts `Api::Drop` and last-use move flags (`Push`/`Copy` with `take=1`)
-/// using backward liveness so uniquely owned values retain `RC == 1`.
-fn lower_ownership(func: &mut Function, keys: &[Vec<u32>]) {
-    let n = func.body.len();
-    if n == 0 {
-        return;
-    }
-    let mut label_pos = vec![0usize; func.labels as usize];
-    for (i, inst) in func.body.iter().enumerate() {
-        if let Inst::Label(id) = *inst {
-            label_pos[id as usize] = i;
-        }
-    }
-
-    let mut reachable = vec![false; n];
-    let mut stack = vec![0usize];
-    while let Some(i) = stack.pop() {
-        if reachable[i] {
-            continue;
-        }
-        reachable[i] = true;
-        match func.body[i] {
-            Inst::Jump(lbl) => stack.push(label_pos[lbl as usize]),
-            Inst::Call(Api::Return | Api::Tail | Api::Fail, ..) => {}
-            Inst::Call(_, _, fail) => {
-                if let Some(lbl) = fail {
-                    stack.push(label_pos[lbl as usize]);
-                }
-                if i + 1 < n {
-                    stack.push(i + 1);
-                }
-            }
-            Inst::Label(_) => {
-                if i + 1 < n {
-                    stack.push(i + 1);
-                }
-            }
-        }
-    }
-
-    let mut live_in = vec![BTreeSet::new(); n];
-    let mut reads = Vec::new();
-    let mut candidate = BTreeSet::new();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for i in (0..n).rev() {
-            if !reachable[i] {
-                continue;
-            }
-            candidate.clear();
-            match func.body[i] {
-                Inst::Label(_) => {
-                    if i + 1 < n {
-                        candidate.extend(live_in[i + 1].iter().copied());
-                    }
-                }
-                Inst::Jump(lbl) => {
-                    candidate.extend(live_in[label_pos[lbl as usize]].iter().copied());
-                }
-                Inst::Call(Api::Return | Api::Tail | Api::Fail, ..) => {
-                    inst_reads(&func.body[i], keys, &mut reads);
-                    candidate.extend(reads.iter().copied());
-                }
-                Inst::Call(_, _, fail) => {
-                    if i + 1 < n {
-                        candidate.extend(live_in[i + 1].iter().copied());
-                    }
-                    if let Some(d) = inst_def(&func.body[i]) {
-                        candidate.remove(&d);
-                    }
-                    if let Some(lbl) = fail {
-                        candidate.extend(live_in[label_pos[lbl as usize]].iter().copied());
-                    }
-                    inst_reads(&func.body[i], keys, &mut reads);
-                    candidate.extend(reads.iter().copied());
-                }
-            }
-            if candidate != live_in[i] {
-                live_in[i].clone_from(&candidate);
-                changed = true;
-            }
-        }
-    }
-
-    let mut label_preds = vec![Vec::new(); func.labels as usize];
-    for (i, inst) in func.body.iter().enumerate() {
-        if !reachable[i] {
-            continue;
-        }
-        match *inst {
-            Inst::Jump(lbl) => label_preds[lbl as usize].push(i),
-            Inst::Call(_, _, fail) => {
-                if let Some(lbl) = fail {
-                    label_preds[lbl as usize].push(i);
-                }
-                if !is_terminator(inst)
-                    && let Some(Inst::Label(lbl)) = func.body.get(i + 1)
-                {
-                    label_preds[*lbl as usize].push(i);
-                }
-            }
-            Inst::Label(_) => {
-                if let Some(Inst::Label(lbl)) = func.body.get(i + 1) {
-                    label_preds[*lbl as usize].push(i);
-                }
-            }
-        }
-    }
-
-    let empty = BTreeSet::new();
-    let mut new_body = Vec::with_capacity(n);
-    for i in 0..n {
-        let inst = func.body[i];
-        if !reachable[i] {
-            new_body.push(inst);
-            continue;
-        }
-        let next_live = if i + 1 < n { &live_in[i + 1] } else { &empty };
-        match inst {
-            Inst::Label(lbl) => {
-                new_body.push(Inst::Label(lbl));
-                let mut dead = BTreeSet::new();
-                for &p in &label_preds[lbl as usize] {
-                    for &s in &live_in[p] {
-                        if !live_in[i].contains(&s) {
-                            dead.insert(s);
-                        }
-                    }
-                }
-                for s in dead {
-                    new_body.push(Inst::Call(Api::Drop, [s, 0, 0], None));
-                }
-            }
-            Inst::Jump(_) | Inst::Call(Api::Return | Api::Tail | Api::Fail, ..) => {
-                new_body.push(inst);
-            }
-            Inst::Call(Api::Push, [slot, 0, 0], None) => {
-                let take = u32::from(!next_live.contains(&slot));
-                new_body.push(Inst::Call(Api::Push, [slot, take, 0], None));
-            }
-            Inst::Call(Api::Copy, [d, src, 0], None) => {
-                let moved = !next_live.contains(&src) && d != src;
-                new_body.push(Inst::Call(Api::Copy, [d, src, u32::from(moved)], None));
-                let mut dead = BTreeSet::new();
-                if !next_live.contains(&d) {
-                    dead.insert(d);
-                }
-                for &s in &live_in[i] {
-                    if !(next_live.contains(&s) || moved && s == src) {
-                        dead.insert(s);
-                    }
-                }
-                for s in dead {
-                    new_body.push(Inst::Call(Api::Drop, [s, 0, 0], None));
-                }
-            }
-            Inst::Call(..) => {
-                let def = inst_def(&inst);
-                new_body.push(inst);
-                let mut dead = BTreeSet::new();
-                if let Some(d) = def
-                    && !next_live.contains(&d)
-                {
-                    dead.insert(d);
-                }
-                for &s in &live_in[i] {
-                    if !next_live.contains(&s) {
-                        dead.insert(s);
-                    }
-                }
-                for s in dead {
-                    new_body.push(Inst::Call(Api::Drop, [s, 0, 0], None));
-                }
-            }
-        }
-    }
-    func.body = new_body;
-}
-
 #[test]
 fn identity_closure_needs_only_its_result_and_parameter_slots() {
     use sporec_typeck::core::Slot;
@@ -1054,6 +763,9 @@ fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
         .program;
     assert!(!program.functions[0].body.iter().any(|ins| matches!(
         ins,
-        Inst::Call(Api::Primitive | Api::Push | Api::Call | Api::Tail, ..)
+        Inst::Call(
+            Api::Primitive | Api::Push | Api::Call | Api::TakeCall | Api::Tail,
+            ..
+        )
     )));
 }

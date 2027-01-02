@@ -52,7 +52,7 @@ enum Node {
     Scalars(Value, usize),
     Type(Label),
     Level(levels::Level),
-    Bytes(Rc<Vec<u8>>, usize),
+    Bytes(buffer::ByteArray),
     ByteArray(buffer::ByteArray),
     Handle(Box<dyn std::any::Any>),
     Reference(usize),
@@ -135,8 +135,8 @@ impl Value {
     pub fn text(s: impl Into<String>) -> Self {
         Self(Rc::new(Node::Text(s.into())))
     }
-    pub(crate) fn byte_rc(bytes: Rc<Vec<u8>>) -> Self {
-        Self(Rc::new(Node::Bytes(bytes, 0)))
+    pub(crate) fn byte_list(bytes: buffer::ByteArray) -> Self {
+        Self(Rc::new(Node::Bytes(bytes)))
     }
     pub fn as_str(&self) -> Result<&str> {
         match &*self.0 {
@@ -202,20 +202,30 @@ impl Value {
             } else {
                 "builtin.Nat.Succ"
             }),
-            Node::Bytes(bytes, i) => Some(list_tag(*i == bytes.len())),
+            Node::Bytes(bytes) => Some(list_tag(bytes.is_empty())),
             Node::Scalars(source, i) => Some(list_tag(*i == source.as_str().ok()?.len())),
             _ => None,
         }
     }
+    // Codegen has proved that this slot can only project other fields
+    // or inspect the tag from now on. Aliases still need the entire record.
+    fn take_field(&mut self, key: &str) -> Option<Self> {
+        if let Some(Node::Record { fields, .. }) = Rc::get_mut(&mut self.0) {
+            let index = fields.iter().position(|(name, _)| *name == key)?;
+            return Some(fields.swap_remove(index).1);
+        }
+        self.field(key)
+    }
+
     pub fn field(&self, key: &str) -> Option<Self> {
         match &*self.0 {
             Node::Natural(n) if key == "previous" && n.bits() != 0 => Some(Self::natural(n - 1)),
             Node::Ticket { id, .. } if key == "id" => Some(Self::int(id.clone())),
             Node::Ticket { request, .. } if key == "request" => Some(request.clone()),
-            Node::Bytes(bytes, i) if key == "value" => bytes.get(*i).copied().map(Self::byte),
-            Node::Bytes(bytes, i) if key == "rest" && *i < bytes.len() => {
-                Some(Self(Rc::new(Node::Bytes(bytes.clone(), i + 1))))
+            Node::Bytes(bytes) if key == "value" => {
+                bytes.as_slice().first().copied().map(Self::byte)
             }
+            Node::Bytes(bytes) if key == "rest" => bytes.tail().map(Self::byte_list),
             Node::Scalars(source, i) => {
                 let head = source.as_str().ok()?[*i..].chars().next()?;
                 match key {
@@ -277,11 +287,11 @@ impl Value {
                     )
                     .render_with(hint, labels)?,
                 ),
-                Node::Bytes(bytes, i) => text.push_str(
+                Node::Bytes(bytes) => text.push_str(
                     &Self::list(
                         "List[Byte].Empty",
                         "List[Byte].Item",
-                        bytes[*i..].iter().copied().map(Self::byte),
+                        bytes.as_slice().iter().copied().map(Self::byte),
                     )
                     .render_with(hint, labels)?,
                 ),

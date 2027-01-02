@@ -1,4 +1,8 @@
-use crate::{Code, Next, Value as V, buffer::ByteArray, machine_int::MachineInt};
+use crate::{
+    Code, Next, Value as V,
+    buffer::{ByteArray, ByteList},
+    machine_int::MachineInt,
+};
 
 macro_rules! rat_ops {
     ($name:expr; $($m:literal),* $(,)?) => {
@@ -105,6 +109,9 @@ pub fn primitive(name: &str) -> Option<Code> {
             (|$vm, _, $a: Vec<V>| Ok(Next::Done($value))) as Code
         };
     }
+    if let Some((_, code)) = crate::buffer::wire::resolve(name) {
+        return Some(code);
+    }
     Some(match name {
         "builtin.Ref.new" => op!(vm, a, vm.allocate(a[0].clone())),
         "builtin.Ref.get" => op!(vm, a, vm.cell(&a[0])?.clone()),
@@ -112,11 +119,18 @@ pub fn primitive(name: &str) -> Option<Code> {
             *vm.cell(&a[0])? = a[1].clone();
             V::unit()
         }),
-        "builtin.ByteArray.new" => op!(_vm, a, V::new_byte_array(a[0].integer()?)),
+        "builtin.ByteArray.new" => op!(
+            _vm,
+            a,
+            V::option(
+                ByteArray::new(a[0].integer()?)?.map(V::byte_array_val),
+                "ByteArray"
+            )
+        ),
         "builtin.ByteArray.from_list" => {
-            op!(_vm, a, V::byte_array_val(ByteArray::from_list(&a[0])?))
+            op!(_vm, a, V::byte_array_val(a[0].to_byte_array()?))
         }
-        "builtin.ByteArray.length" => op!(_vm, a, V::int(a[0].byte_array()?.length())),
+        "builtin.ByteArray.length" => op!(_vm, a, V::int(a[0].byte_array()?.len())),
         "builtin.ByteArray.get" => op!(
             _vm,
             a,
@@ -127,31 +141,43 @@ pub fn primitive(name: &str) -> Option<Code> {
             let b = args.next().ok_or("missing byte array")?;
             let off = args.next().ok_or("missing offset")?;
             let val = args.next().ok_or("missing byte")?;
-            let offset = off.integer()?.clone();
             let MachineInt::U8(byte) = val.machine_int()? else {
                 return Err("expected Byte".into());
             };
             let arr = b.into_byte_array()?;
-            V::option(arr.set(&offset, byte).map(V::byte_array_val), "ByteArray")
+            V::option(
+                arr.set(off.integer()?, byte)?.map(V::byte_array_val),
+                "ByteArray",
+            )
         }),
         "builtin.ByteArray.write" => op!(_vm, a, {
             let mut args = a.into_iter();
             let b = args.next().ok_or("missing byte array")?;
             let off = args.next().ok_or("missing offset")?;
             let src = args.next().ok_or("missing source bytes")?;
-            let offset = off.integer()?.clone();
             let arr = b.into_byte_array()?;
-            let updated = arr.write(&offset, &src)?;
+            let updated = arr.write(off.integer()?, src.into_byte_array()?)?;
             V::option(updated.map(V::byte_array_val), "ByteArray")
         }),
         "builtin.ByteArray.slice" => op!(_vm, a, {
             let sliced = a[0]
                 .byte_array()?
                 .slice(a[1].integer()?, a[2].integer()?)
-                .map(V::byte_rc);
-            V::option(sliced, "List[Byte]")
+                .map(V::byte_array_val);
+            V::option(sliced, "ByteArray")
         }),
-        "builtin.ByteArray.to_list" => op!(_vm, a, V::byte_rc(a[0].byte_array()?.to_list())),
+        "builtin.ByteArray.compact" => op!(
+            _vm,
+            a,
+            V::byte_array_val(
+                a.into_iter()
+                    .next()
+                    .ok_or("missing byte array")?
+                    .into_byte_array()?
+                    .compact()?
+            )
+        ),
+        "builtin.ByteArray.to_list" => op!(_vm, a, V::byte_list(a[0].byte_array()?.clone())),
         "builtin.ByteArray.push" => op!(_vm, a, {
             let mut args = a.into_iter();
             let b = args.next().ok_or("missing byte array")?;
@@ -173,11 +199,9 @@ pub fn primitive(name: &str) -> Option<Code> {
                 .into_byte_array()?;
             V::byte_array_val(left.append(right)?)
         }),
-        "builtin.ByteArray.same" => op!(
-            _vm,
-            a,
-            V::boolean(a[0].byte_array()?.same(a[1].byte_array()?))
-        ),
+        "builtin.ByteArray.same" => {
+            op!(_vm, a, V::boolean(a[0].byte_array()? == a[1].byte_array()?))
+        }
         "task.run" => op!(vm, a, vm.run_task(a[0].clone(), a[1].clone())?),
         "builtin.Str.same" => op!(_vm, a, V::boolean(a[0].as_str()? == a[1].as_str()?)),
         "builtin.Str.scalars" => op!(_vm, a, a[0].scalars()?),

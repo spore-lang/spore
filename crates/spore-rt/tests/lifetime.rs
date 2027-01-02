@@ -140,11 +140,13 @@ fn byte_array_calls_accept_compact_host_bytes_and_preserve_cow_isolation() -> sp
     assert_eq!(b.render()?, "<byte array>");
     assert_eq!(call("length", vec![b.clone()])?.integer()?, &4.into());
     let compact = Value::bytes(vec![0, 128, 255]);
-    let negative = call("write", vec![b.clone(), Value::int(-1), compact.clone()])?;
+    let source = call("from_list", vec![compact.clone()])?;
+    let negative = call("write", vec![b.clone(), Value::int(-1), source.clone()])?;
     assert_eq!(negative.tag(), Some("builtin.Option.None"));
-    let b = call("write", vec![b, Value::int(1), compact.clone()])?.required("value")?;
+    let b = call("write", vec![b, Value::int(1), source])?.required("value")?;
     let all = vec![b.clone(), Value::int(0), Value::int(4)];
     let first = call("slice", all.clone())?.required("value")?;
+    let first = call("to_list", vec![first])?;
     assert!(first.render()?.starts_with("List[Byte].Item"));
     assert!(first.render()?.contains("List[Byte].Empty"));
     let prefix = Value::record(
@@ -152,17 +154,22 @@ fn byte_array_calls_accept_compact_host_bytes_and_preserve_cow_isolation() -> sp
         "List[Byte].Item",
         vec![("value", compact.required("value")?), ("rest", compact)],
     );
+    let prefix = call("from_list", vec![prefix])?;
     let rejected = call("write", vec![b.clone(), Value::int(1), prefix])?;
     assert_eq!(rejected.tag(), Some("builtin.Option.None"));
     assert_eq!(
-        call("slice", all.clone())?.required("value")?.raw_bytes()?,
+        call("slice", all.clone())?
+            .required("value")?
+            .byte_array()?
+            .as_slice(),
         [0, 0, 128, 255]
     );
     let b = call("set", vec![b, Value::int(0), Value::byte(1)])?.required("value")?;
     assert_eq!(
         call("slice", vec![b.clone(), Value::int(0), Value::int(4)])?
             .required("value")?
-            .raw_bytes()?,
+            .byte_array()?
+            .as_slice(),
         [1, 0, 128, 255]
     );
     assert_eq!(first.raw_bytes()?, [0, 0, 128, 255]);
@@ -189,7 +196,7 @@ fn byte_array_calls_accept_compact_host_bytes_and_preserve_cow_isolation() -> sp
             "same",
             vec![
                 from_list,
-                Value::byte_array_val(spore_rt::buffer::ByteArray::from_vec(vec![1, 0, 128, 255]))
+                Value::byte_array_val(spore_rt::buffer::ByteArray::from(vec![1, 0, 128, 255]))
             ]
         )?
         .is_bool(true)
@@ -199,7 +206,7 @@ fn byte_array_calls_accept_compact_host_bytes_and_preserve_cow_isolation() -> sp
             "same",
             vec![
                 combined,
-                Value::byte_array_val(spore_rt::buffer::ByteArray::from_vec(vec![1]))
+                Value::byte_array_val(spore_rt::buffer::ByteArray::from(vec![1]))
             ]
         )?
         .is_bool(false)

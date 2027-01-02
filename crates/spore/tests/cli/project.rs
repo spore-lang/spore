@@ -243,10 +243,23 @@ fn main(args: List[Str]) ~> cli.Exit {
     .unwrap();
     fs::write(
         root.join("scripts/main.sp"),
-        "pub fn greeting() -> Str { \"hello\" } fn test_text() -> Bool { greeting() != \"\" }",
+        r#"import bytes;
+import numeric;
+pub fn greeting() -> Str { "hello" }
+fn test_text() -> Bool { greeting() != "" }
+fn test_bytes() -> Bool {
+    match bytes.read_u16_le(ByteArray.from_list([1u8, 2u8]), 0) {
+        Option.Some { value: let n } => numeric.U16.to_int(n) == 513,
+        _ => false,
+    }
+}"#,
     )
     .unwrap();
-    fs::write(root.join("scripts/other.sp"), "invalid").unwrap();
+    for file in ["other.sp", "bytes.sp", "numeric.sp"] {
+        fs::write(root.join("scripts").join(file), "invalid").unwrap();
+    }
+    let plain = invoke(root, &["check", "scripts/main.sp"]);
+    assert!(plain.status.success(), "{plain:?}");
     for args in [
         &["check", "--script", script][..],
         &["test", "--script", script],

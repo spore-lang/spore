@@ -11,12 +11,11 @@ fn patch(buffer: ByteArray, left: Nat, total: Int) -> Int {
                     let saved = ByteArray.slice(staged, 0, 4096);
                     match bytes.write_u32_le(staged, 0, 2u32) {
                         Option.Some { value: let next } => {
-                            match saved {
-                                Option.Some { value: List.Item { value: let first, ... } } => {
+                            if Option.Some { value: let snapshot } = saved {
+                                if Option.Some { value: let first } = ByteArray.get(snapshot, 0) {
                                     patch(next, prev, total + numeric.U8.to_int(first))
-                                },
-                                _ => -1,
-                            }
+                                } else { -1 }
+                            } else { -1 }
                         },
                         Option.None {} => -1,
                     }

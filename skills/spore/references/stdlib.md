@@ -32,7 +32,9 @@ Ordinary definitions unfold within their module. Across modules, `pub` controls 
 - `Unit` (type `(:)`, value `()`), `Empty` (`match e {}`).
 - `Bool` (`true` = `Bool.True {}`, `false` = `Bool.False {}`, default match `Bool.True {}`, `Bool.induct`).
 - `Byte` is an alias for `numeric.U8`. Host channels carry `List[Byte]` without text conversion.
-- `ByteArray` is a pure, value-semantic contiguous byte sequence (`->`, Kan-eligible, compile-time reducible) with `RC == 1` copy-on-write in-place updates (`new`, `from_list`, `length`, `get`, `set`, `write`, `slice`, `to_list`, `push`, `append`, `same`). Older values and `slice` results remain isolated.
+- `ByteArray` is an immutable byte sequence. Its pure operations reduce at compile time. `ByteArray.slice(b, offset, length)` returns `Option[ByteArray]`. All offsets start at zero in the current slice, even for nested slices. Use `ByteArray.compact` when a small slice will outlive a large input.
+- `ByteArray.set` changes one byte. `ByteArray.write(dst, offset, src)` takes two arrays and replaces exactly `ByteArray.length(src)` bytes. Both return `Option[ByteArray]`. The original bytes remain observable through any aliases. The runtime can reuse storage on the last use.
+- Build with `new`, `from_list`, `push` or `append`. Inspect with `length`, `get` or `same`. Convert with `ByteArray.to_list` when an API such as the platform byte channel requires `List[Byte]`.
 - `Scalar` is a Unicode scalar value. `Scalar.to_int(c)` returns the code point. `Scalar.try_from_int(n)` returns `Option[Scalar]` and rejects surrogate code points.
 - `Str.scalars(text)` returns `List[Scalar]`. `Str.from_scalars(xs)` reverses the conversion. `Str.same` compares scalar sequences without normalization.
 - `Option[A]` has variants `Option[A].Some { value: x }` and `Option[A].None {}`.
@@ -92,7 +94,7 @@ Pure `pub open fn` little-endian (`_le`) and big-endian (`_be`) wire codecs over
 
 - Integer codecs: `read_u16_le`, `write_u16_le`, `read_u16_be`, `write_u16_be`, `read_u32_le`, `write_u32_le`, `read_u32_be`, `write_u32_be`, `read_u64_le`, `write_u64_le`, `read_u64_be`, `write_u64_be`.
 - IEEE 754 float codecs: `read_f32_le`, `write_f32_le`, `read_f32_be`, `write_f32_be`, `read_f64_le`, `write_f64_le`, `read_f64_be`, `write_f64_be`.
-- Every codec returns `Option[...]` and returns `None` cleanly when out of bounds.
+- Read and write directly on the array or slice, including at unaligned offsets. Reads return `Option[T]` and writes return `Option[ByteArray]`. Both return `None` if the entire word does not fit. Float codecs preserve the exact bits, including NaN payloads and signed zero.
 
 ## `os` (`import os;`)
 

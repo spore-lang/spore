@@ -1,5 +1,6 @@
 //! Literal parsing and definitional reduction for numeric Core terms.
 use num_bigint::{BigInt, BigUint};
+use spore_numeric::bytes::ByteArray as Bytes;
 use spore_numeric::float::{RoundMode, round_ratio_to_float};
 pub use spore_numeric::{
     float::FloatBits,
@@ -7,7 +8,6 @@ pub use spore_numeric::{
     rational::Rational,
 };
 use sporec_parser::Span;
-use std::rc::Rc;
 
 pub enum ParsedLiteral {
     Int(BigInt),
@@ -351,12 +351,16 @@ pub fn scalar_primitive(
 }
 
 fn byte_list(bytes: Vec<u8>) -> super::T {
+    byte_prefix(&bytes, None)
+}
+
+fn byte_prefix(bytes: &[u8], suffix: Option<super::T>) -> super::T {
     use super::core::Form::{MachineInt as M, Nominal, Record};
     let elem = super::T::named("numeric.U8");
     let empty = super::T::from(Nominal("builtin.List.Empty".into(), vec![elem.clone()]));
     let item = super::T::from(Nominal("builtin.List.Item".into(), vec![elem]));
-    let mut list = super::T::from(Record(empty, vec![]));
-    for byte in bytes.into_iter().rev() {
+    let mut list = suffix.unwrap_or_else(|| Record(empty, vec![]).into());
+    for &byte in bytes.iter().rev() {
         list = Record(
             item.clone(),
             vec![
@@ -379,6 +383,9 @@ fn closed_bytes(mut cur: super::T, eval: &mut dyn FnMut(&super::T) -> super::T) 
                 let M(MachineInt::U8(b)) = &*head else {
                     return None;
                 };
+                if bytes.len() == MAX_STATIC_BYTE_ARRAY {
+                    return None;
+                }
                 bytes.push(*b);
                 cur = eval(&fs.iter().find(|(k, _)| k == "rest")?.1);
             }
@@ -404,50 +411,42 @@ pub fn byte_array_primitive(
     args: &[super::T],
     eval: &mut dyn FnMut(&super::T) -> super::T,
 ) -> Option<super::T> {
-    use super::core::Form::{Bool, ByteArray, Integer, MachineInt as M, Nominal};
+    use super::core::Form::{Bool, ByteArray, Integer, MachineInt as M};
 
+    let option = |value: Option<Bytes>| {
+        opt_record(
+            super::T::builtin("ByteArray"),
+            value.map(|b| ByteArray(b).into()),
+        )
+    };
     let method = op_name.strip_prefix("builtin.ByteArray.")?;
-    let ba_ty = super::T::builtin("ByteArray");
-    let u8_ty = super::T::named("numeric.U8");
-    let list_u8_ty: super::T = Nominal("builtin.List".into(), vec![u8_ty.clone()]).into();
-    match (method, args) {
+    Some(match (method, args) {
         ("new", [n]) => {
-            let Integer(len) = &*eval(n) else {
-                return None;
-            };
-            let Ok(len) = usize::try_from(len) else {
-                return Some(opt_record(ba_ty, None));
-            };
-            if len > MAX_STATIC_BYTE_ARRAY {
-                return None;
-            }
-            Some(opt_record(
-                ba_ty,
-                Some(ByteArray(Rc::new(vec![0u8; len])).into()),
-            ))
-        }
-        ("from_list", [xs]) => {
-            let bs = closed_bytes(eval(xs), eval)?;
-            if bs.len() > MAX_STATIC_BYTE_ARRAY {
+            let Integer(len) = &*eval(n) else { return None };
+            // Exceeding the materialization budget is not a failed allocation.
+            if let Ok(n) = u64::try_from(len)
+                && n > MAX_STATIC_BYTE_ARRAY as u64
+                && n <= i64::MAX as u64
+            {
                 return None;
             }
-            Some(ByteArray(Rc::new(bs)).into())
+            option(Bytes::new(len).ok()?)
         }
+        ("from_list", [xs]) => ByteArray(closed_bytes(eval(xs), eval)?.into()).into(),
         ("length", [b]) => {
             let ByteArray(bs) = &*eval(b) else {
                 return None;
             };
-            Some(Integer(bs.len().into()).into())
+            Integer(bs.len().into()).into()
         }
         ("get", [b, off]) => {
             let (ByteArray(bs), Integer(o)) = (&*eval(b), &*eval(off)) else {
                 return None;
             };
-            let val = usize::try_from(o)
-                .ok()
-                .and_then(|i| bs.get(i).copied())
-                .map(|v| M(MachineInt::U8(v)).into());
-            Some(opt_record(u8_ty, val))
+            opt_record(
+                super::T::named("numeric.U8"),
+                bs.get(o).map(|v| M(MachineInt::U8(v)).into()),
+            )
         }
         ("set", [b, off, val]) => {
             let (ByteArray(bs), Integer(o), M(MachineInt::U8(v))) =
@@ -455,53 +454,33 @@ pub fn byte_array_primitive(
             else {
                 return None;
             };
-            let out = usize::try_from(o).ok().filter(|&i| i < bs.len()).map(|i| {
-                if bs[i] == *v {
-                    ByteArray(Rc::clone(bs)).into()
-                } else {
-                    let mut copy = bs.as_ref().clone();
-                    copy[i] = *v;
-                    ByteArray(Rc::new(copy)).into()
-                }
-            });
-            Some(opt_record(ba_ty, out))
+            option(bs.clone().set(o, *v).ok()?)
         }
         ("write", [b, off, src]) => {
-            let (ByteArray(bs), Integer(o)) = (&*eval(b), &*eval(off)) else {
+            let (ByteArray(bs), Integer(o), ByteArray(source)) =
+                (&*eval(b), &*eval(off), &*eval(src))
+            else {
                 return None;
             };
-            let bytes = closed_bytes(eval(src), eval)?;
-            let out = usize::try_from(o)
-                .ok()
-                .filter(|&start| start <= bs.len() && bytes.len() <= bs.len() - start)
-                .map(|start| {
-                    if bytes.is_empty() || bs[start..start + bytes.len()] == bytes[..] {
-                        ByteArray(Rc::clone(bs)).into()
-                    } else {
-                        let mut copy = bs.as_ref().clone();
-                        copy[start..start + bytes.len()].copy_from_slice(&bytes);
-                        ByteArray(Rc::new(copy)).into()
-                    }
-                });
-            Some(opt_record(ba_ty, out))
+            option(bs.clone().write(o, source.clone()).ok()?)
         }
         ("slice", [b, off, len]) => {
             let (ByteArray(bs), Integer(o), Integer(n)) = (&*eval(b), &*eval(off), &*eval(len))
             else {
                 return None;
             };
-            let slice = (|| {
-                let start = usize::try_from(o).ok()?;
-                let end = start.checked_add(usize::try_from(n).ok()?)?;
-                Some(byte_list(bs.get(start..end)?.to_vec()))
-            })();
-            Some(opt_record(list_u8_ty, slice))
+            option(bs.slice(o, n))
         }
         ("to_list", [b]) => {
             let ByteArray(bs) = &*eval(b) else {
                 return None;
             };
-            Some(byte_list(bs.as_ref().clone()))
+            // Expose one constructor per reduction, even for a megabyte of zeros.
+            // Subsequent demands share the existing backing store and spend their own fuel.
+            let rest = bs.tail().filter(|tail| !tail.is_empty()).map(|tail| {
+                super::T::global("builtin.ByteArray.to_list").call(vec![ByteArray(tail).into()])
+            });
+            byte_prefix(&bs.as_slice()[..bs.len().min(1)], rest)
         }
         ("push", [b, val]) => {
             let (ByteArray(bs), M(MachineInt::U8(v))) = (&*eval(b), &*eval(val)) else {
@@ -510,38 +489,25 @@ pub fn byte_array_primitive(
             if bs.len() >= MAX_STATIC_BYTE_ARRAY {
                 return None;
             }
-            let mut copy = Vec::with_capacity(bs.len() + 1);
-            copy.extend_from_slice(bs);
-            copy.push(*v);
-            Some(ByteArray(Rc::new(copy)).into())
+            ByteArray(bs.clone().push(*v).ok()?).into()
         }
         ("append", [l, r]) => {
             let (ByteArray(a), ByteArray(b)) = (&*eval(l), &*eval(r)) else {
                 return None;
             };
-            if a.is_empty() {
-                return Some(ByteArray(Rc::clone(b)).into());
+            if a.len().checked_add(b.len())? > MAX_STATIC_BYTE_ARRAY {
+                return None;
             }
-            if b.is_empty() {
-                return Some(ByteArray(Rc::clone(a)).into());
-            }
-            let total = a
-                .len()
-                .checked_add(b.len())
-                .filter(|&n| n <= MAX_STATIC_BYTE_ARRAY)?;
-            let mut copy = Vec::with_capacity(total);
-            copy.extend_from_slice(a);
-            copy.extend_from_slice(b);
-            Some(ByteArray(Rc::new(copy)).into())
+            ByteArray(a.clone().append(b.clone()).ok()?).into()
         }
         ("same", [l, r]) => {
             let (ByteArray(a), ByteArray(b)) = (&*eval(l), &*eval(r)) else {
                 return None;
             };
-            Some(Bool(Rc::ptr_eq(a, b) || a == b).into())
+            Bool(a == b).into()
         }
-        _ => None,
-    }
+        _ => return None,
+    })
 }
 
 /// Evaluates pure closed `numeric.*` operations in static/definitional reduction.
@@ -731,7 +697,11 @@ mod tests {
         let wrote = unwrap_some(
             eval(
                 "builtin.ByteArray.write",
-                &[set, Integer(2.into()).into(), byte_list(vec![0xab, 0xcd])],
+                &[
+                    set,
+                    Integer(2.into()).into(),
+                    BA(vec![0xab, 0xcd].into()).into(),
+                ],
             )
             .unwrap(),
         );
@@ -752,14 +722,20 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(sliced, byte_list(vec![0x42, 0xab, 0xcd]));
-        let rebuilt = eval("builtin.ByteArray.from_list", &[sliced]).unwrap();
-        let sliced2 = eval("builtin.ByteArray.to_list", std::slice::from_ref(&rebuilt)).unwrap();
-        assert_eq!(sliced2, byte_list(vec![0x42, 0xab, 0xcd]));
+        let expected = vec![0x42, 0xab, 0xcd];
+        assert_eq!(sliced, BA(expected.clone().into()).into());
+        let rebuilt = eval("builtin.ByteArray.from_list", &[byte_list(expected)]).unwrap();
+        let head = eval("builtin.ByteArray.to_list", &[sliced]).unwrap();
+        let Record(tag, fields) = &*head else {
+            panic!()
+        };
+        assert!(tag.is("builtin.List.Item"));
+        assert_eq!(fields[0].1, M(MachineInt::U8(0x42)).into());
+        assert!(!matches!(&*fields[1].1, Record(..)));
         assert_eq!(
             eval(
                 "builtin.ByteArray.same",
-                &[rebuilt, T::from(BA(Rc::new(vec![0x42, 0xab, 0xcd])))]
+                &[rebuilt, T::from(BA(vec![0x42, 0xab, 0xcd].into()))]
             ),
             Some(Bool(true).into())
         );

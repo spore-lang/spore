@@ -183,11 +183,11 @@ fn byte_array_updates_preserve_previous_values_and_mixed_compact_tails() {
             }
         }
 
-        fn decode(result: Option[List[Byte]]) -> Int {
+        fn decode(result: Option[ByteArray]) -> Int {
             match result {
                 Option.None {} => -1,
                 Option.Some { value: let bytes } =>
-                    List.fold_left[Byte, Int]((n, b) => 256 * n + numeric.U8.to_int(b), 0, bytes),
+                    List.fold_left[Byte, Int]((n, b) => 256 * n + numeric.U8.to_int(b), 0, ByteArray.to_list(bytes)),
             }
         }
 
@@ -201,11 +201,11 @@ fn byte_array_updates_preserve_previous_values_and_mixed_compact_tails() {
                         Option.Some { value: let b1 } => {
                             let snapshot = ByteArray.slice(b1, 0, 4);
                             let get = match snapshot {
-                                Option.Some { value: let bytes } => Array.from_list[Byte](bytes).get_or,
+                                Option.Some { value: let bytes } => Array.from_list[Byte](ByteArray.to_list(bytes)).get_or,
                                 _ => Array.from_list[Byte]([]).get_or,
                             };
-                            let shifted = match snapshot {
-                                Option.Some { value: List.Item { rest: let tail, ... } } =>
+                            let shifted = match ByteArray.slice(b1, 1, 3) {
+                                Option.Some { value: let tail } =>
                                     ByteArray.write(b1, 0, tail),
                                 _ => Option[ByteArray].None {},
                             };
@@ -213,9 +213,9 @@ fn byte_array_updates_preserve_previous_values_and_mixed_compact_tails() {
                                 Option.None {} => (-1, -1, -1, -1, false, -1, -1, -1, -1, -1),
                                 Option.Some { value: let b2 } => {
                                     let first = decode(ByteArray.slice(b2, 0, 1));
-                                    let replaced = match snapshot {
-                                        Option.Some { value: List.Item { rest: let tail, ... } } =>
-                                            ByteArray.write(b2, 0, List[Byte].Item { value: 9u8, rest: tail }),
+                                    let replaced = match ByteArray.to_list(b1) {
+                                        List.Item { rest: let tail, ... } =>
+                                            ByteArray.write(b2, 0, ByteArray.from_list(List[Byte].Item { value: 9u8, rest: tail })),
                                         _ => Option[ByteArray].None {},
                                     };
                                     match replaced {
@@ -296,9 +296,10 @@ fn byte_array_slices_render_with_the_callers_byte_alias() {
         r#"
         import os;
         fn main() -> Option[List[os.Byte]] {
-            match ByteArray.new(1) {
+            let data = ByteArray.from_list([1u8, 0u8, 2u8]);
+            match ByteArray.slice(data, 1, 1) {
                 Option.None {} => Option[List[os.Byte]].None {},
-                Option.Some { value: let b } => ByteArray.slice(b, 0, 1),
+                Option.Some { value: let b } => Option[List[os.Byte]].Some { value: ByteArray.to_list(b) },
             }
         }
         "#,
@@ -315,7 +316,7 @@ fn runtime_and_source_byte_lists_share_the_callers_alias_in_one_result() {
         fn main() -> (: Option[List[os.Byte]], : Option[List[os.Byte]]) {
             let actual = match ByteArray.new(1) {
                 Option.None {} => Option[List[Byte]].None {},
-                Option.Some { value: let b } => ByteArray.slice(b, 0, 1),
+                Option.Some { value: let b } => Option[List[Byte]].Some { value: ByteArray.to_list(b) },
             };
             let rebuilt = match actual {
                 Option.Some { value: List.Item { value: let byte, ... } } =>
@@ -328,6 +329,50 @@ fn runtime_and_source_byte_lists_share_the_callers_alias_in_one_result() {
     );
     let item = "Option[List[os.Byte]].Some { value: List[os.Byte].Item { value: 0u8, rest: List[os.Byte].Empty {} } }";
     assert_eq!(output, format!("({item}, {item})\n"));
+}
+
+#[test]
+fn byte_array_field_updates_preserve_later_siblings_guards_and_captures() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        import bytes;
+        type State { field data: ByteArray; field sum: Int; }
+        fn original(s: State) -> Bool {
+            ByteArray.same(s.data, ByteArray.from_list([1u8, 2u8]))
+        }
+        fn update(s: State) -> Int {
+            let current = s.data;
+            match bytes.write_u16_le(current, 0, 0x0403u16) {
+                Option.Some { value: let next } => if Option.Some { value: 0x0304u16 } = bytes.read_u16_be(next, 0) {
+                    s.sum + 1
+                } else { -1 },
+                _ => -2,
+            }
+        }
+        fn guard(s: State) -> Bool {
+            if Option.Some { value: let next } = ByteArray.set(s.data, 1, 5u8),
+            Option.Some { value: 2u8 } = ByteArray.get(s.data, 1) {
+                ByteArray.same(next, ByteArray.from_list([1u8, 5u8]))
+            } else { false }
+        }
+        fn capture(s: State) -> Bool {
+            let old = () => original(s);
+            let next = ByteArray.push(s.data, 3u8);
+            if ByteArray.length(next) == 3 { old() } else { false }
+        }
+        fn share(s: State) -> Bool {
+            let n = update(s);
+            if n == 42 { original(s) } else { false }
+        }
+        fn fresh() -> State { State { data: ByteArray.from_list([1u8, 2u8]), sum: 41 } }
+        fn main() -> (: Int, : Bool, : Bool, : Bool) {
+            (update(fresh()), guard(fresh()), capture(fresh()), share(fresh()))
+        }
+    "#,
+    );
+    assert_eq!(output, "(42, true, true, true)\n");
 }
 
 #[test]
@@ -351,11 +396,14 @@ fn byte_array_range_and_word_failures_return_none_without_mutating() {
                         (false, false, false, false, false, Option[List[Byte]].None {}),
                     Option.Some { value: let b1 } => (
                         true,
-                        is_some(ByteArray.write(b1, 3, [0u8, 1u8])),
-                        is_some(ByteArray.write(b1, 4, [])),
-                        is_some(ByteArray.write(b1, 5, [])),
+                        is_some(ByteArray.write(b1, 3, ByteArray.from_list([0u8, 1u8]))),
+                        is_some(ByteArray.write(b1, 4, ByteArray.from_list([]))),
+                        is_some(ByteArray.write(b1, 5, ByteArray.from_list([]))),
                         is_some(bytes.write_u32_le(b1, 1, 0u32)),
-                        ByteArray.slice(b1, 3, 1)
+                        match ByteArray.slice(b1, 3, 1) {
+                            Option.None {} => Option[List[Byte]].None {},
+                            Option.Some { value: let b } => Option[List[Byte]].Some { value: ByteArray.to_list(b) },
+                        }
                     ),
                 },
             }
@@ -859,7 +907,7 @@ fn list_length_preserves_strict_inputs_and_counts_compact_tails() {
                 Option.None {} => List[Byte].Empty {},
                 Option.Some { value: let buffer } => match ByteArray.slice(buffer, 2, 5) {
                     Option.None {} => List[Byte].Empty {},
-                    Option.Some { value: let xs } => xs,
+                    Option.Some { value: let xs } => ByteArray.to_list(xs),
                 }
             };
             let n = size(List[Byte].Item { value: mark(log), rest: input });

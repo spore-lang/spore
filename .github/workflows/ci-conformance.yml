@@ -48,7 +48,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: spore-lang/spore-spec
-          ref: 80d1c7dd767590e3a64455ea576c0b8be919c923
+          ref: 8f4ab762eeba83116e941e4dad5d2a750d2613cf
           path: .artifacts/spore-spec
           persist-credentials: false
 

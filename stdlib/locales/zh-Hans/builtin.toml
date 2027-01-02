@@ -575,14 +575,14 @@ text = "将 `cell` 中保存的值替换为 `value`。"
 [[entry]]
 kind = "type"
 name = "builtin.ByteArray"
-based_on = "v1:sha256:12e47bf2bc3b49b8a465138bdc2f132e7fe95b106f38532976f57e47001b44e4"
-text = "纯粹的、具备值语义的连续字节序列；唯一拥有时支持就地更新。"
+based_on = "v1:sha256:24c3bc000eaf5d6cc8771ffa4f65cc41ad577f8d2cfeafecfe5d5efe89c9043c"
+text = "不可变字节序列。切片仍是字节数组，偏移从零开始。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.ByteArray.new"
-based_on = "v1:sha256:8e39993c63a42cdb222a89bd2ea2445f3f275db43188ffcff85900c922b93b1c"
-text = "分配指定长度的新字节数组并全部填零。长度为负或预留空间失败时返回 `None`。"
+based_on = "v1:sha256:6ca78b43f94510d9c076044e2320c8ac55b3b076805fbcdd5dc3f5c1f2547c75"
+text = "创建含 `length` 个零字节的数组。长度为负或超出目标可表示的范围时返回 `None`。"
 
 [[entry]]
 kind = "fn"
@@ -593,8 +593,8 @@ text = "按元素顺序将字节列表转换为连续字节数组。"
 [[entry]]
 kind = "fn"
 name = "builtin.ByteArray.length"
-based_on = "v1:sha256:01c8eb89a5154678983e417d7551cb15d43bc90b7a5bb220c702f27185b5cffd"
-text = "返回 `bytes` 中的字节数。"
+based_on = "v1:sha256:26b552551337002695241901d55fe35048cdf2fbea631f0a1ec2d678106e7882"
+text = "返回可见的字节数。"
 
 [[entry]]
 kind = "fn"
@@ -611,20 +611,26 @@ text = "返回将 `offset` 处更新为 `value` 的字节数组；越界时返�
 [[entry]]
 kind = "fn"
 name = "builtin.ByteArray.write"
-based_on = "v1:sha256:a067e325fb3a3a7c0784ed954da21ce2dd0ac9324cb7ae6bbdb94f47569f55a2"
-text = "返回从 `offset` 起写入 `source` 的更新后字节数组；失败时返回 `None`。"
+based_on = "v1:sha256:e541b31912b979e3e89b780e199c70df7abe8f09e7d02db31e3caca1e6168e34"
+text = "从 `offset` 起用 `source` 覆盖相同长度的区域，返回新数组。范围越界时返回 `None`。即使两个区域重叠，两个输入仍保留原内容。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.ByteArray.slice"
-based_on = "v1:sha256:bf6ec05e0a58887993439c6cc22b52a7462ee977154cb67420aa0b6a2ed96bf0"
-text = "从 `offset` 起提取 `length` 个字节作为 `List[Byte]`；越界时返回 `None`。"
+based_on = "v1:sha256:7ab0b6752c258268d3b7a89b598295ce569ad155e8110ccdecd669dcc323e665"
+text = "从 `offset` 起共享 `length` 个字节，返回新数组。越界时返回 `None`。允许在末尾取空切片。长期保留短切片时可用 `compact` 避免占用整个底层数组。"
+
+[[entry]]
+kind = "fn"
+name = "builtin.ByteArray.compact"
+based_on = "v1:sha256:6d794058f34377047b51a896b05d12980f765eec38052102818ecc729c80700f"
+text = "只保留可见字节，结果不再持有底层数组的其余部分。"
 
 [[entry]]
 kind = "fn"
 name = "builtin.ByteArray.to_list"
-based_on = "v1:sha256:7a54db916130e45d5ebc267ac1cbd641ccedfe27dabeb4d309b7b6d9c17c8a34"
-text = "按顺序将所有字节作为 `List[Byte]` 返回。"
+based_on = "v1:sha256:629ceaba4939f006f82792760a03f4fb4563f5be5d5eb1ff75d2cd01a6cc8d24"
+text = "按原顺序返回可见字节组成的列表，可用于列表处理和平台输入输出。"
 
 [[entry]]
 kind = "fn"

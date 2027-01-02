@@ -5,10 +5,10 @@ module = "bytes"
 [[entry]]
 kind = "module"
 name = "bytes"
-based_on = "v1:sha256:f4400dad77405e011a99b23742eecadeba5320bda0f76ea5333996d4e8edeaca"
+based_on = "v1:sha256:64e0ea05bc24b7d57d3707f16681b38fd2e2f199f41400a69eca047676fb288a"
 text = '''
-基于 `ByteArray` 与 `numeric` 定宽类型的纯小端序及大端序线缆编解码器。
-写入 `import bytes;` 即可在字节缓冲区上读写未对齐的定宽整数与 IEEE 754 浮点数。'''
+在 `ByteArray` 上按小端序或大端序编解码 `numeric` 中的定宽类型。
+使用 `import bytes;` 即可读写定宽整数与 IEEE 754 浮点数。偏移从当前数组或切片的开头算起，无需对齐。'''
 
 [[entry]]
 kind = "fn"

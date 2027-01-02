@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     CheckedFiles,
-    check::{ParsedFiles, imported_modules},
+    check::{ParsedFiles, sibling_imports},
 };
 
 // File names need not be valid package names and can coincide with dependencies.
@@ -104,7 +104,7 @@ fn siblings(
         modules.insert(name, file);
         let Ok(module) = parsed else { continue };
         let mut imports = BTreeSet::new();
-        imported_modules(&module.items, &mut imports);
+        sibling_imports(&module.items, &mut imports);
         for name in imports {
             if !module_name(name) || modules.contains_key(name) || pending.contains_key(name) {
                 continue;

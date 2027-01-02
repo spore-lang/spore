@@ -131,12 +131,7 @@ impl World {
             } else {
                 names.get(i).cloned().unwrap_or_else(|| format!("#file{i}"))
             };
-            if !table.files.insert(root.clone())
-                || matches!(
-                    root.as_str(),
-                    "builtin" | "os" | "task" | "numeric" | "bytes"
-                )
-            {
+            if !table.files.insert(root.clone()) || sporec_stdlib::get(&root).is_some() {
                 return Err(error(
                     Span::new(0, 0),
                     "duplicate_module",
@@ -155,7 +150,7 @@ impl World {
         Ok(table)
     }
     pub(super) fn is_file(&self, q: &str) -> bool {
-        matches!(q, "builtin" | "os" | "task" | "numeric" | "bytes") || self.files.contains(q)
+        sporec_stdlib::get(q).is_some() || self.files.contains(q)
     }
 
     pub(super) fn module<'a>(&self, mut scope: &'a str) -> &'a str {

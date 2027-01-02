@@ -247,7 +247,7 @@ fn byte_arrays_are_pure_and_kan_eligible() {
     for (source, code) in [
         ("static bad = ByteArray {};", "invalid_constructor"),
         (
-            "fn bad(b: ByteArray) -> Option[ByteArray] { ByteArray.write(b, 0, [256u8]) }",
+            "fn bad(b: ByteArray) -> Option[ByteArray] { ByteArray.write(b, 0, ByteArray.from_list([256u8])) }",
             "unsupported_literal",
         ),
         (

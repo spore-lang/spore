@@ -2,6 +2,7 @@
 //! user spelling can install a primitive or obtain ambient host resources.
 use super::*;
 use num_bigint::{BigInt, Sign};
+use spore_rt::buffer::wire::{self, Codec, Word};
 use spore_rt::{float, machine_int as rt_mi, rational as rt_rat};
 use spore_rt::{float::FloatBits, machine_int::MachineInt as Fixed};
 
@@ -78,22 +79,13 @@ pub(super) fn raw_path(path: &Value) -> Result<Vec<u8>> {
 }
 
 pub(super) fn raw_bytes(value: &Value) -> Result<Vec<u8>> {
-    value
-        .collect_bytes(usize::MAX)?
-        .ok_or_else(|| "cannot allocate byte list".into())
+    value.collect_bytes()
 }
 
 impl ByteList for Value {
-    fn compact(&self) -> Option<&[u8]> {
+    fn compact(&self) -> Option<&ByteArray> {
         match &**self {
-            Data::Bytes(bytes, start) => Some(&bytes[*start..]),
-            _ => None,
-        }
-    }
-
-    fn compact_whole(&self) -> Option<Rc<Vec<u8>>> {
-        match &**self {
-            Data::Bytes(bytes, 0) => Some(Rc::clone(bytes)),
+            Data::Bytes(bytes) => Some(bytes),
             _ => None,
         }
     }
@@ -149,16 +141,42 @@ impl Value {
     }
 }
 
+fn wire_native(codec: Codec, args: Vec<Value>) -> Result<Value> {
+    if codec.write {
+        let [dst, off, val]: [Value; 3] =
+            args.try_into().map_err(|_| "expected three arguments")?;
+        let word = if codec.floating() {
+            Word::Float(float_val(&val)?)
+        } else {
+            Word::Int(machine_int(&val)?)
+        };
+        let updated = codec.store(dst.into_byte_array()?, &integer(&off)?, word)?;
+        Ok(Value::option(
+            updated.map(|b| Data::ByteArray(b).into()),
+            T::builtin("ByteArray"),
+        ))
+    } else {
+        let [src, off]: [Value; 2] = args.try_into().map_err(|_| "expected two arguments")?;
+        let value = codec
+            .read(src.byte_array()?, &integer(&off)?)
+            .map(|word| match word {
+                Word::Int(i) => atom(MachineInt(i)),
+                Word::Float(f) => atom(Float(f)),
+            });
+        Ok(Value::option(value, T::named(codec.type_name())))
+    }
+}
+
 fn byte_array_native(method: &str, args: Vec<Value>) -> Result<Value> {
     let mut iter = args.into_iter();
     let first = iter.next().ok_or("missing byte array argument")?;
     Ok(match method {
         "new" => {
-            let value = ByteArray::new(&integer(&first)?).map(|b| Data::ByteArray(b).into());
+            let value = ByteArray::new(&integer(&first)?)?.map(|b| Data::ByteArray(b).into());
             Value::option(value, T::builtin("ByteArray"))
         }
-        "from_list" => Data::ByteArray(ByteArray::from_list(&first)?).into(),
-        "length" => atom(Integer(first.byte_array()?.length().into())),
+        "from_list" => Data::ByteArray(first.to_byte_array()?).into(),
+        "length" => atom(Integer(first.byte_array()?.len().into())),
         "get" => {
             let off = iter.next().ok_or("missing offset")?;
             let value = first.byte_array()?.get(&integer(&off)?).map(byte);
@@ -172,7 +190,7 @@ fn byte_array_native(method: &str, args: Vec<Value>) -> Result<Value> {
                 return Err("expected Byte".into());
             };
             let arr = first.into_byte_array()?;
-            let updated = arr.set(&offset, b).map(|u| Data::ByteArray(u).into());
+            let updated = arr.set(&offset, b)?.map(|u| Data::ByteArray(u).into());
             Value::option(updated, T::builtin("ByteArray"))
         }
         "write" => {
@@ -180,7 +198,9 @@ fn byte_array_native(method: &str, args: Vec<Value>) -> Result<Value> {
             let src = iter.next().ok_or("missing source bytes")?;
             let offset = integer(&off)?;
             let arr = first.into_byte_array()?;
-            let updated = arr.write(&offset, &src)?.map(|u| Data::ByteArray(u).into());
+            let updated = arr
+                .write(&offset, src.into_byte_array()?)?
+                .map(|u| Data::ByteArray(u).into());
             Value::option(updated, T::builtin("ByteArray"))
         }
         "slice" => {
@@ -189,13 +209,11 @@ fn byte_array_native(method: &str, args: Vec<Value>) -> Result<Value> {
             let value = first
                 .byte_array()?
                 .slice(&integer(&off)?, &integer(&n)?)
-                .map(|bytes| Data::Bytes(bytes, 0).into());
-            Value::option(
-                value,
-                Nominal("builtin.List".into(), vec![T::global("builtin.Byte")]).into(),
-            )
+                .map(|bytes| Data::ByteArray(bytes).into());
+            Value::option(value, T::builtin("ByteArray"))
         }
-        "to_list" => Data::Bytes(first.byte_array()?.to_list(), 0).into(),
+        "compact" => Data::ByteArray(first.into_byte_array()?.compact()?).into(),
+        "to_list" => Data::Bytes(first.into_byte_array()?).into(),
         "push" => {
             let val = iter.next().ok_or("missing byte value")?;
             let Fixed::U8(b) = machine_int(&val)? else {
@@ -211,7 +229,7 @@ fn byte_array_native(method: &str, args: Vec<Value>) -> Result<Value> {
         }
         "same" => {
             let right = iter.next().ok_or("missing right byte array")?;
-            atom(Bool(first.byte_array()?.same(right.byte_array()?)))
+            atom(Bool(first.byte_array()? == right.byte_array()?))
         }
         _ => return Err(format!("unknown ByteArray operation '{method}'")),
     })
@@ -413,7 +431,22 @@ impl Machine<'_> {
         if let Some(op) = name.strip_prefix("#file.") {
             return Ok(Return(file_read::request(op, &args)?));
         }
-        if let Some(method) = name.strip_prefix("builtin.ByteArray.") {
+        let codec = wire::resolve(name).map(|(codec, _)| codec);
+        let array = name.strip_prefix("builtin.ByteArray.");
+        if let Some(dst) = args.first()
+            && (codec.is_some_and(|op| op.write)
+                || matches!((array, &**dst), (Some("from_list"), Data::Bytes(_)))
+                || matches!(
+                    array,
+                    Some("set" | "write" | "push" | "append" | "slice" | "compact" | "to_list")
+                ))
+        {
+            Frame::release_byte_alias(&mut self.stack, dst);
+        }
+        if let Some(codec) = codec {
+            return Ok(Return(wire_native(codec, args)?));
+        }
+        if let Some(method) = array {
             return Ok(Return(byte_array_native(method, args)?));
         }
         let out = match (name, args.as_slice()) {

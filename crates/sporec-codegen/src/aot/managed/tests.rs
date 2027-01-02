@@ -1,6 +1,5 @@
 use super::*;
 use sporec_typeck::core::{ArmHead, Definition, Slot};
-use std::rc::Rc;
 
 // Inspect the emitted flag: recomputing a literal and sharing one have
 // identical observable results in a source-level test.
@@ -46,7 +45,7 @@ fn shares_monomorphic_data_and_preserves_lambda_sharing() {
         Integer(7.into()),
         Natural(4.into()),
         Text("雪".into()),
-        ByteArray(Rc::new(vec![1, 2, 3])),
+        ByteArray(vec![1, 2, 3].into()),
         Scalar('雪'),
         Rational(numeric::Rational::from_pair(1.into(), 3.into()).unwrap()),
         Float(FloatBits::F32(0x8000_0000)),
@@ -135,11 +134,7 @@ fn ownership_lowering_moves_last_uses_and_drops_dead_option_wrappers() {
     dup_image.definitions.insert(
         "main".into(),
         Definition {
-            body: Call(
-                T::global("dup"),
-                vec![ByteArray(Rc::new(vec![1, 2])).into()],
-            )
-            .into(),
+            body: Call(T::global("dup"), vec![ByteArray(vec![1, 2].into()).into()]).into(),
             ty: T::builtin("ByteArray"),
             levels: vec![],
         },
@@ -223,7 +218,7 @@ fn ownership_lowering_moves_last_uses_and_drops_dead_option_wrappers() {
         Definition {
             body: Call(
                 T::global("chain"),
-                vec![ByteArray(Rc::new(vec![0, 0])).into()],
+                vec![ByteArray(vec![0, 0].into()).into()],
             )
             .into(),
             ty: opt_none,
@@ -238,26 +233,131 @@ fn ownership_lowering_moves_last_uses_and_drops_dead_option_wrappers() {
     )
     .unwrap()
     .program;
-    let has_field_drop_and_move = chain_prog.functions.iter().any(|f| {
-        let mut saw_drop_opt = false;
-        let mut saw_moved_push = false;
-        for w in f.body.windows(2) {
-            if let [
-                Inst::Call(Api::Field, [_, opt, _], Some(_)),
-                Inst::Call(Api::Drop, [dropped, 0, 0], None),
-            ] = w
-                && opt == dropped
-            {
-                saw_drop_opt = true;
-            }
-            if let Inst::Call(Api::Push, [_, 1, 0], None) = w[0] {
-                saw_moved_push = true;
-            }
+    assert!(chain_prog.functions.iter().any(|f| {
+        f.body.iter().enumerate().any(|(i, inst)| {
+            let Inst::Call(Api::LastField, [field, ..], Some(_)) = inst else {
+                return false;
+            };
+            f.body[i + 1..].iter().any(
+                |next| matches!(next, Inst::Call(Api::Push, [arg, 1, 0], None) if arg == field),
+            )
+        })
+    }));
+}
+
+#[test]
+fn a_record_can_release_one_field_but_not_an_observed_field_or_an_escaped_owner() {
+    fn lowered(next: Inst) -> bool {
+        let mut f = Function::default();
+        let owner = f.slot();
+        let field = f.slot();
+        f.slot();
+        f.call(Api::Arg, owner, 0, 0);
+        f.call(Api::Field, field, owner, 4);
+        f.body.push(next);
+        f.call(Api::Return, field, 0, 0);
+        lower_ownership(&mut f, &[vec![owner]]);
+        f.body.iter().any(|inst| {
+            matches!(
+                inst,
+                Inst::Call(Api::TakeField | Api::LastField, [1, 0, 4], _)
+            )
+        })
+    }
+    assert!(lowered(Inst::Call(Api::Field, [2, 0, 5], None)));
+    assert!(!lowered(Inst::Call(Api::Field, [2, 0, 4], None)));
+    assert!(!lowered(Inst::Call(Api::Push, [0, 0, 0], None)));
+    assert!(!lowered(Inst::Call(Api::Copy, [2, 0, 0], None)));
+    assert!(!lowered(Inst::Call(Api::Record, [2, 0, 0], None)));
+}
+
+#[test]
+fn failed_guards_and_back_edges_keep_the_record_available() {
+    for back_edge in [false, true] {
+        let mut f = Function::default();
+        let owner = f.slot();
+        let field = f.slot();
+        let sibling = f.slot();
+        let failed = f.label();
+        f.call(Api::Arg, owner, 0, 0);
+        if back_edge {
+            f.body.push(Inst::Label(failed));
         }
-        saw_drop_opt && saw_moved_push
-    });
-    assert!(
-        has_field_drop_and_move,
-        "expected Api::Drop on Option wrapper after Api::Field and take=1 Push"
-    );
+        f.call(Api::Field, field, owner, 4);
+        f.test(Api::IsBool, [field, 1, 0], failed);
+        f.call(Api::Field, sibling, owner, 5);
+        f.call(Api::Return, sibling, 0, 0);
+        if !back_edge {
+            f.body.push(Inst::Label(failed));
+            f.call(Api::Return, owner, 0, 0);
+        }
+        lower_ownership(&mut f, &[]);
+        assert!(!f.body.iter().any(|inst| matches!(
+            inst,
+            Inst::Call(Api::TakeField | Api::LastField, [_, _, 4], _)
+        )));
+    }
+}
+
+#[test]
+fn moving_on_one_arm_does_not_consume_the_other_arms_owner() {
+    let mut f = Function::default();
+    let input = f.slot();
+    let condition = f.slot();
+    let other = f.label();
+    f.test(Api::IsBool, [condition, 1, 0], other);
+    f.call(Api::Push, input, 0, 0);
+    f.call(Api::Tail, condition, 0, 0);
+    f.body.push(Inst::Label(other));
+    f.call(Api::Return, input, 0, 0);
+    let len = f.body.len();
+    lower_ownership(&mut f, &[]);
+    assert_eq!(len, f.body.len());
+    assert!(matches!(f.body[1], Inst::Call(Api::Push, [_, 1, 0], _)));
+}
+
+#[test]
+fn a_failed_field_lookup_leaves_the_owner_for_fallback() {
+    let mut f = Function::default();
+    let receiver = f.slot();
+    let field = f.slot();
+    let missing = f.label();
+    f.test(Api::Field, [field, receiver, 4], missing);
+    f.call(Api::Return, field, 0, 0);
+    f.body.push(Inst::Label(missing));
+    f.call(Api::Return, receiver, 0, 0);
+    lower_ownership(&mut f, &[]);
+    assert!(matches!(f.body[0], Inst::Call(Api::LastField, ..)));
+}
+
+#[test]
+fn a_record_can_take_only_distinct_last_inputs() {
+    fn takes(slots: Vec<u32>, result: u32) -> bool {
+        let mut f = Function::default();
+        let a = f.slot();
+        f.slot();
+        let record = f.slot();
+        f.call(Api::Push, a, 0, 0);
+        f.call(Api::Record, record, 0, 0);
+        f.call(Api::Return, result, 0, 0);
+        lower_ownership(&mut f, &[slots]);
+        assert!(matches!(f.body[0], Inst::Call(Api::Push, [_, 0, 0], _)));
+        matches!(f.body[1], Inst::Call(Api::TakeRecord, ..))
+    }
+    assert!(takes(vec![0, 1], 2));
+    assert!(!takes(vec![1, 0], 1));
+    assert!(!takes(vec![1, 1, 0], 2));
+}
+
+#[test]
+fn transfer_a_getter_only_on_its_final_call() {
+    let mut f = Function::default();
+    let getter = f.slot();
+    let result = f.slot();
+    f.call(Api::Call, result, getter, 0);
+    f.call(Api::Call, result, getter, 0);
+    f.call(Api::Return, result, 0, 0);
+    lower_ownership(&mut f, &[]);
+    assert!(matches!(f.body[0], Inst::Call(Api::Call, ..)));
+    assert!(matches!(f.body[1], Inst::Call(Api::TakeCall, ..)));
 }

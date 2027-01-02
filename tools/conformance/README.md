@@ -19,8 +19,9 @@ are separate from workspace tests and the selected Agda replays below.
 
 During `v0`, pin the `spore-lang/spore-spec` checkout to a fixed release tag
 or an exact commit while implementing changes ahead of a release. CI uses
-[`80d1c7d`](https://github.com/spore-lang/spore-spec/commit/80d1c7dd767590e3a64455ea576c0b8be919c923)
-for the numeric and scalar contracts and the expanded type of `Rat.NonZero`.
+[`8f4ab76`](https://github.com/spore-lang/spore-spec/commit/8f4ab762eeba83116e941e4dad5d2a750d2613cf)
+for the immutable `ByteArray` contract, bounded slices, and fixed-width
+`bytes` codecs. It also includes the numeric and scalar contracts.
 The earlier `v0.1` catalog predates these contracts. Upgrade the pin explicitly.
 Starting with `v1`, track the selected major tag (for example, `refs/tags/v1`)
 to pick up compatible correctness fixes automatically. Switching majors

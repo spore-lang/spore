@@ -64,8 +64,8 @@ impl Value {
                         }));
                     }
                 }
-                Data::Bytes(bytes, first) => {
-                    let list = native::byte_list(&bytes[*first..]);
+                Data::Bytes(bytes) => {
+                    let list = native::byte_list(bytes.as_slice());
                     out.push_str(&list.display(image, hint.as_ref())?);
                 }
                 Data::Reference(_) => out.push_str("<ref>"),

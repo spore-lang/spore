@@ -17,20 +17,11 @@ impl Lower<'_> {
     // Include their tags so inferred display types can supply aliases, too.
     pub(super) fn primitive_records(&mut self, name: &str) {
         let opt_inner = match name {
-            "builtin.ByteArray.new" | "builtin.ByteArray.set" | "builtin.ByteArray.write" => {
-                T::builtin("ByteArray")
-            }
+            "builtin.ByteArray.new"
+            | "builtin.ByteArray.set"
+            | "builtin.ByteArray.write"
+            | "builtin.ByteArray.slice" => T::builtin("ByteArray"),
             "builtin.ByteArray.get" => T::global("builtin.Byte"),
-            "builtin.ByteArray.slice" => {
-                let byte = T::global("builtin.Byte");
-                for tag in ["builtin.List.Empty", "builtin.List.Item"] {
-                    self.records.insert(
-                        Nominal(tag.into(), vec![byte.clone()]).into(),
-                        Origin::Runtime,
-                    );
-                }
-                Nominal("builtin.List".into(), vec![byte]).into()
-            }
             "builtin.ByteArray.to_list" => {
                 let byte = T::global("builtin.Byte");
                 for tag in ["builtin.List.Empty", "builtin.List.Item"] {
@@ -55,7 +46,13 @@ impl Lower<'_> {
                 return;
             }
             _ => {
-                if let Some((ty_name, method)) = name.rsplit_once('.')
+                if let Some((codec, _)) = spore_rt::buffer::wire::resolve(name) {
+                    if codec.write {
+                        T::builtin("ByteArray")
+                    } else {
+                        T::named(codec.type_name())
+                    }
+                } else if let Some((ty_name, method)) = name.rsplit_once('.')
                     && sporec_typeck::numeric::Width::from_type_name(ty_name).is_some()
                 {
                     if matches!(method, "to_le_bytes" | "to_be_bytes") {

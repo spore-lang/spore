@@ -45,7 +45,7 @@ pub(super) enum Data {
     Reference(usize),
     Handle(sporec_exec::platform::Handle),
     // A compact List[Byte] spine for arbitrarily long host buffers.
-    Bytes(Rc<Vec<u8>>, usize),
+    Bytes(ByteArray),
     ByteArray(ByteArray),
     // Keep the original index even when the request closes over functions.
     Ticket {
@@ -98,10 +98,11 @@ impl ListIndex {
         if let Some(item) = self.items.get(i) {
             return Some(item.clone());
         }
-        let Data::Bytes(bytes, start) = &*self.tail else {
+        let Data::Bytes(bytes) = &*self.tail else {
             return None;
         };
-        bytes[*start..]
+        bytes
+            .as_slice()
             .get(i - self.items.len())
             .copied()
             .map(native::byte)
@@ -217,24 +218,17 @@ impl Value {
         }
     }
     pub(super) fn into_byte_array(mut self) -> Result<ByteArray> {
-        thread_local! {
-            static EMPTY: Rc<Vec<u8>> = Rc::new(Vec::new());
-        }
         if let Some(Data::ByteArray(b)) = Rc::get_mut(&mut self.0) {
-            let empty = ByteArray::from_rc(EMPTY.with(Rc::clone));
-            return Ok(std::mem::replace(b, empty));
+            return Ok(std::mem::take(b));
         }
-        match &*self.0 {
-            Data::ByteArray(b) => Ok(b.clone()),
-            _ => Err("not a byte array".into()),
-        }
+        self.byte_array().cloned()
     }
     pub(super) fn reflect(&self) -> Option<T> {
         match &**self {
             Data::Atom(t) => Some(t.clone()),
             Data::ArrayIndex { closure, .. } => closure.reflect(),
             Data::Natural(n) => Some(Natural(n.clone()).into()),
-            Data::ByteArray(b) => Some(sporec_typeck::core::Form::ByteArray(b.as_rc()).into()),
+            Data::ByteArray(b) => Some(sporec_typeck::core::Form::ByteArray(b.clone()).into()),
             Data::Closure(ps, b, closed) => {
                 let t = b.lambda(ps);
                 Some(t.sub(&indices(&t, closed)))
@@ -257,7 +251,7 @@ impl Value {
         match &**self {
             Data::Record(ty, _) => ty.head(),
             Data::Ticket { .. } => Some("task.Ticket"),
-            Data::Bytes(bytes, i) => Some(if *i == bytes.len() {
+            Data::Bytes(bytes) => Some(if bytes.is_empty() {
                 "builtin.List.Empty"
             } else {
                 "builtin.List.Item"
@@ -273,10 +267,10 @@ impl Value {
     pub(super) fn field(&self, n: &str) -> Option<Self> {
         match &**self {
             Data::Ticket { request, .. } if n == "request" => Some(request.clone()),
-            Data::Bytes(bytes, i) if n == "value" => bytes.get(*i).copied().map(native::byte),
-            Data::Bytes(bytes, i) if n == "rest" && *i < bytes.len() => {
-                Some(Data::Bytes(bytes.clone(), i + 1).into())
+            Data::Bytes(bytes) if n == "value" => {
+                bytes.as_slice().first().copied().map(native::byte)
             }
+            Data::Bytes(bytes) if n == "rest" => bytes.tail().map(|tail| Data::Bytes(tail).into()),
             Data::Ticket { id, .. } if n == "id" => {
                 Some(Data::Atom(Integer(id.clone()).into()).into())
             }
@@ -337,7 +331,61 @@ fn indices(t: &T, locals: &Bindings) -> Subst {
         })
         .collect()
 }
+// A saved continuation can be the only remaining alias of a byte value.
+// Skip completed input lists, then inspect just the next frame. Captures,
+// evaluated arguments and earlier frames retain their own references.
+impl Frame {
+    pub(super) fn release_byte_alias(stack: &mut [Self], dst: &Value) {
+        if Rc::strong_count(&dst.0) == 1 {
+            return;
+        }
+        let Some(frame) = stack
+            .iter_mut()
+            .rfind(|f| !matches!(f, Self::Inputs(_, _, None, _)))
+        else {
+            return;
+        };
+        match frame {
+            Self::Let(_, body, env) => env.release(dst, |reads| reads(body)),
+            Self::Match(arms, env) => env.release(dst, |reads| {
+                arms.iter().any(|(head, body)| {
+                    head.guards.iter().any(|(_, test)| reads(test)) || reads(body)
+                })
+            }),
+            Self::Inputs(_, _, Some((pending, env)), _) => {
+                env.release(dst, |reads| pending.iter().any(reads))
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Context {
+    fn release(&mut self, dst: &Value, needed: impl Fn(&dyn Fn(&T) -> bool) -> bool) {
+        let Some(locals) = Rc::get_mut(&mut self.locals) else {
+            return;
+        };
+        let same = |v: &Value| Rc::ptr_eq(&dst.0, &v.0);
+        locals.retain(|key, v| {
+            if same(v) {
+                return needed(&|t| t.contains(key));
+            }
+            // Only a unique record can give up a field. A method with no
+            // stored field of its own can observe the entire receiver.
+            if let Some(Data::Record(_, fields)) = Rc::get_mut(&mut v.0)
+                && fields.iter().any(|(_, f)| same(f))
+                && !needed(&|t| {
+                    t.contains_except_fields(key, &|name| {
+                        fields.iter().any(|(k, f)| k == name && !same(f))
+                    })
+                })
+            {
+                fields.retain(|(_, f)| !same(f));
+            }
+            true
+        });
+    }
+
     fn substitution(&self) -> Subst {
         self.locals
             .iter()
@@ -360,6 +408,9 @@ impl Machine<'_> {
     ) -> Result<Control> {
         match &*f {
             Data::ArrayIndex { closure, index, .. } => {
+                if matches!(&*index.tail, Data::Bytes(_)) {
+                    Frame::release_byte_alias(&mut self.stack, &f);
+                }
                 if let [i, fallback] = args.as_slice()
                     && let Ok(i) = native::integer(i)
                 {
@@ -377,6 +428,11 @@ impl Machine<'_> {
                     }
                     let value = args.next().ok_or("missing runtime argument")?;
                     if p.key != "_" {
+                        // A helper that writes its input can otherwise see the
+                        // caller's dead binding as a second owner.
+                        if matches!(&*value, Data::ByteArray(_)) {
+                            Frame::release_byte_alias(&mut self.stack, &value);
+                        }
                         locals.insert(p.key.clone(), value);
                     }
                 }
@@ -437,6 +493,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn suspended_frames_release_only_unobservable_destination_aliases() {
+        let local = T::local("state");
+        for (body, can_move) in [
+            (local.select("sum"), true),
+            (local.select("data"), false),
+            (local.select("method"), false),
+            (local, false),
+        ] {
+            let dst: Value = Data::ByteArray(ByteArray::from(vec![1, 2, 3])).into();
+            let state = Value::record(
+                T::named("State"),
+                vec![
+                    ("data".into(), dst.clone()),
+                    ("sum".into(), native::byte(7)),
+                ],
+            );
+            let env = Context::new(Bindings::from([
+                ("state".into(), state),
+                ("temporary".into(), dst.clone()),
+            ]));
+            let mut stack = [
+                Frame::Let("written".into(), body, env),
+                Frame::Inputs(
+                    Action::Construct(T::named("Packet"), vec![]),
+                    vec![],
+                    None,
+                    true,
+                ),
+            ];
+            Frame::release_byte_alias(&mut stack, &dst);
+            assert_eq!(Rc::strong_count(&dst.0) == 1, can_move);
+            let Frame::Let(_, _, env) = &stack[0] else {
+                unreachable!()
+            };
+            assert!(env.locals["state"].field("sum").is_some());
+            assert_eq!(env.locals["state"].field("data").is_none(), can_move);
+        }
+    }
+
+    #[test]
     fn array_index_shares_the_compact_tail_and_reflects_the_source_closure() {
         let source = r#"
             fn getter(xs: List[Byte]) -> ((Int, Byte) -> Byte) {
@@ -452,7 +548,7 @@ mod tests {
             Boundary::Returned(value) => value,
             Boundary::Request(..) => panic!("unexpected host request"),
         };
-        let tail: Value = Data::Bytes(vec![31, 41, 255].into(), 1).into();
+        let tail: Value = Data::Bytes(ByteArray::from(vec![31, 41, 255]).tail().unwrap()).into();
         let xs = Value::record(
             Nominal("builtin.List.Item".into(), vec![T::global("builtin.Byte")]).into(),
             vec![

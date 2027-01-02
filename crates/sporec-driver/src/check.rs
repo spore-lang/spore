@@ -108,13 +108,13 @@ impl ParsedFiles {
                 Ok(module) => {
                     modules.push(module);
                     let mut imports = BTreeSet::new();
-                    imported_modules(&modules.last().unwrap().items, &mut imports);
+                    sibling_imports(&modules.last().unwrap().items, &mut imports);
                     let dir = Path::new(source.name())
                         .parent()
                         .unwrap_or(Path::new(""))
                         .to_owned();
                     for name in imports {
-                        if matches!(name, "builtin" | "os" | "task") || known.contains(name) {
+                        if known.contains(name) {
                             continue;
                         }
                         if let Some(file) = resolve(&dir.join(format!("{name}.sp")))? {
@@ -320,12 +320,14 @@ fn module_name(source: &SourceFile) -> String {
         .into_owned()
 }
 
-pub(crate) fn imported_modules<'a>(items: &'a [Item], names: &mut BTreeSet<&'a str>) {
+// Both file and platform scripts resolve standard imports from the embedded
+// library. An unrelated file beside the entry must never supply those names.
+pub(crate) fn sibling_imports<'a>(items: &'a [Item], names: &mut BTreeSet<&'a str>) {
     for item in items {
-        if item.kind == Kind::Import {
+        if item.kind == Kind::Import && sporec_stdlib::get(&item.name.node).is_none() {
             names.insert(&item.name.node);
         }
-        imported_modules(&item.members, names);
+        sibling_imports(&item.members, names);
     }
 }
 

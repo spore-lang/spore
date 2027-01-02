@@ -1292,6 +1292,7 @@ dependencies = [
  "sporec-exec",
  "sporec-interp",
  "sporec-parser",
+ "sporec-stdlib",
  "sporec-typeck",
  "tar",
  "tempfile",
