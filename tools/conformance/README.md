@@ -110,12 +110,14 @@ Unicode scalars encoded by `os.Path.from_text` against Python UTF-8.
 
 Use a trusted local `spore-spec` checkout with `Cartesian.ExpressionAudit`,
 `Cartesian.RecursiveKernel`, `Cartesian.ProgramKernel`, `Cartesian.ProgramFields`,
-`Cartesian.ProgramMotive` and the corresponding conformance cases. This opt-in task is independent
-of the pinned catalog. It discards inherited Agda interfaces and checks
-three independent entry points, `ObservedCalls`, `ObservedPrograms` and
-`ObservedEliminations`. Each process uses safe mode and the same heap
-limit. They share proof interfaces from this run. Checking succeeds only
-when all three modules pass.
+`Cartesian.ProgramMotive`, `Cartesian.ProgramTree`,
+`Inference.Program.SourceCertificate` and the corresponding conformance
+cases. This opt-in task is independent of the pinned catalog. It discards
+inherited Agda interfaces and checks `SourceFolds`, `ObservedCalls`, each
+batch in `ObservedPrograms/`, the complete `ObservedPrograms` index,
+`ObservedEliminations` and `ObservedSources`. The processes share only
+interfaces produced by this run. They use safe mode and the same heap
+limit. Every module must pass.
 
 ```bash
 SPORE_SPEC="$(cd ../spore-spec && pwd)" mise run replay:calls
@@ -227,8 +229,21 @@ the independent head reduction limit, remain outside this correspondence.
 
 ### Pattern matching and higher-order recursion
 
-The task checks every program through `ObservedPrograms.agda`.
-Its [program reader](../../crates/sporec-typeck/src/replay_calls/program.rs)
+The reader writes a module for each source. Programs with the same
+number of concrete declaration slots share `ObservedScope/Size*.agda`.
+It instantiates the replay vocabulary and return syntax at that size.
+Each program still provides its own definitions, matrices, observations
+and proofs. It imports only the parts of the branch and result modules
+needed for replay.
+
+Checking every program in one process keeps all their specialized
+proofs in memory. The reader splits the list of imports into
+`ObservedPrograms/Batch*.agda`, with up to 40 cases per batch. A fresh
+process checks each batch, including its rejection cases. Finally,
+`ObservedPrograms.agda` imports the complete list using the interfaces
+from those runs.
+
+The [program reader](../../crates/sporec-typeck/src/replay_calls/program.rs)
 pairs parsed declarations with elaborated definitions. It checks nominal
 names before encoding sums of products, matches binder positions against
 fresh keys and retains written list specializations on patterns. The
@@ -524,6 +539,116 @@ A recursive call beyond the visited prefix
 has a source position but no recorded arguments. Agda cannot interpret
 such a call as a completed return.
 
+A recursive branch can also build the next fields and pass new functions.
+In `recursive-dependent-substitution`, the first field becomes
+`change(i, p)`. The second now needs type `D(i, change(i, p))`, which
+`move(i, p, q)` supplies. Replacing the next `change` and `move` by
+projections lets `read` serve as the next callback. Changing just the
+fields or just the functions can still leave the return type wrong.
+
+The [spine reader](../../crates/sporec-typeck/src/replay_calls/program/indexed/spine.rs)
+reads the written operands by name and the elaborated operands by key.
+It checks the leading index of each application before projecting the
+remaining expressions. A callback binds its own arguments. In
+`recursive-dependent-pullback`, the hidden argument `i => F(n)` and the
+callback `i => k(n)` both use the caller's `n` even as the data argument
+changes to `x`. Each dependent domain in the group uses the same choice
+of index. The [core substitution](../../crates/sporec-typeck/src/core.rs)
+renames binders that would capture a free variable in an actual, even
+when the caller and callee share a key on recursive entry. In
+`recursive-generic-caller-index`, specializing by `n ~= n` before
+passing `x` leaves the obligation `n ~= n` in the caller's scope.
+
+`recursive-dependent-mixed-families` passes `B` and `C` by name but
+changes the middle family to `(i, a) => D(i, change(i, a))`.
+The original `change` still works. The original `k` fails on its third
+domain in `recursive-dependent-stale-domain`, even though its result is
+still `C(i)`. Agda checks a named operation on the same fresh arguments
+as an explicit body. A named family contributes no closure call. An
+abstraction such as `i => B(i)` contributes a call to the captured `B`.
+
+The recorder sees each supplied family before the checker compares its
+type with the target. It specializes each domain with the earlier values
+and rechecks the preceding target after its level variables have been
+solved. It then uses the actual families and explicit arguments together
+to reconstruct the next domain. A rejected function body has its own
+observation in its local scope. A successful call must retain both
+argument groups. `Returns.Suffix` checks the same prefix and the return
+after substituting the operations.
+
+Four variants of `recursive-dependent-substitution` keep the old
+`q`, `move`, `k` or pair `p, q`. The first three stop at positions 1,
+3 and 5, counting from zero after the data arguments. In the fourth
+variant all six arguments pass. Position 6 compares the result with
+the branch target and rejects the call.
+
+In `recursive-dependent-reindex`, the replacement for `D` changes the
+prefix needed by the replacement for `C`. Passing the old `q` fails
+at position 1. Passing the old family `C` in
+`recursive-dependent-stale-family` stops before the first data argument.
+`family-at 2` distinguishes this from `operand-at 2`.
+The recorded `preparing` site has written syntax but no observed data
+arguments. Agda rules out every explicit suffix for that group.
+
+For accepted definitions the reader also compares the completed call
+with the published body. Each generated `answer` compares a fully
+applied term from head reduction with the expression derived by
+following the recorded source sites in Agda.
+The general proof in `Invocation` uses the termination argument for each
+typed input, independently of the sample calls.
+
+The [return reader](../../crates/sporec-typeck/src/replay_calls/program/indexed/continuation.rs)
+keeps the recursive result available while checking subsequent pure
+applications. In `recursive-return-chain`, `y` is the recursive result,
+`d = prove(n, p, y)` and `e` has type `E(n, p, y, d)`. The final call can
+use the expansion of `d`. Switching to `choose(n, p, y)` in
+`recursive-return-stale-index` leaves the previously checked `e` at the
+wrong index. The reader uses the inferred type even for an unannotated
+initializer. It checks the resolved let key, its type and its equation
+in the live environment. It then specializes each following domain with
+the operands actually seen. `post-at` gives the first failing statement
+and the path of argument positions within it. An unused binding still
+has to typecheck.
+
+In `recursive-return-direct`, the second argument of `step` must have
+type `C(n)`. Passing `1` to the recursive call changes it to `C(1)`.
+In `recursive-return-wrong-index`, `Open.refute` checks this leading
+index failure at the child. Only disagreements in the later family or
+field arguments go through `Suffix.refute` for a continuation.
+
+For an inline child, the recorder sees earlier siblings first. In
+`recursive-return-inline` two applications enclose the child. Both
+must receive a result at `next(n)`, even though the enclosing branch
+returns a value at `first(n)`. The reader pairs the source with the
+published body independently, including the exact location of the call.
+An inline result has one written occurrence. A let-bound result may be
+reused.
+
+A second projection of the checked body preserves the data lets,
+matches and guards. At each terminal it pairs a branch number with the
+checked call. Reducing the pair to its head selects the branch without
+forcing the call. Its actual implicit and explicit arguments specialize
+both the declared result type and the next invocation. The checker
+reduces the child itself, even if its result will be discarded.
+For the original call and each child, the reader rebuilds the target
+and the returned term from the positional expressions sent to Agda.
+The checker must convert them to the instantiated declaration and the
+original call in both directions. A cutoff prevents export.
+
+Agda checks the ordered paths and caller data in `visits`, each child's
+specialized indices and returned expression in `children`, and the
+original result in `answer`. All three use one `CallTrace.Chain`.
+Repeated visits to a branch can have different callbacks and results.
+The limit on sample generation can only prevent export. It supplies no
+termination evidence.
+
+The [flow projection](../../crates/sporec-typeck/src/termination/flow/replay.rs)
+recovers each captured call from the body in lexical order, skipping
+parameter annotations. It retains the implicit group behind the explicit
+arguments. Agda checks the input and closure columns separately. Direct
+references preserve their origins. Computed fields, newly bound functions
+and an index saved from the caller supply no data descent.
+
 [Recursive substitution](../../crates/sporec-typeck/src/replay_calls/program/recursion.rs)
 renames binders in the written result before substituting all arguments
 at once. The reader checks this syntax against the key-based substitution
@@ -549,8 +674,9 @@ machine slots with the original calls under that assignment.
 reconstructed observations and the logs and heads emitted by the checker.
 The observation retains the original query and lookup policy.
 `Chosen.Replies` instantiates its saved arguments at each typed invocation.
-Forcing each of the three replies recovers the index of the initial call,
-even if the input list or the seed changed along the way.
+Each step retains the raw index and the one projected through its
+family argument. The latter must agree with the initial index after
+composition, even when the new data argument selects a different value.
 
 `Chosen.AccessLog.replay` permits a larger evaluation allowance and
 any changes outside the requested definitions. It needs the same answers
@@ -562,12 +688,52 @@ remain separate from the local typing and conversion proofs.
 
 `Chosen.applies` requires the last site to be a direct call.
 `Application.After.from-site` identifies its result after any later
-kernel substitution. Every indexed return uses `Family.WithFields`,
-including a call with no further arguments. It checks the length of
-the field telescope against `fieldCount`. `Suffix.Bind` opens its fields as
-kernel variables and `Suffix.Supply` applies typed arguments to the same
-callback. `Supply.After.same-result` shows that assigning those arguments
-to the variables gives the same result in the dependent target type.
+kernel substitution. When the only operation is the final callback,
+the result uses every field in order and the suffix is unchanged,
+the reader also instantiates `Family.WithFields`. This includes calls
+without further arguments.
+It checks the length of the field telescope against `fieldCount`.
+`Suffix.Bind` opens its fields as kernel variables and `Suffix.Supply`
+applies typed arguments to the same callback. `Supply.After.same-result`
+shows that assigning those arguments to the variables gives the same
+result in the dependent target type.
+
+Every accepted indexed replay uses `BranchKernel.Recursive`. The ordinary
+forwarding case has the identity substitution. With no recursive call,
+the same derivation ends after one site. `AtStep.domains` maps every
+well-typed prefix of every family back through the preceding calls.
+`same-motive` identifies the two targets when the preceding calls
+all forward their results. `same-result` compares resuming the pending
+computations with running from the caller. In
+`recursive-dependent-captured-fields` an outer field and a fresh
+argument can have different values in this very frame.
+`recursive-dependent-rebound-fields` checks the distinction inside the
+last callback.
+
+`from-source` substitutes the actual inputs into the typing of the
+expanded source. Independently, `preserves` derives the result typing at
+each recursive call. At any visit, `at-child` types the residual source
+at the current target. `ContextAt.body-typed` types the pending source
+with a free variable for that result. `from-here` restores the initial
+target and `same-source` identifies the resumed value with the entire
+expansion in the initial frame. `Kernel.After` interprets both typings
+and the identity between the results under further substitution.
+
+The fragment has an ordered sequence of field families over the leading
+index and all preceding fields. A result family may use a prefix. Each
+family may recompute its arguments using declared pure operations and
+fields. The common leading index can follow the data or stay at the
+caller's index. Later families can depend on the whole prefix including
+the returned value, even when the result family uses only part of it.
+[Branching folds](#verify-branching-folds-from-source) extend this case to
+several independent requests and matching on their results.
+
+In `recursive-dependent-guarded-reindex` one recursive arm passes new
+fields and another also rebuilds the third family. Both use a transparent
+helper in another module. `Given.output-index` and `Given.actual` come
+from the same selection. Each closed sample compares them with the
+index and full application exposed by the original checker, even though
+only the first of three fields occurs in the result type.
 
 For a recursive `Id`, `Identity` records both endpoint comparisons at
 each site and `Iteration.Equation` propagates the second along the same
@@ -579,6 +745,80 @@ endpoints, including when the data arguments occur in a different order.
 A separate source may reuse this endpoint proof via `Family.Via` only
 for the same checked program, direct matrix table and two endpoints.
 A proof for all inputs still cannot license a blocked `refl`.
+
+#### Verify branching folds from source
+
+To compare one accepted branching fold with its actual checker derivation,
+use the matching `spore-spec` checkout and the source path. The file does
+not need a catalog entry. Both readers consume the same byte snapshot.
+
+```bash
+export SPORE_SPEC="$(cd ../spore-spec && pwd)"
+fold="$SPORE_SPEC/spec/conformance/cases/static/accept/recursive-result-binary-tree.sp"
+mise run replay:calls --fold "$fold" --keep
+mise run replay:calls --fold "$fold" --source-only
+mise run replay:calls --source-only
+```
+
+The first command checks `SourceFolds.Input.Proof`, the compiler's
+`ObservedFold` and their agreement in `ObservedSources.Input`. The
+second checks the first proof alone. A compiler rejection or unsupported
+projection fails the paired command. There is no automatic fallback.
+The last command checks the `recursive-siblings-*` and `recursive-result-*`
+sources in both the accept and reject directories without calling Rust.
+
+Pass a regular file you intend to check. The task opens it once and
+sends its bytes to the [input bridge](replay_sources.py) on standard input.
+The bridge preserves ASCII bytes including CR, LF and tabs. Paired replay
+also gives the Rust observer that snapshot. Generated files have fixed
+names in a private temporary directory. The bridge creates them exclusively.
+
+Agda reads the text through the end of the file. The proof needs no Rust
+syntax tree, expected return value, sample input or termination table. `SourceCertificate`
+checks all sites using strict descent on the first input alone. The
+allowance of 128 limits conversion search. It puts no bound on the input
+size or recursion depth of `Proof.execute`.
+
+The ordinary `mise run replay:calls` additionally checks the projection
+from the [compiler](../../crates/sporec-typeck/src/replay_calls/program/indexed/block.rs).
+
+- Each request has a position, a data spine, specialized fields and
+  callbacks. The checker supplies local types, branch environments,
+  join comparisons and size matrices. Three calls inside one expression
+  are three occurrences even if two use identical arguments. One strict
+  descent cannot justify another call on the original input.
+- In `recursive-result-binary-tree` the two children come from
+  `next(true)` and `next(false)`. Both can yield a value in `C(n)`.
+  A proof about the left payload cannot be silently reused for the
+  right one. Reopening the same result or checking two identical
+  applications can identify the payloads. The log retains which
+  result was actually matched.
+- The data selector, result constructors and selected result arms
+  are observed with the checker's own reduction. The observer records
+  entries, children, selections and joined values in order. It limits
+  fixture generation to 4,096 visits and 64 parent calls. An exhausted
+  limit fails the observation. Inputs in skipped rows are still checked
+  statically. A failed inference reports its prefix and first fault,
+  leaving the rest universally quantified until the text supplies it.
+- In `ObservedSources`, `same` checks the query, telescope, return mode
+  and full block layout. On acceptance the compiler's matrices justify
+  another execution for all inputs in the model. `Agrees` identifies
+  its index, answer and complete event log with the source proof.
+  On a typing error the reported fault refutes the source judgment.
+  `recursive-siblings-no-descent` typechecks locally but refutes
+  well-foundedness of the recorded call relation.
+
+The direct reader covers one pure fold over `List[Int]` or the illustrated
+binary tree, with explicit families and operations, an optional Boolean
+guard parameter and either a family result or a two-case sum with a
+single payload. It validates the declarations of supported user-defined
+sums. Recursive inputs may use the caller and its data pattern. They
+cannot yet consume an earlier recursive answer. Arbitrary type constructor
+replacement, mutual recursion, general termination measures and runtime
+arrows are outside this reader. An unsupported file or exhausted search
+gives no certificate. The result is about the fragment's semantics.
+Rust elaboration and reduction are observed on selected programs and
+inputs. Code generation and runtime behavior are separate obligations.
 
 #### Unfolding across modules
 
@@ -692,11 +932,6 @@ obtains that equation from the successful probe or the excluded
 Boolean of an earlier unguarded row. Thus in
 `conversion-known-condition-consumer` a second test inside `shift`
 still sees `0` and computes `5`.
-
-The program reader handles pure data definitions and recursive returns
-that forward their family, dependent fields and callback unchanged.
-Explicit termination measures, arbitrary changes of the dependent
-telescope and runtime arrows remain outside this proof.
 
 The same typed assignment determines the two endpoint runs and the
 witness run in `Arms.For.Client.Probe.AtInput`. Each `Explanation` retains

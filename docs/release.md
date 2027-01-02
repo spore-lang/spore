@@ -27,6 +27,12 @@ Windows builds are intentionally excluded for now.
 
 ## Pipeline Stages
 
+Pull requests run the build and smoke checks below except for changes that
+only add or edit the two top-level READMEs or Markdown guides directly under
+`docs/`. Those changes still verify release metadata. When `README.md`
+changes, CI also builds the source distribution and checks its README and
+PyPI description against the checkout. Tag builds always run the full pipeline.
+
 1. **Prepare & Verify**: Resolves the workspace release version from
    `Cargo.toml`. On `v*` tag pushes, checks tag/version match, `origin/main`
    ancestry, template manifest parsing, `cargo check --workspace --all-targets --locked`,

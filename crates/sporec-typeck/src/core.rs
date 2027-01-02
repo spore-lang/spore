@@ -38,6 +38,7 @@ type Fixed = BTreeMap<*const Form, Weak<Form>>;
 
 pub(super) struct LocalSubst {
     terms: Subst,
+    range: Range,
     fixed: std::cell::RefCell<Fixed>,
 }
 
@@ -45,6 +46,7 @@ impl LocalSubst {
     pub fn new(terms: Subst) -> Self {
         Self {
             terms,
+            range: Range::default(),
             fixed: std::cell::RefCell::default(),
         }
     }
@@ -54,7 +56,7 @@ impl LocalSubst {
     }
 
     pub fn apply(&self, term: &T) -> T {
-        term.sub_in::<true>(&self.terms, &mut self.fixed.borrow_mut())
+        term.sub_in::<true>(&self.terms, &self.range, &mut self.fixed.borrow_mut())
     }
 }
 
@@ -426,11 +428,26 @@ impl Pat {
             _ => {}
         }
     }
+    fn rename(&self, f: &mut impl FnMut(&str) -> String) -> Self {
+        match self {
+            Pat::Bind(n) => Pat::Bind(f(n)),
+            Pat::Record(tag, fields) => Pat::Record(
+                tag.clone(),
+                fields
+                    .iter()
+                    .map(|(k, p)| (k.clone(), p.rename(f)))
+                    .collect(),
+            ),
+            _ => self.clone(),
+        }
+    }
+    fn binds(&self, key: &str) -> bool {
+        let mut found = false;
+        self.for_each_binder(&mut |k| found |= k == key);
+        found
+    }
     pub(super) fn binders(&self, keys: &mut Vec<String>) {
         self.for_each_binder(&mut |n| keys.push(n.to_owned()));
-    }
-    fn shadow(&self, scope: &mut Cow<'_, Subst>) {
-        self.for_each_binder(&mut |n| shadow_name(scope, n));
     }
 }
 impl T {
@@ -571,20 +588,21 @@ impl T {
     // Keep that DAG shared through subsequent substitutions. The original
     // term owns every key for the lifetime of this one traversal.
     pub fn sub(&self, subst: &Subst) -> Self {
-        self.sub_in::<false>(subst, &mut Fixed::new())
+        self.sub_in::<false>(subst, &Range::default(), &mut Fixed::new())
     }
 
-    fn sub_in<const KEEP: bool>(&self, subst: &Subst, fixed: &mut Fixed) -> Self {
+    fn sub_in<const KEEP: bool>(&self, subst: &Subst, range: &Range, fixed: &mut Fixed) -> Self {
         fn visit<const KEEP: bool>(
             t: &T,
             sub: &Subst,
+            range: &Range,
             seen: &mut BTreeMap<*const Form, T>,
             fixed: &mut Fixed,
             left: u8,
         ) -> T {
             if left == 0 {
                 return super::descend(|| {
-                    visit::<KEEP>(t, sub, seen, fixed, T::STACK_CHECK_INTERVAL)
+                    visit::<KEEP>(t, sub, range, seen, fixed, T::STACK_CHECK_INTERVAL)
                 });
             }
             let shared = Rc::strong_count(&t.0) > 1;
@@ -595,11 +613,11 @@ impl T {
             if shared && let Some(result) = seen.get(&key) {
                 return result.clone();
             }
-            let result = t.sub_step(sub, &mut |child, inner| {
-                // Under binders substitution can only lose entries. A
-                // shadowed name starts a separate substitution environment.
-                if inner.len() == sub.len() {
-                    visit::<KEEP>(child, inner, seen, fixed, left - 1)
+            let result = t.sub_step(sub, range, &mut |child, inner| {
+                // A local may be shadowed or renamed. A renaming can
+                // replace a binding without changing the map's size.
+                if std::ptr::eq(inner, sub) {
+                    visit::<KEEP>(child, inner, range, seen, fixed, left - 1)
                 } else {
                     super::descend(|| child.sub(inner))
                 }
@@ -617,13 +635,15 @@ impl T {
         visit::<KEEP>(
             self,
             subst,
+            range,
             &mut BTreeMap::new(),
             fixed,
             Self::STACK_CHECK_INTERVAL,
         )
     }
 
-    fn sub_step(&self, subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Self {
+    fn sub_step(&self, subst: &Subst, range: &Range, go: &mut impl FnMut(&T, &Subst) -> T) -> Self {
+        let nested = || Binders::new(self, subst, range);
         match &**self {
             Local(n) | Meta(n) => subst.get(n).cloned().unwrap_or_else(|| self.clone()),
             Nominal(n, xs) if n == "#purity" => {
@@ -646,13 +666,13 @@ impl T {
                     .map(|(k, v)| (k.clone(), go(v, subst)))
                     .collect(),
             ),
-            Predicate(cs) => Predicate(sub_tests(cs, &mut Cow::Borrowed(subst), go)).into(),
+            Predicate(cs) => Predicate(nested().tests(cs, None, go)).into(),
             // β-reduction of an eliminator reinserts its step inside
             // itself. The inner copy binds the same keys again.
             Lambda(ps, body) | Forall(ps, body) => {
-                let mut inner = Cow::Borrowed(subst);
-                let ps = telescope(ps, &mut inner, go);
-                let body = go(body, &inner);
+                let mut inner = nested();
+                let ps = inner.telescope(ps, go);
+                let body = go(body, &inner.terms);
                 if matches!(&**self, Lambda(..)) {
                     Lambda(ps, body)
                 } else {
@@ -660,11 +680,15 @@ impl T {
                 }
                 .into()
             }
-            Sigma(ps) => Sigma(telescope(ps, &mut Cow::Borrowed(subst), go)).into(),
+            Sigma(ps) => Sigma(nested().telescope(ps, go)).into(),
             Let(key, x, r) => {
-                let mut inner = Cow::Borrowed(subst);
-                shadow_name(&mut inner, key);
-                Let(key.clone(), go(x, subst), go(r, &inner)).into()
+                let mut inner = nested();
+                Let(
+                    inner.bind(key, |n| r.free(n)),
+                    go(x, subst),
+                    go(r, &inner.terms),
+                )
+                .into()
             }
             Rebuild {
                 input,
@@ -672,29 +696,46 @@ impl T {
                 value,
                 body,
             } => {
-                let mut inner = Cow::Borrowed(subst);
-                shadow_name(&mut inner, input);
-                shadow_name(&mut inner, recur);
+                let mut inner = nested();
+                let used = |n: &str| n != input && n != recur && body.free(n);
                 Rebuild {
-                    input: input.clone(),
-                    recur: recur.clone(),
+                    input: inner.bind(input, used),
+                    recur: inner.bind(recur, used),
                     value: go(value, subst),
-                    body: go(body, &inner),
+                    body: go(body, &inner.terms),
                 }
                 .into()
             }
-            Match(x, arms) => Match(go(x, subst), sub_branches(arms, subst, go)).into(),
+            Match(x, arms) => Match(
+                go(x, subst),
+                arms.iter()
+                    .map(|(head, body)| {
+                        let mut inner = nested();
+                        let pattern = inner.pattern(&head.pattern, &head.guards, Some(body));
+                        let guards = inner.tests(&head.guards, Some(body), go);
+                        (ArmHead { pattern, guards }, go(body, &inner.terms))
+                    })
+                    .collect(),
+            )
+            .into(),
             Cube(names, b, faces) => {
-                let mut inner = Cow::Borrowed(subst);
-                for k in names {
-                    shadow_name(&mut inner, k);
-                }
+                let mut inner = nested();
+                let names = names
+                    .iter()
+                    .map(|n| inner.bind(n, |k| self.free(k)))
+                    .collect();
+                let rename = |n: &str, b| {
+                    Face::End(
+                        inner.terms.get(n).and_then(T::head).unwrap_or(n).to_owned(),
+                        b,
+                    )
+                };
                 Cube(
-                    names.clone(),
-                    go(b, &inner),
+                    names,
+                    go(b, &inner.terms),
                     faces
                         .iter()
-                        .map(|(p, x)| (p.clone(), go(x, &inner)))
+                        .map(|(p, x)| (p.rename(&rename), go(x, &inner.terms)))
                         .collect(),
                 )
                 .into()
@@ -708,9 +749,9 @@ impl T {
             )
             .into(),
             Pi(xs, e, r) => {
-                let mut inner = Cow::Borrowed(subst);
-                let xs = telescope(xs, &mut inner, go);
-                Pi(xs, e.sub(&inner), go(r, &inner)).into()
+                let mut inner = nested();
+                let xs = inner.telescope(xs, go);
+                Pi(xs, e.sub(&inner.terms), go(r, &inner.terms)).into()
             }
             _ => {
                 // For these forms substitution only maps the children.
@@ -851,18 +892,79 @@ impl T {
             | Float(_) | ByteArray(_) | Text(_) | Bool(_) | Unit | Natural(_) | Meta(_) => false,
         }
     }
+    // A shared term can be in scope on one path and shadowed on
+    // another. Stop at the binder, before marking any of its scope
+    // as seen. The binder's own type or initializer remains open.
+    fn visible_children(&self, key: &str, mut visit: impl FnMut(&T) -> bool) -> bool {
+        match &**self {
+            Pi(ps, ..) | Forall(ps, _) | Lambda(ps, _) | Sigma(ps) => {
+                self.visible_slots(ps, key, visit)
+            }
+            Let(k, x, _) if k == key => visit(x),
+            Rebuild {
+                input,
+                recur,
+                value,
+                ..
+            } if input == key || recur == key => visit(value),
+            Cube(names, ..) if names.iter().any(|n| n == key) => false,
+            Predicate(cs) => visible_tests(cs, None, key, visit),
+            Match(x, arms) => {
+                visit(x)
+                    || arms.iter().any(|(head, body)| {
+                        !head.pattern.binds(key)
+                            && visible_tests(&head.guards, Some(body), key, &mut visit)
+                    })
+            }
+            _ => self.any_child(visit),
+        }
+    }
+
+    // Also used on the remaining domains after a particular binder.
+    fn visible_slots(&self, ps: &[Slot], key: &str, mut visit: impl FnMut(&T) -> bool) -> bool {
+        for p in ps {
+            if visit(&p.ty) {
+                return true;
+            }
+            if p.key == key {
+                return false;
+            }
+        }
+        match &**self {
+            Pi(_, purity, result) => purity.iter().any(&mut visit) || visit(result),
+            Lambda(_, body) | Forall(_, body) => visit(body),
+            Sigma(_) => false,
+            _ => unreachable!("only telescopes have slots"),
+        }
+    }
+
     pub(super) fn free(&self, key: &str) -> bool {
-        // Use the same binding scopes as substitution, in particular
-        // those introduced inside a multi-condition evidence type.
-        self.contains(key)
-            && self
-                .sub(&Subst::from([(key.into(), T::local("#free"))]))
-                .contains("#free")
+        distinct([self], Some(key), |v| {
+            v.local_names().iter().any(|n| n == key)
+        })
     }
     pub fn contains(&self, key: &str) -> bool {
         self.any(&|v| v.local_names().iter().any(|n| n == key))
     }
 }
+// A condition's value is outside the scope of its own pattern.
+fn visible_tests(
+    tests: &[(Pat, T)],
+    body: Option<&T>,
+    key: &str,
+    mut visit: impl FnMut(&T) -> bool,
+) -> bool {
+    for (pat, value) in tests {
+        if visit(value) {
+            return true;
+        }
+        if pat.binds(key) {
+            return false;
+        }
+    }
+    body.is_some_and(visit)
+}
+
 // Most binders do not occur in the substitution, especially when applying
 // universe solutions. Copy the map only on the first actual shadowing.
 fn shadow_name(scope: &mut Cow<'_, Subst>, key: &str) {
@@ -879,49 +981,168 @@ pub(super) fn map_slots(xs: &[Slot], mut ty: impl FnMut(&Slot) -> T) -> Vec<Slot
         .collect()
 }
 
-fn telescope(
-    xs: &[Slot],
-    scope: &mut Cow<'_, Subst>,
-    go: &mut impl FnMut(&T, &Subst) -> T,
-) -> Vec<Slot> {
-    map_slots(xs, |x| {
-        let ty = go(&x.ty, scope);
-        shadow_name(scope, &x.key);
-        ty
-    })
+// Name queries see the same shared value graphs as substitution.
+// A newly supplied argument can have exponentially many paths to
+// one leaf. Never follow those paths individually to test freshness.
+fn distinct<'a>(
+    roots: impl IntoIterator<Item = &'a T>,
+    free: Option<&str>,
+    mut check: impl FnMut(&Form) -> bool,
+) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut stack = Vec::new();
+    let mut visit = |t: &T, stack: &mut Vec<T>| {
+        if Rc::strong_count(&t.0) > 1 && !seen.insert(Rc::as_ptr(&t.0)) {
+            return false;
+        }
+        if !matches!(&**t, Local(_) | Meta(_) | Universe(_)) {
+            stack.push(t.clone());
+        }
+        check(t)
+    };
+    if roots.into_iter().any(|t| visit(t, &mut stack)) {
+        return true;
+    }
+    while let Some(t) = stack.pop() {
+        let examine = |child: &T| visit(child, &mut stack);
+        if match free {
+            Some(key) => t.visible_children(key, examine),
+            None => t.any_child(examine),
+        } {
+            return true;
+        }
+    }
+    false
 }
 
-fn sub_tests(
-    tests: &[(Pat, T)],
-    subst: &mut Cow<'_, Subst>,
-    go: &mut impl FnMut(&T, &Subst) -> T,
-) -> Vec<(Pat, T)> {
-    tests
-        .iter()
-        .map(|(pat, x)| {
-            let value = go(x, subst);
-            pat.shadow(subst);
-            (pat.clone(), value)
+#[derive(Default)]
+struct Range(std::cell::OnceCell<BTreeSet<String>>);
+
+impl Range {
+    // Check free occurrences only for possible conflicts. A traversal
+    // with no binders never needs to inspect the substitution range.
+    fn keys(&self, subst: &Subst) -> &BTreeSet<String> {
+        self.0.get_or_init(|| {
+            let mut keys = BTreeSet::new();
+            distinct(subst.values(), None, |v| {
+                keys.extend(v.local_names().iter().cloned());
+                false
+            });
+            keys
         })
-        .collect()
+    }
 }
 
-fn sub_branches(arms: &[Arm], subst: &Subst, go: &mut impl FnMut(&T, &Subst) -> T) -> Alternatives {
-    arms.iter()
-        .map(|(head, body)| {
-            let mut inner = Cow::Borrowed(subst);
-            head.pattern.shadow(&mut inner);
-            let guards = sub_tests(&head.guards, &mut inner, go);
-            (
-                ArmHead {
-                    pattern: head.pattern.clone(),
-                    guards,
-                },
-                go(body, &inner),
-            )
-        })
-        .collect()
+// Every caller occurrence stays free when an eliminator, recursive
+// specialization or captured function re-enters the same declaration.
+// Copy the map only at an actual shadowing or alpha-renaming.
+struct Binders<'a> {
+    owner: &'a T,
+    original: &'a Subst,
+    range: &'a Range,
+    terms: Cow<'a, Subst>,
 }
+
+impl<'a> Binders<'a> {
+    fn new(owner: &'a T, original: &'a Subst, range: &'a Range) -> Self {
+        Self {
+            owner,
+            original,
+            range,
+            terms: Cow::Borrowed(original),
+        }
+    }
+
+    // An unused later binder can shadow a generated key even when
+    // the original body did not contain a reference to it.
+    fn reserved(&self, key: &str) -> bool {
+        match &**self.owner {
+            Pi(ps, _, _) | Lambda(ps, _) | Forall(ps, _) | Sigma(ps) => {
+                ps.iter().any(|p| p.key == key)
+            }
+            Predicate(ts) => ts.iter().any(|(p, _)| p.binds(key)),
+            Match(_, arms) => arms.iter().any(|(head, _)| {
+                head.pattern.binds(key) || head.guards.iter().any(|(p, _)| p.binds(key))
+            }),
+            Rebuild { input, recur, .. } => input == key || recur == key,
+            Cube(names, ..) => names.iter().any(|n| n == key),
+            _ => false,
+        }
+    }
+
+    // Only a use inside the binder can cause capture. Renaming a
+    // pattern because of a substitution in the scrutinee alone would
+    // keep changing the neutral match during recursive unfolding.
+    fn bind(&mut self, key: &str, used: impl Fn(&str) -> bool) -> String {
+        shadow_name(&mut self.terms, key);
+        if key == "_"
+            || self.terms.is_empty()
+            || !self.range.keys(self.original).contains(key)
+            || !self.terms.iter().any(|(from, v)| v.free(key) && used(from))
+        {
+            return key.to_owned();
+        }
+        // The spelling is deterministic and outside the source
+        // alphabet. Preserve the name after '#' for diagnostics.
+        let mut fresh = format!("#fresh:{key}");
+        while self.reserved(&fresh)
+            || self.terms.contains_key(&fresh)
+            || self.range.keys(self.original).contains(&fresh)
+            || distinct([self.owner], None, |v| v.local_names().contains(&fresh))
+            || self
+                .terms
+                .values()
+                .any(|v| matches!(&**v, Local(n) if n == &fresh))
+        {
+            fresh = format!("#fresh:{fresh}");
+        }
+        self.terms.to_mut().insert(key.to_owned(), T::local(&fresh));
+        fresh
+    }
+
+    fn telescope(&mut self, xs: &[Slot], go: &mut impl FnMut(&T, &Subst) -> T) -> Vec<Slot> {
+        let owner = self.owner;
+        xs.iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let ty = go(&x.ty, &self.terms);
+                let key = self.bind(&x.key, |n| {
+                    owner.visible_slots(&xs[i + 1..], n, |t| t.free(n))
+                });
+                Slot {
+                    key,
+                    ty,
+                    ..x.clone()
+                }
+            })
+            .collect()
+    }
+
+    fn pattern(&mut self, pat: &Pat, rest: &[(Pat, T)], body: Option<&T>) -> Pat {
+        pat.rename(&mut |k| {
+            self.bind(k, |n| {
+                !pat.binds(n) && visible_tests(rest, body, n, |t| t.free(n))
+            })
+        })
+    }
+
+    fn tests(
+        &mut self,
+        tests: &[(Pat, T)],
+        body: Option<&T>,
+        go: &mut impl FnMut(&T, &Subst) -> T,
+    ) -> Vec<(Pat, T)> {
+        tests
+            .iter()
+            .enumerate()
+            .map(|(i, (pat, x))| {
+                let value = go(x, &self.terms);
+                (self.pattern(pat, &tests[i + 1..], body), value)
+            })
+            .collect()
+    }
+}
+
 pub fn sub_slots(xs: &[Slot], subst: &Subst) -> Vec<Slot> {
     map_slots(xs, |x| x.ty.sub(subst))
 }
@@ -1238,6 +1459,223 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recursive_specialization_preserves_the_outer_index() {
+        let check = |call: &str| {
+            let source = format!(
+                "fn down[A: Type@<0>](xs: List[Int], n: Int, v: A) -> Int {{
+                    match xs {{
+                        List[Int].Empty {{}} => n,
+                        List[Int].Item {{ value: let x, rest: let tail }} => {call},
+                    }}
+                }}"
+            );
+            crate::check(&[sporec_parser::parse(&source).unwrap()])
+        };
+        for call in [
+            "down[n ~= n](tail, x, refl(n))",
+            "{ let step = down[n ~= n]; step(tail, x, refl(n)) }",
+        ] {
+            check(call).unwrap();
+            let bad = call.replace("refl(n)", "refl(x)");
+            assert_eq!(check(&bad).unwrap_err().code, "type_mismatch");
+        }
+    }
+
+    #[test]
+    fn instantiating_a_closure_separates_free_and_bound_occurrences() {
+        let a = Slot::new("a", T::builtin("Int"));
+        let b = Slot::new("b", T::builtin("Int"));
+        let pair = T::from(Nominal("Pair".into(), vec![a.term(), b.term()]));
+        let nested = pair.lambda(std::slice::from_ref(&b)).lambda(&[a]);
+        let arg = T::from(Integer(42.into()));
+        let call = nested.call(vec![b.term()]).call(vec![arg.clone()]);
+        assert_eq!(
+            Image::default().whnf(&call),
+            T::from(Nominal("Pair".into(), vec![b.term(), arg]))
+        );
+    }
+
+    #[test]
+    fn simultaneous_substitution_under_recursive_callbacks() {
+        let branch = |callback: &str| {
+            let source = format!(
+                "fn down[F: Int -> Type@<0>](xs: List[Int], n: Int, k: (i: Int) -> F(i)) -> F(n) {{
+                    match xs {{
+                        List[Int].Empty {{}} => k(n),
+                        List[Int].Item {{ value: let x, rest: let tail }} =>
+                            down[i => F(n)](tail, x, i => k({callback})),
+                    }}
+                }}"
+            );
+            crate::check(&[sporec_parser::parse(&source).unwrap()])
+        };
+        branch("n").unwrap();
+        assert_eq!(branch("x").unwrap_err().code, "type_mismatch");
+    }
+
+    #[test]
+    fn a_renaming_of_equal_map_length_still_splits_the_cache() {
+        let x = T::local("x");
+        let y = T::local("y");
+        let shared = T::from(Witness(vec![x.clone(), y.clone()]));
+        let nested = T::from(Let("y".into(), shared.clone(), shared));
+        let n = T::from(Integer(7.into()));
+        let applied = nested.sub(&Subst::from([
+            ("x".into(), y.clone()),
+            ("y".into(), n.clone()),
+        ]));
+        let Let(fresh, before, after) = &*applied else {
+            panic!()
+        };
+        assert_ne!(fresh, "y");
+        assert_eq!(*before, T::from(Witness(vec![y.clone(), n])));
+        assert_eq!(*after, T::from(Witness(vec![y, T::local(fresh)])));
+    }
+
+    #[test]
+    fn a_saved_value_survives_pattern_guard_and_dimension_binders() {
+        let x = T::local("x");
+        let y = T::local("y");
+        let pair = T::from(Witness(vec![x.clone(), y.clone()]));
+        let arm = ArmHead {
+            pattern: Pat::Record("P".into(), vec![("value".into(), Pat::Bind("y".into()))]),
+            guards: vec![(Pat::Bind("z".into()), pair.clone())],
+        };
+        let t = T::from(Match(
+            y.clone(),
+            vec![(arm, T::from(Witness(vec![pair, T::local("z")])))],
+        ));
+        let sub = Subst::from([("x".into(), y.clone())]);
+        let applied = t.sub(&sub);
+        let Match(_, arms) = &*applied else { panic!() };
+        let (head, _) = &arms[0];
+        let mut bound = vec![];
+        head.pattern.binders(&mut bound);
+        assert_ne!(bound[0], "y");
+        assert_eq!(
+            head.guards[0].1,
+            T::from(Witness(vec![y.clone(), T::local(&bound[0])]))
+        );
+        let dim = T::from(At(x, vec!["y".into()], T::universe(0)));
+        let cube = T::from(Cube(
+            vec!["y".into()],
+            dim,
+            vec![(Face::End("y".into(), true), T::local("x"))],
+        ));
+        let result = cube.sub(&sub);
+        let Cube(names, body, walls) = &*result else {
+            panic!()
+        };
+        assert_ne!(names[0], "y");
+        assert_eq!(*body, T::from(At(y.clone(), names.clone(), T::universe(0))));
+        assert_eq!(*walls, vec![(Face::End(names[0].clone(), true), y)]);
+    }
+
+    #[test]
+    fn an_actual_used_only_outside_the_scope_preserves_the_binder() {
+        let y = T::local("y");
+        let pat = Pat::Bind("y".into());
+        let terms = |arg: T| {
+            [
+                Pi(
+                    vec![Slot::new("y", arg.clone())],
+                    Purity::default(),
+                    y.clone(),
+                ),
+                Let("y".into(), arg.clone(), y.clone()),
+                Rebuild {
+                    input: "y".into(),
+                    recur: "go".into(),
+                    value: arg.clone(),
+                    body: y.clone(),
+                },
+                Predicate(vec![(pat.clone(), arg.clone()), (Pat::Any, y.clone())]),
+                Match(
+                    arg.clone(),
+                    vec![plain_arm(pat.clone(), y.clone()), plain_arm(Pat::Any, arg)],
+                ),
+            ]
+            .map(T::from)
+        };
+        let sub = Subst::from([("x".into(), y.clone())]);
+        assert_eq!(terms(T::local("x")).map(|t| t.sub(&sub)), terms(y.clone()));
+    }
+
+    #[test]
+    fn free_occurrences_are_local_to_each_binding_scope() {
+        let x = Slot::new("x", T::builtin("Int"));
+        let t = x.term();
+        let bound = t.lambda(std::slice::from_ref(&x));
+        assert!(!bound.free("x"));
+        assert!(T::from(Witness(vec![t.clone(), bound])).free("x"));
+        assert!(T::from(Let(x.key.clone(), t.clone(), t.clone())).free("x"));
+        assert!(T::from(Sigma(vec![Slot::new("x", t.clone())])).free("x"));
+        let shadow = Pat::Bind(x.key.clone());
+        let guards = T::from(Predicate(vec![
+            (shadow.clone(), T::local("#free")),
+            (Pat::Any, t.clone()),
+        ]));
+        assert!(!guards.free("x"));
+        assert!(guards.free("#free"));
+        let h = ArmHead {
+            pattern: Pat::Any,
+            guards: vec![(shadow, t.clone())],
+        };
+        assert!(T::from(Match(T::local("y"), vec![(h, t)])).free("x"));
+    }
+
+    #[test]
+    fn simultaneous_substitution_keeps_the_free_name_under_every_telescope() {
+        let y = Slot::new("y", T::builtin("Int"));
+        let x = T::local("x");
+        let xy = T::from(Witness(vec![x.clone(), y.term()]));
+        let sub = Subst::from([("x".into(), y.term()), ("y".into(), T::local("z"))]);
+        // Only x is free in the original terms. The substitution for
+        // y may neither rewrite the inserted y nor reach the bound y.
+        for form in [
+            Pi(vec![y.clone()], Purity::default(), xy.clone()),
+            Forall(vec![y.clone()], xy.clone()),
+            Lambda(vec![y.clone()], xy.clone()),
+            Sigma(vec![y.clone(), Slot::unnamed(xy.clone())]),
+            Let(y.key.clone(), x.clone(), xy.clone()),
+            Rebuild {
+                input: y.key.clone(),
+                recur: "go".into(),
+                value: x.clone(),
+                body: xy.clone(),
+            },
+            Predicate(vec![(Pat::Bind(y.key.clone()), x.clone()), (Pat::Any, xy)]),
+        ] {
+            let before = T::from(form);
+            assert!(before.free("x") && !before.free("y"));
+            let after = before.sub(&sub);
+            assert!(!after.free("x") && after.free("y") && !after.free("z"));
+        }
+    }
+
+    #[test]
+    fn a_shared_range_and_an_unused_later_binder_cannot_capture_a_name() {
+        let mut value = T::local("y");
+        for _ in 0..48 {
+            value = T::from(Witness(vec![value.clone(), value]));
+        }
+        let sub = Subst::from([("x".into(), value.clone())]);
+        let y = Slot::new("y", T::builtin("Int"));
+        let later = Slot::new("#fresh:y", T::builtin("Int"));
+        let applied = T::from(Witness(vec![T::local("x"), y.term()]))
+            .lambda(&[y, later])
+            .sub(&sub);
+        let Lambda(slots, t) = &*applied else {
+            panic!()
+        };
+        let Witness(terms) = &**t else { panic!() };
+        assert!(Rc::ptr_eq(&value.0, &terms[0].0));
+        assert_ne!(slots[0].key, "y");
+        assert_ne!(slots[0].key, slots[1].key);
+        assert_eq!(terms[1], slots[0].term());
+    }
+
+    #[test]
     fn any_visits_effects_and_guards_in_order_and_stops_at_a_match() {
         let head = ArmHead {
             pattern: Pat::Any,
@@ -1269,12 +1707,13 @@ mod tests {
         let x = T::local("x");
         let value = T::builtin("Int");
         let subst = Subst::from([("x".into(), value.clone())]);
-        let mut scope = Cow::Borrowed(&subst);
-        Pat::Bind("other".into()).shadow(&mut scope);
-        assert!(matches!(scope, Cow::Borrowed(_)));
+        let range = Range::default();
+        let mut scope = Binders::new(&x, &subst, &range);
+        scope.pattern(&Pat::Bind("other".into()), &[], None);
+        assert!(matches!(scope.terms, Cow::Borrowed(_)));
 
         let tests = [(Pat::Bind("x".into()), x.clone()), (Pat::Any, x.clone())];
-        let result = sub_tests(&tests, &mut scope, &mut T::sub);
+        let result = scope.tests(&tests, None, &mut T::sub);
         assert_eq!(result[0].1, value);
         assert_eq!(result[1].1, x);
         assert_eq!(x.sub(&subst), value);

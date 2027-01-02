@@ -7,6 +7,8 @@ Two separate questions concern the language itself:
 - **Do the rules have the intended properties?** The [Agda proofs](https://github.com/spore-lang/spore-spec/tree/main/proofs) cover formal models, such as the pure core and task cancellation.
 - **Does the implementation follow the rules?** Conformance tests compare observed behavior with the [language specification](https://github.com/spore-lang/spore-spec). Replaying selected observations in Agda checks those cases, not the Rust compiler or runtime for all inputs.
 
+For a [restricted family of recursive folds](../tools/conformance/README.md#verify-branching-folds-from-source), Agda can also read a source file independently and prove typing and evaluation for all inputs of the model. The paired replay compares this proof with one reconstructed from the checker. It leaves general front-end correctness, code generation and runtime behavior open.
+
 ## What if the specification is wrong?
 
 In a copy of [grow.sp](../examples/grow.sp), change `grow` to return `n + 2`. The proof of `grow(n) ~= n + 1` fails. Now replace the proof function with this one:

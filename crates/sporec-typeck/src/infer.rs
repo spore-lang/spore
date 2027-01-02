@@ -115,21 +115,24 @@ impl Checker {
             }
             let mut v = self.synth(env, x, want)?;
             v.ty = v.ty.solved(&self.input_kinds);
+            if let Some(t) = want
+                && let Meta(k) = &*v.ty
+                && k.starts_with(":input:")
+                && !t.open()
+            {
+                self.input_kinds.insert(k.clone(), t.clone());
+                v.ty = t.clone();
+            }
+            // An unannotated let has no expected type. Its synthesized
+            // type can be the domain of a later dependent application.
+            #[cfg(test)]
+            if let Some(checks) = &self.world.leaf_checks
+                && !env.trusted
+                && env.file == 0
+            {
+                checks(self, env, x.span, want, &v);
+            }
             if let Some(t) = want {
-                if let Meta(k) = &*v.ty
-                    && k.starts_with(":input:")
-                    && !t.open()
-                {
-                    self.input_kinds.insert(k.clone(), t.clone());
-                    v.ty = t.clone();
-                }
-                #[cfg(test)]
-                if let Some(checks) = &self.world.leaf_checks
-                    && !env.trusted
-                    && env.file == 0
-                {
-                    checks(self, env, x.span, t, &v);
-                }
                 self.expect(env, v, t, x)
             } else {
                 Ok(v)

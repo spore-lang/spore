@@ -1,5 +1,11 @@
 use super::*;
 
+mod branches;
+
+fn project(text: &str, expected: Expect) -> Option<String> {
+    projection(text, expected).map(|p| p.replay)
+}
+
 #[test]
 fn the_index_and_dependent_application_must_agree_in_the_original_scope() {
     let src = "fn step(i: Int) -> Int { i }
@@ -219,6 +225,10 @@ fn a_dependent_prefix_uses_the_exact_fields_and_stops_at_the_bad_operand() {
     let good = project(src, Convert).unwrap();
     assert!(good.contains("Parameters.Trace (((0 , ([]) , true) ∷ (1 , (0 ∷ []) , true) ∷ (2 , (0 ∷ 1 ∷ []) , true) ∷ []) ∷ [])"));
     assert!(good.contains("fieldCount = 2"));
+    assert!(
+        good.contains("BranchKernel.Recursive group edges problem certified signature (Positions.Suffix.verify signature layout tt)")
+    );
+    assert!(good.contains("answer3 : Final3.actual ≡ (O.use 0 ((O.arg 0) ∷ (O.arg 1) ∷ []))"));
     assert!(good.contains("Family.WithFields fieldCount refl"));
     let bad = src.replace("k(a, p, q)", "k(b, p, q)");
     let failure = project(&bad, Mismatch).unwrap();
@@ -236,7 +246,7 @@ fn a_dependent_prefix_uses_the_exact_fields_and_stops_at_the_bad_operand() {
     let checker = checked_module(&module).unwrap();
     let altered = parse(&src.replace("v + 1", "v")).unwrap();
     assert!(checked_module(&altered).is_ok());
-    let changed = syntax(altered.items.last().unwrap()).unwrap();
+    let changed = syntax(&altered.items).unwrap();
     assert!(changed.indexed.unwrap().header(&checker).is_none());
 }
 
@@ -264,6 +274,10 @@ fn a_recursive_result_keeps_its_single_dependent_argument() {
     );
     assert!(good.contains("fieldCount = 1"));
     assert!(good.contains("Recursion.with-fields fieldCount"));
+    assert!(good.contains(
+        "BranchKernel.Recursive group edges problem certified signature Execution.suffix"
+    ));
+    assert!(good.contains("answer3 : Final3.actual ≡ (O.use 0 "));
     assert!(good.contains("Family.WithFields fieldCount refl"));
 
     let changed = src.replace("(tail, x, p, k)", "(tail, seed, p, k)");
@@ -288,11 +302,140 @@ fn an_unvisited_recursive_call_has_no_transfer() {
     assert!(good.contains("fieldCount = 0"));
     assert!(good.contains("Family.WithFields fieldCount refl using (module Bind; module Supply;"));
     assert!(good.contains("Recursion.with-fields fieldCount"));
+    assert!(good.contains(
+        "BranchKernel.Recursive group edges problem certified signature Execution.suffix"
+    ));
+    assert!(good.contains("answer3 : Final3.actual ≡ (O.use 0 "));
     let bad = project(&src.replace("=> k(a)", "=> k(b)"), Mismatch).unwrap();
     assert!(bad.contains("Positions.deferred"));
     assert!(!bad.contains("Transfers.Verified"));
     let changed = src.replace("ys, a, b, k)", "ys, a, b, n => k(n))");
-    assert!(syntax(parse(&changed).unwrap().items.last().unwrap()).is_none());
+    let moved = project(&changed, Convert).unwrap();
+    assert!(moved.contains("O.lambda (O.use 0"));
+    assert!(moved.contains("Recursion.dependent signature"));
+}
+
+// A fixed leading index isolates the dependent substitution here.
+// The paired conformance cases also change the index expression.
+const TRANSFER: &str = "fn@<u, v, w> relay[
+        B: Int -> Type@<u>,
+        D: (i: Int, x: B(i)) -> Type@<v>,
+        C: (i: Int, x: B(i), y: D(i, x)) -> Type@<w>,
+    ](
+        xs: List[Int], n: Int, p: B(n), q: D(n, p),
+        change: (i: Int, x: B(i)) -> B(i),
+        copy: (i: Int, x: B(i), y: D(i, x)) -> D(i, change(i, x)),
+        read: (i: Int, x: B(i), y: D(i, x)) -> C(i, x, y),
+        k: (i: Int, x: B(i), y: D(i, x)) -> C(i, change(i, x), copy(i, x, y)),
+    ) -> C(n, change(n, p), copy(n, p, q)) {
+        match xs {
+            List[Int].Empty {} => k(n, p, q),
+            List[Int].Item { rest: let ys, ... } =>
+                relay[B, D, C](ys, n, change(n, p), copy(n, p, q),
+                    (i, a) => a, (i, a, b) => b, read, read),
+        }
+    }";
+
+#[test]
+fn rewritten_fields_and_operations() {
+    let trace = project(TRANSFER, Convert).expect("changed callback and dependent fields");
+    assert!(trace.contains("O.signature fieldCount 2"));
+    assert!(trace.contains("Positions.passing"));
+    assert!(trace.contains("O.lambda (O.arg 0)"));
+    assert!(trace.contains(
+        "BranchKernel.Recursive group edges problem certified signature Execution.suffix"
+    ));
+    assert!(trace.contains("answer0 : Final0.actual ≡ (O.use 3 "));
+    assert!(trace.contains("answer3 : Final3.actual ≡ (O.use 2 "));
+}
+
+#[test]
+fn a_direct_application_is_the_one_site_case() {
+    let (header, _) = TRANSFER.split_once("match xs").unwrap();
+    let trace = project(&format!("{header}k(n, p, q) }}"), Convert).unwrap();
+    assert!(
+        trace.contains("BranchKernel.Recursive group edges problem certified signature (Positions.Suffix.verify signature layout tt)")
+    );
+    assert!(!trace.contains("Transfers.Verified"));
+    assert!(trace.contains("returnedIndex0 : Final0.output-index"));
+    assert!(trace.contains("answer3 : Final3.actual ≡ (O.use 3 "));
+}
+
+#[test]
+fn reindexing_checks_both_a_named_family_and_a_replacement_body() {
+    let body = "(i, a, b) => read(i, change(i, a), b)";
+    let src = TRANSFER
+        .replace(
+            "relay[B, D, C]",
+            "relay[B, (i, a) => D(i, change(i, a)), (i, a, b) => C(i, change(i, a), b)]",
+        )
+        .replace("ys, n, change(n, p),", "ys, n, p,")
+        .replace("read, read)", &format!("{body}, {body})"));
+    let trace = project(&src, Convert).unwrap();
+    assert!(trace.contains("Positions.reindex"));
+    assert!(trace.contains("O.named 0"));
+    assert!(trace.contains("O.computed ((O.use 0 "));
+    let fail = project(&src.replacen(body, "read", 1), BadSubstitution).unwrap();
+    assert!(fail.contains("Suffix.failure ≡ hit ((1 ∷ []) , (O.operand-at 4))"));
+}
+
+#[test]
+fn the_first_failed_substitution_has_no_result_or_descent() {
+    for (from, to, ordinal) in [
+        ("copy(n, p, q),", "q,", 1),
+        ("(i, a, b) => b,", "copy,", 3),
+        ("read, read)", "read, k)", 5),
+        ("ys, n, change(n, p), copy(n, p, q),", "ys, n, p, q,", 6),
+    ] {
+        let src = TRANSFER.replace(from, to);
+        assert_eq!(
+            checked_module(&parse(&src).unwrap()).err().unwrap().code,
+            "type_mismatch"
+        );
+        let trace = project(&src, BadSubstitution)
+            .unwrap_or_else(|| panic!("expected failure at {ordinal}"));
+        assert!(trace.contains(&format!(
+            "Suffix.failure ≡ hit ((1 ∷ []) , (O.operand-at {ordinal}))"
+        )));
+        assert!(trace.contains("noTransfer : ¬ Suffix.Typed"));
+        assert!(!trace.contains("Transfers.Verified"));
+        assert!(!trace.contains("answer0"));
+    }
+}
+
+#[test]
+fn an_invalid_family_precedes_the_explicit_arguments() {
+    let src = TRANSFER.replace(
+        "relay[B, D, C]",
+        "relay[B, (i, a) => D(i, change(i, a)), C]",
+    );
+    for text in [&src, &src.replace("change(n, p), copy(n, p, q),", "q, p,")] {
+        let trace = project(text, BadSubstitution).expect("the third family has the old domain");
+        assert!(trace.contains("Positions.preparing"));
+        assert!(trace.contains("Suffix.failure ≡ hit ((1 ∷ []) , (O.family-at 2))"));
+        assert!(trace.contains("noArguments = Suffix.no-arguments"));
+        assert!(!trace.contains("Transfers.Verified"));
+        assert!(!trace.contains("answer0"));
+    }
+}
+
+#[test]
+fn a_replacement_can_use_old_operations_but_cannot_capture_the_wrong_fibre() {
+    let src = "fn@<u, v> relay[B: Int -> Type@<u>, C: Int -> Type@<v>](
+        xs: List[Int], n: Int, p: B(n),
+        step: (i: Int, a: B(i)) -> B(i), k: (i: Int, a: B(i)) -> C(i),
+    ) -> C(n) {
+        match xs {
+            List[Int].Empty {} => k(n, p),
+            List[Int].Item { rest: let ys, ... } =>
+                relay[B, C](ys, n, step(n, p), (i, a) => step(i, step(i, a)), (i, a) => k(i, step(i, a))),
+        }
+    }";
+    let trace = project(src, Convert).unwrap();
+    assert!(trace.contains("Saved.source"));
+    assert!(trace.contains("answer3"));
+    assert!(project(&src.replace("k(i, step(i, a))", "k(i, p)"), Convert).is_none());
+    assert!(project(&src.replace("(ys, n,", "(xs, n,"), Convert).is_none());
 }
 
 #[test]
@@ -422,7 +565,7 @@ fn the_second_endpoint_follows_the_actual_recursive_arguments() {
     // certify either endpoint as unequal.
     let changed = src.replace("proof(tail, seed, spare)", "proof(tail, seed, 0)");
     let module = parse(&changed).unwrap();
-    let source = syntax(module.items.last().unwrap()).unwrap();
+    let source = syntax(&module.items).unwrap();
     let (checked, trace) = local::Trace::run(&module, &source);
     assert_eq!(checked.err().unwrap().code, "type_mismatch");
     assert!(trace.validate(Some(1)).is_none());
@@ -487,7 +630,7 @@ fn identical_types_still_require_the_source_binder_order() {
         refl(x)
     }";
     let module = parse(src).unwrap();
-    let source = syntax(&module.items[0]).unwrap();
+    let source = syntax(&module.items).unwrap();
     let (checked, leaves) = local::Trace::run(&module, &source);
     assert!(checked.is_ok());
     let visits = leaves.validate(None).unwrap();
@@ -897,7 +1040,10 @@ fn the_rejected_path_preserves_guards_and_reaches_a_shadowed_arm() {
         }
     }";
     let trace = project(src, Mismatch).unwrap();
-    let path = trace.lines().find(|s| s.contains("Cases.Branch")).unwrap();
+    let path = trace
+        .lines()
+        .find(|s| s.contains("Arms.For.Branch group edges problem layout"))
+        .unwrap();
     assert_eq!(path.matches("Cases.later").count(), 2);
     assert!(trace.contains("rowOrder : Motive.row-order ≡ ((1 ∷ 0 ∷ []) ∷ ((1 ∷ 0 ∷ []) ∷ []))"));
     assert!(trace.contains("(check (test true) (bit false) done)"));
@@ -1025,7 +1171,7 @@ fn a_tail_can_move_to_the_other_slot_before_the_next_call() {
         fn law(x: Int) -> (weave([x], [x, x]) ~= [x]) {{ refl([x]) }}"
     );
     let checker = checked_module(&parse(&accepted).unwrap()).unwrap();
-    assert!(termination::structural_inputs(&checker, &["#root.weave".into()], &[1]).is_none());
+    assert!(termination::structural_inputs(&checker, &["#root.weave".into()], &[1], 1).is_none());
     let trace = project(&accepted, Convert).unwrap();
     assert!(trace.contains("(invoke first ((var 2) ∷ (var 1) ∷ []))"));
     // Row 0 supplies its tail at column 1. Row 1 survives at column 0.
@@ -1120,4 +1266,121 @@ fn both_instances_unfold_the_same_generic_body() {
         assert!(trace.contains(&format!("(template1 {ty} (Targets.link ")));
     }
     assert!(trace.contains("calls = λ i j → declaredCalls (instanceOf i) (instanceOf j)"));
+}
+
+const RETURN_PATH: &str = "fn@<u, v, w> fold[
+    B: Int -> Type@<u>,
+    C: (i: Int, a: B(i)) -> Type@<v>,
+    D: (i: Int, a: B(i), y: C(i, a)) -> Type@<w>,
+](
+    xs: List[Int], n: Int, p: B(n),
+    prove: (i: Int, a: B(i), y: C(i, a)) -> D(i, a, y),
+    step: (i: Int, a: B(i), y: C(i, a), d: D(i, a, y)) -> C(i, a),
+    k: (i: Int, a: B(i)) -> C(i, a),
+) -> C(n, p) {
+    match xs {
+        List[Int].Empty {} => k(n, p),
+        List[Int].Item { rest: let tail, ... } => {
+            let y = fold[B, C, D](tail, n, p, prove, step, k);
+            let proof = prove(n, p, y);
+            step(n, p, y, proof)
+        },
+    }
+}";
+
+#[test]
+fn the_checker_converts_the_written_call_only_to_the_matching_expansion() {
+    // Leave the families, fields and callbacks abstract. Only the
+    // constructor spine is fixed, so the checker must unfold the let.
+    let (params, _) = RETURN_PATH.split_once(") -> C(n, p) {").unwrap();
+    let law = params
+        .replace("fold[", "law[")
+        .replace("xs: List[Int]", "x: Int");
+    let proof = |op: &str| {
+        let value = format!("{op}(n, p, k(n, p), prove(n, p, k(n, p)))");
+        format!(
+            "{RETURN_PATH}
+             {law}
+                other: (i: Int, a: B(i), y: C(i, a), d: D(i, a, y)) -> C(i, a),
+             ) -> (fold[B, C, D]([x], n, p, prove, step, k) ~= {value}) {{ refl({value}) }}"
+        )
+    };
+    checked_module(&parse(&proof("step")).unwrap()).unwrap();
+    let changed = proof("other");
+    let error = checked_module(&parse(&changed).unwrap()).err().unwrap();
+    assert_eq!(error.code, "type_mismatch");
+    assert_eq!(error.span.start, changed.rfind("refl(").unwrap());
+}
+
+#[test]
+fn return_path_supplies_the_child_to_a_later_dependent_operand() {
+    let trace = project(RETURN_PATH, Convert).unwrap();
+    assert!(trace.contains("Positions.followed"));
+    assert!(trace.contains("O.saved 0"));
+    let bad = RETURN_PATH.replace("prove(n, p, y)", "prove(n, p, k(n, p))");
+    let error = project(&bad, BadSubstitution).unwrap();
+    assert!(error.contains("O.post-at 1 (2 ∷ [])"));
+    assert!(project(&bad, Mismatch).is_none());
+}
+
+#[test]
+fn a_nested_child_with_the_wrong_data_index_has_no_suffix_refutation() {
+    let src = "fn@<u> fold[C: Int -> Type@<u>](
+        xs: List[Int], n: Int, step: (i: Int, y: C(i)) -> C(i), k: (i: Int) -> C(i),
+    ) -> C(n) {
+        match xs {
+            List[Int].Empty {} => k(n),
+            List[Int].Item { rest: let tail, ... } => step(n, fold[C](tail, 1, step, k)),
+        }
+    }";
+    let error = project(src, Mismatch).unwrap();
+    assert!(error.contains("Open.refute localFailure"));
+    assert!(project(src, BadSubstitution).is_none());
+}
+
+#[test]
+fn the_selected_data_steps_do_not_depend_on_demand_for_the_result() {
+    let unused = RETURN_PATH.replace("step(n, p, y, proof)", "k(n, p)");
+    let both = project(RETURN_PATH, Convert).unwrap();
+    let neither = project(&unused, Convert).unwrap();
+    fn entry<'a>(text: &'a str, field: &str) -> &'a str {
+        text.lines().find(|l| l.contains(field)).unwrap()
+    }
+    let path = entry(&both, "Final3.visits");
+    assert_eq!(path, entry(&neither, "Final3.visits"));
+    assert_eq!(path.matches("((1 ∷ []) , ").count(), 3);
+    assert_eq!(path.matches("((0 ∷ []) , ").count(), 1);
+    assert!(both.contains("answer3 : Final3.actual ≡ (O.use 1 "));
+    assert!(neither.contains("answer3 : Final3.actual ≡ (O.use 2 "));
+    // The same data inputs do not imply that the intermediate
+    // results agree. Even an ignored child has a specialized result.
+    assert!(entry(&both, "Final3.children").contains("O.use 1 "));
+    let ignored = entry(&neither, "Final3.children");
+    assert_eq!(ignored.matches("O.use 2 ").count(), 3);
+    assert!(!ignored.contains("O.use 1 "));
+}
+
+#[test]
+fn an_inserted_call_is_observed_once_at_its_argument() {
+    let plain = RETURN_PATH
+        .replace(
+            "    prove:",
+            "    next: (i: Int, a: B(i), y: C(i, a)) -> C(i, a),\n    prove:",
+        )
+        .replace("p, prove, step, k);", "p, next, prove, step, k);");
+    let call = "fold[B, C, D](tail, n, p, next, prove, step, k)";
+    let inserted = plain.replace(call, &format!("next(n, p, next(n, p, {call}))"));
+    let trace = project(&inserted, Convert).unwrap();
+    assert!(trace.contains("Positions.inside"));
+    // A separate unused binding contributes a second child. With
+    // three list cells there are 1 + 2 + 4 + 8 distinct invocations.
+    let two = inserted.replace("let proof", &format!("let unused = {call}; let proof"));
+    let result = project(&two, Convert).unwrap();
+    assert!(result.contains("Branch.embedded") && result.contains("Branch.ask"));
+    let events = result
+        .lines()
+        .find(|l| l.contains("Final3.events"))
+        .unwrap();
+    assert_eq!(events.matches("Run.enter ").count(), 15);
+    assert_eq!(events.matches("Run.child ").count(), 14);
 }

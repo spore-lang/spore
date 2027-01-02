@@ -253,7 +253,6 @@ pub(super) fn emit<'a>(
     group.extend(others);
 
     let n = group.len();
-    writeln!(out, "\nprivate module Example where\n  open Program {n}\n").ok()?;
     let generic = declarations.iter().any(|d| !d.slots.is_empty());
     if generic {
         writeln!(out, "  instanceOf : Fin {n} → Fin {}", names.len()).ok()?;

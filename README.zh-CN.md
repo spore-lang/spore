@@ -46,12 +46,15 @@ spore run grow.sp
 | 哪些输入有效？ | `Int when (self >= 0)` 要求提供整数非负的证据。 |
 | 函数能做什么？ | `->` 表示纯计算且保证终止，`~>` 允许修改状态、调用宿主和一般递归。[高阶函数可以继承回调的纯度。](examples/tick.sp) |
 | 哪些性质必须保持？ | 用 `~=` 表达相等，用 `~~` 描述[立方路径](examples/paths.sp)。编译器先检查[可以擦除的证据](examples/README.md#check-the-laws-of-a-family)，运行时不必保留它。 |
+| 缩窄坐标精度时，怎样让包围盒仍包含原坐标？ | 从 `numeric.F64` 转为 `numeric.F32` 时[向外舍入两个端点](examples/float_bounds.sp)，再检查原坐标是否落在区间内。 |
 | 实现还没写完怎么办？ | 用 `@{}` 留一个洞。通过 `spore check --json grow.sp` 查看目标，还可以[不改文件就验证候选表达式](docs/hole-report.md)。 |
 | 任务取消后谁来清理？ | `task` 和 `await` 描述工作，驱动负责执行，协调[取消与资源清理](examples/README.md#cancel-an-acquisition)。 |
 
 想看一个更实际的证明？[UTF-8 流式解码器](examples/formats/text/src/utf8.sp)证明了任意两段字节分两次读取和拼起来一次读完，解码器的最终状态相同。这个性质排除了分块边界造成的差异，但不能证明解码器恰好接受所有合法输入。
 
 使用编程助手时，可以让它读取 [Spore 技能](skills/spore/SKILL.md)，只填洞，保留签名和证明。记得检查差异：[放宽要求](docs/verification.md#what-if-the-specification-is-wrong)也可能让检查通过。如果要用 Spore 规格对照其他语言的实现，请看 [spore-verify](skills/spore-verify/SKILL.md)。
+
+[动手学 Spore](https://docs.spore-lang.dev/zh/language/) · [配置编辑器与排错](https://docs.spore-lang.dev/zh/tooling/) · [标准库参考](https://docs.spore-lang.dev/zh/reference/stdlib/)
 
 ## 开发应用
 
@@ -135,7 +138,7 @@ cargo run --locked -p spore -- check examples/grow.sp
 
 完整开发环境依次运行 `mise install`、`mise run setup`、`mise run check` 和 `mise run test`。包索引测试仅使用本地 Git 临时仓库，不需要签名密钥或索引账号。
 
-[驱动层](crates/sporec-driver)将[命令行工具](crates/spore)和[语言服务器](crates/spore-lsp)接入编译器。[原生后端](crates/sporec-codegen)和[解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。[实验性 Core 解释器](bootstrap/README.md)由 Spore 编写。
+[跟着一个程序读编译器](docs/README.md)，找到要改的模块和对应的测试。[驱动层](crates/sporec-driver)将[命令行工具](crates/spore)和[语言服务器](crates/spore-lsp)接入编译器。[原生后端](crates/sporec-codegen)和[解释器](crates/sporec-interp)共用[执行契约](crates/sporec-exec)。[实验性 Core 解释器](bootstrap/README.md)由 Spore 编写。
 
 ## 形式化验证
 
@@ -151,4 +154,4 @@ cargo run --locked -p spore -- check examples/grow.sp
 
 [报告问题](https://github.com/spore-lang/spore/issues)时请附上命令、版本、预期结果和最小复现。安全问题请[私下报告](SECURITY.md)。
 
-[贡献指南](AGENTS.md) · [设计演进](EVOLUTION.md) · [发布流程](docs/release.md) · [MIT 许可证](LICENSE)
+[贡献指南](docs/README.md) · [设计演进](EVOLUTION.md) · [发布流程](docs/release.md) · [MIT 许可证](LICENSE)

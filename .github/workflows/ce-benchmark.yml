@@ -20,9 +20,27 @@ env:
   SPORE_CACHE: "off"
 
 jobs:
+  docs:
+    name: Benchmark scope
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      only: ${{ steps.changes.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: changes
+        uses: ./.github/actions/detect-changes
+
   simulation:
+    needs: docs
     name: Type checking and native loops (CPU simulation)
     if: >-
+      !cancelled() && needs.docs.outputs.only != 'true' &&
       github.repository == 'spore-lang/spore' &&
       (github.ref == 'refs/heads/main' ||
        (github.event_name == 'pull_request' &&
@@ -58,9 +76,11 @@ jobs:
           config: codspeed-simulation.yaml
 
   benchmark:
+    needs: docs
     name: Spore benchmark
     # Enable only after the Manifold rule and isolated runner have been verified.
     if: >-
+      !cancelled() && needs.docs.outputs.only != 'true' &&
       github.repository == 'spore-lang/spore' &&
       vars.MANIFOLD_MACOS_BENCHMARKS == 'true' &&
       (github.ref == 'refs/heads/main' ||

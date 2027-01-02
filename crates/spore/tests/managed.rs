@@ -1027,3 +1027,95 @@ fn managed_build_requires_a_valid_entry_and_proofs() {
         assert!(!dir.path().join("app").exists());
     }
 }
+
+#[test]
+fn float_operations_preserve_encodings_and_canonicalize_numerical_nans() {
+    for (width, fraction) in [(32, 23), (64, 52)] {
+        let sign = 1u64 << (width - 1);
+        let infinity = sign - (1 << fraction);
+        let nan = infinity + (1 << (fraction - 1));
+        let payload = infinity + 1;
+        let source = format!(
+            r#"
+            import numeric;
+            static F = numeric.F{width};
+            static U = numeric.U{width};
+            fn bits(x: F) -> Int {{ U.to_int(F.bits(x)) }}
+            static zero = F.from_int(0);
+            static neg_zero = F.negate(zero);
+            static one = F.from_int(1);
+            static inf = F.divide(one, zero);
+            static snan = F.from_bits({payload}u{width});
+            static sum = F.add(one, one);
+            static square = F.multiply(sum, sum);
+            static main = (
+                (bits(snan), bits(F.negate(snan)), bits(F.from_bits(U.max))),
+                (bits(F.add(snan, one)), bits(F.subtract(inf, inf)),
+                 bits(F.sqrt(F.negate(one))), bits(F.next_up(snan))),
+                (bits(inf), bits(F.next_down(inf)), bits(F.divide(one, neg_zero))),
+                (bits(F.next_up(neg_zero)), bits(F.next_down(zero)),
+                 bits(F.sqrt(neg_zero)), F.same(neg_zero, zero)),
+                (F.is_finite(inf), F.is_finite(one), F.same(snan, snan),
+                 F.lt(zero, snan), F.le(snan, inf)),
+                F.same(F.subtract(F.sqrt(square), one), one)
+            );
+        "#
+        );
+        let output = compare(tempfile::tempdir().unwrap().path(), &source);
+        assert_eq!(
+            output,
+            format!(
+                "(({payload}, {}, {}), ({nan}, {nan}, {nan}, {nan}), ({infinity}, {}, {}), (1, {}, {sign}, true), (false, true, false, false, false), true)\n",
+                sign | payload,
+                sign | (sign - 1),
+                infinity - 1,
+                sign | infinity,
+                sign | 1
+            )
+        );
+    }
+}
+
+#[test]
+fn float_conversions_round_large_integers_directly_to_the_target_width() {
+    // One integer past the first midpoint and one before the second.
+    // Both offsets disappear when the integer first rounds to binary64.
+    let above = (1u128 << 100) + (1u128 << 76) + 1;
+    let below = (1u128 << 100) + (3u128 << 76) - 1;
+    let huge = "1".to_owned() + &"0".repeat(400);
+    let source = format!(
+        r#"
+        import numeric;
+        static F32 = numeric.F32;
+        static F64 = numeric.F64;
+        fn bits32(x: F32) -> Int {{ numeric.U32.to_int(F32.bits(x)) }}
+        fn bits64(x: F64) -> Int {{ numeric.U64.to_int(F64.bits(x)) }}
+        fn direct(x: Int) -> Int {{ bits32(F32.from_int(x)) }}
+        fn twice(x: Int) -> Int {{ bits32(F32.from_f64(F64.from_int(x))) }}
+        static main = (
+            (direct({above}), direct(-{above}), direct({below}), direct(-{below})),
+            (twice({above}), twice({below})),
+            (bits64(F64.from_int(9007199254740993)), bits64(F64.from_int(9007199254740995))),
+            (direct({huge}), bits64(F64.from_int(-{huge}))),
+            (bits32(F32.from_f64(F64.from_bits(numeric.U64.max))), bits64(F64.from_f32(F32.from_bits(numeric.U32.max))))
+        );
+    "#
+    );
+    let output = compare(tempfile::tempdir().unwrap().path(), &source);
+    let base = (127u32 + 100) << 23;
+    let next = base + 1;
+    let negative = next | (1 << 31);
+    let wide = (1023u64 + 53) << 52;
+    assert_eq!(
+        output,
+        format!(
+            "(({next}, {negative}, {next}, {negative}), ({base}, {}), ({wide}, {}), ({}, {}), ({}, {}))\n",
+            base + 2,
+            wide + 2,
+            f32::INFINITY.to_bits(),
+            f64::NEG_INFINITY.to_bits(),
+            0x7fc0_0000u32,
+            0x7ff8_0000_0000_0000u64
+        )
+    );
+}
