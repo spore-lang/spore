@@ -38,21 +38,6 @@ impl TaskValue for Value {
 }
 
 impl Runtime {
-    // Store cells outside the Rc graph: a closure can capture a reference
-    // to a cell which subsequently stores that same closure.
-    pub fn allocate(&mut self, initial: Value) -> Value {
-        let slot = self.heap.len();
-        self.heap.push(initial);
-        Value(Rc::new(Node::Reference(slot)))
-    }
-    pub fn cell(&mut self, reference: &Value) -> Result<&mut Value> {
-        let Node::Reference(i) = &*reference.0 else {
-            return Err("invalid reference".into());
-        };
-        self.heap
-            .get_mut(*i)
-            .ok_or_else(|| "invalid reference".into())
-    }
     pub fn run_task(&mut self, driver: Value, root: Value) -> Result<Value> {
         let mut executor = Executor::new(driver, root);
         loop {

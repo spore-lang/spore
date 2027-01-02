@@ -87,8 +87,8 @@ fn program() -> Program {
             assert_eq!(vm.map_workers, Some(1));
             assert!(vm.host.is_none());
             assert!((vm.program.unwrap().request)(vm, "probe", vec![]).is_err());
-            if mode == 0 && vm.heap.is_empty() {
-                vm.heap.push(Value::handle(HeapProbe));
+            if mode == 0 && vm.closed_functions.is_empty() {
+                vm.closed_functions.push(Some(Value::handle(HeapProbe)));
             }
             let x = frame.args[0].raw_bytes().unwrap()[0];
             frame.result = Some(match mode {

@@ -98,7 +98,6 @@ impl<S> Linked<S> {
         else {
             return Err("platform connection attempted a host operation".into());
         };
-        debug_assert!(vm.heap.is_empty(), "pure connection allocated a Ref");
         Ok(Instance {
             program: self,
             state,
@@ -231,10 +230,8 @@ impl<S> Instance<'_, S> {
             match self.vm.drive(control)? {
                 Boundary::Returned(value) => {
                     let result = from_vm(&value, &output)?;
-                    // Pure connection creates no Ref and the ABI cannot
-                    // carry one out. Cells live for exactly one export,
-                    // including all its suspensions and cleanup steps.
-                    self.vm.heap.clear();
+                    // Cells are reference-counted acyclic Rc<RefCell<Value>> storage and are
+                    // reclaimed deterministically as soon as no live reference remains.
                     self.phase = Phase::Idle;
                     return Ok(Progress::Returned(result));
                 }

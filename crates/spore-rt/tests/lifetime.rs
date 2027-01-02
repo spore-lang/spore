@@ -178,3 +178,57 @@ fn byte_buffer_calls_accept_compact_host_bytes_and_preserve_earlier_snapshots()
     assert!(call("length", vec![Value::int(4)]).is_err());
     Ok(())
 }
+
+#[test]
+fn ref_cells_reclaim_immediately_while_runtime_stays_alive() -> spore_rt::Result<()> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct DropProbe(Arc<AtomicUsize>);
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let dropped = Arc::new(AtomicUsize::new(0));
+    let mut runtime = Runtime::default();
+    let new = Value::primitive(spore_rt::aot::primitive("builtin.Ref.new").unwrap());
+    let get = Value::primitive(spore_rt::aot::primitive("builtin.Ref.get").unwrap());
+    let set = Value::primitive(spore_rt::aot::primitive("builtin.Ref.set").unwrap());
+
+    let cell = runtime.call(new, vec![Value::handle(DropProbe(dropped.clone()))])?;
+    assert_eq!(dropped.load(Ordering::Relaxed), 0);
+
+    let first_alias = runtime.call(get.clone(), vec![cell.clone()])?;
+    runtime.call(
+        set.clone(),
+        vec![cell.clone(), Value::handle(DropProbe(dropped.clone()))],
+    )?;
+    assert_eq!(dropped.load(Ordering::Relaxed), 0);
+    drop(first_alias);
+    assert_eq!(dropped.load(Ordering::Relaxed), 1);
+
+    runtime.call(set, vec![cell.clone(), Value::int(99)])?;
+    assert_eq!(dropped.load(Ordering::Relaxed), 2);
+    assert_eq!(runtime.call(get, vec![cell.clone()])?.render()?, "99");
+
+    drop(cell);
+    assert_eq!(dropped.load(Ordering::Relaxed), 2);
+    drop(runtime);
+    Ok(())
+}
+
+#[test]
+fn ref_cells_drop_deep_values_iteratively() -> spore_rt::Result<()> {
+    let mut rest = Value::int(1);
+    for _ in 0..50_000 {
+        rest = Value::record("Cons", "Cons", vec![("tail", rest)]);
+    }
+    let cell = Value::reference(rest);
+    cell.set_ref(Value::int(0))?;
+    drop(cell);
+    Ok(())
+}

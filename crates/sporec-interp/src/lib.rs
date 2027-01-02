@@ -107,7 +107,6 @@ struct Machine<'a> {
     layout: &'a Layout,
     instances: BTreeMap<&'a str, (Vec<T>, T)>,
     stack: Vec<Frame>,
-    heap: Vec<Value>,
     next_ticket: num_bigint::BigInt,
 }
 
@@ -164,7 +163,6 @@ impl<'a> Machine<'a> {
             layout,
             instances: BTreeMap::new(),
             stack: vec![],
-            heap: vec![],
             next_ticket: 0.into(),
         }
     }
