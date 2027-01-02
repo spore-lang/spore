@@ -71,12 +71,12 @@ PyPI description against the checkout. Tag builds always run the full pipeline.
 
 ## macOS runner selection
 
-Same-repository macOS `build` (`manifold-macos-arm64-build`) and post-publish
-`distribution` (`manifold-macos-arm64-verify`) jobs run on disposable Manifold
+The macOS `build` (`manifold-macos-arm64-build`) and post-publish
+`distribution` (`manifold-macos-arm64-verify`) jobs target disposable Manifold
 macOS VMs, passing the `manifold-run-<run_id>-<run_attempt>` label so Manifold
-enforces job and revision policy. Fork PRs stay on GitHub-hosted `macos-26`,
-and assembly, publication, PyPI OIDC, and attestations remain on GitHub-hosted
-Ubuntu. Revert the workflow change to restore `macos-26`.
+enforces repository, fork, actor, and revision policy. Linux builds, assembly,
+publication, PyPI OIDC, and attestations remain on GitHub-hosted Ubuntu. Revert
+those two `runner:` lines to restore `macos-26`.
 
 ## Consuming Published Releases
 
