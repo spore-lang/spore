@@ -2,6 +2,7 @@
 //! runtime's value ABI. No compiler IR is needed by a linked application.
 mod emit;
 mod labels;
+mod ownership;
 mod web;
 use super::Result;
 use serde::Serialize;
@@ -259,6 +260,7 @@ impl<'a> Lower<'a> {
             }
             self.term(&def.body, &mut scope, &mut out, None)
                 .map_err(|e| format!("in '{}': {e}", sporec_typeck::core::show(&name)))?;
+            out.transfer_last_uses(&self.program.data.keys);
             self.program.functions[self.globals[&name].id as usize] = out;
         }
         Ok(())
@@ -331,14 +333,20 @@ impl<'a> Lower<'a> {
             out.call(Api::Recur, slot, id, 0);
         }
         // Dynamic projections pass a receiver even when no direct call does.
+        let first = out.slots;
+        let mut args = vec![];
         for (i, slot) in slots.into_iter().enumerate() {
             if let Some(key) = slot.filter(|k| body.contains(k)) {
                 let reg = out.slot();
                 scope.insert(key.into(), reg);
-                out.call(Api::Arg, reg, i as u32, 0);
+                args.push(i as u32);
             }
         }
+        if !args.is_empty() {
+            out.call(Api::Args, first, self.keys(args), 0);
+        }
         self.term(body, &mut scope, &mut out, None)?;
+        out.transfer_last_uses(&self.program.data.keys);
         self.program.functions[id as usize] = out;
         caller.inputs(&captures);
         caller.call(Api::Closure, result, id, 0);
@@ -562,7 +570,11 @@ impl<'a> Lower<'a> {
                         self.value(&Unit.into(), scope, out)?
                     });
                 }
-                out.inputs(&inputs);
+                if inputs.len() > 1 {
+                    out.call(Api::Inputs, self.keys(inputs), 0, 0);
+                } else {
+                    out.inputs(&inputs);
+                }
                 if !mode.implicit && self.maps_bytes(f) {
                     out.call(Api::MapBytes, d, callee, 0);
                 } else if dest.is_none() && !mode.implicit {
@@ -742,6 +754,9 @@ fn direct_integer_calls_do_not_stage_inputs_or_build_closures() {
         .program;
     assert!(!program.functions[0].body.iter().any(|ins| matches!(
         ins,
-        Inst::Call(Api::Primitive | Api::Push | Api::Call | Api::Tail, ..)
+        Inst::Call(
+            Api::Primitive | Api::Push | Api::Inputs | Api::Call | Api::Tail,
+            ..
+        )
     )));
 }

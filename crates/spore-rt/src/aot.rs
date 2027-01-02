@@ -232,6 +232,39 @@ impl Frame<'_> {
         self.data
             .constant(&mut self.vm.constants.integers, i, Value::decimal)
     }
+    fn prepare_inputs(&mut self) {
+        if self.inputs.capacity() == 0 {
+            self.inputs = self.vm.scratch.arguments.pop().unwrap_or_default();
+        }
+    }
+
+    // Keep the move/clone branch inside the argument loop and specialize
+    // projection at the two service entries, where the last-use flag is known.
+    #[inline(always)]
+    fn push(&mut self, i: u32, consume: bool) {
+        let value = if consume {
+            self.take_local(i)
+        } else {
+            self.get(i).clone()
+        };
+        self.inputs.push(value);
+    }
+
+    #[inline(always)]
+    fn project(&mut self, d: u32, i: u32, key: u32, last: bool) -> Result<bool> {
+        let field = self.get(i).field(self.text(key));
+        if last {
+            self.vm
+                .scratch
+                .records
+                .release(std::iter::once(self.slots[i as usize].take()));
+        }
+        match field {
+            Some(v) => self.put(d, v),
+            None => Ok(false),
+        }
+    }
+
     fn take(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.inputs)
     }
@@ -337,14 +370,21 @@ services! {
         let subst = s.pairs(keys);
         s.put(d, s.get(i).at_levels(&subst))
     }
-    Arg(s,d,i,_z) { s.put(d, s.args[i as usize].clone()) }
+    Args(s,d,keys,_z) {
+        // Arguments are bound once, in ascending source order. Removing in
+        // reverse leaves every lower index intact, including sparse layouts.
+        let indices = &s.data.keys[keys as usize];
+        let slots = &mut s.slots[d as usize..][..indices.len()];
+        for (slot, &i) in slots.iter_mut().zip(indices).rev() {
+            *slot = Some(s.args.swap_remove(i as usize));
+        }
+        Ok(true)
+    }
     Capture(s,d,i,_z) { s.put(d, s.env[i as usize].clone()) }
     Copy(s,d,i,_z) { s.put(d, s.get(i).clone()) }
-    Push(s,i,_y,_z) {
-        if s.inputs.capacity() == 0 {
-            s.inputs = s.vm.scratch.arguments.pop().unwrap_or_default();
-        }
-        s.inputs.push(s.get(i).clone());
+    Push(s,i,consume,_z) {
+        s.prepare_inputs();
+        s.push(i, consume != 0);
         Ok(true)
     }
     Closure(s,d,id,_z) {
@@ -408,12 +448,7 @@ services! {
         let value = s.vm.scratch.records.construct(data.text(tag), label, fields);
         s.put(d, value)
     }
-    Field(s,d,i,key) {
-        match s.get(i).field(s.text(key)) {
-            Some(v) => s.put(d,v),
-            None => Ok(false),
-        }
-    }
+    Field(s,d,i,key) { s.project(d, i, key, false) }
     Tag(s,i,keys,_z) { Ok(s.data.keys[keys as usize].iter().any(|&k| s.get(i).tag() == Some(s.text(k)))) }
     IsBool(s,i,b,_z) { Ok(s.get(i).is_bool(b != 0)) }
     IsInt(s,i,n,_z) {
@@ -456,6 +491,18 @@ services! {
         let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
         let raw: u64 = s.text(bits).parse().map_err(|_| "invalid machine int bits")?;
         Ok(s.get(i).machine_int()? == width.from_bits(raw))
+    }
+    LastField(s,d,i,key) { s.project(d, i, key, true) }
+    Inputs(s,keys,moves,_z) {
+        let slots = &s.data.keys[keys as usize];
+        s.prepare_inputs();
+        s.inputs.reserve(slots.len());
+        let mut mask = moves;
+        for &i in slots {
+            s.push(i, mask & 1 != 0);
+            mask >>= 1;
+        }
+        Ok(true)
     }
 }
 
@@ -518,6 +565,49 @@ mod tests {
             },
         };
         program.start(&mut Runtime::default()).unwrap();
+    }
+
+    #[test]
+    fn sparse_arguments_and_shared_projections_transfer_only_dead_slots() {
+        static DATA: LazyLock<Data> = LazyLock::new(|| Data {
+            entry: Entry::Script(Script::Value),
+            strings: vec!["value".into()],
+            keys: vec![vec![0, 2], vec![1, 1, 2]],
+            view: Default::default(),
+            functions: vec![Function {
+                offset: 0,
+                slots: 3,
+            }],
+        });
+        fn invoke(_: usize, frame: &mut Frame<'_>) {
+            let run = |frame: &mut Frame<'_>, api: Api, x, y, z| {
+                assert_eq!(SERVICES[api as usize](frame, x, y, z), 1);
+            };
+            run(frame, Api::Args, 0, 0, 0);
+            assert_eq!(frame.args.len(), 1);
+            assert!(frame.args[0].is_bool(false));
+            run(frame, Api::LastField, 2, 0, 0);
+            assert!(frame.slots[0].is_none());
+            run(frame, Api::Inputs, 1, 0b110, 0);
+            assert!(frame.slots.iter().all(Option::is_none));
+            assert!(frame.inputs[0].is_bool(true) && frame.inputs[1].is_bool(true));
+            frame.result = Some(Ok(Next::Done(frame.inputs.pop().unwrap())));
+        }
+        let mut vm = Runtime {
+            program: Some(Program {
+                data: &DATA,
+                invoke,
+                request: |_, _, _| unreachable!(),
+            }),
+            ..Runtime::default()
+        };
+        let value = Value::record("Wrapper", "", vec![("value", Value::int(7))]);
+        let args = vec![value.clone(), Value::boolean(false), Value::boolean(true)];
+        let Next::Done(result) = call(&mut vm, 0, &[], args).unwrap() else {
+            unreachable!()
+        };
+        assert_eq!(result.render().unwrap(), "7");
+        assert_eq!(value.required("value").unwrap().render().unwrap(), "7");
     }
 
     #[test]
