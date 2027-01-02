@@ -309,3 +309,73 @@ fn parses_extern_functions_and_keeps_extern_contextual() {
         assert!(sporec_parser::parse(invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn parse_errors_include_targeted_help_for_common_syntax_differences() {
+    let legacy = sporec_parser::parse("type Prio { cases { case P2; } }").unwrap_err();
+    assert!(
+        legacy.help.as_deref().unwrap_or("").contains("omit `case`"),
+        "{legacy:?}"
+    );
+
+    let comma = sporec_parser::parse("type Color { cases { Red, Green } }").unwrap_err();
+    assert!(
+        comma
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("terminate branches"),
+        "{comma:?}"
+    );
+
+    let keyword = sporec_parser::parse("fn match(x: Int) -> Int { x }").unwrap_err();
+    assert!(
+        keyword
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("reserved keyword"),
+        "{keyword:?}"
+    );
+
+    // Inner errors inside a `cases` branch body must not emit the comma terminator hint.
+    let inner_comma =
+        sporec_parser::parse("type T { cases { A { fn f(x: , y: Int) -> Int { x } } } }")
+            .unwrap_err();
+    assert!(
+        !inner_comma
+            .help
+            .as_deref()
+            .unwrap_or("")
+            .contains("terminate branches"),
+        "{inner_comma:?}"
+    );
+
+    // Valid contextual uses of `case` as a branch identifier still parse cleanly.
+    assert!(sporec_parser::parse("type T { cases { case; } }").is_ok());
+    assert!(sporec_parser::parse("type T { cases { case { pub field x: Int; } } }").is_ok());
+
+    let docs = sporec_parser::parse::documentation::extract(
+        "demo",
+        r#"
+@doc.example("bad\nescape")
+@doc.example("")
+pub fn ok() -> Int { 1 }
+pub(client) fn hidden() -> Int { 2 }
+"#,
+    )
+    .unwrap();
+    let msgs: Vec<_> = docs.errors.iter().map(|e| e.message.as_str()).collect();
+    assert!(
+        msgs.iter().any(|m| m.contains("invalid escape")),
+        "{msgs:?}"
+    );
+    assert!(
+        msgs.iter().any(|m| m.contains("empty @doc.example")),
+        "{msgs:?}"
+    );
+    assert!(
+        msgs.iter().any(|m| m.contains("missing docstring")),
+        "{msgs:?}"
+    );
+}

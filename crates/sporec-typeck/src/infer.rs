@@ -254,7 +254,12 @@ impl Checker {
                 } else {
                     self.infer_subject(env, subject, None)?
                 };
-                let (arms, ty, flow) = self.branches(env, &s, branches, want, subject.span)?;
+                let subject_name = match &subject.node {
+                    Term::Name(name, _) => Some(name.as_str()),
+                    _ => None,
+                };
+                let (arms, ty, flow) =
+                    self.branches(env, &s, branches, want, subject.span, subject_name)?;
                 Ok(Value::new(Match(s.term, arms), ty).with(s.flow).with(flow))
             }
             Term::Task(body) => self.task(env, body, want),

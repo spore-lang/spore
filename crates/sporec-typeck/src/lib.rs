@@ -58,6 +58,7 @@ pub struct Problem {
     pub span: Span,
     pub code: &'static str,
     pub message: String,
+    pub help: Option<String>,
     pub hole: Option<Box<HoleContext>>,
 }
 
@@ -77,15 +78,16 @@ type Result<A> = std::result::Result<A, Problem>;
 fn descend<A>(visit: impl FnOnce() -> A) -> A {
     stacker::maybe_grow(512 * 1024, 4 * 1024 * 1024, visit)
 }
+fn sanitize_message(text: String) -> String {
+    text.replace("#root.", "").replace(".#instance:", ".")
+}
 fn error(span: Span, code: &'static str, message: impl Into<String>) -> Problem {
     Problem {
         file: None,
         span,
         code,
-        message: message
-            .into()
-            .replace("#root.", "")
-            .replace(".#instance:", "."),
+        message: sanitize_message(message.into()),
+        help: None,
         hole: None,
     }
 }
@@ -94,6 +96,11 @@ impl Problem {
     // another file and must not reassign a diagnostic from its callee.
     fn at(mut self, file: usize) -> Self {
         self.file.get_or_insert(file);
+        self
+    }
+
+    fn with_help(mut self, help: impl Into<String>) -> Self {
+        self.help = Some(sanitize_message(help.into()));
         self
     }
 }
@@ -391,11 +398,65 @@ impl Checker {
         format!("{}#{n}", self.fresh)
     }
     fn problem(&self, x: &Expr, expected: &T, actual: &T) -> Problem {
-        error(
+        let mut err = error(
             x.span,
             "type_mismatch",
             format!("expected {expected}, found {actual}"),
-        )
+        );
+        if let Some(help) = type_mismatch_help(expected, actual) {
+            err = err.with_help(help);
+        }
+        err
+    }
+}
+
+fn type_mismatch_help(expected: &T, actual: &T) -> Option<String> {
+    let (want, got) = (expected.head()?, actual.head()?);
+    match (want, got) {
+        ("builtin.Nat", "builtin.Int") => Some(
+            "convert `Int` to `Nat` with `Int.to_nat(x)` (returns `Option[Nat]`), or construct a `Nat` with `Nat.Zero {}` / `Nat.Succ { previous: ... }`".into(),
+        ),
+        ("builtin.Int", "builtin.Nat") => Some("convert `Nat` to `Int` with `Int.of_nat(n)`".into()),
+        ("builtin.Int", "builtin.Scalar") => {
+            Some("convert `Scalar` to `Int` with `Scalar.to_int(c)`".into())
+        }
+        ("builtin.Scalar", "builtin.Int") => {
+            Some("convert `Int` to `Scalar` with `Scalar.try_from_int(n)` (returns `Option[Scalar]`)".into())
+        }
+        ("builtin.Rat", "builtin.Int") => {
+            Some("convert `Int` to `Rat` with `Rat.of_int(n)`".into())
+        }
+        ("builtin.Int", "builtin.Rat") => {
+            Some("convert `Rat` to `Int` with `Rat.floor`, `Rat.ceil`, or `Rat.trunc`".into())
+        }
+        ("builtin.List", "builtin.List") => {
+            let ([a], [b]) = (expected.args(), actual.args()) else {
+                return None;
+            };
+            match (a.head()?, b.head()?) {
+                ("builtin.Int", "builtin.Scalar") => Some(
+                    "`Str.scalars` returns `List[Scalar]`; convert elements with `Scalar.to_int`".into(),
+                ),
+                ("builtin.Scalar", "builtin.Int") => Some(
+                    "convert list elements to `Scalar` with `Scalar.try_from_int` (returns `Option[Scalar]`)"
+                        .into(),
+                ),
+                _ => None,
+            }
+        }
+        ("builtin.Int", other) if numeric::Width::from_type_name(other).is_some() => {
+            Some(format!("convert `{other}` to `Int` with `{other}.to_int(x)`"))
+        }
+        (other, "builtin.Int") if numeric::Width::from_type_name(other).is_some() => {
+            let suffix = other
+                .strip_prefix("numeric.")
+                .unwrap_or(other)
+                .to_ascii_lowercase();
+            Some(format!(
+                "use a typed literal (e.g. `0{suffix}`) or convert with `{other}.try_from_int`, `{other}.from_int_sat`, or `{other}.from_int_wrap`"
+            ))
+        }
+        _ => None,
     }
 }
 pub fn check(modules: &[ast::Module]) -> Result<Report> {
