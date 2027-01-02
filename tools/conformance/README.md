@@ -767,10 +767,14 @@ projection fails the paired command. There is no automatic fallback.
 The last command checks the `recursive-siblings-*` and `recursive-result-*`
 sources in both the accept and reject directories without calling Rust.
 
-The [input bridge](replay_sources.py)
-preserves ASCII bytes including CR, LF and tabs. Agda reads the text
-through the end of the file. The proof needs no Rust syntax tree, expected
-return value, sample input or termination table. `SourceCertificate`
+Pass a regular file you intend to check. The task opens it once and
+sends its bytes to the [input bridge](replay_sources.py) on standard input.
+The bridge preserves ASCII bytes including CR, LF and tabs. Paired replay
+also gives the Rust observer that snapshot. Generated files have fixed
+names in a private temporary directory. The bridge creates them exclusively.
+
+Agda reads the text through the end of the file. The proof needs no Rust
+syntax tree, expected return value, sample input or termination table. `SourceCertificate`
 checks all sites using strict descent on the first input alone. The
 allowance of 128 limits conversion search. It puts no bound on the input
 size or recursion depth of `Proof.execute`.

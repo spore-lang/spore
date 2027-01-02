@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import sys
 from pathlib import Path
 
 SOURCE = """{-# OPTIONS --safe --without-K #-}
@@ -115,21 +116,26 @@ module Input where
     return source, observed
 
 
+def create(filename: str, data: bytes) -> None:
+    # The mise task runs the reader in a fresh private directory.
+    with Path(filename).open("xb") as stream:
+        stream.write(data)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
     inputs = parser.add_mutually_exclusive_group(required=True)
     inputs.add_argument("--spec", type=Path)
-    inputs.add_argument("--fold", type=Path)
+    inputs.add_argument("--stdin", action="store_true")
     parser.add_argument("--compare", action="store_true")
     args = parser.parse_args()
-    if args.fold is not None:
-        raw = args.fold.read_bytes()
+    if args.stdin:
+        raw = sys.stdin.buffer.read()
         folds, replay = single(raw)
         if args.compare:
-            (args.output / "input.sp").write_bytes(raw)
+            create("input.sp", raw)
     else:
         folds, replay = modules(args.spec / "spec/conformance/cases/static")
     if args.compare:
-        (args.output / "ObservedSources.agda").write_text(replay, encoding="utf-8")
-    (args.output / "SourceFolds.agda").write_text(folds, encoding="utf-8")
+        create("ObservedSources.agda", replay.encode())
+    create("SourceFolds.agda", folds.encode())

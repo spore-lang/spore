@@ -73,26 +73,29 @@ set -eu
 mkdir -p .artifacts
 scratch=$(mktemp -d .artifacts/calls.XXXXXXXX)
 trap 'rm -rf "$scratch"' EXIT
+SPORE_SPEC=$(cd "$SPORE_SPEC" && pwd)
 cp -R "$SPORE_SPEC/proofs" "$scratch/proofs"
-# Freeze the original text independently of the Rust observer.
-reader=tools/conformance/replay_sources.py
-if [ -n "${usage_fold:-}" ]; then
-  set -- "--fold=$usage_fold"
-else
-  set -- "--spec=$SPORE_SPEC"
-fi
+# Open the caller's fold before entering the private output directory.
+read_fold_sources() {
+  reader="$PWD/tools/conformance/replay_sources.py"
+  if [ -n "${usage_fold:-}" ]; then
+    test -f "$usage_fold" || { echo "expected a regular fold source file" >&2; exit 1; }
+    (cd "$scratch" && python3 -I -B "$reader" --stdin "$@") < "$usage_fold"
+  else
+    (cd "$scratch" && python3 -I -B "$reader" "--spec=$SPORE_SPEC" "$@")
+  fi
+}
+set -- "$scratch/SourceFolds.agda"
 if [ "${usage_source_only:-false}" = true ]; then
-  python3 -I -B "$reader" "$scratch" "$@"
-  set -- "$scratch/SourceFolds.agda"
+  read_fold_sources
 else
-  python3 -I -B "$reader" "$scratch" "$@" --compare
+  read_fold_sources --compare
   emitter=replay_calls::emit
   if [ -n "${usage_fold:-}" ]; then
     emitter=replay_calls::program::emit_fold
   fi
-  SPORE_REPLAY_DIR="$PWD/$scratch" SPORE_SPEC="$(cd "$SPORE_SPEC" && pwd)" \
+  SPORE_REPLAY_DIR="$PWD/$scratch" SPORE_SPEC="$SPORE_SPEC" \
     cargo test --locked -p sporec-typeck --lib "$emitter" -- --ignored --exact --nocapture
-  set -- "$scratch/SourceFolds.agda"
   if [ -n "${usage_fold:-}" ]; then
     set -- "$@" "$scratch/ObservedFold.agda"
   else
