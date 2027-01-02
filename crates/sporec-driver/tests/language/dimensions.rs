@@ -81,7 +81,9 @@ fn a_client_can_use_an_exported_path_without_forming_a_new_one() {
 #[test]
 fn kan_checks_follow_stored_fields_and_specialized_signatures() {
     let defs = "type Box[A: Type] { pub field item: A; }
+                type Doc { pub field words: List[Str]; }
                 type Tree { cases { Leaf; Node { pub field next: Tree; } } }
+                type Nest[A: Type] { cases { End; More { pub field next: Nest[List[A]]; } } }
                 type Mixed { cases { Leaf; Node { pub field io: Ref[Int]; } } }
                 type Nested { cases { Node { cases { Bad { pub field io: Ref[Int]; } } } } }
                 type Any { cases { Pack[A:Type] { pub field item:A; } } }
@@ -94,12 +96,14 @@ fn kan_checks_follow_stored_fields_and_specialized_signatures() {
     check(&format!(
         "{defs} fn trees(x: Box[Tree]) -> (x ~~ x) {{ generic(x) }}
                 fn nested(xs: List[List[Int]]) {{ generic(xs) }}
+                fn docs(xs: List[Doc]) {{ generic(xs) }}
                 fn numbers(x: Indexed[Int]) {{ generic(x) }}
                 fn good(x: Phantom[Ref[Int]]) -> (x ~~ x) {{ @i => x }}"
     ));
     for ty in [
         "Box[Box[Ref[Int]]]",
         "List[List[Ref[Int]]]",
+        "Nest[Int]",
         "Mixed",
         "Nested",
         "Any",

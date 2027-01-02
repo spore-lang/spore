@@ -551,8 +551,8 @@ text = "`Bool.True {}` 的预加载值。"
 [[entry]]
 kind = "type"
 name = "builtin.Ref"
-based_on = "v1:sha256:b79d4cfce2230766e387b516209cde8e5bd5867e5f5b6f69b005b5058e1521ee"
-text = "保存单个类型 `A` 的值的运行时可变单元。对 `Ref` 的操作要求运行时箭头 `~>`。"
+based_on = "v1:sha256:46d55a121c3f13dd73431491e4d5fb02ac7c173e195a7aa3ea064c6f12095658"
+text = "保存单个类型 `A` 的无环值的运行时可变单元。对 `Ref` 的操作要求运行时箭头 `~>`。`A` 的非擦除字段不得包含 `Ref`、函数箭头或路径。"
 
 [[entry]]
 kind = "fn"

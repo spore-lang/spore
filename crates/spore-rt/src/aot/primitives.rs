@@ -128,10 +128,10 @@ pub fn primitive(name: &str) -> Option<Code> {
         };
     }
     Some(match name {
-        "builtin.Ref.new" => op!(vm, a, vm.allocate(a[0].clone())),
-        "builtin.Ref.get" => op!(vm, a, vm.cell(&a[0])?.clone()),
-        "builtin.Ref.set" => op!(vm, a, {
-            *vm.cell(&a[0])? = a[1].clone();
+        "builtin.Ref.new" => op!(_vm, a, V::reference(a[0].clone())),
+        "builtin.Ref.get" => op!(_vm, a, a[0].get_ref()?),
+        "builtin.Ref.set" => op!(_vm, a, {
+            a[0].set_ref(a[1].clone())?;
             V::unit()
         }),
         "builtin.ByteBuffer.new" => op!(_vm, a, V::new_buffer(a[0].integer()?)),
