@@ -1,0 +1,15 @@
+[package]
+name = "mycelium"
+version = "0.0.1-alpha.1"
+type = "application"
+
+[project]
+platform = "host"
+default-entry = "run"
+
+[entries.run]
+path = "main.sp"
+binding = "main"
+
+[dependencies]
+host = { path = "platform" }

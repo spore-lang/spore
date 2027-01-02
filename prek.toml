@@ -155,10 +155,10 @@ hooks = [
   },
   {
     id = "spore-format",
-    name = "Spore example and bootstrap formatting check",
+    name = "Spore example, bootstrap, and tool formatting check",
     entry = "cargo run --quiet --locked --bin spore -- format --check",
     language = "system",
-    files = "^(bootstrap|examples)/.*\\.sp$",
+    files = "^(bootstrap|examples|tools/mycelium)/.*\\.sp$",
   },
   {
     id = "spore-interp",
@@ -185,9 +185,9 @@ hooks = [
   {
     id = "skills-check",
     name = "User and maintainer skill checks",
-    entry = "python3 -B scripts/check_skills.py",
+    entry = "cargo run --quiet --locked -p sporec-driver --example mycelium -- check-skills",
     language = "system",
-    files = '^(skills/|\.agents/skills/|scripts/check_skills\.py$)',
+    files = '^(skills/|\.agents/skills/|tools/mycelium/|crates/sporec-driver/examples/mycelium\.rs$)',
     pass_filenames = false,
   },
 ]
