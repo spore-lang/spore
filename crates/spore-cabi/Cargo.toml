@@ -1,0 +1,17 @@
+[package]
+name = "spore-cabi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "C ABI host SDK for embedding Spore platform applications"
+repository.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib", "staticlib"]
+
+[dependencies]
+sporec-driver = { path = "../sporec-driver", default-features = false }
+
+[dev-dependencies]
+tempfile = "3"

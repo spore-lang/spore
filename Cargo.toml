@@ -4,6 +4,7 @@ members = [
   "bootstrap/interp",
   "crates/spore",
   "crates/spore-batch",
+  "crates/spore-cabi",
   "crates/spore-lsp",
   "crates/spore-numeric",
   "crates/spore-rt",

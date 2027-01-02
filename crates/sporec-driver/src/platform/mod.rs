@@ -18,7 +18,10 @@ pub use sporec_exec::platform::{
 pub use sporec_interp::platform::Instance;
 use sporec_interp::platform::Linked;
 use sporec_typeck::platform::{self, Assembly, CheckedImage};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Origin {
@@ -266,6 +269,14 @@ impl Checked {
 
     pub fn origin(&self) -> &Origin {
         &self.origin
+    }
+
+    pub fn operations(&self) -> &BTreeMap<String, Signature> {
+        self.checked.operations()
+    }
+
+    pub fn exports(&self) -> &BTreeMap<String, Signature> {
+        self.checked.exports()
     }
 
     pub fn link<S>(

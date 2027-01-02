@@ -1214,6 +1214,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "spore-cabi"
+version = "0.0.1-alpha.6"
+dependencies = [
+ "sporec-driver",
+ "tempfile",
+]
+
+[[package]]
 name = "spore-lsp"
 version = "0.0.1-alpha.6"
 dependencies = [
