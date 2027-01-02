@@ -88,7 +88,7 @@ jobs:
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
           - label: macos-arm64
-            runner: macos-26
+            runner: [manifold-macos-arm64-build, "manifold-run-${{ github.run_id }}-${{ github.run_attempt }}"]
             target: aarch64-apple-darwin
     env:
       TARGET: ${{ matrix.target }}
@@ -437,7 +437,7 @@ jobs:
             target: aarch64-unknown-linux-musl
             check_pypi: false
           - label: macos-arm64
-            runner: macos-26
+            runner: [manifold-macos-arm64-verify, "manifold-run-${{ github.run_id }}-${{ github.run_attempt }}"]
             target: aarch64-apple-darwin
             check_pypi: false
     steps:
