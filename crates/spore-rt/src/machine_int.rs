@@ -5,7 +5,10 @@ use std::rc::Rc;
 
 impl Value {
     pub fn machine_int_val(m: MachineInt) -> Self {
-        Self(Rc::new(Node::MachineInt(m)))
+        match m {
+            MachineInt::U8(n) => Self::byte(n),
+            _ => Self(Rc::new(Node::MachineInt(m))),
+        }
     }
 
     pub fn machine_int(&self) -> Result<MachineInt> {
@@ -25,9 +28,34 @@ impl Value {
         }
     }
 
+    pub(super) fn machine_to_int(&self) -> Result<Self> {
+        let n = self.machine_int()?.to_i128();
+        Ok(match i64::try_from(n) {
+            Ok(small) => Self::small_int(small),
+            Err(_) => Self::int(n),
+        })
+    }
+
+    pub(super) fn try_machine(&self, width: Width) -> Result<Self> {
+        let n = match self.operand()? {
+            crate::integer::Int::Small(n, _) => width.try_from_i128(i128::from(*n)),
+            crate::integer::Int::Large(n) => width.try_from_int(n),
+        };
+        Ok(Self::option(
+            n.map(Self::machine_int_val),
+            width.type_name(),
+        ))
+    }
+
     pub(crate) fn machine_primitive(ty_name: &str, method: &str, args: &[Self]) -> Result<Self> {
         let out = match (method, args) {
-            ("from_int_sat" | "from_int_wrap" | "try_from_int", [a]) => {
+            ("to_int", [a]) => return a.machine_to_int(),
+            ("try_from_int", [a]) => {
+                return a.try_machine(
+                    Width::from_type_name(ty_name).ok_or("invalid machine integer type")?,
+                );
+            }
+            ("from_int_sat" | "from_int_wrap", [a]) => {
                 eval_op(ty_name, method, &[MachineArg::Int(a.integer()?)])?
             }
             ("from_le_bytes" | "from_be_bytes", [a]) => {

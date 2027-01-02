@@ -235,6 +235,26 @@ impl Frame<'_> {
 
 pub type Service = extern "C" fn(&mut Frame<'_>, u32, u32, u32) -> i32;
 
+// Checked conversions carry their destination width in the last operand.
+// Higher-order uses still go through primitive() and the same Value methods.
+pub fn unary_int(name: &str) -> Option<(Api, u32)> {
+    use super::machine_int::Width;
+    Some(match name {
+        "builtin.Int.negate" => (Api::IntNegate, 0),
+        "builtin.Int.is_nonzero" => (Api::IntNonzero, 0),
+        "builtin.Scalar.to_int" => (Api::ScalarToInt, 0),
+        _ => {
+            let (ty, method) = name.rsplit_once('.')?;
+            let width = Width::from_type_name(ty)?;
+            match method {
+                "to_int" => (Api::MachineToInt, 0),
+                "try_from_int" => (Api::TryMachine, width as u32),
+                _ => return None,
+            }
+        }
+    })
+}
+
 // Keep the ABI index and function pointer in one declaration. No instruction
 // stream or opcode dispatcher is linked into the application.
 macro_rules! services {
@@ -266,6 +286,14 @@ macro_rules! services {
         services! {
             $($rest)*
             $($api(s,d,x,y) { s.put(d, $op(s.get(x), s.get(y))?) })*
+            IntNegate(s,d,x,_z) { s.put(d, s.get(x).negate()?) }
+            IntNonzero(s,d,x,_z) { s.put(d, s.get(x).is_nonzero()?) }
+            ScalarToInt(s,d,x,_z) { s.put(d, s.get(x).scalar_to_int()?) }
+            MachineToInt(s,d,x,_z) { s.put(d, s.get(x).machine_to_int()?) }
+            TryMachine(s,d,x,tag) {
+                let width = super::machine_int::Width::from_tag(tag).ok_or("invalid width tag")?;
+                s.put(d, s.get(x).try_machine(width)?)
+            }
         }
     };
     ($($name:ident($s:ident, $x:ident, $y:ident, $z:ident) $body:block)*) => {

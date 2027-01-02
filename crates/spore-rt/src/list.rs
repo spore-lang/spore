@@ -54,7 +54,7 @@ impl Value {
         Ok(Self::closure(
             |_, env, args| {
                 let (tail, items) = env.split_last().unwrap();
-                let value = usize::try_from(args[0].integer()?).ok().and_then(|i| {
+                let value = args[0].index_value()?.and_then(|i| {
                     items.get(i).cloned().or_else(|| {
                         tail.compact()?
                             .get(i - items.len())
@@ -98,7 +98,7 @@ impl Value {
     fn index(items: Vec<Self>) -> Self {
         Self::closure(
             |_, items, args| {
-                let index = usize::try_from(args[0].integer()?).ok();
+                let index = args[0].index_value()?;
                 let value = index.and_then(|i| items.get(i)).unwrap_or(&args[1]);
                 Ok(super::Next::Done(value.clone()))
             },
@@ -150,7 +150,7 @@ impl Value {
         }
         BYTES.with(|bytes| {
             bytes[usize::from(n)]
-                .get_or_init(|| Self::machine_int_val(MachineInt::U8(n)))
+                .get_or_init(|| Self(Rc::new(Node::MachineInt(MachineInt::U8(n)))))
                 .clone()
         })
     }

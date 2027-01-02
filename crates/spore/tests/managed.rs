@@ -1045,3 +1045,32 @@ fn float_conversions_round_large_integers_directly_to_the_target_width() {
         )
     );
 }
+
+#[test]
+fn direct_unary_ints_preserve_option_aliases_and_agree_with_interpreter() {
+    let dir = tempfile::tempdir().unwrap();
+    let output = compare(
+        dir.path(),
+        r#"
+        import numeric;
+        fn main() -> (: Option[Byte], : Option[Byte], : Int, : Bool, : Bool, : Int) {
+            let some_byte: Option[Byte] = numeric.U8.try_from_int(42);
+            let none_byte: Option[Byte] = numeric.U8.try_from_int(300);
+            let byte_int = numeric.U8.to_int(42u8);
+            let nz_true = Int.is_nonzero(42);
+            let nz_false = Int.is_nonzero(0);
+            let scalar_code = match Scalar.try_from_int(65) {
+                Option.Some { value: let c } => Scalar.to_int(c),
+                Option.None {} => 0,
+            };
+            (some_byte, none_byte, byte_int, nz_true, nz_false, scalar_code)
+        }
+        "#,
+    );
+    assert!(
+        output.contains("Option[Byte].Some { value: 42u8 }"),
+        "{output}"
+    );
+    assert!(output.contains("Option[Byte].None {}"), "{output}");
+    assert!(output.ends_with(", 42, true, false, 65)\n"), "{output}");
+}

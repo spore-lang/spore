@@ -131,6 +131,16 @@ fn a_mistyped_host_write_never_mutates_the_buffer() {
         )
         .is_err()
     );
+    for offset in [V::int(-1), V::int(u64::MAX), V::int(u128::MAX)] {
+        let write = |value| {
+            invoke(
+                "builtin.ByteBuffer.write_u8",
+                vec![buf.clone(), offset.clone(), value],
+            )
+        };
+        assert!(write(V::byte(7)).unwrap().is_bool(false));
+        assert!(write(V::int(7)).is_err());
+    }
     let bytes = some(call(
         "builtin.ByteBuffer.snapshot",
         vec![buf, zero, V::int(8)],
@@ -188,6 +198,12 @@ fn native_scalars_reject_surrogates_and_keep_supplementary_code_points() {
     assert_eq!(scalar(0xd800).tag(), Some("builtin.Option.None"));
     let s = some(scalar(0x10ffff));
     let word = call("builtin.Scalar.to_u32", vec![s.clone()]);
+    assert_eq!(
+        call("builtin.Scalar.to_int", vec![s.clone()])
+            .integer()
+            .unwrap(),
+        &0x10ffff.into()
+    );
     let copy = some(call("builtin.Scalar.try_from_u32", vec![word.clone()]));
     assert!(call("builtin.Scalar.same", vec![copy, s]).is_bool(true));
     let n = call("numeric.U32.to_int", vec![word.clone()]);

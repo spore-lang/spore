@@ -37,7 +37,7 @@ macro_rules! buffer_writes {
     ($name:expr; $($m:literal),* $(,)?) => {
         match $name {
             $(
-                concat!("builtin.ByteBuffer.", $m) => Some((|_, _, a: Vec<V>| Ok(Next::Done(a[0].buffer_write($m, a[1].integer()?, &a[2])?))) as Code),
+                concat!("builtin.ByteBuffer.", $m) => Some((|_, _, a: Vec<V>| Ok(Next::Done(a[0].buffer_write($m, a[1].index_value()?, &a[2])?))) as Code),
             )*
             _ => None,
         }
@@ -176,8 +176,8 @@ pub fn primitive(name: &str) -> Option<Code> {
         "builtin.Int.of_nat" => op!(_vm, a, V::int(a[0].nat()?.clone())),
         "builtin.Int.neg_succ" => op!(_vm, a, V::int(-a[0].nat()? - 1)),
         "builtin.Int.induct" => op!(vm, a, vm.split_int(&a[1], &a[2], a[3].integer()?)?),
-        "builtin.Int.negate" => op!(_vm, a, V::int(-a[0].integer()?)),
-        "builtin.Int.is_nonzero" => op!(_vm, a, V::boolean(a[0].integer()?.bits() != 0)),
+        "builtin.Int.negate" => op!(_vm, a, a[0].negate()?),
+        "builtin.Int.is_nonzero" => op!(_vm, a, a[0].is_nonzero()?),
         _ => {
             for found in [
                 buffer_reads!(

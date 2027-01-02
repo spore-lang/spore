@@ -145,6 +145,10 @@ impl Width {
     }
 
     pub fn try_from_int(self, n: &BigInt) -> Option<MachineInt> {
+        self.try_from_i128(i128::try_from(n).ok()?)
+    }
+
+    pub fn try_from_i128(self, n: i128) -> Option<MachineInt> {
         Some(match self {
             Self::U8 => MachineInt::U8(u8::try_from(n).ok()?),
             Self::U16 => MachineInt::U16(u16::try_from(n).ok()?),
@@ -177,6 +181,11 @@ impl MachineInt {
     }
 
     pub fn to_bigint(self) -> BigInt {
+        self.to_i128().into()
+    }
+
+    /// Lossless for every supported signed and unsigned width.
+    pub fn to_i128(self) -> i128 {
         match self {
             Self::U8(v) => v.into(),
             Self::U16(v) => v.into(),
@@ -241,7 +250,7 @@ pub fn eval_op(ty_name: &str, method: &str, args: &[MachineArg<'_>]) -> Result<M
         | ("from_i8", [MachineArg::Val(m @ MachineInt::I8(_))])
         | ("from_i16", [MachineArg::Val(m @ MachineInt::I16(_))])
         | ("from_i32", [MachineArg::Val(m @ MachineInt::I32(_))]) => {
-            let v = width.try_from_int(&m.to_bigint()).ok_or("out of range")?;
+            let v = width.try_from_i128(m.to_i128()).ok_or("out of range")?;
             return Ok(MachineOut::Val(v));
         }
         ("from_signed_bits" | "from_unsigned_bits", [MachineArg::Val(m)]) => {
