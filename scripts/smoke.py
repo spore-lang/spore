@@ -535,6 +535,22 @@ def verify_cabi_sdk(root: Path, bin_dir: Path, target: str | None) -> None:
             and shutil.which("musl-gcc")
             and (lib_path / "libspore_cabi.a").is_file()
         ):
+            extra_libs: list[str] = []
+            rustc = shutil.which("rustc")
+            if rustc:
+                probe = subprocess.run(
+                    [rustc, "--print", "target-libdir", "--target", target],
+                    capture_output=True,
+                    text=True,
+                    timeout=CLI_TIMEOUT,
+                    check=False,
+                )
+                if probe.returncode == 0:
+                    libunwind = (
+                        Path(probe.stdout.strip()) / "self-contained" / "libunwind.a"
+                    )
+                    if libunwind.is_file():
+                        extra_libs.append(str(libunwind))
             run_cmd(
                 [
                     "musl-gcc",
@@ -547,6 +563,7 @@ def verify_cabi_sdk(root: Path, bin_dir: Path, target: str | None) -> None:
                     f"-I{cabi_dir}",
                     str(host_c),
                     str(lib_path / "libspore_cabi.a"),
+                    *extra_libs,
                     "-lpthread",
                     "-ldl",
                     "-lm",

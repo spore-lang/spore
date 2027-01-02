@@ -1,6 +1,6 @@
 use crate::{
     FfiResult, SporeChecked, SporeError, SporeStatus, cstring_no_nul, ffi_status, invalid_arg,
-    require_cstr, require_out_ptr, require_ref,
+    opt_out, require_cstr, require_out, require_ref,
 };
 use sporec_driver::platform::{Checked, cabi};
 use std::{
@@ -34,17 +34,18 @@ pub unsafe extern "C" fn spore_checked_emit_c_header(
         ffi_status(out_err, || {
             let checked = require_ref(checked, "checked")?;
             let prefix = require_cstr(prefix, "prefix")?;
-            let out = require_out_ptr(out_header, "out_header")?;
-            ptr::write(out, ptr::null_mut());
-            if !out_len.is_null() {
-                ptr::write(out_len, 0);
+            let out = require_out(out_header, "out_header")?;
+            out.write(ptr::null_mut());
+            let mut out_len = opt_out(out_len);
+            if let Some(slot) = out_len.as_deref_mut() {
+                slot.write(0);
             }
             let header = emit_c_header(&checked.inner, prefix)?;
             let cstr = cstring_no_nul(&header, "generated C header")?;
             let bytes_len = cstr.as_bytes().len();
-            ptr::write(out, cstr.into_raw());
-            if !out_len.is_null() {
-                ptr::write(out_len, bytes_len);
+            out.write(cstr.into_raw());
+            if let Some(slot) = out_len {
+                slot.write(bytes_len);
             }
             Ok(())
         })

@@ -1,6 +1,6 @@
 use crate::{
     FfiResult, SPORE_CABI_VERSION, SporeAbiType, SporeError, SporeStatus, SporeValue, drop_raw,
-    ffi_status, invalid_arg, require_cstr, require_mut, require_out_ptr, require_ref,
+    ffi_status, invalid_arg, require_cstr, require_mut, require_out, require_ref,
     utf8_from_ptr_len,
 };
 use sporec_driver::{
@@ -12,7 +12,7 @@ use sporec_driver::{
 use std::{
     cell::RefCell,
     ffi::{CStr, CString, c_char, c_void},
-    mem::ManuallyDrop,
+    mem::{ManuallyDrop, MaybeUninit},
     path::{Path, PathBuf},
     ptr,
     rc::Rc,
@@ -276,7 +276,7 @@ unsafe fn poll_error_message(ptr: *const c_char, len: usize) -> String {
     cstr.to_string_lossy().into_owned()
 }
 
-unsafe fn write_progress(out: *mut SporeProgress, progress: Progress) {
+fn write_progress(out: &mut MaybeUninit<SporeProgress>, progress: Progress) {
     let value = match progress {
         Progress::Returned(value) => SporeProgress {
             kind: SporeProgressKind::Returned,
@@ -289,8 +289,7 @@ unsafe fn write_progress(out: *mut SporeProgress, progress: Progress) {
             wake: Box::into_raw(Box::new(SporeWake(wake))),
         },
     };
-    // SAFETY: `out` was validated as non-NULL writable out-storage via `require_out_ptr`.
-    unsafe { ptr::write(out, value) };
+    out.write(value);
 }
 
 /// # Safety
@@ -305,11 +304,11 @@ pub unsafe extern "C" fn spore_checked_load(
     unsafe {
         ffi_status(out_err, || {
             let root = require_cstr(project_root, "project_root")?;
-            let out = require_out_ptr(out_checked, "out_checked")?;
-            ptr::write(out, ptr::null_mut());
+            let out = require_out(out_checked, "out_checked")?;
+            out.write(ptr::null_mut());
             let checked = Checked::load(Path::new(root)).map_err(map_check_failure)?;
             let wrapped = SporeChecked::from_checked(checked)?;
-            ptr::write(out, Box::into_raw(Box::new(wrapped)));
+            out.write(Box::into_raw(Box::new(wrapped)));
             Ok(())
         })
     }
@@ -350,17 +349,14 @@ pub unsafe extern "C" fn spore_checked_origin(
     unsafe {
         ffi_status(out_err, || {
             let checked = require_ref(checked, "checked")?;
-            let out = require_out_ptr(out_origin, "out_origin")?;
-            ptr::write(
-                out,
-                SporeOrigin {
-                    root: checked.origin_root.as_ptr(),
-                    package: checked.origin_package.as_ptr(),
-                    version: checked.origin_version.as_ptr(),
-                    module: checked.origin_module.as_ptr(),
-                    target: checked.origin_target.as_ptr(),
-                },
-            );
+            let out = require_out(out_origin, "out_origin")?;
+            out.write(SporeOrigin {
+                root: checked.origin_root.as_ptr(),
+                package: checked.origin_package.as_ptr(),
+                version: checked.origin_version.as_ptr(),
+                module: checked.origin_module.as_ptr(),
+                target: checked.origin_target.as_ptr(),
+            });
             Ok(())
         })
     }
@@ -628,8 +624,8 @@ pub unsafe extern "C" fn spore_checked_link(
             let checked_box = (!checked_raw.is_null()).then(|| Box::from_raw(checked_raw));
             let bindings_box = (!bindings_raw.is_null()).then(|| Box::from_raw(bindings_raw));
 
-            let out = require_out_ptr(out_program, "out_program")?;
-            ptr::write(out, ptr::null_mut());
+            let out = require_out(out_program, "out_program")?;
+            out.write(ptr::null_mut());
             let checked = checked_box.ok_or_else(|| invalid_arg("null checked"))?;
             let bindings = bindings_box.ok_or_else(|| invalid_arg("null bindings"))?;
             let origin = parse_origin(origin)?;
@@ -655,7 +651,7 @@ pub unsafe extern "C" fn spore_checked_link(
                 .inner
                 .link(&expected, bindings.0)
                 .map_err(|e| (SporeStatus::ErrLink, e.to_string()))?;
-            ptr::write(out, Box::into_raw(Box::new(SporeProgram(Rc::new(linked)))));
+            out.write(Box::into_raw(Box::new(SporeProgram(Rc::new(linked)))));
             Ok(())
         })
     }
@@ -678,8 +674,8 @@ pub unsafe extern "C" fn spore_program_instantiate(
                 env: ops_ref.env,
                 drop_env: ops_ref.drop_env,
             };
-            let out = require_out_ptr(out_instance, "out_instance")?;
-            ptr::write(out, ptr::null_mut());
+            let out = require_out(out_instance, "out_instance")?;
+            out.write(ptr::null_mut());
             let program = require_ref(program, "program")?;
             if ops_ref.abi_version != SPORE_CABI_VERSION {
                 return Err(invalid_arg(format!(
@@ -694,14 +690,11 @@ pub unsafe extern "C" fn spore_program_instantiate(
             let instance = prog_ref
                 .instantiate(host)
                 .map_err(|msg| (SporeStatus::ErrRuntime, msg))?;
-            ptr::write(
-                out,
-                Box::into_raw(Box::new(SporeInstance {
-                    instance: ManuallyDrop::new(RefCell::new(instance)),
-                    env: ops_ref.env,
-                    _program: rc,
-                })),
-            );
+            out.write(Box::into_raw(Box::new(SporeInstance {
+                instance: ManuallyDrop::new(RefCell::new(instance)),
+                env: ops_ref.env,
+                _program: rc,
+            })));
             Ok(())
         })
     }
@@ -736,7 +729,7 @@ pub unsafe extern "C" fn spore_instance_start(
                 .try_borrow_mut()
                 .map_err(|_| invalid_arg("re-entrant call into SporeInstance"))?;
             let name = require_cstr(export_name, "export_name")?;
-            let out = require_out_ptr(out_progress, "out_progress")?;
+            let out = require_out(out_progress, "out_progress")?;
             let inputs = collect_value_args(args, argc)?;
             let progress = inner
                 .start(name, inputs)
@@ -762,8 +755,8 @@ pub unsafe extern "C" fn spore_instance_call_sync(
     // SAFETY: caller guarantees pointer contracts.
     unsafe {
         ffi_status(out_err, || {
-            let out = require_out_ptr(out_value, "out_value")?;
-            ptr::write(out, ptr::null_mut());
+            let out = require_out(out_value, "out_value")?;
+            out.write(ptr::null_mut());
             let inst = require_ref(instance, "instance")?;
             let mut inner = inst
                 .instance
@@ -776,7 +769,7 @@ pub unsafe extern "C" fn spore_instance_call_sync(
                 .map_err(|msg| (SporeStatus::ErrRuntime, msg))?
             {
                 Progress::Returned(value) => {
-                    ptr::write(out, Box::into_raw(Box::new(SporeValue::new(value))));
+                    out.write(Box::into_raw(Box::new(SporeValue::new(value))));
                     Ok(())
                 }
                 Progress::Waiting(_) => Err((
@@ -808,7 +801,7 @@ pub unsafe extern "C" fn spore_instance_resume(
                 .map_err(|_| invalid_arg("re-entrant call into SporeInstance"))?;
             let wake = require_ref(wake, "wake")?;
             let reply = require_ref(reply, "reply")?;
-            let out = require_out_ptr(out_progress, "out_progress")?;
+            let out = require_out(out_progress, "out_progress")?;
             let progress = inner
                 .resume(&wake.0, reply.inner.clone())
                 .map_err(|msg| (SporeStatus::ErrRuntime, msg))?;

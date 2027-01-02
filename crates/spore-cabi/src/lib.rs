@@ -40,6 +40,7 @@ pub use value::{
 
 use std::{
     ffi::{CStr, CString, c_char},
+    mem::MaybeUninit,
     panic::{AssertUnwindSafe, catch_unwind},
     ptr, slice,
 };
@@ -149,11 +150,27 @@ pub(crate) unsafe fn require_mut<'a, T>(ptr: *mut T, name: &str) -> FfiResult<&'
     unsafe { ptr.as_mut() }.ok_or_else(|| invalid_arg(format!("null {name}")))
 }
 
-pub(crate) fn require_out_ptr<T>(ptr: *mut T, name: &str) -> FfiResult<*mut T> {
+/// # Safety
+/// When `ptr` is non-NULL, caller guarantees it points to aligned, writable storage
+/// for `T` valid for `'a` and unaliased for the lifetime of the returned reference.
+pub(crate) unsafe fn opt_out<'a, T>(ptr: *mut T) -> Option<&'a mut MaybeUninit<T>> {
     if ptr.is_null() {
-        return Err(invalid_arg(format!("null {name}")));
+        None
+    } else {
+        // SAFETY: caller guarantees `ptr` is aligned, writable, and unaliased.
+        Some(unsafe { &mut *ptr.cast::<MaybeUninit<T>>() })
     }
-    Ok(ptr)
+}
+
+/// # Safety
+/// When `ptr` is non-NULL, caller guarantees it points to aligned, writable storage
+/// for `T` valid for `'a` and unaliased for the lifetime of the returned reference.
+pub(crate) unsafe fn require_out<'a, T>(
+    ptr: *mut T,
+    name: &str,
+) -> FfiResult<&'a mut MaybeUninit<T>> {
+    // SAFETY: caller guarantees pointer contract when non-NULL.
+    unsafe { opt_out(ptr) }.ok_or_else(|| invalid_arg(format!("null {name}")))
 }
 
 pub(crate) unsafe fn require_cstr<'a>(ptr: *const c_char, name: &str) -> FfiResult<&'a str> {
@@ -201,12 +218,12 @@ pub(crate) unsafe fn write_cstr_bytes_view(
     out_ptr: *mut *const c_char,
     out_len: *mut usize,
 ) -> FfiResult<()> {
-    let out_ptr = require_out_ptr(out_ptr, "out string pointer")?;
     // SAFETY: caller guarantees `out_ptr` (and optional `out_len`) are writable.
     unsafe {
-        ptr::write(out_ptr, bytes_with_nul.as_ptr().cast());
-        if !out_len.is_null() {
-            ptr::write(out_len, bytes_with_nul.len().saturating_sub(1));
+        let out_ptr = require_out(out_ptr, "out string pointer")?;
+        out_ptr.write(bytes_with_nul.as_ptr().cast());
+        if let Some(out_len) = opt_out(out_len) {
+            out_len.write(bytes_with_nul.len().saturating_sub(1));
         }
     }
     Ok(())

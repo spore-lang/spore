@@ -1,5 +1,5 @@
 use crate::{
-    SporeError, SporeHandle, SporeStatus, drop_raw, ffi_status, require_mut, require_out_ptr,
+    SporeError, SporeHandle, SporeStatus, drop_raw, ffi_status, require_mut, require_out,
     require_ref,
 };
 use sporec_driver::platform::{Closing, Lease, Resources};
@@ -66,13 +66,13 @@ pub unsafe extern "C" fn spore_resources_insert(
     unsafe {
         ffi_status(out_err, || {
             let table = require_mut(table, "resource table")?;
-            let out = require_out_ptr(out_handle, "out_handle")?;
-            ptr::write(out, ptr::null_mut());
+            let out = require_out(out_handle, "out_handle")?;
+            out.write(ptr::null_mut());
             let handle = table.0.insert(CResource {
                 ptr: resource,
                 drop_fn,
             });
-            ptr::write(out, Box::into_raw(Box::new(SporeHandle(handle))));
+            out.write(Box::into_raw(Box::new(SporeHandle(handle))));
             Ok(())
         })
     }
@@ -92,13 +92,13 @@ pub unsafe extern "C" fn spore_resources_acquire(
         ffi_status(out_err, || {
             let table = require_mut(table, "resource table")?;
             let handle = require_ref(handle, "handle")?;
-            let out = require_out_ptr(out_lease, "out_lease")?;
-            ptr::write(out, ptr::null_mut());
+            let out = require_out(out_lease, "out_lease")?;
+            out.write(ptr::null_mut());
             let lease = table
                 .0
                 .acquire(&handle.0)
                 .map_err(|_| (SporeStatus::ErrStaleHandle, "stale host handle".into()))?;
-            ptr::write(out, Box::into_raw(Box::new(SporeLease(lease))));
+            out.write(Box::into_raw(Box::new(SporeLease(lease))));
             Ok(())
         })
     }
@@ -162,13 +162,13 @@ pub unsafe extern "C" fn spore_resources_begin_close(
         ffi_status(out_err, || {
             let table = require_mut(table, "resource table")?;
             let handle = require_ref(handle, "handle")?;
-            let out = require_out_ptr(out_closing, "out_closing")?;
-            ptr::write(out, ptr::null_mut());
+            let out = require_out(out_closing, "out_closing")?;
+            out.write(ptr::null_mut());
             let closing = table
                 .0
                 .begin_close(&handle.0)
                 .map_err(|_| (SporeStatus::ErrStaleHandle, "stale host handle".into()))?;
-            ptr::write(out, Box::into_raw(Box::new(SporeClosing(closing))));
+            out.write(Box::into_raw(Box::new(SporeClosing(closing))));
             Ok(())
         })
     }

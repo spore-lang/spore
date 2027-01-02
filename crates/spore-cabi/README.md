@@ -57,6 +57,8 @@ Link your host against `libspore_cabi` and include [`crates/spore-cabi/include/s
 cc -std=c11 -Icrates/spore-cabi/include host.c -Ltarget/release -Wl,-rpath,"$(pwd)/target/release" -lspore_cabi -o host
 ```
 
+For static `*-unknown-linux-musl` hosts linked with `musl-gcc`, pass Rust's `self-contained/libunwind.a` right after `libspore_cabi.a` so the linker does not pull glibc `libgcc_eh.a` (`_dl_find_object`).
+
 ## Ownership and thread safety
 
 - `SporeBindings`, `SporeProgram`, and every `SporeInstance` instantiated from the same `SporeProgram` share non-atomic `Rc` state (`!Send + !Sync`) and must stay on a single OS thread or under one external synchronization domain covering the `SporeProgram` and all derived instances.
